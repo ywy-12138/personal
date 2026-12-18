@@ -2183,7 +2183,7 @@ class AppInfoProvider {
                         MultitaskDockManager.shared.minimizeAllWindows(except: decoratedVC)
                     }
                     if !decoratedVC.isZoomPresented {
-                        decoratedVC.lc_presentZoomFromIconRect(sourceRect ?? .zero)
+                        decoratedVC.lc_presentZoom(fromIconRect: sourceRect ?? .zero)
                     }
                     syncTapOutsideScrim()
                     updateStatusBarFix()
