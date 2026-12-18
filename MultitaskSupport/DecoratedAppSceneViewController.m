@@ -68,11 +68,6 @@ static const CGFloat LCLightsExpandedSlopRight = 22;
 static const CGFloat LCLightsExpandedSlopBottom = 18;
 static const CGSize LCLightsButtonHitSize = {32, 44};
 static const CGFloat LCWindowCornerRadius = 28;
-// How far in from a screen edge a finger starts the swipe home, and the width
-// of the strip that receives it. A guest scene takes touches straight from the
-// screen, so the swipe can only begin on one of our own views — as narrow as
-// possible, since everything under it belongs to the app.
-static const CGFloat LCHomeEdgeStripWidth = 22;
 // The gap between the two halves of a split screen, where the
 // divider pill sits. Kept narrow; the divider's touch area reaches
 // into the windows around the pill instead.
@@ -280,6 +275,15 @@ static CGFloat LCSplitRatio = 0.5;
 @property(nonatomic) NSInteger splitPickerSlot;
 @property(nonatomic) bool isAppTerminationRequested;
 @property(nonatomic) BOOL isMinimizing;
+/// The system zoom presentation standing in for this window: a snapshot
+/// picture the system grows out of the icon and shrinks back into.
+@property(nonatomic, strong) LCZoomSnapshotViewController *zoomSnapshotVC;
+/// The invisible view the system reads its geometry from: it sits where the
+/// tapped icon was, for exactly as long as the presentation lives.
+@property(nonatomic, weak) UIView *zoomSourceView;
+/// A full-screen window waits one runloop for its icon rect (LCUtils sets it on
+/// the window it just got back) before it starts its entrance.
+@property(nonatomic) BOOL pendingZoomOpen;
 /// The transparent drag strip over the content's top edge.
 @property(nonatomic) UIView *topStripView;
 /// The half this window was dragged out of, while a drag runs, so
@@ -345,33 +349,6 @@ static CGFloat LCSplitRatio = 0.5;
 /// Where the resizing finger last was, in the host's
 /// coordinates, so each move applies its own delta.
 @property(nonatomic) CGPoint lastResizeLocation;
-
-// Swiping home off a full-screen window. The window is never re-parented or
-// presented for this: the guest's scene is a remote layer that cannot be
-// snapped or moved between hierarchies (that is what made presenting the
-// window itself fail), so the motion is played on the window's own view —
-// the same view that is already on screen, guest included — shrinking it to
-// the tapped icon exactly as Settings and the app sources do.
-/// The narrow strips at the screen edges that start a swipe home. A guest
-/// scene takes touches straight from the screen, so only a view of ours above
-/// it can begin the swipe.
-@property(nonatomic) NSArray<UIView *> *homeEdgeStrips;
-/// How far the swipe home has gone: 0 full screen, 1 shrunk into the icon.
-@property(nonatomic) CGFloat homeZoomProgress;
-@property(nonatomic) BOOL entranceDeferred;
-@property(nonatomic) BOOL entranceDone;
-/// Set while a swipe home is dragging the window.
-@property(nonatomic) BOOL isSwipingHome;
-- (void)updateHomeEdgeStrips;
-- (void)performEntranceAnimationIfNeeded;
-- (void)lc_installHomeEdgeStrips;
-- (void)lc_removeHomeEdgeStrips;
-- (void)lc_layoutHomeEdgeStrips;
-- (void)lc_homeEdgePanned:(UIPanGestureRecognizer *)pan;
-- (void)lc_applyHomeZoomProgress:(CGFloat)progress;
-- (void)lc_settleHomeZoomToProgress:(CGFloat)progress completion:(void (^)(void))completion;
-- (CGRect)lc_homeZoomTargetRect;
-- (void)lc_returnHome;
 - (UIButton *)trafficLightButtonWithColor:(UIColor *)color action:(SEL)action;
 - (void)layoutTrafficLightsAnimated:(BOOL)animated;
 - (void)setLightsExpanded:(BOOL)expanded animated:(BOOL)animated;
@@ -383,6 +360,9 @@ static CGFloat LCSplitRatio = 0.5;
 - (NSInteger)snapSlotForFingerLocation:(CGPoint)location;
 - (void)restoreSmallWindow;
 - (void)hideSnapPreview;
+- (void)lc_openFullScreenWithZoom;
+- (void)lc_raiseHostAboveZoomPresentation;
+- (void)lc_finishZoomDismiss;
 - (void)showSplitPickerForOtherHalf;
 - (void)dismissSplitPicker;
 - (NSArray<UIMenuElement *> *)windowMenuElements;
@@ -438,7 +418,6 @@ static CGFloat LCSplitRatio = 0.5;
 
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
-    _homeEdgeSwipeEnabled = YES;
     // A one-shot override from a "launch in a small window"
     // menu action wins over the global default below and is
     // consumed here. It carries a timestamp and expires after
@@ -574,20 +553,41 @@ static CGFloat LCSplitRatio = 0.5;
     [self updateLightsVisibility];
     [self scheduleLightsAutoDismissAfter:LCControlsFirstOpenDuration];
 
-    // A full-screen window opens by growing out of the icon the user tapped —
-    // the motion Settings and the app sources play. The caller only knows
-    // where that icon is just after this returns (LCUtils sets zoomIconRect on
-    // the window it got back), so a full-screen window holds its entrance until
-    // then instead of scaling up from nowhere and then jumping to the icon.
-    if (_isMaximized && CGRectIsEmpty(self.zoomIconRect) && !UIAccessibilityIsReduceMotionEnabled()) {
-        self.entranceDeferred = YES;
+    // A full-screen window does not animate its own entrance: the system's
+    // zoom transition does it, out of the icon the user tapped (see
+    // lc_openFullScreenWithZoom). The window stays out of sight until then, so
+    // nothing of it shows under or beside the growing picture.
+    BOOL defersToSystemZoom = NO;
+    if (@available(iOS 18.0, *)) {
+        defersToSystemZoom = _isMaximized && self.snapSlot == 0 && !UIAccessibilityIsReduceMotionEnabled();
+    }
+
+    // The window grows in gently rather than appearing over a
+    // black flash: its background is the system background (set
+    // in setupDecoratedView, and on the scene view there), and a
+    // window brought back from the dock or the home screen grows
+    // out of the tapped icon (the dock's appearance animation).
+    // A first launch has no icon rect to grow from here — the
+    // launch path does not pass one — so it scales up in place.
+    if (!defersToSystemZoom && !UIAccessibilityIsReduceMotionEnabled()) {
         self.view.alpha = 0;
+        self.view.transform = CGAffineTransformMakeScale(0.92, 0.92);
         __weak typeof(self) weakSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [weakSelf performEntranceAnimationIfNeeded];
-        });
-    } else {
-        [self performEntranceAnimationIfNeeded];
+        [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+            self.view.alpha = 1;
+            self.view.transform = CGAffineTransformIdentity;
+        } completion:^(BOOL finished) {
+            // However the entrance ended — interrupted by a
+            // layout pass, a divider refresh, a bring-forward
+            // — a window that just opened is visible: never
+            // leave it at the entrance's alpha or scale.
+            typeof(self) strongSelf = weakSelf;
+            if (!strongSelf || strongSelf.isMinimizing) return;
+            if (!strongSelf.view.hidden) {
+                strongSelf.view.alpha = 1;
+                strongSelf.view.transform = CGAffineTransformIdentity;
+            }
+        }];
     }
     // A window that just opened is on stage: in its host,
     // frontmost there (the host re-raises the split
@@ -596,7 +596,25 @@ static CGFloat LCSplitRatio = 0.5;
     // addRunningApp above; this covers the window's own
     // state, so no entrance or layout path can leave a
     // running guest invisible.
-    self.view.hidden = NO;
+    self.view.hidden = defersToSystemZoom;
+    if (defersToSystemZoom) {
+        self.view.alpha = 1;
+        self.view.transform = CGAffineTransformIdentity;
+        self.pendingZoomOpen = YES;
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) strongSelf = weakSelf;
+            if (!strongSelf || !strongSelf.pendingZoomOpen) return;
+            strongSelf.pendingZoomOpen = NO;
+            if (!CGRectIsEmpty(strongSelf.zoomIconRect)) {
+                [strongSelf lc_openFullScreenWithZoom];
+            } else {
+                // No icon on screen to grow from (a launch from a
+                // URL or a link): the window simply appears.
+                strongSelf.view.hidden = NO;
+            }
+        });
+    }
     if (CGRectIsEmpty(self.view.frame)) {
         CGRect hostBounds = self.view.superview.bounds;
         self.view.frame = CGRectIsEmpty(hostBounds)
@@ -607,21 +625,11 @@ static CGFloat LCSplitRatio = 0.5;
     // Opening straight into a half completes the pair: the divider
     // between the halves shows from the start.
     [self refreshSplitDivider];
-    [self updateHomeEdgeStrips];
 
     return self;
 }
 
-- (void)setIsMaximized:(BOOL)isMaximized {
-    BOOL changed = (_isMaximized != isMaximized);
-    _isMaximized = isMaximized;
-    if (changed) {
-        [self updateHomeEdgeStrips];
-    }
-}
-
 - (void)dealloc {
-    [self lc_removeHomeEdgeStrips];
     self.lightsTimerGeneration++;
     if (self.isListeningForGuestTouches) {
         self.isListeningForGuestTouches = NO;
@@ -664,10 +672,6 @@ static CGFloat LCSplitRatio = 0.5;
         && !self.lightsView.layer.animationKeys.count
         && !self.view.layer.animationKeys.count) {
         [self layoutTrafficLightsAnimated:NO];
-    }
-    [self updateHomeEdgeStrips];
-    if (self.homeEdgeStrips.count == 2) {
-        [self lc_layoutHomeEdgeStrips];
     }
     if (self.splitPickerVC) {
         CGRect pickerFrame = [self snapFrameForSlot:self.splitPickerSlot];
@@ -1661,12 +1665,6 @@ static CGFloat LCSplitRatio = 0.5;
     // window returning with it still off shows square,
     // unclipped corners while it grows.
     self.view.layer.masksToBounds = YES;
-    // Coming back on stage (its icon was tapped again, or the dock's tile):
-    // the app returns to the foreground, resuming where it was paused when it
-    // went home.
-    [self.appSceneVC setGuestForegrounded:YES];
-    self.view.transform = CGAffineTransformIdentity;
-    self.view.layer.cornerRadius = self.isMaximized ? 0 : LCWindowCornerRadius;
     if (self.snapSlot == 0) return;
     [self restoreSplitLinkagePartnerToSlot:3 - self.snapSlot];
     // This window is still hidden while it grows back in, so
@@ -2149,9 +2147,192 @@ static CGFloat LCSplitRatio = 0.5;
     }];
 }
 
+#pragma mark - System zoom open / close (full screen)
+
+- (BOOL)isZoomPresented {
+    return self.zoomSnapshotVC != nil;
+}
+
+- (void)setZoomIconRect:(CGRect)zoomIconRect {
+    _zoomIconRect = zoomIconRect;
+    if (self.pendingZoomOpen) {
+        self.pendingZoomOpen = NO;
+        [self lc_openFullScreenWithZoom];
+    }
+}
+
+- (void)lc_openFullScreenWithZoomFromRect:(CGRect)rect {
+    self.zoomIconRect = rect;
+    self.pendingZoomOpen = NO;
+    if (self.zoomSnapshotVC) {
+        // Its picture is already up: just put the live window back on top of it.
+        self.view.hidden = NO;
+        [self lc_raiseHostAboveZoomPresentation];
+        return;
+    }
+    [self lc_openFullScreenWithZoom];
+}
+
+/// Presents a snapshot of this window through the system's zoom transition. The
+/// system does all of the animating — the curve, the spring, the interactive
+/// dismissal — out of and back into `zoomIconRect`, exactly as it does for the
+/// Settings and app-source pages.
+- (void)lc_openFullScreenWithZoom {
+    if (!self.isMaximized || self.zoomSnapshotVC) {
+        self.view.hidden = NO;
+        return;
+    }
+    if (@available(iOS 18.0, *)) {
+    } else {
+        self.view.hidden = NO;
+        return;
+    }
+    UIWindow *window = self.view.window;
+    if (!window) {
+        self.view.hidden = NO;
+        return;
+    }
+    // The app is coming to the front again: it resumes here, paused or not.
+    [self.appSceneVC setGuestForegrounded:YES];
+    UIViewController *presenter = window.rootViewController;
+    while (presenter.presentedViewController) {
+        presenter = presenter.presentedViewController;
+    }
+    if (!presenter) {
+        self.view.hidden = NO;
+        return;
+    }
+
+    // Where the system grows from: the tapped icon. Without one (a launch from
+    // a URL or a link) a small square in the middle of the screen.
+    CGRect iconRect = self.zoomIconRect;
+    if (CGRectIsNull(iconRect) || CGRectIsEmpty(iconRect)
+        || iconRect.size.width < 8 || iconRect.size.width > window.bounds.size.width * 0.9) {
+        CGFloat side = 60;
+        iconRect = CGRectMake((window.bounds.size.width - side) / 2,
+                              (window.bounds.size.height - side) / 2, side, side);
+    }
+    UIView *source = [[UIView alloc] initWithFrame:iconRect];
+    source.backgroundColor = UIColor.clearColor;
+    source.userInteractionEnabled = NO;
+    [window addSubview:source];
+    self.zoomSourceView = source;
+
+    // What the system scales: a picture of the window as it looks right now (a
+    // first launch has nothing yet — the plain background stands in, as an app's
+    // own launch screen does).
+    UIView *snapshot = nil;
+    if (!self.view.hidden) {
+        snapshot = [self.view snapshotViewAfterScreenUpdates:NO];
+        CGSize size = snapshot.bounds.size;
+        if (size.width < 8 || size.height < 8) snapshot = nil;
+    }
+
+    LCZoomSnapshotViewController *vc = [[LCZoomSnapshotViewController alloc] initWithSnapshotView:snapshot sourceView:source];
+    __weak typeof(self) weakSelf = self;
+    // A close gesture started: the system is scaling the picture now, which looks
+    // exactly like the window — hide the live one so it is what the user sees.
+    vc.onInteractionBegan = ^{ [weakSelf lc_hideLiveForZoom]; };
+    // The gesture let go without closing: the system sprang back to full screen,
+    // so the live window belongs on top again.
+    vc.onInteractionCancelled = ^{ [weakSelf lc_resumeLiveAfterZoomCancel]; };
+    vc.onDismissed = ^{ [weakSelf lc_finishZoomDismiss]; };
+
+    self.zoomSnapshotVC = vc;
+    [MultitaskDockManager shared].isZoomPresented = YES;
+    self.view.hidden = YES;
+    [presenter presentViewController:vc animated:YES completion:^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.zoomSnapshotVC != vc) return;
+        // The entrance is done: the picture is the account of the app until the
+        // live window takes over, which is now.
+        [strongSelf lc_raiseHostAboveZoomPresentation];
+        strongSelf.view.hidden = NO;
+        [strongSelf refreshSplitDivider];
+        [[MultitaskDockManager shared] updateStatusBarFix];
+    }];
+}
+
+- (void)lc_hideLiveForZoom {
+    if (self.zoomSnapshotVC) {
+        self.view.hidden = YES;
+    }
+}
+
+- (void)lc_resumeLiveAfterZoomCancel {
+    if (!self.zoomSnapshotVC) return;
+    self.view.hidden = NO;
+    [self lc_raiseHostAboveZoomPresentation];
+}
+
+/// The window's own host lives in the Home Screen's root view, which the
+/// presentation now covers. Lift it into the window itself, above the
+/// presentation, so the live window (and its traffic lights) is what is on
+/// screen once the entrance ends. Nothing inside the window moves: the guest's
+/// remote layer stays exactly where it was.
+- (void)lc_raiseHostAboveZoomPresentation {
+    UIView *host = [MultitaskDockManager shared].windowHostingView;
+    UIWindow *window = self.view.window;
+    if (!host || !window) return;
+    if (host.superview != window) {
+        [host removeFromSuperview];
+        host.frame = window.bounds;
+        host.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [window addSubview:host];
+    }
+    [host setHidden:NO];
+    [window bringSubviewToFront:host];
+    [host bringSubviewToFront:self.view];
+}
+
+/// Closes through the system: the picture shrinks into the icon, the same
+/// transition played backwards.
+- (void)lc_closeFullScreenWithZoomAnimated:(BOOL)animated completion:(void (^)(void))completion {
+    LCZoomSnapshotViewController *vc = self.zoomSnapshotVC;
+    if (!vc) {
+        [self lc_finishZoomDismiss];
+        if (completion) completion();
+        return;
+    }
+    self.view.hidden = YES;
+    __weak typeof(self) weakSelf = self;
+    [vc dismissZoomAnimated:animated completion:^{
+        typeof(self) strongSelf = weakSelf;
+        if (strongSelf) [strongSelf lc_finishZoomDismiss];
+        if (completion) completion();
+    }];
+}
+
+/// Back on the Home Screen: the window leaves the stage, the host goes back
+/// under the Home Screen's own view, and the app is paused in the background —
+/// its process and state kept, so tapping the icon again picks up where it was.
+- (void)lc_finishZoomDismiss {
+    [self.zoomSourceView removeFromSuperview];
+    self.zoomSourceView = nil;
+    self.zoomSnapshotVC = nil;
+    [MultitaskDockManager shared].isZoomPresented = NO;
+    self.view.hidden = YES;
+    self.view.alpha = 1;
+    self.view.transform = CGAffineTransformIdentity;
+    self.view.layer.cornerRadius = self.isMaximized ? 0 : LCWindowCornerRadius;
+    [self setTapOutsideScrimVisible:NO];
+    [self.appSceneVC setGuestForegrounded:NO];
+    [self.view.superview sendSubviewToBack:self.view];
+    // The host returns to the Home Screen's root view now that nothing covers it,
+    // so the desktop is interactive again.
+    [[MultitaskDockManager shared] ensureWindowHostingViewOnStage];
+    [self refreshSplitDivider];
+    [[MultitaskDockManager shared] updateStatusBarFix];
+}
+
 #pragma mark - Close / minimize / maximize
 
 - (void)closeWindow {
+    // The app is leaving: take its zoom presentation down at once, never
+    // animating a picture of something that is about to stop existing.
+    if (self.zoomSnapshotVC) {
+        [self lc_closeFullScreenWithZoomAnimated:NO completion:nil];
+    }
     [self cancelLightsAutoDismiss];
     [self hideSnapPreview];
     [self dismissSplitPicker];
@@ -2172,26 +2353,18 @@ static CGFloat LCSplitRatio = 0.5;
 }
 
 - (void)minimizeWindow {
-    if (self.isMaximized && self.homeEdgeSwipeEnabled && !self.view.hidden && !self.isMinimizing) {
-        // A full-screen window has an icon to go back to: shrink into it,
-        // exactly as swiping home does, and leave the app paused there.
-        [self dismissLights];
-        [self hideSnapPreview];
-        [self dismissSplitPicker];
-        self.isMinimizing = YES;
-        __weak typeof(self) weakSelf = self;
-        [self lc_settleHomeZoomToProgress:1 completion:^{
-            typeof(self) strongSelf = weakSelf;
-            if (!strongSelf) return;
-            strongSelf.isMinimizing = NO;
-            [strongSelf lc_returnHome];
-        }];
-        return;
-    }
     [self dismissLights];
     [self hideSnapPreview];
     [self dismissSplitPicker];
     if (self.view.hidden || self.isMinimizing) return;
+    // A full-screen window has an icon to go back to: it goes home the way the
+    // edge swipe does, the system shrinking its picture into that icon, and the
+    // app pauses behind the Home Screen.
+    if (self.isMaximized && self.zoomSnapshotVC) {
+        self.isOpeningIntoSplitSlot = NO;
+        [self lc_closeFullScreenWithZoomAnimated:YES completion:nil];
+        return;
+    }
     self.isOpeningIntoSplitSlot = NO;
     // Minimizing one half: the other takes the whole screen
     // until this window comes back to its half.
@@ -2381,261 +2554,12 @@ static CGFloat LCSplitRatio = 0.5;
     }
 }
 
-#pragma mark - Swipe home (full-screen windows)
-
-/// Whether a swipe home is offered: only a full-screen window on screen has an
-/// icon to shrink back into.
-- (void)updateHomeEdgeStrips {
-    BOOL wanted = self.isMaximized && self.homeEdgeSwipeEnabled
-        && !self.view.hidden && !self.isMinimizing && self.view.window != nil;
-    if (!wanted) {
-        [self lc_removeHomeEdgeStrips];
-        return;
-    }
-    if (self.homeEdgeStrips.count == 2) {
-        [self lc_layoutHomeEdgeStrips];
-        [self.view bringSubviewToFront:self.lightsView];
-        if (self.resizeHandle) [self.view bringSubviewToFront:self.resizeHandle];
-        return;
-    }
-    [self lc_installHomeEdgeStrips];
-}
-
-/// Grows a window that has just opened out of its icon: it starts at the
-/// icon's frame and corner radius and springs out to the whole screen, as the
-/// system's zoom does. Without an icon showing (a launch from a URL, a link) it
-/// keeps the gentle scale-up from the middle instead.
-- (void)performEntranceAnimationIfNeeded {
-    if (!self.entranceDeferred && self.entranceDone) return;
-    self.entranceDeferred = NO;
-    self.entranceDone = YES;
-    self.view.alpha = 1;
-    BOOL grewFromIcon = NO;
-    if (_isMaximized && !UIAccessibilityIsReduceMotionEnabled()) {
-        CGRect iconRect = self.zoomIconRect;
-        CGRect hostBounds = self.view.superview.bounds;
-        if (!CGRectIsNull(iconRect) && !CGRectIsEmpty(iconRect)
-            && iconRect.size.width > 8 && !CGRectIsEmpty(hostBounds)
-            && iconRect.size.width < hostBounds.size.width * 0.9) {
-            grewFromIcon = YES;
-        }
-    }
-    if (grewFromIcon) {
-        CGPoint iconCenter = CGPointMake(CGRectGetMidX(self.zoomIconRect), CGRectGetMidY(self.zoomIconRect));
-        CGFloat iconSide = self.zoomIconRect.size.width;
-        CGFloat scale = MAX(0.04, iconSide / MAX(1, self.view.bounds.size.width));
-        CGPoint fullCenter = self.view.center;
-        self.view.center = iconCenter;
-        self.view.transform = CGAffineTransformMakeScale(scale, scale);
-        self.view.layer.cornerRadius = (iconSide * 0.2237) / scale;
-        self.view.alpha = 1;
-        __weak typeof(self) weakSelf = self;
-        [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-            weakSelf.view.center = fullCenter;
-            weakSelf.view.transform = CGAffineTransformIdentity;
-            weakSelf.view.layer.cornerRadius = 0;
-        } completion:^(BOOL finished) {
-            typeof(self) strongSelf = weakSelf;
-            if (!strongSelf || strongSelf.isMinimizing) return;
-            if (!strongSelf.view.hidden) {
-                strongSelf.view.alpha = 1;
-                strongSelf.view.transform = CGAffineTransformIdentity;
-                strongSelf.view.center = fullCenter;
-                strongSelf.view.layer.cornerRadius = strongSelf.isMaximized ? 0 : LCWindowCornerRadius;
-            }
-        }];
-    } else if (!UIAccessibilityIsReduceMotionEnabled()) {
-        self.view.alpha = 0;
-        self.view.transform = CGAffineTransformMakeScale(0.92, 0.92);
-        __weak typeof(self) weakSelf = self;
-        [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-            self.view.alpha = 1;
-            self.view.transform = CGAffineTransformIdentity;
-        } completion:^(BOOL finished) {
-            // However the entrance ended — interrupted by a
-            // layout pass, a divider refresh, a bring-forward
-            // — a window that just opened is visible: never
-            // leave it at the entrance's alpha or scale.
-            typeof(self) strongSelf = weakSelf;
-            if (!strongSelf || strongSelf.isMinimizing) return;
-            if (!strongSelf.view.hidden) {
-                strongSelf.view.alpha = 1;
-                strongSelf.view.transform = CGAffineTransformIdentity;
-            }
-        }];
-    }
-}
-
-/// The icon this window grows out of and shrinks back into, set right after the
-/// window is created: a full-screen window that was waiting for it starts its
-/// entrance now.
-- (void)setZoomIconRect:(CGRect)zoomIconRect {
-    _zoomIconRect = zoomIconRect;
-    if (self.entranceDeferred) {
-        [self performEntranceAnimationIfNeeded];
-    }
-}
-
-- (void)lc_installHomeEdgeStrips {
-    [self lc_removeHomeEdgeStrips];
-    NSMutableArray<UIView *> *strips = [NSMutableArray array];
-    for (NSInteger index = 0; index < 2; index++) {
-        UIView *strip = [[UIView alloc] initWithFrame:CGRectZero];
-        // The same faintest tint the drag strip and the capsule carry: a fully
-        // clear view does not claim touches over the guest scene here.
-        strip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
-        strip.autoresizingMask = UIViewAutoresizingFlexibleHeight;
-        strip.accessibilityElementsHidden = YES;
-        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(lc_homeEdgePanned:)];
-        pan.maximumNumberOfTouches = 1;
-        [strip addGestureRecognizer:pan];
-        [self.view addSubview:strip];
-        [strips addObject:strip];
-    }
-    self.homeEdgeStrips = strips;
-    [self lc_layoutHomeEdgeStrips];
-    // The window's own controls stay above the strips: the dots are never
-    // covered by them, and a tap on them still reaches them first.
-    [self.view bringSubviewToFront:self.lightsView];
-    if (self.resizeHandle) [self.view bringSubviewToFront:self.resizeHandle];
-}
-
-- (void)lc_removeHomeEdgeStrips {
-    for (UIView *strip in self.homeEdgeStrips) {
-        [strip removeFromSuperview];
-    }
-    self.homeEdgeStrips = nil;
-}
-
-- (void)lc_layoutHomeEdgeStrips {
-    if (self.homeEdgeStrips.count != 2) return;
-    CGFloat width = self.view.bounds.size.width;
-    CGFloat height = self.view.bounds.size.height;
-    self.homeEdgeStrips.firstObject.frame = CGRectMake(0, 0, LCHomeEdgeStripWidth, height);
-    self.homeEdgeStrips.lastObject.frame = CGRectMake(MAX(0, width - LCHomeEdgeStripWidth), 0, LCHomeEdgeStripWidth, height);
-}
-
-/// Where a full-screen window shrinks to: the icon the user tapped, or a small
-/// square in the middle of the screen when that icon isn't showing.
-- (CGRect)lc_homeZoomTargetRect {
-    UIView *host = self.view.superview;
-    CGSize size = host ? host.bounds.size : self.view.bounds.size;
-    CGRect icon = self.zoomIconRect;
-    if (CGRectIsNull(icon) || CGRectIsEmpty(icon) || icon.size.width < 8
-        || icon.size.width > size.width * 0.9) {
-        CGFloat side = 60;
-        return CGRectMake((size.width - side) / 2, (size.height - side) / 2, side, side);
-    }
-    return icon;
-}
-
-/// Draws the window at `progress`: 0 the whole screen, 1 shrunk into its icon.
-/// The window itself is scaled and moved — never re-parented — so the guest's
-/// scene keeps rendering in place and the window's own controls ride along.
-- (void)lc_applyHomeZoomProgress:(CGFloat)progress {
-    UIView *host = self.view.superview;
-    if (!host) return;
-    CGRect hostBounds = host.bounds;
-    CGRect target = [self lc_homeZoomTargetRect];
-    CGPoint from = CGPointMake(CGRectGetMidX(hostBounds), CGRectGetMidY(hostBounds));
-    CGPoint to = CGPointMake(CGRectGetMidX(target), CGRectGetMidY(target));
-    CGFloat endScale = MAX(0.03, target.size.width / MAX(1, hostBounds.size.width));
-    CGFloat p = MIN(1, MAX(0, progress));
-    // Smoothstep: the window holds its size through the first part of the
-    // swipe and closes in on the icon near the end, as the system's zoom does.
-    CGFloat eased = p * p * (3 - 2 * p);
-    CGFloat scale = 1 + (endScale - 1) * eased;
-    self.homeZoomProgress = p;
-    self.view.transform = CGAffineTransformMakeScale(scale, scale);
-    self.view.center = CGPointMake(from.x + (to.x - from.x) * eased,
-                                  from.y + (to.y - from.y) * eased);
-    // The corner radius grows to the icon's radius: the transform shrinks it
-    // too, so it is divided back out to stay the size it should read as.
-    self.view.layer.cornerRadius = (target.size.width * 0.2237 / MAX(0.03, scale)) * eased;
-}
-
-- (void)lc_settleHomeZoomToProgress:(CGFloat)progress completion:(void (^)(void))completion {
-    [UIView animateWithDuration:0.28 delay:0
-                        options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
-                     animations:^{
-        [self lc_applyHomeZoomProgress:progress];
-    } completion:^(BOOL finished) {
-        if (completion) completion();
-    }];
-}
-
-/// Back on the Home Screen: the window leaves the stage the way it arrived,
-/// and the app goes to the background — paused, its process and state kept, so
-/// tapping the icon again picks up where it left off.
-- (void)lc_returnHome {
-    UIView *host = self.view.superview;
-    [self lc_removeHomeEdgeStrips];
-    self.view.hidden = YES;
-    self.view.transform = CGAffineTransformIdentity;
-    if (host) {
-        self.view.center = CGPointMake(CGRectGetMidX(host.bounds), CGRectGetMidY(host.bounds));
-    }
-    self.view.layer.cornerRadius = self.isMaximized ? 0 : LCWindowCornerRadius;
-    self.homeZoomProgress = 0;
-    [self setTapOutsideScrimVisible:NO];
-    [host sendSubviewToBack:self.view];
-    [self.appSceneVC setGuestForegrounded:NO];
-    [self refreshSplitDivider];
-    [[MultitaskDockManager shared] updateStatusBarFix];
-}
-
-- (void)lc_homeEdgePanned:(UIPanGestureRecognizer *)pan {
-    if (!self.isMaximized || self.view.hidden || self.isMinimizing) return;
-    UIView *host = self.view.superview;
-    if (!host) return;
-    CGPoint translation = [pan translationInView:host];
-    CGFloat span = MAX(140, host.bounds.size.width * 0.62);
-    switch (pan.state) {
-        case UIGestureRecognizerStateBegan: {
-            self.isSwipingHome = YES;
-            [self.view.layer removeAllAnimations];
-            [self dismissLights];
-            [self hideSnapPreview];
-            [self lc_applyHomeZoomProgress:0];
-            break;
-        }
-        case UIGestureRecognizerStateChanged: {
-            CGFloat progress = MIN(1, MAX(0, fabs(translation.x) / span));
-            [self lc_applyHomeZoomProgress:progress];
-            break;
-        }
-        case UIGestureRecognizerStateEnded: {
-            CGFloat velocity = fabs([pan velocityInView:host].x);
-            BOOL finish = self.homeZoomProgress > 0.24 || velocity > 650;
-            __weak typeof(self) weakSelf = self;
-            [self lc_settleHomeZoomToProgress:finish ? 1 : 0 completion:^{
-                typeof(self) strongSelf = weakSelf;
-                if (!strongSelf) return;
-                strongSelf.isSwipingHome = NO;
-                if (finish) {
-                    [strongSelf lc_returnHome];
-                } else {
-                    [strongSelf updateHomeEdgeStrips];
-                }
-            }];
-            break;
-        }
-        default: {
-            __weak typeof(self) weakSelf = self;
-            [self lc_settleHomeZoomToProgress:0 completion:^{
-                typeof(self) strongSelf = weakSelf;
-                if (!strongSelf) return;
-                strongSelf.isSwipingHome = NO;
-                [strongSelf updateHomeEdgeStrips];
-            }];
-            break;
-        }
-    }
-}
-
 #pragma mark - App scene delegate
 
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
+    if (self.zoomSnapshotVC) {
+        [self lc_closeFullScreenWithZoomAnimated:NO completion:nil];
+    }
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
     if (isManual || skipTerminationScreen) {
@@ -2705,9 +2629,9 @@ static CGFloat LCSplitRatio = 0.5;
         settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
         settings.interfaceOrientation = baseSettings.interfaceOrientation;
         settings.deviceOrientation = baseSettings.deviceOrientation;
-        // Whatever a frame, orientation or style change is for, it must not
-        // pull a guest that went home back to the foreground: the window's own
-        // state decides, and it stays paused until its icon is tapped again.
+        // Whatever this sync is for, it must not pull a guest that went home
+        // back to the foreground: the window's own state decides that, and it
+        // stays paused until its icon is tapped again.
         settings.foreground = self.appSceneVC.guestForegrounded;
 
         if (self.isMaximized) {

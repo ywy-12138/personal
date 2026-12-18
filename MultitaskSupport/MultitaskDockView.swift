@@ -400,7 +400,18 @@ class AppInfoProvider {
     /// and this re-asserts attachment, frame and order
     /// on every open/bring-forward, so no desktop
     /// re-render can bury it again.
+    /// Whether a full-screen window is currently shown through the system's zoom
+    /// presentation. While it is, the window host lives in the key window above
+    /// the presentation (see DecoratedAppSceneViewController) and must not be
+    /// pulled back under the Home Screen's root view.
+    @objc public var isZoomPresented = false
+
     @objc public func ensureWindowHostingViewOnStage() {
+        guard !isZoomPresented else {
+            windowHostingView.isHidden = false
+            windowHostingView.alpha = 1
+            return
+        }
         guard let rootView = keyWindow?.rootViewController?.view else { return }
         if windowHostingView.superview !== rootView {
             windowHostingView.removeFromSuperview()
@@ -2192,6 +2203,21 @@ class AppInfoProvider {
                 // inside it is a separate process's rendering, so re-parenting
                 // it (a presentation, a move between containers) would remount
                 // that layer and tear the picture apart.
+                if #available(iOS 18.0, *),
+                   let decoratedVC = targetView._viewDelegate() as? DecoratedAppSceneViewController,
+                   decoratedVC.isMaximized,
+                   let sourceRect, sourceRect.width > 8 {
+                    // Full screen: the system's zoom transition opens it out of
+                    // the tapped icon (the same transition the Settings and
+                    // app-source pages use), and closes it back into it.
+                    if UserDefaults.lcShared().bool(forKey: "LCMaxOneAppOnStage") {
+                        MultitaskDockManager.shared.minimizeAllWindows(except: decoratedVC)
+                    }
+                    decoratedVC.lc_openFullScreenWithZoom(fromRect: sourceRect)
+                    syncTapOutsideScrim()
+                    updateStatusBarFix()
+                    return true
+                }
                 animateViewAppearance(targetView, from: sourceRect, in: window)
                 // Every reopen path funnels through here (home
                 // grid, banner, dock icon, previous-app jump):

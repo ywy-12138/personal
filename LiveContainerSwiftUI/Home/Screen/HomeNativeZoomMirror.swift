@@ -21,6 +21,12 @@ final class HomeNativeZoomMirror {
     private var retries: [DispatchWorkItem] = []
     private var leftPanSuppression: [DispatchWorkItem] = []
     private var isInstalledFlag = false
+    /// A close gesture has begun: whoever put a live view above this picture
+    /// must take it away now, or the system's scaling would be hidden under it.
+    var onEdgeInteractionBegan: (() -> Void)?
+    /// That gesture let go; whether the system finished or sprang back is its
+    /// own decision, this only says the finger is gone.
+    var onEdgeInteractionEnded: (() -> Void)?
     private let gestureDelegate = EdgePinchGestureDelegate()
     /// How far in from a screen edge a touch starts an edge swipe. 34 for
     /// Settings/Sources (whole screen is host views). A full-screen app window
@@ -77,6 +83,8 @@ final class HomeNativeZoomMirror {
         gesture.delegate = gestureDelegate
         gesture.driverWindow = window
         gesture.edgeWidth = edgeWidth
+        gesture.onBegan = { [weak self] in self?.onEdgeInteractionBegan?() }
+        gesture.onEnded = { [weak self] in self?.onEdgeInteractionEnded?() }
         for pair in pairs {
             gesture.addTarget(pair.target, action: pair.action)
         }
@@ -281,6 +289,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private var currentVelocity: CGFloat = 0
     private var hasBegun = false
     private var currentTranslation: CGPoint = .zero
+    /// Fired once when the edge swipe turns into a real gesture, and again when
+    /// the finger leaves — the system's close interaction runs in between.
+    var onBegan: (() -> Void)?
+    var onEnded: (() -> Void)?
 
     private var window: UIWindow? { driverWindow ?? (view as? UIWindow) ?? view?.window }
 
@@ -346,6 +358,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         if !hasBegun {
             hasBegun = true
+            onBegan?()
             if state == .possible { state = .began }
         } else if state == .began || state == .changed {
             state = .changed
@@ -369,6 +382,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 }
             }
             state = .ended
+            onEnded?()
         }
         clearTracking()
     }
@@ -376,6 +390,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         if hasBegun, state == .began || state == .changed {
             state = .cancelled
+            onEnded?()
         }
         clearTracking()
     }

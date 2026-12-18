@@ -13,16 +13,21 @@ API_AVAILABLE(ios(16.0))
 
 @property(nonatomic) BOOL isMaximized;
 @property(nonatomic) CGFloat scaleRatio;
-/// The icon the user tapped, in window coordinates, when this window was
-/// opened or last brought forward. A full-screen window grows out of it and,
-/// on a swipe from either screen edge, shrinks back into it — the motion
-/// Settings and the app sources play. Zero means "no icon showing", and the
-/// window shrinks into a small square in the middle of the screen instead.
+/// Where this window's icon is on screen — set right after the window is
+/// created, or by the Home Screen as it hands over a tap. A full-screen window
+/// uses it as the anchor the system's zoom transition grows out of and shrinks
+/// back into; empty means "no icon showing", and the middle of the screen.
 @property(nonatomic) CGRect zoomIconRect;
-/// Swiping from either screen edge takes a full-screen window back to the
-/// Home Screen, shrinking it into its icon (or into the middle of the screen
-/// when its icon isn't showing), the app paused in the background.
-@property(nonatomic) BOOL homeEdgeSwipeEnabled;
+/// Whether the system's zoom presentation is up for this window (the snapshot
+/// picture standing in for the live guest while the system animates).
+@property(nonatomic, readonly) BOOL isZoomPresented;
+/// Opens a full-screen window through the system's zoom transition, growing
+/// out of `rect`: a snapshot of the window is presented by iOS itself, and the
+/// live window is shown the moment that entrance finishes.
+- (void)lc_openFullScreenWithZoomFromRect:(CGRect)rect NS_SWIFT_NAME(lc_openFullScreenWithZoom(fromRect:));
+/// Closes it the same way, shrinking into the icon. The window hides, the app
+/// goes to the background (paused, process kept) when the picture is gone.
+- (void)lc_closeFullScreenWithZoomAnimated:(BOOL)animated completion:(void (^)(void))completion NS_SWIFT_NAME(lc_closeFullScreenWithZoom(animated:completion:));
 /// The container the window's app runs in.
 @property(nonatomic, readonly) NSString *dataUUID;
 /// Which half of the screen the window is snapped to: 0 floating,
