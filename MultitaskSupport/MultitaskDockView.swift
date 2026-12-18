@@ -1910,8 +1910,22 @@ class AppInfoProvider {
         }
     }
     
+    /// The side dock is switched off while a full-screen app window opens and
+    /// closes with the system zoom transition: its panel and its parked handle
+    /// sit on the screen edges in the key window, where they would take the
+    /// edge swipes the zoom dismissal needs. The dock's bookkeeping (`apps`)
+    /// still runs, so a window can be raised again from its Home Screen icon.
+    @objc public var isSideDockDisabled: Bool {
+        // Forced off for now, whatever was stored before: the dock's parked
+        // panel and its edge handle must not be in the way of the edge swipes.
+        // It becomes a setting once the app windows' open/close transition is
+        // settled.
+        return true
+    }
+
     @objc public func showDock() {
         guard isDockEnabled() else { return }
+        guard !isSideDockDisabled else { return }
         guard !isVisible, let hostingController = hostingController else { return }
         
         guard let keyWindow = self.keyWindow else { return }
@@ -1957,6 +1971,13 @@ class AppInfoProvider {
     
     @objc public func hideDock() {
         guard isVisible, let hostingController = hostingController else { return }
+        if isSideDockDisabled {
+            hostingController.view.removeFromSuperview()
+            hiddenHandle?.removeFromSuperview()
+            hiddenHandle = nil
+            isVisible = false
+            return
+        }
 
         DispatchQueue.main.async {
             // Fade out in place (Ann 2026-11-23): the old exit also

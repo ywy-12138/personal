@@ -366,6 +366,11 @@ static CGFloat LCSplitRatio = 0.5;
 /// Run right after the zoom presentation has been dismissed by code (green
 /// dot, red dot, menu); nil for the swipe-home dismissal.
 @property(nonatomic, copy) void (^zoomDismissCompletion)(void);
+/// Whether leaving the zoom presentation keeps the app running in the
+/// foreground: YES when the window goes back to a small window or a split half
+/// (the app keeps running), NO when it goes home or minimizes (paused, process
+/// kept).
+@property(nonatomic) BOOL zoomDismissKeepsForeground;
 /// Whether the guest scene should be foregrounded: NO after a swipe home or
 /// minimize (scene goes to the background, paused, process kept), YES when
 /// the window is opened again.
@@ -381,6 +386,7 @@ static CGFloat LCSplitRatio = 0.5;
 - (void)lc_zoomPresentationDidFinish;
 - (void)lc_zoomPresentationDidDismiss;
 - (void)lc_dismissZoomPresentationAnimated:(BOOL)animated completion:(void (^ _Nullable)(void))completion;
+- (void)lc_dismissZoomPresentationAnimated:(BOOL)animated keepsForeground:(BOOL)keepsForeground completion:(void (^ _Nullable)(void))completion;
 - (void)lc_setGuestForegrounded:(BOOL)foregrounded;
 - (void)lc_closeWindowBody;
 - (void)lc_restoreFromMaximizedToWindowed;
@@ -1958,7 +1964,7 @@ static CGFloat LCSplitRatio = 0.5;
         if (self.zoomPresented) {
             // Back into the host first (no animation), then snap as usual.
             __weak typeof(self) weakSelf = self;
-            [self lc_dismissZoomPresentationAnimated:NO completion:^{
+            [self lc_dismissZoomPresentationAnimated:NO keepsForeground:YES completion:^{
                 weakSelf.view.hidden = NO;
                 [weakSelf snapToSlot:slot showPicker:showPicker];
             }];
@@ -2160,7 +2166,7 @@ static CGFloat LCSplitRatio = 0.5;
             // Leave the zoom presentation without an animation, then shrink
             // back to the small window as usual from the host view.
             __weak typeof(self) weakSelf = self;
-            [self lc_dismissZoomPresentationAnimated:NO completion:^{
+            [self lc_dismissZoomPresentationAnimated:NO keepsForeground:YES completion:^{
                 weakSelf.view.hidden = NO;
                 [weakSelf lc_restoreSmallWindowBody];
             }];
@@ -2384,7 +2390,7 @@ static CGFloat LCSplitRatio = 0.5;
                 // an animation (the window is already full screen under it),
                 // then restore from the host view as usual.
                 __weak typeof(self) weakSelf = self;
-                [self lc_dismissZoomPresentationAnimated:NO completion:^{
+                [self lc_dismissZoomPresentationAnimated:NO keepsForeground:YES completion:^{
                     weakSelf.view.hidden = NO;
                     [weakSelf lc_restoreFromMaximizedToWindowed];
                 }];
@@ -2543,21 +2549,37 @@ static CGFloat LCSplitRatio = 0.5;
     if (@available(iOS 18.0, *)) {} else { return; }
     if (self.zoomPresented || self.zoomPresenting) return;
     if (!self.isMaximized) return;
-    UIViewController *root = self.zoomRootVC ?: self.view.window.rootViewController;
+    // The controller the system zoom is presented from, and the window its
+    // view is in. The zoom transition only adopts the source view we hand it
+    // when that view belongs to the *presenting* controller's own view
+    // hierarchy (the same reason matchedTransitionSource sits inside the Home
+    // Screen's views) — a stand-in in the window alone makes UIKit fall back
+    // to its plain transition, which reads as "no animation".
+    UIViewController *root = self.zoomRootVC;
+    if (!root || !root.view.window) {
+        root = self.view.window.rootViewController;
+    }
+    if (!root || !root.view.window) {
+        root = MainWindow.window.rootViewController;
+    }
     UIWindow *window = root.view.window;
     if (!root || !window) {
+        NSLog(@"[lc-zoom] no presenter (rootVC=%@ window=%@)", root, window);
         [self lc_fallbackShowInHost];
         return;
     }
 
-    // Another controller is in the way (another full-screen app window on
-    // screen, or some modal): dismiss a zoom window without an animation and
-    // try again for anything else shortly.
-    UIViewController *presented = root.presentedViewController;
-    if (presented && presented != self) {
-        if ([presented isKindOfClass:DecoratedAppSceneViewController.class]
-            && ((DecoratedAppSceneViewController *)presented).isZoomPresented) {
-            DecoratedAppSceneViewController *other = (DecoratedAppSceneViewController *)presented;
+    // Another full-screen app window on screen as a zoom presentation: take it
+    // down without an animation and present this one on the same turn's next
+    // pass. Anything else presented over the Home Screen (a sheet, a picker)
+    // is presented from instead, so the window still opens over whatever is
+    // there rather than being refused.
+    UIViewController *presenter = root;
+    while (presenter.presentedViewController && presenter.presentedViewController != self) {
+        UIViewController *next = presenter.presentedViewController;
+        if ([next isKindOfClass:DecoratedAppSceneViewController.class]
+            && ((DecoratedAppSceneViewController *)next).isZoomPresented) {
+            DecoratedAppSceneViewController *other = (DecoratedAppSceneViewController *)next;
             self.zoomPresenting = YES;
             __weak typeof(self) weakSelf = self;
             [other lc_dismissZoomPresentationAnimated:NO completion:^{
@@ -2566,30 +2588,23 @@ static CGFloat LCSplitRatio = 0.5;
             }];
             return;
         }
-        if (self.zoomPresentRetries >= 10) {
-            self.zoomPresentRetries = 0;
-            [self lc_fallbackShowInHost];
-            return;
-        }
-        self.zoomPresentRetries++;
-        self.zoomPresenting = YES;
-        __weak typeof(self) weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            weakSelf.zoomPresenting = NO;
-            [weakSelf lc_presentZoomAnimated:animated];
-        });
-        return;
+        presenter = next;
     }
     self.zoomPresentRetries = 0;
 
     CGRect icon = [self lc_zoomSourceRectForWindow:window];
     self.zoomIconRect = icon;
-    UIView *target = [[UIView alloc] initWithFrame:icon];
+    // A stand-in at the icon's frame inside the presenter's own hierarchy: it
+    // is the view the system zooms out of now, and back into as it closes.
+    UIView *presenterView = presenter.view;
+    UIView *target = [[UIView alloc] initWithFrame:[presenterView convertRect:icon fromView:window]];
     target.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
     target.userInteractionEnabled = NO;
-    [window addSubview:target];
+    [presenterView addSubview:target];
+    [presenterView bringSubviewToFront:target];
     self.zoomTargetView = target;
     self.zoomPresenting = YES;
+    NSLog(@"[lc-zoom] presenting from icon %@ (target %@ in %@)", NSStringFromCGRect(icon), NSStringFromCGRect(target.frame), NSStringFromClass(presenter.class));
 
     // Out of the host (a window maximized by hand lives there as the root
     // controller's child): the presentation owns the view from here on.
@@ -2607,7 +2622,7 @@ static CGFloat LCSplitRatio = 0.5;
     self.view.transform = CGAffineTransformIdentity;
     [self lc_setGuestForegrounded:YES];
     __weak typeof(self) weakSelf = self;
-    [root presentViewController:self animated:animated completion:^{
+    [presenter presentViewController:self animated:animated completion:^{
         [weakSelf lc_zoomPresentationDidFinish];
     }];
 }
@@ -2615,6 +2630,7 @@ static CGFloat LCSplitRatio = 0.5;
 - (void)lc_fallbackShowInHost {
     self.zoomPresenting = NO;
     self.zoomPresentRetries = 0;
+    [self lc_setGuestForegrounded:YES];
     [self.zoomTargetView removeFromSuperview];
     self.zoomTargetView = nil;
     UIView *hostView = MultitaskDockManager.shared.windowHostingView;
@@ -2634,6 +2650,7 @@ static CGFloat LCSplitRatio = 0.5;
 - (void)lc_zoomPresentationDidFinish {
     self.zoomPresenting = NO;
     self.zoomPresentRetries = 0;
+    NSLog(@"[lc-zoom] presentation finished, presented=%@", self.presentingViewController);
     self.zoomPresented = YES;
     [self lc_installZoomDismissInteractions];
     [self lc_layoutZoomEdgeStrips];
@@ -2697,6 +2714,11 @@ static CGFloat LCSplitRatio = 0.5;
 /// `animated: YES` plays the system's own zoom dismissal, shrinking the
 /// window back into its icon; `NO` just takes it down. `completion` runs
 /// right after the dismissal has been cleaned up.
+- (void)lc_dismissZoomPresentationAnimated:(BOOL)animated keepsForeground:(BOOL)keepsForeground completion:(void (^)(void))completion {
+    self.zoomDismissKeepsForeground = keepsForeground;
+    [self lc_dismissZoomPresentationAnimated:animated completion:completion];
+}
+
 - (void)lc_dismissZoomPresentationAnimated:(BOOL)animated completion:(void (^)(void))completion {
     if (!self.zoomPresented) {
         if (completion) completion();
@@ -2727,13 +2749,22 @@ static CGFloat LCSplitRatio = 0.5;
     self.zoomPresented = NO;
     self.zoomPresenting = NO;
     [self lc_uninstallZoomDismissInteractions];
-    [self.zoomTargetView removeFromSuperview];
+    // The stand-in is what the system shrinks into while dismissing: it goes
+    // only once the transition is over (it can be asked for a moment later).
+    UIView *standIn = self.zoomTargetView;
     self.zoomTargetView = nil;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [standIn removeFromSuperview];
+    });
     if (@available(iOS 18.0, *)) {
         self.preferredTransition = nil;
     }
     [self setTapOutsideScrimVisible:NO];
-    [self lc_setGuestForegrounded:NO];
+    // The guest goes with the window: back in the host as a small window or a
+    // half it keeps running in the foreground; sent home or minimized it is
+    // paused in the background (process and its state kept).
+    [self lc_setGuestForegrounded:self.zoomDismissKeepsForeground];
+    self.zoomDismissKeepsForeground = NO;
     UIView *hostView = MultitaskDockManager.shared.windowHostingView;
     [self.view removeFromSuperview];
     self.view.transform = CGAffineTransformIdentity;
