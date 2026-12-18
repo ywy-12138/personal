@@ -340,6 +340,44 @@ static CGFloat LCSplitRatio = 0.5;
 /// Where the resizing finger last was, in the host's
 /// coordinates, so each move applies its own delta.
 @property(nonatomic) CGPoint lastResizeLocation;
+
+// System zoom presentation of a full-screen window (iOS 18+): the window's
+// own view controller is presented from the Home Screen's root controller
+// with `preferredTransition = zoom` (the same system transition that opens
+// Settings and the app sources). It zooms out of the tapped icon, covers the
+// Home Screen, and the system's zoom dismissal shrinks it back into that
+// icon on a swipe from either edge.
+@property(nonatomic) BOOL zoomPresented;
+/// A zoom presentation is being arranged (guards against a second one).
+@property(nonatomic) BOOL zoomPresenting;
+/// The clear stand-in view at the icon's frame the zoom animates from/into.
+@property(nonatomic) UIView *zoomTargetView;
+/// The Home Screen's root controller, from which the window is presented.
+@property(nonatomic, weak) UIViewController *zoomRootVC;
+/// Edge-swipe driver feeding the system's pinch-dismiss interaction.
+@property(nonatomic) LCZoomDismissMirror *zoomMirror;
+/// Narrow sensor strips on the left and right screen edges above the guest
+/// scene (a guest scene eats touches, so the window's gestures only see
+/// touches that land on host views like these).
+@property(nonatomic) NSArray<UIView *> *zoomEdgeStrips;
+/// Run right after the zoom presentation has been dismissed by code (green
+/// dot, red dot, menu); nil for the swipe-home dismissal.
+@property(nonatomic, copy) void (^zoomDismissCompletion)(void);
+/// Whether the guest scene should be foregrounded: NO after a swipe home or
+/// minimize (scene goes to the background, paused, process kept), YES when
+/// the window is opened again.
+@property(nonatomic) BOOL guestForegrounded;
+- (void)lc_presentZoomAnimated:(BOOL)animated API_AVAILABLE(ios(18.0));
+- (void)lc_installZoomDismissInteractions;
+- (void)lc_uninstallZoomDismissInteractions;
+- (void)lc_layoutZoomEdgeStrips;
+- (void)lc_zoomPresentationDidFinish;
+- (void)lc_zoomPresentationDidDismiss;
+- (void)lc_dismissZoomPresentationAnimated:(BOOL)animated completion:(void (^ _Nullable)(void))completion;
+- (void)lc_setGuestForegrounded:(BOOL)foregrounded;
+- (void)lc_closeWindowBody;
+- (void)lc_restoreFromMaximizedToWindowed;
+- (void)lc_restoreSmallWindowBody;
 - (UIButton *)trafficLightButtonWithColor:(UIColor *)color action:(SEL)action;
 - (void)layoutTrafficLightsAnimated:(BOOL)animated;
 - (void)setLightsExpanded:(BOOL)expanded animated:(BOOL)animated;
@@ -401,11 +439,11 @@ static CGFloat LCSplitRatio = 0.5;
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
     self = [super initWithNibName:nil bundle:nil];
     self.view = [[LCWindowView alloc] initWithFrame:self.view.frame];
-    [MultitaskDockManager.shared.windowHostingView addSubview:self.view];
-    [rootVC addChildViewController:self];
 
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
+    _guestForegrounded = YES;
+    self.zoomRootVC = rootVC;
     // A one-shot override from a "launch in a small window"
     // menu action wins over the global default below and is
     // consumed here. It carries a timestamp and expires after
@@ -431,6 +469,21 @@ static CGFloat LCSplitRatio = 0.5;
         _snapSlot = pendingSplitSlot;
         _isMaximized = NO;
         _isOpeningIntoSplitSlot = YES;
+    }
+    // A full-screen window on iOS 18+ is shown by presenting this very
+    // controller with the system zoom transition: it grows out of the tapped
+    // icon and the system's own zoom dismissal shrinks it back into the icon.
+    // Small and split windows stay in the windows' host view as before.
+    BOOL presentsZoom = NO;
+    if (@available(iOS 18.0, *)) {
+        presentsZoom = _isMaximized;
+    }
+    // Into the host for now: setupDecoratedView reads the host's bounds and
+    // centre to place the window, even when the window is about to be
+    // presented instead.
+    [MultitaskDockManager.shared.windowHostingView addSubview:self.view];
+    if (!presentsZoom) {
+        [rootVC addChildViewController:self];
     }
     [self listenForGuestTouches];
     _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
@@ -541,6 +594,29 @@ static CGFloat LCSplitRatio = 0.5;
     [self updateLightsVisibility];
     [self scheduleLightsAutoDismissAfter:LCControlsFirstOpenDuration];
 
+    if (presentsZoom) {
+        // Out of the host: the presentation handed to the next main-queue
+        // turn puts the view on screen with the system zoom, growing from
+        // the tapped icon. Nothing of the small-window entrance animation
+        // here — the system owns the entrance now.
+        CGRect hostBounds = MultitaskDockManager.shared.windowHostingView.bounds;
+        if (!CGRectIsEmpty(hostBounds)) {
+            self.view.frame = hostBounds;
+        }
+        self.view.layer.masksToBounds = YES;
+        [self.view removeFromSuperview];
+        self.view.hidden = NO;
+        self.view.alpha = 1;
+        self.view.transform = CGAffineTransformIdentity;
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (@available(iOS 18.0, *)) {
+                [weakSelf lc_presentZoomAnimated:YES];
+            }
+        });
+        return self;
+    }
+
     // The window grows in gently rather than appearing over a
     // black flash: its background is the system background (set
     // in setupDecoratedView, and on the scene view there), and a
@@ -596,6 +672,10 @@ static CGFloat LCSplitRatio = 0.5;
         self.isListeningForGuestTouches = NO;
         notify_cancel(self.guestTouchNotifyToken);
     }
+    [self.zoomMirror removeMirror];
+    self.zoomMirror = nil;
+    [self.zoomTargetView removeFromSuperview];
+    self.zoomTargetView = nil;
 }
 
 - (void)viewDidLayoutSubviews {
@@ -639,6 +719,9 @@ static CGFloat LCSplitRatio = 0.5;
         if (!CGRectEqualToRect(self.splitPickerVC.view.frame, pickerFrame)) {
             self.splitPickerVC.view.frame = pickerFrame;
         }
+    }
+    if (self.zoomPresented) {
+        [self lc_layoutZoomEdgeStrips];
     }
 }
 
@@ -1864,6 +1947,17 @@ static CGFloat LCSplitRatio = 0.5;
 // window already fills it.
 - (void)snapToSlot:(NSInteger)slot showPicker:(BOOL)showPicker {
     if (slot != 1 && slot != 2) return;
+    if (@available(iOS 18.0, *)) {
+        if (self.zoomPresented) {
+            // Back into the host first (no animation), then snap as usual.
+            __weak typeof(self) weakSelf = self;
+            [self lc_dismissZoomPresentationAnimated:NO completion:^{
+                weakSelf.view.hidden = NO;
+                [weakSelf snapToSlot:slot showPicker:showPicker];
+            }];
+            return;
+        }
+    }
     self.isOpeningIntoSplitSlot = NO;
     // Snapping again ends any promotion this window itself was
     // under; the pair it forms now is the one that counts.
@@ -2054,6 +2148,22 @@ static CGFloat LCSplitRatio = 0.5;
 // snapped or maximized, or a default centred small window when
 // there is none.
 - (void)restoreSmallWindow {
+    if (@available(iOS 18.0, *)) {
+        if (self.zoomPresented) {
+            // Leave the zoom presentation without an animation, then shrink
+            // back to the small window as usual from the host view.
+            __weak typeof(self) weakSelf = self;
+            [self lc_dismissZoomPresentationAnimated:NO completion:^{
+                weakSelf.view.hidden = NO;
+                [weakSelf lc_restoreSmallWindowBody];
+            }];
+            return;
+        }
+    }
+    [self lc_restoreSmallWindowBody];
+}
+
+- (void)lc_restoreSmallWindowBody {
     [self dismissLights];
     [self hideSnapPreview];
     [self dismissSplitPicker];
@@ -2111,6 +2221,22 @@ static CGFloat LCSplitRatio = 0.5;
 #pragma mark - Close / minimize / maximize
 
 - (void)closeWindow {
+    if (@available(iOS 18.0, *)) {
+        if (self.zoomPresented) {
+            // Take the presentation down first (no animation, no flash of a
+            // full-screen window), then close the app as usual.
+            [self cancelLightsAutoDismiss];
+            __weak typeof(self) weakSelf = self;
+            [self lc_dismissZoomPresentationAnimated:NO completion:^{
+                [weakSelf lc_closeWindowBody];
+            }];
+            return;
+        }
+    }
+    [self lc_closeWindowBody];
+}
+
+- (void)lc_closeWindowBody {
     [self cancelLightsAutoDismiss];
     [self hideSnapPreview];
     [self dismissSplitPicker];
@@ -2131,6 +2257,15 @@ static CGFloat LCSplitRatio = 0.5;
 }
 
 - (void)minimizeWindow {
+    if (@available(iOS 18.0, *)) {
+        if (self.zoomPresented) {
+            // Yellow dot on a full-screen app: the system zoom shrinks the
+            // window back into its icon, minimized in the dock, guest paused.
+            [self cancelLightsAutoDismiss];
+            [self lc_dismissZoomPresentationAnimated:YES completion:nil];
+            return;
+        }
+    }
     [self dismissLights];
     [self hideSnapPreview];
     [self dismissSplitPicker];
@@ -2236,6 +2371,79 @@ static CGFloat LCSplitRatio = 0.5;
     self.isOpeningIntoSplitSlot = NO;
     [self.view layoutIfNeeded];
     if (self.isMaximized) {
+        if (@available(iOS 18.0, *)) {
+            if (self.zoomPresented) {
+                // Back to a small window: leave the zoom presentation without
+                // an animation (the window is already full screen under it),
+                // then restore from the host view as usual.
+                __weak typeof(self) weakSelf = self;
+                [self lc_dismissZoomPresentationAnimated:NO completion:^{
+                    weakSelf.view.hidden = NO;
+                    [weakSelf lc_restoreFromMaximizedToWindowed];
+                }];
+                return;
+            }
+        }
+        [self lc_restoreFromMaximizedToWindowed];
+        return;
+    }
+    {
+        if (self.snapSlot == 0) {
+            // Where 小窗 returns to from full screen.
+            self.frameBeforeSnap = self.view.frame;
+            [self updateOriginalFrame];
+        }
+        self.isWindowFrameTransitioning = YES;
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            self.isMaximized = YES;
+            [self setLightsExpanded:NO animated:NO];
+            [self updateVerticalConstraints];
+            [self refreshSplitDivider];
+
+            self.view.layer.borderWidth = 0;
+            self.view.layer.cornerRadius = 0;
+            self.resizeHandle.alpha = 0;
+            [self updateWindowCornerMask];
+
+            __weak typeof(self) weakSelf = self;
+            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+                [weakSelf updateMaximizedFrameWithSettings:settings];
+            }];
+
+            [self.view layoutIfNeeded];
+            [self layoutTrafficLightsAnimated:NO];
+        } completion:^(BOOL finished) {
+            // Unconditional clear, and the settled frame
+            // written back over anything a settings sync
+            // tried to place mid-flight.
+            self.isWindowFrameTransitioning = NO;
+            if (self.isMaximized) {
+                CGRect hostBounds = self.view.superview.bounds;
+                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
+            } else if (self.snapSlot == 0) {
+                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+                [self updateOriginalFrame];
+            }
+            [self updateLightsVisibility];
+            [self refreshSplitDivider];
+            [[MultitaskDockManager shared] updateStatusBarFix];
+            // Full screen now: hand the window over to the system zoom
+            // presentation, so the system's own zoom dismissal (edge swipe,
+            // pinch) shrinks it back into its icon. The window is already on
+            // screen at full size, so no entrance animation is played.
+            if (@available(iOS 18.0, *)) {
+                if (self.isMaximized && !self.zoomPresented) {
+                    [self lc_presentZoomAnimated:NO];
+                }
+            }
+        }];
+    }
+}
+
+/// The green button restoring a full-screen window back to its small window
+/// (or its split half): runs in the host view with `isMaximized` still YES.
+- (void)lc_restoreFromMaximizedToWindowed {
+    {
         // Leaving full screen by hand ends any promotion: the
         // window it was promoted for no longer restores it.
         // (Restoring a promoted partner clears the marker
@@ -2280,48 +2488,233 @@ static CGFloat LCSplitRatio = 0.5;
             [self refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
         }];
-    } else {
-        if (self.snapSlot == 0) {
-            // Where 小窗 returns to from full screen.
-            self.frameBeforeSnap = self.view.frame;
-            [self updateOriginalFrame];
-        }
-        self.isWindowFrameTransitioning = YES;
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-            self.isMaximized = YES;
-            [self setLightsExpanded:NO animated:NO];
-            [self updateVerticalConstraints];
-            [self refreshSplitDivider];
-
-            self.view.layer.borderWidth = 0;
-            self.view.layer.cornerRadius = 0;
-            self.resizeHandle.alpha = 0;
-            [self updateWindowCornerMask];
-
-            __weak typeof(self) weakSelf = self;
-            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-                [weakSelf updateMaximizedFrameWithSettings:settings];
-            }];
-
-            [self.view layoutIfNeeded];
-            [self layoutTrafficLightsAnimated:NO];
-        } completion:^(BOOL finished) {
-            // Unconditional clear, and the settled frame
-            // written back over anything a settings sync
-            // tried to place mid-flight.
-            self.isWindowFrameTransitioning = NO;
-            if (self.isMaximized) {
-                CGRect hostBounds = self.view.superview.bounds;
-                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
-            } else if (self.snapSlot == 0) {
-                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
-                [self updateOriginalFrame];
-            }
-            [self updateLightsVisibility];
-            [self refreshSplitDivider];
-            [[MultitaskDockManager shared] updateStatusBarFix];
-        }];
     }
+}
+
+#pragma mark - System zoom presentation (full-screen windows)
+
+/// The frame the system zoom grows out of and shrinks back into: the icon the
+/// user tapped, or — when there is none on the page showing — a 60pt square
+/// in the middle of the screen, as on iOS.
+- (CGRect)lc_zoomSourceRectForWindow:(UIWindow *)window {
+    CGRect icon = self.zoomIconRect;
+    if (CGRectIsNull(icon) || CGRectIsEmpty(icon) || !CGRectIntersectsRect(icon, window.bounds)) {
+        CGFloat side = 60;
+        icon = CGRectMake((window.bounds.size.width - side) / 2,
+                          (window.bounds.size.height - side) / 2, side, side);
+    }
+    return icon;
+}
+
+- (BOOL)isZoomPresented {
+    return self.zoomPresented;
+}
+
+- (void)lc_setGuestForegrounded:(BOOL)foregrounded {
+    if (self.guestForegrounded == foregrounded) return;
+    self.guestForegrounded = foregrounded;
+    [self.appSceneVC setGuestForegrounded:foregrounded];
+}
+
+- (void)lc_presentZoomFromIconRect:(CGRect)rect {
+    if (!self.isMaximized) return;
+    if (!CGRectIsNull(rect) && !CGRectIsEmpty(rect)) {
+        self.zoomIconRect = rect;
+    }
+    if (self.zoomPresented || self.zoomPresenting) return;
+    if (@available(iOS 18.0, *)) {
+        [self lc_presentZoomAnimated:YES];
+    }
+}
+
+/// Presents this window's own view controller from the Home Screen's root
+/// controller with the system zoom transition (`preferredTransition = zoom`,
+/// iOS 18+). The transition grows out of a clear stand-in view at the tapped
+/// icon's frame and shrinks back into it on dismissal; the Home Screen is
+/// covered while the window is up (the presentation is full screen).
+- (void)lc_presentZoomAnimated:(BOOL)animated {
+    if (@available(iOS 18.0, *)) {} else { return; }
+    if (self.zoomPresented || self.zoomPresenting) return;
+    if (!self.isMaximized) return;
+    UIViewController *root = self.zoomRootVC ?: self.view.window.rootViewController;
+    UIWindow *window = root.view.window;
+    if (!root || !window) return;
+
+    // Another controller is in the way (another full-screen app window on
+    // screen, or some modal): dismiss a zoom window without an animation and
+    // try again for anything else shortly.
+    UIViewController *presented = root.presentedViewController;
+    if (presented && presented != self) {
+        if ([presented isKindOfClass:DecoratedAppSceneViewController.class]
+            && ((DecoratedAppSceneViewController *)presented).isZoomPresented) {
+            DecoratedAppSceneViewController *other = (DecoratedAppSceneViewController *)presented;
+            self.zoomPresenting = YES;
+            __weak typeof(self) weakSelf = self;
+            [other lc_dismissZoomPresentationAnimated:NO completion:^{
+                weakSelf.zoomPresenting = NO;
+                [weakSelf lc_presentZoomAnimated:animated];
+            }];
+            return;
+        }
+        self.zoomPresenting = YES;
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            weakSelf.zoomPresenting = NO;
+            [weakSelf lc_presentZoomAnimated:animated];
+        });
+        return;
+    }
+
+    CGRect icon = [self lc_zoomSourceRectForWindow:window];
+    self.zoomIconRect = icon;
+    UIView *target = [[UIView alloc] initWithFrame:icon];
+    target.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
+    target.userInteractionEnabled = NO;
+    [window addSubview:target];
+    self.zoomTargetView = target;
+    self.zoomPresenting = YES;
+
+    // Out of the host (a window maximized by hand lives there as the root
+    // controller's child): the presentation owns the view from here on.
+    if (self.parentViewController) {
+        [self willMoveToParentViewController:nil];
+        [self.view removeFromSuperview];
+        [self removeFromParentViewController];
+    } else {
+        [self.view removeFromSuperview];
+    }
+    [LCZoomPresenter presentZoomingController:self fromSourceView:target];
+    self.view.frame = window.bounds;
+    self.view.hidden = NO;
+    self.view.alpha = 1;
+    self.view.transform = CGAffineTransformIdentity;
+    [self lc_setGuestForegrounded:YES];
+    __weak typeof(self) weakSelf = self;
+    [root presentViewController:self animated:animated completion:^{
+        [weakSelf lc_zoomPresentationDidFinish];
+    }];
+}
+
+- (void)lc_zoomPresentationDidFinish {
+    self.zoomPresenting = NO;
+    self.zoomPresented = YES;
+    [self lc_installZoomDismissInteractions];
+    [self lc_layoutZoomEdgeStrips];
+    // The floating dock is drawn in the key window above everything: keep it
+    // above the presented window, as it was above the windows' host view.
+    if ([MultitaskDockManager.shared respondsToSelector:@selector(raiseDockAbovePresentedWindow)]) {
+        [MultitaskDockManager.shared raiseDockAbovePresentedWindow];
+    }
+    [MultitaskDockManager.shared updateStatusBarFix];
+}
+
+/// 左右边缘各压一条 16pt 感应带：guest 场景会把触摸直接吃掉，这层宿主视图
+/// 让落在边缘的触摸能进入 window 的手势识别器，由镜像驱动喂给系统的捏合
+/// 关闭交互（和设置/应用源页同一套）。
+- (void)lc_installZoomDismissInteractions {
+    if (!self.zoomPresented) return;
+    [self lc_uninstallZoomDismissInteractions];
+    CGFloat stripWidth = 16;
+    CGFloat height = self.view.bounds.size.height;
+    CGFloat width = self.view.bounds.size.width;
+    UIView *left = [[UIView alloc] initWithFrame:CGRectMake(0, 0, stripWidth, height)];
+    left.autoresizingMask = UIViewAutoresizingFlexibleHeight | UIViewAutoresizingFlexibleRightMargin;
+    left.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
+    UIView *right = [[UIView alloc] initWithFrame:CGRectMake(MAX(0, width - stripWidth), 0, stripWidth, height)];
+    right.autoresizingMask = UIViewAutoresizingFlexibleHeight | UIViewAutoresizingFlexibleLeftMargin;
+    right.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
+    [self.view addSubview:left];
+    [self.view addSubview:right];
+    if (self.lightsView) [self.view bringSubviewToFront:self.lightsView];
+    if (self.resizeHandle) [self.view bringSubviewToFront:self.resizeHandle];
+    self.zoomEdgeStrips = @[left, right];
+    UIWindow *window = self.view.window;
+    if (window) {
+        LCZoomDismissMirror *mirror = [[LCZoomDismissMirror alloc] init];
+        self.zoomMirror = mirror;
+        [mirror installOnWindow:window];
+    }
+}
+
+- (void)lc_uninstallZoomDismissInteractions {
+    if (self.zoomMirror) {
+        [self.zoomMirror removeMirror];
+        self.zoomMirror = nil;
+    }
+    for (UIView *strip in self.zoomEdgeStrips) {
+        [strip removeFromSuperview];
+    }
+    self.zoomEdgeStrips = nil;
+}
+
+- (void)lc_layoutZoomEdgeStrips {
+    if (self.zoomEdgeStrips.count != 2) return;
+    CGFloat stripWidth = 16;
+    CGFloat width = self.view.bounds.size.width;
+    CGFloat height = self.view.bounds.size.height;
+    self.zoomEdgeStrips.firstObject.frame = CGRectMake(0, 0, stripWidth, height);
+    self.zoomEdgeStrips.lastObject.frame = CGRectMake(MAX(0, width - stripWidth), 0, stripWidth, height);
+}
+
+/// Programmatic way off the zoom presentation (green dot, red dot, menu):
+/// `animated: YES` plays the system's own zoom dismissal, shrinking the
+/// window back into its icon; `NO` just takes it down. `completion` runs
+/// right after the dismissal has been cleaned up.
+- (void)lc_dismissZoomPresentationAnimated:(BOOL)animated completion:(void (^)(void))completion {
+    if (!self.zoomPresented) {
+        if (completion) completion();
+        return;
+    }
+    if (completion) {
+        self.zoomDismissCompletion = completion;
+    }
+    [self dismissViewControllerAnimated:animated completion:nil];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (!self.zoomPresented) return;
+    UIViewController *presenter = self.presentingViewController;
+    BOOL dismissed = self.isBeingDismissed || presenter == nil
+        || (presenter && presenter.presentedViewController != self);
+    if (dismissed) {
+        [self lc_zoomPresentationDidDismiss];
+    }
+}
+
+/// The zoom presentation was dismissed — by the system's zoom dismissal (an
+/// edge swipe / pinch) or by code. The window becomes a minimized window:
+/// back in the host view, hidden, its guest scene in the background (paused,
+/// process kept), ready to zoom open again from the dock or its icon.
+- (void)lc_zoomPresentationDidDismiss {
+    self.zoomPresented = NO;
+    self.zoomPresenting = NO;
+    [self lc_uninstallZoomDismissInteractions];
+    [self.zoomTargetView removeFromSuperview];
+    self.zoomTargetView = nil;
+    if (@available(iOS 18.0, *)) {
+        self.preferredTransition = nil;
+    }
+    [self setTapOutsideScrimVisible:NO];
+    [self lc_setGuestForegrounded:NO];
+    UIView *hostView = MultitaskDockManager.shared.windowHostingView;
+    [self.view removeFromSuperview];
+    self.view.transform = CGAffineTransformIdentity;
+    self.view.alpha = 1;
+    self.view.hidden = YES;
+    if (hostView) {
+        [hostView addSubview:self.view];
+        self.view.frame = hostView.bounds;
+        [hostView sendSubviewToBack:self.view];
+    }
+    CGFloat corner = self.isMaximized ? 0 : LCWindowCornerRadius;
+    self.view.layer.cornerRadius = corner;
+    self.view.layer.masksToBounds = YES;
+    [self refreshSplitDivider];
+    [MultitaskDockManager.shared updateStatusBarFix];
+    void (^completion)(void) = self.zoomDismissCompletion;
+    self.zoomDismissCompletion = nil;
+    if (completion) completion();
 }
 
 #pragma mark - App scene delegate
@@ -2329,6 +2722,17 @@ static CGFloat LCSplitRatio = 0.5;
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
+    if (@available(iOS 18.0, *)) {
+        // The app exited (closed by its red dot, or on its own) while its
+        // window is the zoom presentation: take the presentation down first.
+        if (self.zoomPresented) {
+            __weak typeof(self) weakSelf = self;
+            [self lc_dismissZoomPresentationAnimated:NO completion:^{
+                [weakSelf appSceneVCAppDidExit:vc];
+            }];
+            return;
+        }
+    }
     if (isManual || skipTerminationScreen) {
         // The app leaving its half — closed by hand (already
         // promoted in closeWindow, so this finds no partner) or
@@ -2396,7 +2800,7 @@ static CGFloat LCSplitRatio = 0.5;
         settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
         settings.interfaceOrientation = baseSettings.interfaceOrientation;
         settings.deviceOrientation = baseSettings.deviceOrientation;
-        settings.foreground = YES;
+        settings.foreground = self.guestForegrounded;
 
         if (self.isMaximized) {
             [self updateMaximizedFrameWithSettings:settings];

@@ -64,6 +64,10 @@
 }
 
 + (void)launchMultitaskGuestApp:(NSString *)displayName completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler {
+    [self launchMultitaskGuestApp:displayName sourceRect:CGRectZero completionHandler:completionHandler];
+}
+
++ (void)launchMultitaskGuestApp:(NSString *)displayName sourceRect:(CGRect)sourceRect completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler {
     // Taken before anything can fail: left behind, zContainer's next start
     // would turn into the app, without asking for Face ID for a locked one.
     NSUserDefaults *lcUserDefaults = NSUserDefaults.standardUserDefaults;
@@ -93,6 +97,9 @@
         // window, can be connected too.
         UIViewController *rootVC = MainWindow.window.rootViewController;
         DecoratedAppSceneViewController *launcherView = [[DecoratedAppSceneViewController alloc] initWindowName:displayName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC];
+        // Where the system zoom grows out of when this opens full screen: the
+        // icon the user tapped (zero: none on screen, the middle of the screen).
+        launcherView.zoomIconRect = sourceRect;
         // Wire PID callback
         launcherView.pidAvailableHandler = completionHandler;
         launcherView.view.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;

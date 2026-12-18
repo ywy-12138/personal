@@ -37,6 +37,9 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) _UISceneHostingController *hostingController API_AVAILABLE(ios(17.0));
 - (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID delegate:(id<AppSceneViewControllerDelegate>)delegate;
 - (void)setBackgroundNotificationEnabled:(bool)enabled;
+/// 退到桌面/最小化时把 guest 场景置后台（暂停运行、进程保留），重新打开时
+/// 置回前台。走的是真实的 scene settings 更新。
+- (void)setGuestForegrounded:(BOOL)foregrounded;
 /// The window's corners as the guest scene must draw them:
 /// the per-corner radii for its cornerRadiusConfiguration
 /// (all 28 floating, none full screen, only the divider-side

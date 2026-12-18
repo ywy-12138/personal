@@ -45,6 +45,9 @@
 @property BOOL hasQueuedFrame;
 @property bool isNativeWindow;
 @property NSUUID* identifier;
+/// guest 场景是否应当在前台：滑回桌面/最小化后置 NO（scene foreground=NO），
+/// 重新打开时置回 YES。
+@property(nonatomic) BOOL guestForegrounded;
 @end
 
 @interface AppSceneViewController()
@@ -63,6 +66,7 @@
     self.dataUUID = dataUUID;
     self.bundleId = bundleId;
     self.scaleRatio = 1.0;
+    self.guestForegrounded = YES;
     // Floating-window corners until the decorated window
     // syncs the real state in setup, before the scene exists.
     _sceneCornerRadiusTopLeft = _sceneCornerRadiusBottomLeft = _sceneCornerRadiusBottomRight = _sceneCornerRadiusTopRight = 28;
@@ -160,7 +164,7 @@
         settings.canShowAlerts = YES;
         [self applyCornerRadiusConfigurationToSettings:settings];
         settings.displayConfiguration = UIScreen.mainScreen.displayConfiguration;
-        settings.foreground = YES;
+        settings.foreground = self.guestForegrounded;
         //settings.interruptionPolicy = 2; // reconnect
         settings.level = 1;
         settings.persistenceIdentifier = self.dataUUID;
@@ -492,12 +496,27 @@
     });
 }
 
+- (void)setGuestForegrounded:(BOOL)foregrounded {
+    if (_guestForegrounded == foregrounded) return;
+    _guestForegrounded = foregrounded;
+    if (_shouldIgnoreSceneUpdates) return;
+    FBScene *scene = self.presenter.scene;
+    if (!scene) return;
+    @try {
+        [scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+            settings.foreground = foregrounded;
+            if (foregrounded) settings.deactivationReasons = 0;
+        }];
+    } @catch (NSException *exception) {
+    }
+}
+
 - (void)setBackgroundNotificationEnabled:(bool)enabled {
     if(self.usesHostingControllerAPI) {
         /// Issue with new API: FBSSceneObserver takes priority over to send UIApplicationWillResignActiveNotification regressed #942,
         /// so here we make it foreground (UIApplicationDidBecomeActiveNotification) again.
         [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-            settings.foreground = YES;
+            settings.foreground = self.guestForegrounded;
             settings.deactivationReasons = 0;
         }];
         return;
@@ -517,10 +536,17 @@
 - (void)viewDidMoveToWindow:(UIWindow *)newWindow shouldAppearOrDisappear:(BOOL)appear {
     [super viewDidMoveToWindow:newWindow shouldAppearOrDisappear:appear];
     if(!newWindow) {
-        if(self.sceneID) {
-            [self.view.window.windowScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
-        }
-        self.delegate = nil;
+        // The view leaves the window for a moment whenever the full-screen window
+        // is handed to the system's zoom presentation (removed from the host, then
+        // put into the presentation container). Keep the delegate: clearing it
+        // here kills the guest's lifecycle and settings updates for good.
+        return;
+    }
+    // A full-screen window joins the window only once it is presented, after
+    // setUpAppPresenter already ran; register the diff action here so the
+    // guest's settings updates always find their way to the delegate.
+    if(self.sceneID && newWindow.windowScene) {
+        [newWindow.windowScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
     }
 }
 

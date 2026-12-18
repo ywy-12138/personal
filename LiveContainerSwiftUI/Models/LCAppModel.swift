@@ -252,7 +252,7 @@ class LCAppModel: ObservableObject, Hashable {
     
     // You should let LCAppModel.runApp to decide whether to run in multitask mode, but you may override the multitask parameter if necessary.
     // `willLaunch` runs just before zContainer turns into the app the classic way, after signing, so the Home Screen can zoom into it.
-    func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil, willLaunch: (@MainActor () async -> Void)? = nil) async throws{
+    func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil, willLaunch: (@MainActor () async -> Void)? = nil, sourceRect: CGRect? = nil) async throws{
         if isAppRunning {
             return
         }
@@ -283,7 +283,7 @@ class LCAppModel: ObservableObject, Hashable {
         let isMultitasking = await MainActor.run { MultitaskManager.isMultitasking() }
         if isMultitasking || multitask,
            let currentDataFolder {
-            if await bringExistingMultitaskWindowIfNeeded(dataUUID: currentDataFolder, urlScheme: urlStr) {
+            if await bringExistingMultitaskWindowIfNeeded(dataUUID: currentDataFolder, urlScheme: urlStr, sourceRect: sourceRect) {
                 return
             }
             
@@ -396,7 +396,7 @@ class LCAppModel: ObservableObject, Hashable {
         if jitNeeded {
             if multitask, #available(iOS 17.4, *) {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                    LCUtils.launchMultitaskGuestApp(appInfo.displayName()) { pidNumber, error in
+                    LCUtils.launchMultitaskGuestApp(appInfo.displayName(), sourceRect: sourceRect ?? .zero) { pidNumber, error in
                         if let error {
                             continuation.resume(throwing: error)
                             return
@@ -424,7 +424,7 @@ class LCAppModel: ObservableObject, Hashable {
                 }
             }
         } else if multitask, #available(iOS 16.0, *) {
-            try await LCUtils.launchMultitaskGuestApp(appInfo.displayName())
+            try await LCUtils.launchMultitaskGuestApp(appInfo.displayName(), sourceRect: sourceRect ?? .zero)
         } else {
             if #available(iOS 26.0, *), FileManager.default.fileExists(atPath: "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE") {
                 let fileContents = "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE".data(using: .utf8)
@@ -578,7 +578,7 @@ class LCAppModel: ObservableObject, Hashable {
         
     }
     
-    private func bringExistingMultitaskWindowIfNeeded(dataUUID: String, urlScheme: String?) async -> Bool {
+    private func bringExistingMultitaskWindowIfNeeded(dataUUID: String, urlScheme: String?, sourceRect: CGRect? = nil) async -> Bool {
         guard #available(iOS 16.0, *) else { return false }
         return await MainActor.run {
             if let urlScheme {
@@ -589,7 +589,7 @@ class LCAppModel: ObservableObject, Hashable {
                 found = MultitaskWindowManager.openExistingAppWindow(dataUUID: dataUUID)
             }
             if !found {
-                found = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: dataUUID)
+                found = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: dataUUID, from: sourceRect)
             }
             if let urlScheme, !found  {
                 UserDefaults.standard.removeObject(forKey: "launchAppUrlScheme")

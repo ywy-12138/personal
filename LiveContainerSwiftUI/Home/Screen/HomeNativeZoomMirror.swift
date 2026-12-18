@@ -22,6 +22,15 @@ final class HomeNativeZoomMirror {
     private var leftPanSuppression: [DispatchWorkItem] = []
     private var isInstalledFlag = false
     private let gestureDelegate = EdgePinchGestureDelegate()
+    /// How far in from a screen edge a touch starts an edge swipe. 34 for
+    /// Settings/Sources (whole screen is host views). A full-screen app window
+    /// only puts narrow sensor strips at its edges above the guest scene, so
+    /// the driver matches the strip width there.
+    private let edgeWidth: CGFloat
+
+    init(edgeWidth: CGFloat = 34) {
+        self.edgeWidth = edgeWidth
+    }
 
     @discardableResult
     func install(in window: UIWindow, presentedController: UIViewController?) -> Bool {
@@ -67,6 +76,7 @@ final class HomeNativeZoomMirror {
         gesture.delaysTouchesBegan = false
         gesture.delegate = gestureDelegate
         gesture.driverWindow = window
+        gesture.edgeWidth = edgeWidth
         for pair in pairs {
             gesture.addTarget(pair.target, action: pair.action)
         }
@@ -261,6 +271,7 @@ final class HomeNativeZoomMirror {
 private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private enum Edge { case left, right }
     weak var driverWindow: UIWindow?
+    var edgeWidth: CGFloat = 34
     private var trackedTouch: UITouch?
     private var startPoint: CGPoint = .zero
     private var latestPoint: CGPoint = .zero
@@ -287,7 +298,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // 不调用 super：单指捏合会被系统判失败，这里自己驱动状态。
         guard let touch = touches.first, let window, let point = point(of: touch) else { return }
         let width = window.bounds.width
-        let edgeWidth: CGFloat = 34
         if point.x <= edgeWidth {
             if HomeNativeZoomMirror.hasPushedNavigation(in: window) { return }
             // 左缘手指刚落下就再压一次系统左缘 pan，防止它晚到抢手势。
@@ -510,5 +520,40 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         func remove() {
             mirror.remove()
         }
+    }
+}
+
+
+/// Objective-C bridge that gives any view controller the system zoom
+/// transition (iOS 18+), growing out of and shrinking back into `sourceView`.
+@MainActor
+@objc(LCZoomPresenter)
+final class LCZoomPresenter: NSObject {
+    @objc(presentZoomingController:fromSourceView:)
+    static func presentZooming(_ controller: UIViewController, fromSourceView sourceView: UIView) {
+        if #available(iOS 18.0, *) {
+            controller.preferredTransition = .zoom { _ in sourceView }
+        }
+        controller.modalPresentationStyle = .fullScreen
+    }
+}
+
+/// Objective-C bridge for a full-screen app window presented with the system
+/// zoom transition: installs the same edge-swipe -> system pinch-dismiss
+/// driver on the host window. The app window puts narrow sensor strips at its
+/// left and right edges above the guest scene, so `edgeWidth` matches them.
+@MainActor
+@objc(LCZoomDismissMirror)
+final class LCZoomDismissMirror: NSObject {
+    private let mirror = HomeNativeZoomMirror(edgeWidth: 16)
+
+    @objc(installOnWindow:) @discardableResult
+    func installOnWindow(_ window: UIWindow) -> Bool {
+        mirror.install(in: window, presentedController: nil)
+    }
+
+    @objc(removeMirror)
+    func removeMirror() {
+        mirror.remove()
     }
 }

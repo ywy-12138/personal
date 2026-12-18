@@ -13,6 +13,17 @@ API_AVAILABLE(ios(16.0))
 
 @property(nonatomic) BOOL isMaximized;
 @property(nonatomic) CGFloat scaleRatio;
+/// The icon the user tapped when this window was opened or last brought
+/// forward (window coordinates). A full-screen window zooms open out of it
+/// and shrinks back into it on a swipe to the Home Screen; zero means "no
+/// icon" and the zoom settles on a square in the middle of the screen.
+@property(nonatomic) CGRect zoomIconRect;
+/// Whether this window is on screen as the system zoom presentation of its
+/// own controller (full screen, presented from the Home Screen).
+@property(nonatomic, readonly) BOOL isZoomPresented;
+/// Brings a full-screen window on screen with the system zoom transition
+/// growing out of `rect` (the tapped icon, window coordinates).
+- (void)lc_presentZoomFromIconRect:(CGRect)rect;
 /// The container the window's app runs in.
 @property(nonatomic, readonly) NSString *dataUUID;
 /// Which half of the screen the window is snapped to: 0 floating,

@@ -49,7 +49,10 @@ extension HomeScreenModel {
     /// it has opened without the zoom, with JIT or in a window.
     func launch(_ app: LCAppModel, from item: HomeItem? = nil, startingAt startFrame: CGRect? = nil) {
         let zoomItem = item ?? .app(app.homeKey ?? "")
-        let frame = startFrame ?? item.flatMap(iconFrame(of:)) ?? centeredIconFrame()
+        // The tapped icon on screen, when there is one: a full-screen
+        // multitask window zooms open out of it and shrinks back into it.
+        let iconRect = startFrame ?? item.flatMap(iconFrame(of:))
+        let frame = iconRect ?? centeredIconFrame()
         let returnPage = page ?? 0
         let opened = app.homeKey.map(HomeItem.app)
         // An app that needs JIT goes to it without the zoom, so its page is
@@ -58,7 +61,7 @@ extension HomeScreenModel {
             HomeLayoutStorage.saveReturnPage(returnPage)
         }
         Task {
-            let didOpen = await coordinator.open(app) {
+            let didOpen = await coordinator.open(app, sourceRect: iconRect) {
                 HomeLayoutStorage.saveReturnPage(returnPage)
                 await self.playLaunchZoom(HomeLaunchZoom(item: zoomItem, app: app, iconFrame: frame))
                 if let opened {

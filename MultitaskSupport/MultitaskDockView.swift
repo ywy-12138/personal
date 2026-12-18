@@ -400,6 +400,15 @@ class AppInfoProvider {
     /// and this re-asserts attachment, frame and order
     /// on every open/bring-forward, so no desktop
     /// re-render can bury it again.
+    /// The floating dock lives directly in the key window; a presented
+    /// full-screen window sits in a transition container added above it, so
+    /// lift the dock back above the presentation.
+    @objc public func raiseDockAbovePresentedWindow() {
+        guard let dockView = hostingController?.view else { return }
+        guard let window = dockView.window ?? keyWindow else { return }
+        window.bringSubviewToFront(dockView)
+    }
+
     @objc public func ensureWindowHostingViewOnStage() {
         guard let rootView = keyWindow?.rootViewController?.view else { return }
         if windowHostingView.superview !== rootView {
@@ -2165,6 +2174,21 @@ class AppInfoProvider {
                 // tap opens the app and nothing shows.
                 ensureWindowHostingViewOnStage()
                 passURLSchemeToView(targetView)
+                if #available(iOS 18.0, *),
+                   let decoratedVC = targetView._viewDelegate() as? DecoratedAppSceneViewController,
+                   decoratedVC.isMaximized {
+                    // 全屏窗口：交给系统的 zoom 呈现（和设置/应用源同一套转场），
+                    // 从被点的图标放大，左右缘/捏合关闭时缩回同一个图标。
+                    if UserDefaults.lcShared().bool(forKey: "LCMaxOneAppOnStage") {
+                        MultitaskDockManager.shared.minimizeAllWindows(except: decoratedVC)
+                    }
+                    if !decoratedVC.isZoomPresented {
+                        decoratedVC.lc_presentZoomFromIconRect(sourceRect ?? .zero)
+                    }
+                    syncTapOutsideScrim()
+                    updateStatusBarFix()
+                    return true
+                }
                 animateViewAppearance(targetView, from: sourceRect, in: window)
                 // Every reopen path funnels through here (home
                 // grid, banner, dock icon, previous-app jump):
@@ -2387,6 +2411,17 @@ class AppInfoProvider {
     /// Nil when every window is minimized (the user is on the LC home
     /// screen, or all apps are in the background).
     private func frontAppIndex() -> Int? {
+        // A full-screen window shown as the system zoom presentation is the
+        // app in front, even though its view lives in the presentation's
+        // container rather than in the shared host view.
+        if #available(iOS 18.0, *) {
+            for (index, app) in apps.enumerated() {
+                guard let view = app.view, !view.isHidden, view.window != nil,
+                      let vc = view._viewDelegate() as? DecoratedAppSceneViewController,
+                      vc.isZoomPresented else { continue }
+                return index
+            }
+        }
         var best: (index: Int, zOrder: Int)?
         for (index, app) in apps.enumerated() {
             guard let view = app.view, !view.isHidden, view.alpha >= 0.1,
