@@ -308,11 +308,15 @@ static CGFloat LCSplitRatio = 0.5;
 @property(nonatomic) int guestNavNotifyToken;
 @property(nonatomic) BOOL hasGuestNavNotifyToken;
 /// Host siblings (other windows, the split backdrop) hidden while the zoom
-/// picture is what the system is animating: the host sits above the
-/// presentation, so anything else visible in it would float full-size over
-/// a growing or shrinking picture. Restored the moment the live window is
+/// picture is what the system is animating: the desktop shows around a
+/// growing or shrinking picture, and another window floating full-size over
+/// it is not the desktop the icon belongs to. Restored the moment the live window is
 /// back, or the presentation is gone.
 @property(nonatomic) NSArray<UIView *> *zoomHiddenSiblings;
+/// The Home Screen controller this window belongs to on the stage, remembered
+/// while the zoom snapshot controller is its parent instead (see
+/// lc_adoptIntoZoomPresentation). Weak: the root outlives every window.
+@property(nonatomic, weak) UIViewController *zoomStageParent;
 /// The transparent drag strip over the content's top edge.
 @property(nonatomic) UIView *topStripView;
 /// The half this window was dragged out of, while a drag runs, so
@@ -390,7 +394,9 @@ static CGFloat LCSplitRatio = 0.5;
 - (void)restoreSmallWindow;
 - (void)hideSnapPreview;
 - (void)lc_openFullScreenWithZoomAnimated:(BOOL)animated;
-- (void)lc_raiseHostAboveZoomPresentation;
+- (void)lc_adoptIntoZoomPresentation;
+- (void)lc_returnToStageFromZoom;
++ (NSArray<DecoratedAppSceneViewController *> *)lc_allWindows;
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion;
 - (void)lc_cleanupZoomGoesHome:(BOOL)goesHome;
 - (void)lc_syncZoomPresentationForFullScreen;
@@ -452,7 +458,27 @@ static CGFloat LCSplitRatio = 0.5;
 + (CGFloat)clampedSplitRatio:(CGFloat)ratio length:(CGFloat)length;
 @end
 
+/// The one window whose zoom presentation is up. While it is, that window is
+/// a child of the snapshot controller, not of the Home Screen, so scanning
+/// the window host alone cannot find it (another app opening, a split
+/// partner, a picker pick). Weak: a closed window drops out by itself.
+static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
+
 @implementation DecoratedAppSceneViewController
+
+/// Every window on the stage: the host's, plus the zoom-presented one while
+/// the snapshot controller holds it.
++ (NSArray<DecoratedAppSceneViewController *> *)lc_allWindows {
+    NSMutableArray<DecoratedAppSceneViewController *> *windows = [NSMutableArray array];
+    for (UIView *subview in [MultitaskDockManager shared].windowHostingView.subviews) {
+        DecoratedAppSceneViewController *vc = (id)subview._viewDelegate;
+        if ([vc isKindOfClass:DecoratedAppSceneViewController.class]) [windows addObject:vc];
+    }
+    if (LCZoomPresentedWindow && ![windows containsObject:LCZoomPresentedWindow]) {
+        [windows addObject:LCZoomPresentedWindow];
+    }
+    return windows;
+}
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
     self = [super initWithNibName:nil bundle:nil];
     self.view = [[LCWindowView alloc] initWithFrame:self.view.frame];
@@ -1138,9 +1164,8 @@ static CGFloat LCSplitRatio = 0.5;
     // the guest under it; it must not shrink it again in the
     // same instant.
     if (NSDate.timeIntervalSinceReferenceDate - self.lastLightsTransitionTime < 0.35) return;
-    for (UIView *subview in self.view.superview.subviews) {
-        DecoratedAppSceneViewController *other = (id)subview._viewDelegate;
-        if ([other isKindOfClass:DecoratedAppSceneViewController.class] && other != self && !other.lightsMenuUp) {
+    for (DecoratedAppSceneViewController *other in DecoratedAppSceneViewController.lc_allWindows) {
+        if (other != self && !other.lightsMenuUp) {
             [other dismissLights];
         }
     }
@@ -1644,7 +1669,7 @@ static CGFloat LCSplitRatio = 0.5;
 }
 
 - (DecoratedAppSceneViewController *)windowInSnapSlot:(NSInteger)slot {
-    return [DecoratedAppSceneViewController windowInSnapSlot:slot hostView:self.view.superview excluding:self];
+    return [DecoratedAppSceneViewController windowInSnapSlot:slot hostView:[MultitaskDockManager shared].windowHostingView excluding:self];
 }
 
 /// Split-screen linkage: this window is leaving its half — it
@@ -1676,11 +1701,9 @@ static CGFloat LCSplitRatio = 0.5;
 /// is still up.
 - (DecoratedAppSceneViewController *)splitLinkagePartnerWindow {
     if (!self.dataUUID.length) return nil;
-    for (UIView *subview in self.view.superview.subviews) {
-        if (subview.hidden || subview.alpha < 0.1) continue;
-        DecoratedAppSceneViewController *other = (id)subview._viewDelegate;
-        if ([other isKindOfClass:DecoratedAppSceneViewController.class]
-            && other != self && other.isMaximized
+    for (DecoratedAppSceneViewController *other in DecoratedAppSceneViewController.lc_allWindows) {
+        if (other.view.hidden || other.view.alpha < 0.1) continue;
+        if (other != self && other.isMaximized
             && [other.splitLinkagePartnerUUID isEqualToString:self.dataUUID]) {
             return other;
         }
@@ -1707,10 +1730,8 @@ static CGFloat LCSplitRatio = 0.5;
 /// back into a half for it later.
 - (void)clearSplitLinkageMarkersForPartnerUUID:(NSString *)partnerUUID {
     if (!partnerUUID.length) return;
-    for (UIView *subview in self.view.superview.subviews) {
-        DecoratedAppSceneViewController *other = (id)subview._viewDelegate;
-        if ([other isKindOfClass:DecoratedAppSceneViewController.class]
-            && [other.splitLinkagePartnerUUID isEqualToString:partnerUUID]) {
+    for (DecoratedAppSceneViewController *other in DecoratedAppSceneViewController.lc_allWindows) {
+        if ([other.splitLinkagePartnerUUID isEqualToString:partnerUUID]) {
             other.splitLinkagePartnerUUID = nil;
         }
     }
@@ -2144,10 +2165,8 @@ static CGFloat LCSplitRatio = 0.5;
     [self dismissSplitPicker];
     // Already running: its window moves into the half.
     if (container.length > 0) {
-        for (UIView *subview in self.view.superview.subviews) {
-            DecoratedAppSceneViewController *other = (id)subview._viewDelegate;
-            if ([other isKindOfClass:DecoratedAppSceneViewController.class]
-                && other != self && [other.dataUUID isEqualToString:container]) {
+        for (DecoratedAppSceneViewController *other in DecoratedAppSceneViewController.lc_allWindows) {
+            if (other != self && [other.dataUUID isEqualToString:container]) {
                 [other snapToSlot:slot showPicker:NO];
                 return;
             }
@@ -2260,7 +2279,7 @@ static CGFloat LCSplitRatio = 0.5;
         // Its picture is already up: the live window goes back on top of it.
         [self lc_restoreLiveParts];
         self.view.hidden = NO;
-        [self lc_raiseHostAboveZoomPresentation];
+        [self lc_adoptIntoZoomPresentation];
         [self lc_layoutZoomEdgeStrips];
         return;
     }
@@ -2398,14 +2417,8 @@ static CGFloat LCSplitRatio = 0.5;
 /// second would present from the first's picture and the two would tear each
 /// other's host placement down.
 - (DecoratedAppSceneViewController *)lc_otherZoomPresentedWindow {
-    for (UIView *subview in self.view.superview.subviews) {
-        DecoratedAppSceneViewController *other = (id)subview._viewDelegate;
-        if ([other isKindOfClass:DecoratedAppSceneViewController.class]
-            && other != self && other.zoomSnapshotVC) {
-            return other;
-        }
-    }
-    return nil;
+    DecoratedAppSceneViewController *other = LCZoomPresentedWindow;
+    return (other && other != self && other.zoomSnapshotVC) ? other : nil;
 }
 
 /// Presents a snapshot of this window through the system's zoom transition. The
@@ -2500,6 +2513,7 @@ static CGFloat LCSplitRatio = 0.5;
     };
 
     self.zoomSnapshotVC = vc;
+    LCZoomPresentedWindow = self;
     self.zoomPresenting = YES;
     if (!self.zoomCountedInManager) {
         self.zoomCountedInManager = YES;
@@ -2508,10 +2522,10 @@ static CGFloat LCSplitRatio = 0.5;
     [self lc_installZoomEdgeStrips];
     [self lc_hideSiblingsForZoom];
     self.view.hidden = YES;
-    // The host moves above where the presentation will be while nothing of the
-    // window shows, not after the entrance: re-parenting a visible guest scene
-    // at the end of the zoom is a flash of whatever was under it.
-    [self lc_raiseHostAboveZoomPresentation];
+    // The window is adopted by the snapshot controller while nothing of it
+    // shows, not after the entrance: re-parenting a visible guest scene at
+    // the end of the zoom is a flash of whatever was under it.
+    [self lc_adoptIntoZoomPresentation];
     [presenter presentViewController:vc animated:animated completion:^{
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
@@ -2520,9 +2534,9 @@ static CGFloat LCSplitRatio = 0.5;
             [strongSelf lc_restoreSiblingsAfterZoom];
             return;
         }
-        // Order only, no re-parenting: the presentation's container may have
-        // been put in above the host.
-        [strongSelf lc_raiseHostAboveZoomPresentation];
+        // Already the snapshot's child; this only re-fronts it over the
+        // picture and restores the scene delegate the move cleared.
+        [strongSelf lc_adoptIntoZoomPresentation];
         [strongSelf lc_restoreSiblingsAfterZoom];
         [strongSelf lc_restoreLiveParts];
         strongSelf.view.hidden = NO;
@@ -2535,7 +2549,7 @@ static CGFloat LCSplitRatio = 0.5;
 - (void)lc_hideSiblingsForZoom {
     if (self.zoomHiddenSiblings) return;
     NSMutableArray<UIView *> *hidden = [NSMutableArray array];
-    for (UIView *sibling in self.view.superview.subviews) {
+    for (UIView *sibling in [MultitaskDockManager shared].windowHostingView.subviews) {
         if (sibling != self.view && !sibling.hidden) {
             sibling.hidden = YES;
             [hidden addObject:sibling];
@@ -2572,34 +2586,69 @@ static CGFloat LCSplitRatio = 0.5;
     [self lc_restoreSiblingsAfterZoom];
     [self lc_restoreLiveParts];
     self.view.hidden = NO;
-    [self lc_raiseHostAboveZoomPresentation];
+    [self lc_adoptIntoZoomPresentation];
     [[MultitaskDockManager shared] updateStatusBarFix];
 }
 
-/// The window's own host lives in the Home Screen's root view, which the
-/// presentation covers. Lift it into the window itself, above the presentation,
-/// so the live window (and its traffic lights and edge sensors) is what is on
-/// screen. Nothing inside the window moves: the guest's remote layer stays
-/// exactly where it was.
-- (void)lc_raiseHostAboveZoomPresentation {
-    UIView *host = [MultitaskDockManager shared].windowHostingView;
-    UIWindow *window = self.view.window;
-    if (!host || !window) return;
-    if (host.superview != window) {
-        [host removeFromSuperview];
-        host.frame = window.bounds;
-        host.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [window addSubview:host];
-        // The move took every scene out of a window for an instant, which
-        // clears scene delegates; the windows never left the stage.
-        [[MultitaskDockManager shared] lc_restoreSceneDelegates];
+/// The live window has to sit above the snapshot the system is presenting,
+/// and the only legal place above a presented controller's picture is inside
+/// that controller. Moving the whole window host into the UIWindow instead —
+/// the first version — crashed on device the moment a maximized app opened:
+/// every window in the host is a child of the SwiftUI root controller, and a
+/// child controller's view may not live outside its parent's hierarchy
+/// ("should have parent view controller:(null) but actual parent is
+/// UIHostingController"). So this one window changes parents properly —
+/// willMove, view out, removeFromParent, addChild, view in, didMove — and
+/// changes back in lc_returnToStageFromZoom when the presentation comes down,
+/// whichever way it comes down. The guest's remote layer is never touched;
+/// only its container's parent changes. Idempotent: the open completion and
+/// a cancelled gesture call it again just to re-front the window.
+- (void)lc_adoptIntoZoomPresentation {
+    LCZoomSnapshotViewController *vc = self.zoomSnapshotVC;
+    if (!vc) return;
+    if (self.parentViewController == vc) {
+        [vc.view bringSubviewToFront:self.view];
+        self.appSceneVC.delegate = self;
+        return;
     }
-    [host setHidden:NO];
-    [window bringSubviewToFront:host];
-    [host bringSubviewToFront:self.view];
-    // The side dock keeps working full screen: its handle re-fronts over
-    // the host, holding its own patch of the edge.
-    [[MultitaskDockManager shared] lc_bringDockToFront];
+    if (self.parentViewController) self.zoomStageParent = self.parentViewController;
+    [self willMoveToParentViewController:nil];
+    [self.view removeFromSuperview];
+    [self removeFromParentViewController];
+    [vc addChildViewController:self];
+    if (!CGRectIsEmpty(vc.view.bounds)) self.view.frame = vc.view.bounds;
+    self.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [vc.view addSubview:self.view];
+    [self didMoveToParentViewController:vc];
+    // Leaving a window for an instant clears the scene delegate (its way out
+    // of a retain cycle when a window really closes); this window never left
+    // the stage, so it goes straight back.
+    self.appSceneVC.delegate = self;
+}
+
+/// The presentation is gone: this window goes back to the Home Screen
+/// controller and the window host, by the same containment steps. A window
+/// whose app exited while presented had its view taken off the stage already
+/// (appSceneVCAppDidExit:) — it is only detached from the snapshot, never
+/// put back on a stage it left.
+- (void)lc_returnToStageFromZoom {
+    if (LCZoomPresentedWindow == self) LCZoomPresentedWindow = nil;
+    UIViewController *parent = self.parentViewController;
+    if (![parent isKindOfClass:LCZoomSnapshotViewController.class]) return;
+    BOOL onStage = self.view.superview != nil;
+    [self willMoveToParentViewController:nil];
+    [self.view removeFromSuperview];
+    [self removeFromParentViewController];
+    self.view.autoresizingMask = UIViewAutoresizingNone;
+    UIViewController *stage = self.zoomStageParent;
+    self.zoomStageParent = nil;
+    if (!onStage || !stage) return;
+    UIView *host = [MultitaskDockManager shared].windowHostingView;
+    [stage addChildViewController:self];
+    if (self.isMaximized && !CGRectIsEmpty(host.bounds)) self.view.frame = host.bounds;
+    [host addSubview:self.view];
+    [self didMoveToParentViewController:stage];
+    self.appSceneVC.delegate = self;
 }
 
 /// The one way a zoom presentation comes down by code. `goesHome` leaves the
@@ -2647,6 +2696,10 @@ static CGFloat LCSplitRatio = 0.5;
 /// process, state and the last snapshot kept, so tapping the icon again grows
 /// that picture back out.
 - (void)lc_cleanupZoomGoesHome:(BOOL)goesHome {
+    // Back on the stage first: everything below (hidden, sent to back, the
+    // caller's small window or half) is stage placement, and the snapshot
+    // controller this window was a child of is already gone.
+    [self lc_returnToStageFromZoom];
     [self lc_restoreSiblingsAfterZoom];
     [self lc_removeZoomEdgeStrips];
     [self.zoomSourceView removeFromSuperview];
@@ -2669,9 +2722,8 @@ static CGFloat LCSplitRatio = 0.5;
         // The caller places it from here, on stage and running.
         self.view.hidden = NO;
     }
-    // The host returns to the Home Screen's root view now that nothing of this
-    // window covers it (the manager's count keeps it up for any other window
-    // whose presentation still is), so the desktop is interactive again.
+    // The host back above the desktop, as on every open: the presentation
+    // that covered it is gone.
     [[MultitaskDockManager shared] ensureWindowHostingViewOnStage];
     [self refreshSplitDivider];
     [[MultitaskDockManager shared] updateStatusBarFix];

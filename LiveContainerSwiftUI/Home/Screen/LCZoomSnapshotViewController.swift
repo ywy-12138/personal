@@ -100,7 +100,11 @@ final class LCZoomSnapshotViewController: UIViewController {
         picture.frame = view.bounds
         picture.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         picture.isUserInteractionEnabled = false
-        view.addSubview(picture)
+        // At the very back, always: the live window is this controller's
+        // child, above the picture, and a fresh capture taken as a close
+        // gesture begins must not land over it — a cancelled gesture would
+        // restore the window under a still picture that takes no touches.
+        view.insertSubview(picture, at: 0)
     }
 
     /// Replaces the picture with a fresh capture, dropping the old one: one
