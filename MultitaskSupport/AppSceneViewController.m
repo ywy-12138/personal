@@ -45,9 +45,9 @@
 @property BOOL hasQueuedFrame;
 @property bool isNativeWindow;
 @property NSUUID* identifier;
-/// guest 场景是否应当在前台：滑回桌面/最小化后置 NO（scene foreground=NO），
-/// 重新打开时置回 YES。
+/// Publicly read-only (see the header); the window decides it.
 @property(nonatomic) BOOL guestForegrounded;
+
 @end
 
 @interface AppSceneViewController()

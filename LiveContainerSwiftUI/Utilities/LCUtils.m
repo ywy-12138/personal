@@ -97,13 +97,14 @@
         // window, can be connected too.
         UIViewController *rootVC = MainWindow.window.rootViewController;
         DecoratedAppSceneViewController *launcherView = [[DecoratedAppSceneViewController alloc] initWindowName:displayName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC];
-        // Where the system zoom grows out of when this opens full screen: the
-        // icon the user tapped (zero: none on screen, the middle of the screen).
-        launcherView.zoomIconRect = sourceRect;
         // Wire PID callback
         launcherView.pidAvailableHandler = completionHandler;
         launcherView.view.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
         launcherView.view.center = rootVC.view.center;
+        // Last, since it starts the entrance: where the window grows out of
+        // when it opens full screen — the icon the user tapped (zero: none on
+        // screen, so it grows from the middle instead).
+        launcherView.zoomIconRect = sourceRect;
         // On iPhone a pending split-screen request is claimed by the window
         // itself: DecoratedAppSceneViewController consumes it from
         // MultitaskManager as it sets up, so nothing to do here.

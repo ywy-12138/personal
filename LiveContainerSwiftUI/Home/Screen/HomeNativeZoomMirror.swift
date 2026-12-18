@@ -522,38 +522,3 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         }
     }
 }
-
-
-/// Objective-C bridge that gives any view controller the system zoom
-/// transition (iOS 18+), growing out of and shrinking back into `sourceView`.
-@MainActor
-@objc(LCZoomPresenter)
-final class LCZoomPresenter: NSObject {
-    @objc(presentZoomingController:fromSourceView:)
-    static func presentZooming(_ controller: UIViewController, fromSourceView sourceView: UIView) {
-        if #available(iOS 18.0, *) {
-            controller.preferredTransition = .zoom { _ in sourceView }
-        }
-        controller.modalPresentationStyle = .fullScreen
-    }
-}
-
-/// Objective-C bridge for a full-screen app window presented with the system
-/// zoom transition: installs the same edge-swipe -> system pinch-dismiss
-/// driver on the host window. The app window puts narrow sensor strips at its
-/// left and right edges above the guest scene, so `edgeWidth` matches them.
-@MainActor
-@objc(LCZoomDismissMirror)
-final class LCZoomDismissMirror: NSObject {
-    private let mirror = HomeNativeZoomMirror(edgeWidth: 16)
-
-    @objc(installOnWindow:) @discardableResult
-    func installOnWindow(_ window: UIWindow) -> Bool {
-        mirror.install(in: window, presentedController: nil)
-    }
-
-    @objc(removeMirror)
-    func removeMirror() {
-        mirror.remove()
-    }
-}

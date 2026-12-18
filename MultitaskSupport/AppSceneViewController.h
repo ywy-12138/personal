@@ -40,6 +40,10 @@ API_AVAILABLE(ios(16.0))
 /// 退到桌面/最小化时把 guest 场景置后台（暂停运行、进程保留），重新打开时
 /// 置回前台。走的是真实的 scene settings 更新。
 - (void)setGuestForegrounded:(BOOL)foregrounded;
+/// Whether the guest is in the foreground right now (see
+/// setGuestForegrounded:). Settings syncs copy it, so a backgrounded app is
+/// never pulled back to the foreground by a frame or orientation update.
+@property(nonatomic, readonly) BOOL guestForegrounded;
 /// The window's corners as the guest scene must draw them:
 /// the per-corner radii for its cornerRadiusConfiguration
 /// (all 28 floating, none full screen, only the divider-side
