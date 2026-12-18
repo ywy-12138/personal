@@ -350,6 +350,9 @@ static CGFloat LCSplitRatio = 0.5;
 @property(nonatomic) BOOL zoomPresented;
 /// A zoom presentation is being arranged (guards against a second one).
 @property(nonatomic) BOOL zoomPresenting;
+/// How many times the presentation was put off because another controller
+/// was in the way (bounded: after a few tries the window shows in its host).
+@property(nonatomic) NSInteger zoomPresentRetries;
 /// The clear stand-in view at the icon's frame the zoom animates from/into.
 @property(nonatomic) UIView *zoomTargetView;
 /// The Home Screen's root controller, from which the window is presented.
@@ -368,6 +371,10 @@ static CGFloat LCSplitRatio = 0.5;
 /// the window is opened again.
 @property(nonatomic) BOOL guestForegrounded;
 - (void)lc_presentZoomAnimated:(BOOL)animated API_AVAILABLE(ios(18.0));
+/// Last resort when the zoom presentation cannot be arranged: put the window
+/// on stage in the windows' host view as a plain full-screen window, so it is
+/// never left alive but invisible.
+- (void)lc_fallbackShowInHost;
 - (void)lc_installZoomDismissInteractions;
 - (void)lc_uninstallZoomDismissInteractions;
 - (void)lc_layoutZoomEdgeStrips;
@@ -2538,7 +2545,10 @@ static CGFloat LCSplitRatio = 0.5;
     if (!self.isMaximized) return;
     UIViewController *root = self.zoomRootVC ?: self.view.window.rootViewController;
     UIWindow *window = root.view.window;
-    if (!root || !window) return;
+    if (!root || !window) {
+        [self lc_fallbackShowInHost];
+        return;
+    }
 
     // Another controller is in the way (another full-screen app window on
     // screen, or some modal): dismiss a zoom window without an animation and
@@ -2556,6 +2566,12 @@ static CGFloat LCSplitRatio = 0.5;
             }];
             return;
         }
+        if (self.zoomPresentRetries >= 10) {
+            self.zoomPresentRetries = 0;
+            [self lc_fallbackShowInHost];
+            return;
+        }
+        self.zoomPresentRetries++;
         self.zoomPresenting = YES;
         __weak typeof(self) weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -2564,6 +2580,7 @@ static CGFloat LCSplitRatio = 0.5;
         });
         return;
     }
+    self.zoomPresentRetries = 0;
 
     CGRect icon = [self lc_zoomSourceRectForWindow:window];
     self.zoomIconRect = icon;
@@ -2595,8 +2612,28 @@ static CGFloat LCSplitRatio = 0.5;
     }];
 }
 
+- (void)lc_fallbackShowInHost {
+    self.zoomPresenting = NO;
+    self.zoomPresentRetries = 0;
+    [self.zoomTargetView removeFromSuperview];
+    self.zoomTargetView = nil;
+    UIView *hostView = MultitaskDockManager.shared.windowHostingView;
+    [self.view removeFromSuperview];
+    if (hostView) {
+        [hostView addSubview:self.view];
+        self.view.frame = hostView.bounds;
+        [hostView bringSubviewToFront:self.view];
+    }
+    self.view.hidden = NO;
+    self.view.alpha = 1;
+    self.view.transform = CGAffineTransformIdentity;
+    [self refreshSplitDivider];
+    [MultitaskDockManager.shared updateStatusBarFix];
+}
+
 - (void)lc_zoomPresentationDidFinish {
     self.zoomPresenting = NO;
+    self.zoomPresentRetries = 0;
     self.zoomPresented = YES;
     [self lc_installZoomDismissInteractions];
     [self lc_layoutZoomEdgeStrips];
