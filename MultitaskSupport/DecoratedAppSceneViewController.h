@@ -25,8 +25,9 @@ API_AVAILABLE(ios(16.0))
 /// out of `rect`: a snapshot of the window is presented by iOS itself, and the
 /// live window is shown the moment that entrance finishes.
 - (void)lc_openFullScreenWithZoomFromRect:(CGRect)rect NS_SWIFT_NAME(lc_openFullScreenWithZoom(fromRect:));
-/// Closes it the same way, shrinking into the icon. The window hides, the app
-/// goes to the background (paused, process kept) when the picture is gone.
+/// Closes it the same way, shrinking into the icon. The window hides when
+/// the picture is gone; the guest is left exactly as a minimized window
+/// leaves it — running, foreground settings untouched.
 - (void)lc_closeFullScreenWithZoomAnimated:(BOOL)animated completion:(void (^)(void))completion NS_SWIFT_NAME(lc_closeFullScreenWithZoom(animated:completion:));
 /// The container the window's app runs in.
 @property(nonatomic, readonly) NSString *dataUUID;

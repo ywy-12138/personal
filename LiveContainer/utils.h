@@ -9,6 +9,17 @@
 /// zContainer.
 #define LC_WINDOW_TOUCHED_NOTIFICATION_PREFIX "com.kdt.ncontainer.windowTouched."
 
+/// The Darwin notification whose *state* (notify_set_state / notify_get_state,
+/// so the host can read it synchronously inside a hit test) a LiveProcess guest
+/// keeps up to date with whether its visible screen can go back, followed by the
+/// folder name of its container. The host's left-edge sensor only claims the
+/// touch on a positively identified root screen; can-go-back and unknown both
+/// leave the edge to the guest (the right edge always goes home).
+#define LC_GUEST_NAV_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestNavState."
+#define LC_GUEST_NAV_STATE_UNKNOWN 0
+#define LC_GUEST_NAV_STATE_ROOT 1
+#define LC_GUEST_NAV_STATE_CAN_GO_BACK 2
+
 const char **_CFGetProgname(void);
 const char **_CFGetProcessPath(void);
 int _NSGetExecutablePath(char* buf, uint32_t* bufsize);

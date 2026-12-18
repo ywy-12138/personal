@@ -400,11 +400,42 @@ class AppInfoProvider {
     /// and this re-asserts attachment, frame and order
     /// on every open/bring-forward, so no desktop
     /// re-render can bury it again.
-    /// Whether a full-screen window is currently shown through the system's zoom
-    /// presentation. While it is, the window host lives in the key window above
-    /// the presentation (see DecoratedAppSceneViewController) and must not be
-    /// pulled back under the Home Screen's root view.
-    @objc public var isZoomPresented = false
+    /// How many full-screen windows are shown through the system's zoom
+    /// presentation right now. While one is, the window host lives in the
+    /// key window above the presentation (see DecoratedAppSceneViewController)
+    /// and must not be pulled back under the Home Screen's root view.
+    /// Counted, not a flag: one window's presentation coming down must not
+    /// declare another's gone. Each window adds and removes exactly its own.
+    @objc public var zoomPresentationCount = 0
+    @objc public var isZoomPresented: Bool { zoomPresentationCount > 0 }
+
+    /// Moving the host between the root view and the key window takes every
+    /// guest scene out of a window for an instant, and a scene controller
+    /// clears its delegate when that happens (its retain cycle's way out
+    /// when a window really closes). The windows are still on stage, so
+    /// their delegates go straight back — the scene controller itself is
+    /// left exactly as it was, closing behaviour included.
+    @objc public func lc_restoreSceneDelegates() {
+        for subview in windowHostingView.subviews {
+            if let vc = subview._viewDelegate() as? DecoratedAppSceneViewController {
+                vc.appSceneVC.delegate = vc
+            }
+        }
+    }
+
+    /// The dock and its handle back above the window host. The side dock is
+    /// NOT switched off for a full-screen zoom: raising the host over the
+    /// presentation would bury it, so it is re-fronted after, and its small
+    /// handle keeps its own patch of the edge while the window's sensor
+    /// strips take the rest.
+    @objc public func lc_bringDockToFront() {
+        if let dockView = hostingController?.view, let parent = dockView.superview {
+            parent.bringSubviewToFront(dockView)
+        }
+        if let hiddenHandle, let parent = hiddenHandle.superview {
+            parent.bringSubviewToFront(hiddenHandle)
+        }
+    }
 
     @objc public func ensureWindowHostingViewOnStage() {
         guard !isZoomPresented else {
@@ -416,6 +447,7 @@ class AppInfoProvider {
         if windowHostingView.superview !== rootView {
             windowHostingView.removeFromSuperview()
             rootView.addSubview(windowHostingView)
+            lc_restoreSceneDelegates()
         }
         windowHostingView.frame = rootView.bounds
         windowHostingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1912,22 +1944,8 @@ class AppInfoProvider {
         }
     }
     
-    /// The side dock is switched off while a full-screen app window opens and
-    /// closes with the system zoom transition: its panel and its parked handle
-    /// sit on the screen edges in the key window, where they would take the
-    /// edge swipes the zoom dismissal needs. The dock's bookkeeping (`apps`)
-    /// still runs, so a window can be raised again from its Home Screen icon.
-    @objc public var isSideDockDisabled: Bool {
-        // Forced off for now, whatever was stored before: the dock's parked
-        // panel and its edge handle must not be in the way of the edge swipes.
-        // It becomes a setting once the app windows' open/close transition is
-        // settled.
-        return true
-    }
-
     @objc public func showDock() {
         guard isDockEnabled() else { return }
-        guard !isSideDockDisabled else { return }
         guard !isVisible, let hostingController = hostingController else { return }
         
         guard let keyWindow = self.keyWindow else { return }
@@ -1973,13 +1991,6 @@ class AppInfoProvider {
     
     @objc public func hideDock() {
         guard isVisible, let hostingController = hostingController else { return }
-        if isSideDockDisabled {
-            hostingController.view.removeFromSuperview()
-            hiddenHandle?.removeFromSuperview()
-            hiddenHandle = nil
-            isVisible = false
-            return
-        }
 
         DispatchQueue.main.async {
             // Fade out in place (Ann 2026-11-23): the old exit also
@@ -2197,23 +2208,36 @@ class AppInfoProvider {
                 // tap opens the app and nothing shows.
                 ensureWindowHostingViewOnStage()
                 passURLSchemeToView(targetView)
-                // One path for every window, full screen or not: it grows out
-                // of the icon that was tapped and shrinks back into it. The
-                // window itself never leaves the host view — the guest scene
-                // inside it is a separate process's rendering, so re-parenting
-                // it (a presentation, a move between containers) would remount
-                // that layer and tear the picture apart.
+                // A PiP window is a hidden one; only then is PiPManager even
+                // asked (its shared instance sets up an audio session, which
+                // the plain entrance also only reaches for a hidden window).
+                let decorated = targetView._viewDelegate() as? DecoratedAppSceneViewController
+                let inPiP = (targetView.isHidden || targetView.alpha < 0.1)
+                    && decorated.map { PiPManager.shared!.isPiP(withDecoratedVC: $0) } == true
                 if #available(iOS 18.0, *),
-                   let decoratedVC = targetView._viewDelegate() as? DecoratedAppSceneViewController,
-                   decoratedVC.isMaximized,
-                   let sourceRect, sourceRect.width > 8 {
-                    // Full screen: the system's zoom transition opens it out of
-                    // the tapped icon (the same transition the Settings and
-                    // app-source pages use), and closes it back into it.
+                   let decoratedVC = decorated,
+                   decoratedVC.isMaximized, !inPiP,
+                   !UIAccessibility.isReduceMotionEnabled {
+                    // Full screen: the system's zoom transition opens it out
+                    // of the tapped icon (the same transition the Settings
+                    // and app-source pages use) and closes it back into it.
+                    // No icon rect (a banner, a previous-app jump) still goes
+                    // through the presentation, from the middle: a full-screen
+                    // window shown plain has no edge swipes home. Picture in
+                    // picture keeps the old path below, which stops PiP first;
+                    // small and split windows never come through here.
+                    if targetView.isHidden || targetView.alpha < 0.1 {
+                        // What the plain entrance does for a returning window:
+                        // clipping back on, a promoted partner back in its half.
+                        decoratedVC.prepareToReturnToStage()
+                        targetView.layer.removeAllAnimations()
+                        targetView.transform = .identity
+                        targetView.alpha = 1
+                    }
                     if UserDefaults.lcShared().bool(forKey: "LCMaxOneAppOnStage") {
                         MultitaskDockManager.shared.minimizeAllWindows(except: decoratedVC)
                     }
-                    decoratedVC.lc_openFullScreenWithZoom(fromRect: sourceRect)
+                    decoratedVC.lc_openFullScreenWithZoom(fromRect: sourceRect ?? .zero)
                     syncTapOutsideScrim()
                     updateStatusBarFix()
                     return true

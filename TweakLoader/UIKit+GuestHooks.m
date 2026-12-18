@@ -24,6 +24,172 @@ static void LCPostWindowTouched(void) {
     notify_post(name);
 }
 
+// MARK: - Guest navigation state (left-edge arbitration)
+//
+// The host cannot see inside this process, and a touch on the guest scene goes
+// straight here, so the guest itself says whether its visible screen can go
+// back. It publishes the answer as the *state* of a Darwin notification named
+// for its container (notify_set_state), which the host reads synchronously
+// (notify_get_state) inside its left-edge sensor's pointInside: can-go-back or
+// unknown and the sensor declines the touch, so the guest's own interactive pop
+// gets it untouched; only a positively identified root screen lets the host
+// claim the edge and drive the system zoom dismissal home.
+//
+// Honest limits: only UIKit structure is visible here. A self-drawn navigation
+// stack, a game, a Flutter/React Native surface or a custom container that
+// shows no navigation/tab/split controller reports unknown, so its left edge
+// stays the app's and going home is the right edge (or the yellow dot). A web
+// view only counts when its own back/forward gestures are on, since otherwise
+// the edge does nothing in the app either. SwiftUI NavigationStack/TabView do
+// show up, as the navigation/tab controllers they are built on.
+
+static const char *LCGuestNavStateName(void) {
+    static char name[256];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *home = getenv("HOME");
+        NSString *folder = home ? @(home).lastPathComponent : @"";
+        snprintf(name, sizeof(name), "%s%s", LC_GUEST_NAV_STATE_NOTIFICATION_PREFIX, folder.UTF8String);
+    });
+    return name;
+}
+
+static BOOL LCNavViewIsOnScreen(UIView *view) {
+    return view && !view.hidden && view.alpha > 0.01 && view.window != nil;
+}
+
+/// A visible web view that can go back *and* takes the edge gesture itself.
+/// WebKit is looked up by name so nothing here links it into guests that do
+/// not use it.
+static BOOL LCNavWebViewCanGoBack(UIView *view, NSInteger depth) {
+    if (!view || depth > 40 || view.hidden || view.alpha < 0.01) return NO;
+    // Not dispatch_once: WebKit may only load when the app first shows a web
+    // page, long after the first evaluation. Main thread only, as published.
+    static Class webViewClass;
+    if (!webViewClass) webViewClass = NSClassFromString(@"WKWebView");
+    if (webViewClass && [view isKindOfClass:webViewClass]
+        && [[view valueForKey:@"canGoBack"] boolValue]
+        && [[view valueForKey:@"allowsBackForwardNavigationGestures"] boolValue]) {
+        return YES;
+    }
+    for (UIView *subview in view.subviews) {
+        if (LCNavWebViewCanGoBack(subview, depth + 1)) return YES;
+    }
+    return NO;
+}
+
+/// Walks only what is on screen: modal, navigation depth, the selected tab,
+/// split columns, visible children, then the web views in the visible view.
+/// Returns can-go-back or unknown; `sawStructure` says a real navigation, tab
+/// or split controller was met, which is what turns unknown into root — a plain
+/// controller alone proves nothing about what it draws.
+static uint64_t LCNavEvaluateController(UIViewController *vc, BOOL *sawStructure, NSInteger depth) {
+    if (!vc || depth > 16) return LC_GUEST_NAV_STATE_UNKNOWN;
+    // A modal or an alert owns the screen, edges included.
+    UIViewController *presented = vc.presentedViewController;
+    if (presented && !presented.isBeingDismissed) {
+        return LC_GUEST_NAV_STATE_CAN_GO_BACK;
+    }
+    if ([vc isKindOfClass:UINavigationController.class]) {
+        *sawStructure = YES;
+        UINavigationController *nav = (UINavigationController *)vc;
+        // Depth past the root: the edge is the interactive pop's, even when the
+        // app customised or disabled that gesture — guessing here would eat
+        // the app's own back swipe.
+        if (nav.viewControllers.count > 1) return LC_GUEST_NAV_STATE_CAN_GO_BACK;
+        UIViewController *visible = nav.visibleViewController ?: nav.topViewController;
+        return visible && visible != vc
+            ? LCNavEvaluateController(visible, sawStructure, depth + 1)
+            : LC_GUEST_NAV_STATE_UNKNOWN;
+    }
+    if ([vc isKindOfClass:UITabBarController.class]) {
+        *sawStructure = YES;
+        UIViewController *selected = ((UITabBarController *)vc).selectedViewController;
+        return selected ? LCNavEvaluateController(selected, sawStructure, depth + 1)
+                        : LC_GUEST_NAV_STATE_UNKNOWN;
+    }
+    if ([vc isKindOfClass:UISplitViewController.class]) {
+        *sawStructure = YES;
+        for (UIViewController *column in ((UISplitViewController *)vc).viewControllers) {
+            if (column.isViewLoaded && LCNavViewIsOnScreen(column.view)
+                && LCNavEvaluateController(column, sawStructure, depth + 1) == LC_GUEST_NAV_STATE_CAN_GO_BACK) {
+                return LC_GUEST_NAV_STATE_CAN_GO_BACK;
+            }
+        }
+        return LC_GUEST_NAV_STATE_UNKNOWN;
+    }
+    // A paging controller's own swipe is the edge's first claim.
+    if ([vc isKindOfClass:UIPageViewController.class]) {
+        return LC_GUEST_NAV_STATE_CAN_GO_BACK;
+    }
+    for (UIViewController *child in vc.childViewControllers) {
+        if (child.isViewLoaded && LCNavViewIsOnScreen(child.view)
+            && LCNavEvaluateController(child, sawStructure, depth + 1) == LC_GUEST_NAV_STATE_CAN_GO_BACK) {
+            return LC_GUEST_NAV_STATE_CAN_GO_BACK;
+        }
+    }
+    if (vc.isViewLoaded && LCNavWebViewCanGoBack(vc.view, 0)) {
+        return LC_GUEST_NAV_STATE_CAN_GO_BACK;
+    }
+    return LC_GUEST_NAV_STATE_UNKNOWN;
+}
+
+static void LCPublishGuestNavState(void) {
+    UIWindow *window = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *candidate in ((UIWindowScene *)scene).windows) {
+            if (candidate.hidden || !candidate.rootViewController) continue;
+            if (candidate.isKeyWindow) { window = candidate; break; }
+            if (!window || candidate.windowLevel > window.windowLevel) window = candidate;
+        }
+        if (window.isKeyWindow) break;
+    }
+    uint64_t state = LC_GUEST_NAV_STATE_UNKNOWN;
+    if (window.rootViewController) {
+        BOOL sawStructure = NO;
+        state = LCNavEvaluateController(window.rootViewController, &sawStructure, 0);
+        if (state == LC_GUEST_NAV_STATE_UNKNOWN && sawStructure) {
+            state = LC_GUEST_NAV_STATE_ROOT;
+        }
+    }
+    static int token = 0;
+    static BOOL registered = NO;
+    if (!registered) {
+        registered = notify_register_check(LCGuestNavStateName(), &token) == NOTIFY_STATUS_OK;
+        if (!registered) return;
+    }
+    static uint64_t lastState = UINT64_MAX;
+    if (state != lastState) {
+        lastState = state;
+        notify_set_state(token, state);
+        notify_post(LCGuestNavStateName());
+    }
+}
+
+/// Coalesced to once per runloop pass: a push fires viewDidAppear on half the
+/// hierarchy, and the answer is only final once it settles.
+static void LCScheduleGuestNavStateUpdate(void) {
+    static BOOL scheduled = NO;
+    if (scheduled) return;
+    scheduled = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        scheduled = NO;
+        LCPublishGuestNavState();
+    });
+}
+
+/// Web navigation appears no controller, so a touch beginning anywhere in the
+/// app refreshes the answer for the next edge swipe (throttled; the touch
+/// itself was already routed before it got here).
+static void LCRefreshGuestNavStateOnTouch(void) {
+    static NSTimeInterval lastRefresh = 0;
+    NSTimeInterval now = NSDate.timeIntervalSinceReferenceDate;
+    if (now - lastRefresh < 0.3) return;
+    lastRefresh = now;
+    LCScheduleGuestNavStateUpdate();
+}
+
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
@@ -37,6 +203,16 @@ static void UIKitGuestHooksInit() {
     // Only an app in a multitasking window has one to bring forward.
     if (NSUserDefaults.isLiveProcess) {
         swizzle(UIApplication.class, @selector(sendEvent:), @selector(hook_sendEvent:));
+        // Keep the host's left-edge arbitration current. LiveProcess only: a
+        // classic guest has no window and no edge sensors to answer for.
+        // Reset first, so a state a previous run of this container left behind
+        // never claims an edge before this run has shown anything.
+        int navToken = 0;
+        if (notify_register_check(LCGuestNavStateName(), &navToken) == NOTIFY_STATUS_OK) {
+            notify_set_state(navToken, LC_GUEST_NAV_STATE_UNKNOWN);
+        }
+        swizzle(UIViewController.class, @selector(viewDidAppear:), @selector(hook_viewDidAppear:));
+        swizzle(UIViewController.class, @selector(viewDidDisappear:), @selector(hook_viewDidDisappear:));
     }
     NSInteger LCOrientationLockDirection = [NSUserDefaults.guestAppInfo[@"LCOrientationLock"] integerValue];
     if(LCOrientationLockDirection != 0 && [UIDevice.currentDevice userInterfaceIdiom] == UIUserInterfaceIdiomPhone) {
@@ -555,6 +731,7 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     for (UITouch *touch in event.allTouches) {
         if (touch.phase == UITouchPhaseBegan) {
             LCPostWindowTouched();
+            LCRefreshGuestNavStateOnTouch();
             return;
         }
     }
@@ -766,6 +943,16 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 
 
 @implementation UIViewController(LiveContainerHook)
+
+- (void)hook_viewDidAppear:(BOOL)animated {
+    [self hook_viewDidAppear:animated];
+    LCScheduleGuestNavStateUpdate();
+}
+
+- (void)hook_viewDidDisappear:(BOOL)animated {
+    [self hook_viewDidDisappear:animated];
+    LCScheduleGuestNavStateUpdate();
+}
 
 - (UIInterfaceOrientationMask)hook___supportedInterfaceOrientations {
     if(LCOrientationLock == UIInterfaceOrientationLandscapeRight) {
