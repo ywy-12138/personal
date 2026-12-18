@@ -42,7 +42,7 @@ final class LCEdgeSensorView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        guard super.point(inside: point, with event: event) else { return false }
+        guard super.point(inside: point, with: event) else { return false }
         // Hit tests also run with no event (accessibility, layout probes);
         // only a real touch is arbitrated, and only on the left.
         guard side == .left, event != nil else { return true }
