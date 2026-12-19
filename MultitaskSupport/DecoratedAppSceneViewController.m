@@ -3652,6 +3652,30 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 #pragma mark - Close / minimize / maximize
 
 - (void)closeWindow {
+    // zContainer 2.0's red dot: the window fades out shrinking a
+    // touch, full screen and small alike. A picture of it, in the
+    // window on top of everything, does the fading while the real
+    // close below runs exactly as it always did and at once -- no
+    // termination delayed behind an animation, no zoom teardown
+    // raced, and the desktop is simply revealed as the picture
+    // goes. Reduce Motion, or nothing to picture, closes plain.
+    if (!_isAppTerminationRequested && !self.view.hidden
+        && !UIAccessibilityIsReduceMotionEnabled() && self.view.window) {
+        UIView *picture = [self pictureOfWindow];
+        if (picture) {
+            UIWindow *window = self.view.window;
+            picture.frame = [self.view.superview convertRect:self.view.frame toView:window];
+            [window addSubview:picture];
+            [UIView animateWithDuration:0.28 delay:0
+                                options:UIViewAnimationOptionCurveEaseIn
+                             animations:^{
+                picture.alpha = 0;
+                picture.transform = CGAffineTransformMakeScale(0.94, 0.94);
+            } completion:^(BOOL finished) {
+                [picture removeFromSuperview];
+            }];
+        }
+    }
     // The app is leaving: take its zoom presentation down at once, never
     // animating a picture of something that is about to stop existing —
     // and only then terminate. Terminating in the same breath raced the
