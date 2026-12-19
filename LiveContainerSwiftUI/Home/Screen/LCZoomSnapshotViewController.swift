@@ -582,31 +582,15 @@ final class LCZoomSnapshotViewController: UIViewController {
         return current
     }
 
-    /// This swipe is closing: the guest's inactive pause becomes
-    /// the background hold it goes home under, now, in place —
-    /// same deactivation reasons, foreground off, nothing lifted
-    /// first (see `LCSceneUpgradePauseHoldToBackground`). Waiting
-    /// for cleanup left the whole shrink standing under an inactive
-    /// hold the hosting controller could activate straight through,
-    /// and the video played for a beat inside the shrinking picture
-    /// before cleanup paused it again. Idempotent, and a no-op when
-    /// no inactive pause stands (the background fallback, a pause
-    /// that never landed), so the ended and the fallback may say it
-    /// again. A committed close that still falls back to staying
-    /// resumes through the window's own pause generation, which the
-    /// upgrade remembered.
+    /// This swipe is closing, said once and remembered, so the
+    /// teardown that follows closes instead of springing back.
+    /// Nothing is done to the guest's scene here: the inactive
+    /// pause stands as it is and cleanup takes the background
+    /// hold the way it always did. (Upgrading the pause in place
+    /// at this commit, and swallowing activations under it, is
+    /// what left the next tap crashing -- that chain is gone.)
     private func noteCommittedToClose() {
         interactionCommittedToClose = true
-        // The adopted live window, or — a swipe that interrupted the
-        // entrance, before the adoption — the one window this cover
-        // is standing for.
-        let window: DecoratedAppSceneViewController? = children.compactMap { $0 as? DecoratedAppSceneViewController }.first
-            ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow()
-        guard let scene = window?.appSceneVC?.presenter?.scene else {
-            LCNavLog("[LCNav] guest close committed; no scene to seal the pause on")
-            return
-        }
-        _ = LCSceneUpgradePauseHoldToBackground(scene)
     }
 
     private func interactionEnded(progress: CGFloat, velocity: CGFloat) {
@@ -614,7 +598,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         // The same line the driver itself commits at (its release-velocity
         // floor starts at 0.26 of the span), plus a short fast flick.
         let meantToClose = progress >= 0.26 || (progress >= 0.10 && velocity <= -3.0)
-        // Sealed before the beat below, not after it: the driver's
+        // Said before the beat below, not after it: the driver's
         // commit already said this for an ordinary swipe, and this
         // covers a release that reached the line any other way.
         // The fallback closes under the same hold, never a resumed

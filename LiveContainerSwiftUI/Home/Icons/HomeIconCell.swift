@@ -502,9 +502,6 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     weak var probeView: UIView?
 
     private var displayLink: CADisplayLink?
-    /// A short-interval look for the container between display-link
-    /// frames; see discover(). Runs only for the length of a press.
-    private var discoveryTimer: Timer?
     private weak var sourceWindow: UIWindow?
     /// The slot's center in the source window, as the finger landed --
     /// fixed for the press, so jiggle or a reflow behind the menu cannot
@@ -556,23 +553,6 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         displayLink = link
-        // The display link alone can be a frame late: the system adds
-        // the container in answer to the gesture, in a runloop turn of
-        // its own, and if that turn commits after the link's callback
-        // for the coming frame, the container's first rendered frame
-        // is the clamped one -- the icon up out of its slot -- and the
-        // next tick snaps it back down. That one up-and-back is the
-        // jitter a long press showed. Looking every few milliseconds
-        // until the platter is in hand catches the container in the
-        // gap before that frame is drawn, so the first frame anyone
-        // sees is already shifted. The look is cheap (the windows'
-        // own subviews only; the full search stays on the link) and
-        // the timer does nothing at all once the platter is found.
-        let timer = Timer(timeInterval: 0.003, target: self,
-                          selector: #selector(discoveryTick), userInfo: nil, repeats: true)
-        timer.tolerance = 0.001
-        RunLoop.main.add(timer, forMode: .common)
-        discoveryTimer = timer
         // Logged for every dock press, taps included: if a long press
         // leaves no such line, the button's pressed state never fired
         // and the watch never started, which no later line could show.
@@ -603,8 +583,6 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         restore()
         displayLink?.invalidate()
         displayLink = nil
-        discoveryTimer?.invalidate()
-        discoveryTimer = nil
         container = nil
         platter = nil
         backdrops = []
@@ -622,77 +600,21 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         MainActor.assumeIsolated { step() }
     }
 
-    @objc private nonisolated func discoveryTick() {
-        MainActor.assumeIsolated { discover() }
-    }
-
-    /// Between frames, only while there is something to find: the
-    /// container the system adds to a window itself, looked for in
-    /// the windows' own subviews and nowhere deeper, or a platter
-    /// (or a swapped container) in one already found. Calibration
-    /// itself stays on the display link, apart from the first shift
-    /// step() applies the moment the platter is adopted, which is
-    /// the point: it lands before the container's first frame is
-    /// drawn instead of correcting it afterwards.
-    private func discover() {
-        guard displayLink != nil, !isFrozen else { return }
-        let now = CACurrentMediaTime()
-        // A press that has been going this long has its menu, or
-        // never will; the link alone keeps watch from here, so a menu
-        // left open is not woken hundreds of times a second.
-        guard now - pressedAt < 4 else {
-            discoveryTimer?.invalidate()
-            discoveryTimer = nil
-            return
-        }
-        if let container {
-            // The platter search walks the container, so between
-            // frames it is only worth it while the container is new;
-            // after that the link's once a frame is what run 27 did.
-            if container.window == nil || (platter == nil && now - containerSeenAt < 0.6) {
-                step()
-            }
-            return
-        }
-        var windows: [UIWindow] = []
-        if let sourceWindow {
-            windows.append(sourceWindow)
-            windows += sourceWindow.windowScene?.windows.filter { $0 !== sourceWindow } ?? []
-        }
-        for window in windows {
-            if let found = window.subviews.first(where: {
-                name(of: $0).contains("ContextMenuContainer")
-            }) {
-                adoptContainer(found, at: now)
-                step()
-                return
-            }
-        }
-    }
-
-    private func adoptContainer(_ found: UIView, at now: CFTimeInterval) {
-        container = found
-        containerBase = found.transform
-        containerSeenAt = now
-        log("dock menu: container \(name(of: found)) frame \(describe(found.frame)) "
-            + "in \(found.window === sourceWindow ? "source" : "other") window, "
-            + "slot \(describe(slotCenter)) icon \(Int(iconSize)) "
-            + "safeInsets t\(Int(found.safeAreaInsets.top)) b\(Int(found.safeAreaInsets.bottom)) "
-            + "l\(Int(found.safeAreaInsets.left)) r\(Int(found.safeAreaInsets.right))")
-    }
-
     // MARK: Each frame
 
-    private func step(isRetry: Bool = false) {
+    private func step() {
         let now = CACurrentMediaTime()
 
-        if container == nil {
+        guard let container else {
             if let found = findContainer() {
-                // And straight on to the platter and the first shift,
-                // in this same turn: returning here spent a whole
-                // frame with the container on screen unshifted, which
-                // was drawn as the icon lifted before it was put back.
-                adoptContainer(found, at: now)
+                self.container = found
+                containerBase = found.transform
+                containerSeenAt = now
+                log("dock menu: container \(name(of: found)) frame \(describe(found.frame)) "
+                    + "in \(found.window === sourceWindow ? "source" : "other") window, "
+                    + "slot \(describe(slotCenter)) icon \(Int(iconSize)) "
+                    + "safeInsets t\(Int(found.safeAreaInsets.top)) b\(Int(found.safeAreaInsets.bottom)) "
+                    + "l\(Int(found.safeAreaInsets.left)) r\(Int(found.safeAreaInsets.right))")
             } else if let ended = pressEndedAt, now - ended > 1.2 {
                 // Always logged, with how long the button said it was
                 // pressed: a hold whose pressed state the system cancelled
@@ -704,9 +626,8 @@ private final class HomeDockContextMenuCalibrator: NSObject {
             } else if now - pressedAt > 15 {
                 stop()
             }
-            if container == nil { return }
+            return
         }
-        guard let container else { return }
 
         guard let window = container.window else {
             // A container that leaves soon after appearing may be the
@@ -727,10 +648,6 @@ private final class HomeDockContextMenuCalibrator: NSObject {
                 didDumpHierarchy = false
                 didLogSettled = false
                 pressEndedAt = now
-                // The menu's own container may already be in the
-                // window; look now rather than next frame, for the
-                // same reason discovery does not wait a frame.
-                if !isRetry { step(isRetry: true) }
                 return
             }
             log("dock menu: gone, peak shift \(describe(peakShift)), transforms restored")
@@ -749,14 +666,6 @@ private final class HomeDockContextMenuCalibrator: NSObject {
                 return
             }
         }
-        // Not yet committed: presentation() is nil and the model
-        // would answer with where the morph is going, so shifting
-        // by it now would put the full clamp on a platter still in
-        // its slot and drop it below the dock for a frame. The next
-        // look, a few milliseconds on, finds it committed.
-        if let platter, platter.window === window, platter.layer.presentation() == nil {
-            return
-        }
         guard let platter, platter.window === window,
               let drawn = Self.drawnCenter(of: platter, in: window) else {
             // The platter left without the container. That is the drag
@@ -769,7 +678,6 @@ private final class HomeDockContextMenuCalibrator: NSObject {
             log("dock menu: platter left the container, looking again")
             self.platter = nil
             didLogSettled = false
-            if !isRetry { step(isRetry: true) }
             return
         }
 
@@ -782,20 +690,8 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         // a reset is just an error to cancel again this frame. The base
         // transform is identity in practice; a scaled or turned one
         // would only bias this by its own amount.
-        // From the container's presentation layer, not its model:
-        // drawn above was measured through the presentation layers,
-        // so it carries whatever shift the presentation has, which
-        // can lag a shift just committed to the model by a frame.
-        // Feeding the model's newer shift against that older
-        // measurement counts the last correction twice and overshoots
-        // by exactly it, then back -- a shake of its own, largest on
-        // the first, largest correction. Presentation against
-        // presentation is exact however the two are timed, and a
-        // reset by the system is still just an error to cancel.
-        let shown = CATransform3DGetAffineTransform(
-            (container.layer.presentation() ?? container.layer).transform)
-        let actual = CGPoint(x: shown.tx - containerBase.tx,
-                             y: shown.ty - containerBase.ty)
+        let actual = CGPoint(x: container.transform.tx - containerBase.tx,
+                             y: container.transform.ty - containerBase.ty)
         let shift = CGPoint(x: actual.x + target.x - drawn.x,
                             y: actual.y + target.y - drawn.y)
         guard abs(shift.x) <= Self.maximumShift, abs(shift.y) <= Self.maximumShift else {
@@ -833,10 +729,6 @@ private final class HomeDockContextMenuCalibrator: NSObject {
                 CGAffineTransform(translationX: -shift.x, y: -shift.y))
         }
         CATransaction.commit()
-        if peakShift == .zero {
-            log("dock menu: first shift \(describe(shift)) "
-                + "\(Int((CACurrentMediaTime() - containerSeenAt) * 1000))ms after container")
-        }
         appliedShift = shift
         if hypot(shift.x, shift.y) > hypot(peakShift.x, peakShift.y) { peakShift = shift }
     }

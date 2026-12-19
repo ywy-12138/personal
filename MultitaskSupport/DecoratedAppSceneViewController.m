@@ -825,6 +825,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             typeof(self) strongSelf = weakSelf;
             strongSelf.entranceAwaitingIconRect = NO;
             if (!strongSelf || strongSelf.isMinimizing) return;
+            // Pouring out of its icon instead (the first-open
+            // genie): that trip shows the window where it lands,
+            // and this entrance must not put it up whole first.
+            if (strongSelf.lc_genieRestoring) return;
             if (!strongSelf.view.hidden) {
                 strongSelf.view.alpha = 1;
                 strongSelf.view.transform = CGAffineTransformIdentity;
@@ -1422,7 +1426,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // same instant.
     if (NSDate.timeIntervalSinceReferenceDate - self.lastLightsTransitionTime < 0.35) return;
     for (DecoratedAppSceneViewController *other in DecoratedAppSceneViewController.lc_allWindows) {
-        if (other != self && !other.lightsMenuUp) {
+        // A window off stage is not touched by this: its capsule
+        // keeps the state it went into the dock with.
+        if (other != self && !other.view.hidden && !other.lightsMenuUp) {
             [other dismissLights];
         }
     }
@@ -2553,23 +2559,94 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self lc_openFullScreenWithZoomAnimated:YES];
         return;
     }
-    // A small window just launched, with the quick bar off: it grows
-    // out of the icon just tapped, the way it will shrink back into
-    // it, instead of fading up in the middle. The rect arrives
-    // synchronously right after init (LCUtils), before the plain
-    // entrance has shown a frame worth keeping; no icon on screen
-    // (a URL, a link) or the bar on leaves that entrance alone.
+    // A small window just launched: it comes out of the icon just
+    // tapped, quick bar on or off -- the icon tapped is on the Home
+    // Screen either way -- instead of fading up in the middle. The
+    // rect arrives synchronously right after init (LCUtils), before
+    // the plain entrance has shown a frame worth keeping; no icon
+    // on screen (a URL, a link), a split half, full screen or
+    // Reduce Motion leaves that entrance alone.
     if (!self.entranceAwaitingIconRect) return;
     self.entranceAwaitingIconRect = NO;
-    if ([MultitaskDockManager shared].isQuickBarEnabled
-        || self.isMaximized || self.snapSlot != 0 || self.view.hidden
+    if (self.isMaximized || self.snapSlot != 0 || self.view.hidden
         || UIAccessibilityIsReduceMotionEnabled()) return;
-    CGRect icon = [self lc_desktopIconRectInHost:self.view.superview];
+    UIView *hostView = self.view.superview;
+    CGRect icon = [self lc_desktopIconRectInHost:hostView];
     if (CGRectIsNull(icon)) return;
+    // A first launch has no guest frame to picture yet, so what
+    // pours out of the icon is the window it is becoming: a
+    // container the window's own size and corners, the app's icon
+    // centred in it, on the genie's reverse trip -- the same trip
+    // a restore takes, so the first open and every later one read
+    // as one motion. Only the icon already in memory or saved is
+    // used, never one drawn for this; with none to hand the live
+    // window simply grows out of the icon, as it always did.
+    UIImage *iconImage = [[MultitaskDockManager shared] cachedIconImageForAppUUID:self.dataUUID ?: @""
+                                                                          appName:self.title ?: @""];
+    if (!iconImage) {
+        [self.view.layer removeAllAnimations];
+        self.view.transform = CGAffineTransformIdentity;
+        self.view.alpha = 1;
+        [self lc_growLiveWindowFromRect:icon];
+        return;
+    }
+    // Said before the entrance's animations come off, so its
+    // completion -- whenever it lands -- leaves the window to
+    // this trip (see the entrance), and a second tap mid-flight
+    // leaves the trip to land (restoreFromDock).
+    self.lc_genieRestoring = YES;
     [self.view.layer removeAllAnimations];
     self.view.transform = CGAffineTransformIdentity;
-    self.view.alpha = 1;
-    [self lc_growLiveWindowFromRect:icon];
+    // Out of sight, not hidden: the guest is launching under the
+    // picture, and a hidden scene is one the system may not give
+    // a first frame to at all. Shown only where the picture
+    // lands -- any earlier, its whole rectangle would stand where
+    // the neck has not reached yet.
+    self.view.alpha = 0;
+    CGRect windowRect = self.view.frame;
+    UIView *picture = [[UIView alloc] initWithFrame:windowRect];
+    picture.userInteractionEnabled = NO;
+    UIView *body = [[UIView alloc] initWithFrame:picture.bounds];
+    body.backgroundColor = self.view.backgroundColor ?: UIColor.systemBackgroundColor;
+    body.layer.cornerRadius = self.view.layer.cornerRadius;
+    body.clipsToBounds = YES;
+    CGFloat iconSide = MIN(icon.size.width, icon.size.height);
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:iconImage];
+    iconView.contentMode = UIViewContentModeScaleAspectFit;
+    iconView.frame = CGRectMake((picture.bounds.size.width - iconSide) / 2,
+                                (picture.bounds.size.height - iconSide) / 2,
+                                iconSide, iconSide);
+    [body addSubview:iconView];
+    [picture addSubview:body];
+    CALayer *windowLayer = self.view.layer;
+    picture.layer.shadowColor = windowLayer.shadowColor;
+    picture.layer.shadowOpacity = windowLayer.shadowOpacity;
+    picture.layer.shadowRadius = windowLayer.shadowRadius;
+    picture.layer.shadowOffset = windowLayer.shadowOffset;
+    picture.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:picture.bounds cornerRadius:windowLayer.cornerRadius].CGPath;
+    [hostView addSubview:picture];
+    self.dockFlyer = picture;
+    __weak typeof(self) weakSelf = self;
+    [self lc_animateGeniePicture:picture
+                      windowRect:windowRect
+                        iconRect:icon
+                         reverse:YES
+                      completion:^{
+        // Only the current trip's completion runs (the generation
+        // guard in lc_animateGeniePicture:).
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        [picture removeFromSuperview];
+        if (!strongSelf) return;
+        strongSelf.lc_genieRestoring = NO;
+        if (strongSelf.dockFlyer == picture) strongSelf.dockFlyer = nil;
+        // Gone or hidden meanwhile (the app exited, or was put
+        // away under the animation): nothing to show here; the
+        // way back sets its own alpha.
+        if (!strongSelf.view.superview || strongSelf.view.hidden) return;
+        strongSelf.view.alpha = 1;
+        [strongSelf refreshSplitDivider];
+        [[MultitaskDockManager shared] updateStatusBarFix];
+    }];
 }
 
 - (void)lc_openFullScreenWithZoomFromRect:(CGRect)rect {
@@ -3623,10 +3700,24 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 }
 
 - (void)minimizeWindow {
-    [self dismissLights];
+    // The capsule stays as it was left -- expanded stays expanded
+    // through the dock and back out; only its first-open timer
+    // stops, so nothing shrinks it unseen. A touch anywhere else
+    // still shrinks it, exactly as before.
+    [self cancelLightsAutoDismiss];
     [self hideSnapPreview];
     [self dismissSplitPicker];
     if (self.view.hidden || self.isMinimizing) return;
+    // Still pouring out of its icon on a first open (the window
+    // at alpha 0 under the picture): that trip ends here, whole,
+    // or its superseded completion would never clear the flag and
+    // no restore would ever bring this window back.
+    if (self.lc_genieRestoring) {
+        self.lc_genieRestoring = NO;
+        [self.dockFlyer removeFromSuperview];
+        self.dockFlyer = nil;
+        self.view.alpha = 1;
+    }
     // A full-screen window has an icon to go back to: it goes home the way the
     // edge swipe does, the system shrinking its picture into that icon.
     if (self.isMaximized && self.zoomSnapshotVC) {

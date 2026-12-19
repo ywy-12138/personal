@@ -363,16 +363,6 @@ NSUInteger LCSceneHoldForeground(FBScene *scene);
 /// nonzero reasons were ever observed and the caller must fall back.
 NSUInteger LCSceneHoldDeactivated(FBScene *scene);
 void LCSceneHoldBackground(FBScene *scene);
-/// The standing inactive pause, upgraded in place to the background
-/// hold at a close gesture's commit — same deactivation reasons,
-/// foreground off, no instant with nothing standing and no values
-/// the guest could read as active, so a video paused under the
-/// finger stays paused into the icon. NO (and nothing touched) when
-/// no inactive pause stands: no hold, a foreground-active swap hold,
-/// or the background fallback already standing. The pause's old
-/// generation still releases it, so a committed close that falls
-/// back to staying resumes; any newer hold clears that claim.
-BOOL LCSceneUpgradePauseHoldToBackground(FBScene *scene);
 BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);
 BOOL LCSceneClearHold(FBScene *scene);
 /// One background write with no hold behind it, for a foreground hold

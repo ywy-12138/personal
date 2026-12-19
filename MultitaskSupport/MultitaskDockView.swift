@@ -109,6 +109,21 @@ class AppInfoProvider {
         return nil
     }
     
+    /// The app's Home Screen icon as it already stands -- in memory
+    /// or saved, the other variant until this one has been drawn --
+    /// or nil. The shared model only, and nothing drawn: this is
+    /// asked on the main thread in the middle of a launch, where a
+    /// disk search or a draw would be a hitch before the first
+    /// frame, and no icon at all is a perfectly good answer.
+    func cachedIcon(appName: String, dataUUID: String) -> UIImage? {
+        guard let appInfo = findAppInfoFromSharedModel(appName: appName, dataUUID: dataUUID) else {
+            return nil
+        }
+        let isDark = LCAppearance.isDarkIcon
+        return appInfo.cachedHomeScreenIconIsDarkIcon(isDark)
+            ?? appInfo.cachedHomeScreenIconIsDarkIcon(!isDark)
+    }
+
     public func clearCache() {
         cacheQueue.async(flags: .barrier) {
             self.infoCacheByUUID.removeAll()
@@ -1018,6 +1033,13 @@ class AppInfoProvider {
 
     /// Reads again which apps' windows are out of sight, as one is minimized
     /// or comes back.
+    /// The app's already-cached Home Screen icon, for a small
+    /// window's first open out of that icon
+    /// (DecoratedAppSceneViewController); nil when none is to hand.
+    @objc public func cachedIconImage(forAppUUID appUUID: String, appName: String) -> UIImage? {
+        AppInfoProvider.shared.cachedIcon(appName: appName, dataUUID: appUUID)
+    }
+
     @objc public func refreshWindowVisibility() {
         DispatchQueue.main.async {
             let hidden = Set(self.apps.compactMap { app -> String? in

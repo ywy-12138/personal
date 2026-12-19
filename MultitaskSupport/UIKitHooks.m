@@ -92,13 +92,6 @@ API_AVAILABLE(ios(17.0))
 /// it would sit in whatever half state the swallowed activation was
 /// meant to finish.
 @property(nonatomic) BOOL suppressedActivation;
-/// The deactivated (inactive) pause generation this background hold
-/// was upgraded from at a close gesture's commit, or 0. The window
-/// still knows the pause by that old generation alone, so its
-/// spring-back release must be able to lift the upgrade too — and
-/// only that release: any newer hold (cleanup's background hold
-/// above all) clears this, so a stale generation can never lift it.
-@property(nonatomic) NSUInteger upgradedPauseGeneration;
 /// The reassert's own push is in flight; its update must not start
 /// another (see LCSceneReassertHold).
 @property(nonatomic) BOOL reasserting;
@@ -520,7 +513,6 @@ NSUInteger LCSceneHoldForeground(FBScene *scene) {
         // by an earlier background hold is no longer owed anything
         // this hold's own push does not already say.
         state.suppressedActivation = NO;
-        state.upgradedPauseGeneration = 0;
         state.holdHasDeactivation = YES;
         state.holdDeactivationReasons = 0;
         state.generation++;
@@ -559,11 +551,9 @@ NSUInteger LCSceneHoldDeactivated(FBScene *scene) {
         // inactive: the doors already guard it whole — updates are
         // forced back to these values, a deactivation door under a
         // foreground hold is swallowed (the guest is deactivated
-        // already), and an activation is swallowed whole as a
-        // paused hold's (LCSceneSuppressActivation), never let
-        // through to be written back after the guest heard it.
+        // already), and an activation that slips through is answered
+        // by the door-exit reassert pushing the reasons back.
         state.holdForeground = YES;
-        state.upgradedPauseGeneration = 0;
         state.holdHasDeactivation = YES;
         state.holdDeactivationReasons = deactivation;
         state.generation++;
@@ -588,7 +578,6 @@ void LCSceneHoldBackground(FBScene *scene) {
     @synchronized(state) {
         state.holdActive = YES;
         state.holdForeground = NO;
-        state.upgradedPauseGeneration = 0;
         state.holdHasDeactivation = hasDeactivation;
         state.holdDeactivationReasons = deactivation;
         state.generation++;
@@ -602,101 +591,14 @@ void LCSceneHoldBackground(FBScene *scene) {
     LCSceneScheduleHoldWatchdog(scene, generation);
 }
 
-BOOL LCSceneUpgradePauseHoldToBackground(FBScene *scene) {
-    LCSceneHoldState *state = LCSceneHoldStateForScene(scene, NO);
-    if(!scene || !state) return NO;
-    NSUInteger generation, deactivation;
-    @synchronized(state) {
-        // Only the standing inactive pause upgrades. No hold (the
-        // pause never landed) and a foreground-active hold (a swap
-        // in flight) are left exactly as they are: a background hold
-        // taken here out of nowhere would have no generation the
-        // window's spring-back release knows, and a close that fell
-        // back to staying would leave the guest paused under it.
-        // Already background is the pause's own fallback, standing.
-        if(!state.holdActive || !state.holdForeground
-           || !state.holdHasDeactivation || state.holdDeactivationReasons == 0) {
-            return NO;
-        }
-        // The same hold, in the same lock: foreground off, the
-        // deactivation reasons the guest is already paused under
-        // untouched. There is no instant with no hold standing, and
-        // no values the guest could read as active — inactive goes
-        // straight to background, which is the whole point. The old
-        // generation is remembered for the window's release (see
-        // upgradedPauseGeneration); a new one stands for the
-        // watchdog, so the pause's own looks stop here.
-        state.upgradedPauseGeneration = state.generation;
-        state.holdForeground = NO;
-        state.generation++;
-        if(state.generation == 0) state.generation++;
-        generation = state.generation;
-        deactivation = state.holdDeactivationReasons;
-    }
-    LCNavLogF(@"[LCNav] scene pause hold upgraded to background at close commit scene=%p deactivationReasons=%lu generation=%lu",
-              scene, (unsigned long)deactivation, (unsigned long)generation);
-    LCScenePushSettings(scene, NO, YES, deactivation);
-    LCSceneScheduleHoldWatchdog(scene, generation);
-    return YES;
-}
-
-/// An activation a paused hold swallowed, repaid now that nothing
-/// stands over the scene — through the hooked selector on purpose:
-/// with no hold active the hook passes it straight on, and if this
-/// system has no activate at all there is nothing to repay. The
-/// caller's own foreground pin follows, so whatever settings the
-/// activation carries are not the last word.
-static void LCSceneRepaySuppressedActivation(FBScene *scene) {
-    if([scene respondsToSelector:@selector(activate)]) {
-        [scene activate];
-        return;
-    }
-    // This system has no bare activate (the device log said so in
-    // so many words), so the repayment above never landed and a
-    // reopened window stood on the caller's foreground pin alone.
-    // What it has is activate: with an update block; an empty block
-    // activates and changes nothing of ours, and it is only called
-    // when the runtime encoding really is a void method taking one
-    // block.
-    Method method = class_getInstanceMethod([scene class], @selector(activate:));
-    NSArray<NSString *> *tokens = method ? LCParseTypeEncoding(method_getTypeEncoding(method)) : @[];
-    if([tokens isEqualToArray:@[@"v", @"@", @":", @"@?"]]) {
-        LCNavLogF(@"[LCNav] scene hold: repaying suppressed activation through activate: scene=%p", scene);
-        [scene activate:^(id settings, id context) {}];
-    } else {
-        LCNavLogF(@"[LCNav] scene hold: no activation door to repay through (activate: tokens=%@) scene=%p",
-                  tokens, scene);
-    }
-}
-
 BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation) {
     LCSceneHoldState *state = LCSceneHoldStateForScene(scene, NO);
     if(!state || generation == 0) return NO;
-    BOOL owesActivation;
     @synchronized(state) {
-        // This generation's own foreground hold, or the background
-        // hold that very pause was upgraded into at a close commit:
-        // a committed close that fell back to staying resumes
-        // through here, and the upgrade must not outlive it. Any
-        // other hold — a newer swap's, cleanup's background one,
-        // whose taking cleared the upgrade — is not this release's.
-        BOOL own = state.holdForeground && state.generation == generation;
-        BOOL upgraded = !state.holdForeground
-            && state.upgradedPauseGeneration == generation;
-        if(!state.holdActive || (!own && !upgraded)) return NO;
+        if(!state.holdActive || !state.holdForeground || state.generation != generation) return NO;
         state.holdActive = NO;
-        state.upgradedPauseGeneration = 0;
-        state.generation++;
-        if(state.generation == 0) state.generation++;
-        owesActivation = state.suppressedActivation;
-        state.suppressedActivation = NO;
     }
-    LCNavLogF(@"[LCNav] scene foreground hold released scene=%p generation=%lu suppressedActivation=%d",
-              scene, (unsigned long)generation, owesActivation);
-    // A foreground-active hold never swallows an activation, so
-    // this is only ever a pause's: the guest is staying, and what
-    // the hold kept from it is owed back before the caller's pin.
-    if(owesActivation) LCSceneRepaySuppressedActivation(scene);
+    LCNavLogF(@"[LCNav] scene foreground hold released scene=%p generation=%lu", scene, (unsigned long)generation);
     return YES;
 }
 
@@ -714,14 +616,38 @@ BOOL LCSceneClearHold(FBScene *scene) {
         // Its own timer releases it.
         if(!state.holdActive || state.holdForeground) return NO;
         state.holdActive = NO;
-        state.upgradedPauseGeneration = 0;
         state.generation++;
         if(state.generation == 0) state.generation++;
         owesActivation = state.suppressedActivation;
         state.suppressedActivation = NO;
     }
     LCNavLogF(@"[LCNav] scene hold cleared scene=%p suppressedActivation=%d", scene, owesActivation);
-    if(owesActivation) LCSceneRepaySuppressedActivation(scene);
+    // The activation a background hold swallowed, repaid now that
+    // nothing stands over the scene — through the hooked selector on
+    // purpose: with no hold active the hook passes it straight on,
+    // and if this system has no activate at all there is nothing to
+    // repay. The caller's own foreground pin follows, so whatever
+    // settings the activation carries are not the last word.
+    if(owesActivation && [scene respondsToSelector:@selector(activate)]) {
+        [scene activate];
+    } else if(owesActivation) {
+        // This system has no bare activate (the device log said so
+        // in so many words), so the repayment above never landed and
+        // a reopened window stood on the caller's foreground pin
+        // alone. What it has is activate: with an update block;
+        // an empty block activates and changes nothing of ours, and
+        // it is only called when the runtime encoding really is a
+        // void method taking one block.
+        Method method = class_getInstanceMethod([scene class], @selector(activate:));
+        NSArray<NSString *> *tokens = method ? LCParseTypeEncoding(method_getTypeEncoding(method)) : @[];
+        if([tokens isEqualToArray:@[@"v", @"@", @":", @"@?"]]) {
+            LCNavLogF(@"[LCNav] scene hold cleared: repaying suppressed activation through activate: scene=%p", scene);
+            [scene activate:^(id settings, id context) {}];
+        } else {
+            LCNavLogF(@"[LCNav] scene hold cleared: no activation door to repay through (activate: tokens=%@) scene=%p",
+                      tokens, scene);
+        }
+    }
     return YES;
 }
 
@@ -858,44 +784,21 @@ void hook_FBScene_updateSettingsWithTransitionBlock(FBScene* self, SEL _cmd, UIA
 /// the watchdog only ever answering after the fact. The update and
 /// the reconfigure get the hold inside their own blocks and the
 /// reassert on return, like every other door. Activation itself is
-/// swallowed under any paused hold, background or inactive — under
-/// a foreground-active one, or none, it passes untouched — and
-/// remembered, so lifting the hold repays it.
-static BOOL LCSceneSuppressActivation(FBScene *scene, NSString *via);
-
+/// swallowed only under a background hold — under a foreground one,
+/// or none, it passes untouched — and remembered, so clearing the
+/// hold repays it (see LCSceneClearHold).
 void hook_FBScene_performUpdate(FBScene* self, SEL _cmd, void (^updateBlock)(UIMutableApplicationSceneSettings *, FBSSceneTransitionContext *)) {
     LCSceneDoorEnter(self);
     if(!updateBlock) {
-        // No block is activation and nothing else.
-        if(!LCSceneSuppressActivation(self, @"performUpdate")) {
-            [self hook_performUpdate:updateBlock];
-        }
+        [self hook_performUpdate:updateBlock];
         LCSceneDoorExitAndReassert(self, @"performUpdate");
         return;
     }
     __weak FBScene *weakScene = self;
-    void (^wrapped)(UIMutableApplicationSceneSettings *, FBSSceneTransitionContext *) =
-        ^(UIMutableApplicationSceneSettings *settings, FBSSceneTransitionContext *context) {
+    [self hook_performUpdate:^(UIMutableApplicationSceneSettings *settings, FBSSceneTransitionContext *context) {
         updateBlock(settings, context);
         LCSceneApplyHold(weakScene, settings, @"performUpdate");
-    };
-    if([self respondsToSelector:@selector(_performUpdateWithoutActivation:)]
-       && LCSceneSuppressActivation(self, @"performUpdate")) {
-        // A paused guest — inactive under a close gesture, or
-        // background on its way home — must not be activated at
-        // all, not activated and then written back: the block above
-        // governs what the update carries, but the activation half
-        // of this call lands after it, inside the same call, and
-        // the diff it commits reaches the guest before the door's
-        // reassert can answer it. That round trip is a video
-        // playing for a beat inside a shrinking picture. So the
-        // update runs with the activation taken out of it, exactly
-        // as a swallowed generic activation's block does, and the
-        // activation is owed back when the hold lifts.
-        [self _performUpdateWithoutActivation:wrapped];
-    } else {
-        [self hook_performUpdate:wrapped];
-    }
+    }];
     // The whole point of this door: whatever the activation half of
     // the call did after the block, asked about in the same turn.
     LCSceneDoorExitAndReassert(self, @"performUpdate");
@@ -926,30 +829,18 @@ void hook_FBScene_configureParameters(FBScene* self, SEL _cmd, void (^parameters
     LCSceneDoorExitAndReassert(self, @"configureParameters");
 }
 
-/// YES when this activation is the hold's to swallow: any paused
-/// hold — background, or the foreground-but-deactivated inactive a
-/// close gesture stands under. Background only was the flash: the
-/// inactive hold reads as foreground, so an activation the hosting
-/// controller answered a dismissal with passed straight through,
-/// its diff reached the guest as active, and only the door's
-/// reassert (or cleanup's background hold) paused it again — a
-/// video playing for a beat on its way into the icon. A
-/// foreground-active hold still lets every activation pass, so a
-/// swap, a small window and a split never lose one. Logged every
-/// time: activations under a hold are rare, and which door the
-/// hosting controller really uses is the question a device log
-/// should answer outright.
+/// YES when this activation is the hold's to swallow. Background
+/// hold only, and logged every time: activations under a hold are
+/// rare, and which door the hosting controller really uses is the
+/// question a device log should answer outright.
 static BOOL LCSceneSuppressActivation(FBScene *scene, NSString *via) {
     LCSceneHoldState *state = LCSceneHoldStateForScene(scene, NO);
     if(!scene || !state) return NO;
     @synchronized(state) {
-        BOOL paused = state.holdActive
-            && (!state.holdForeground
-                || (state.holdHasDeactivation && state.holdDeactivationReasons != 0));
-        if(!paused) return NO;
+        if(!state.holdActive || state.holdForeground) return NO;
         state.suppressedActivation = YES;
     }
-    LCNavLogF(@"[LCNav] scene activation suppressed under paused hold via=%@ scene=%p sceneClass=%@",
+    LCNavLogF(@"[LCNav] scene activation suppressed under background hold via=%@ scene=%p sceneClass=%@",
               via, scene, NSStringFromClass([scene class]));
     return YES;
 }
