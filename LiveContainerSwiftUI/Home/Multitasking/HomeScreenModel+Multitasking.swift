@@ -60,8 +60,17 @@ extension HomeScreenModel {
         let defaults = UserDefaults.standard
         defaults.set(false, forKey: "LCNextLaunchMaximizedOverride")
         defaults.set(Date().timeIntervalSinceReferenceDate, forKey: "LCNextLaunchMaximizedOverrideStamp")
+        // The icon whose menu this was, exactly as a tap notes it:
+        // without it the window had no icon to genie out of and faded
+        // up in the middle, while the same app tapped in small-window
+        // mode pours out of its icon.
+        let item = app.homeKey.map(HomeItem.app)
+        let iconRect = item.flatMap(iconFrame(of:))
+        if iconRect != nil, let item {
+            LCZoomCoverState.shared.noteSource(item.id, bundleId: app.bundleIdentifier, relativeBundlePath: app.appInfo.relativeBundlePath)
+        }
         Task {
-            let didOpen = await coordinator.open(app, multitask: true)
+            let didOpen = await coordinator.open(app, multitask: true, sourceRect: iconRect)
             if !didOpen {
                 defaults.removeObject(forKey: "LCNextLaunchMaximizedOverride")
                 defaults.removeObject(forKey: "LCNextLaunchMaximizedOverrideStamp")
