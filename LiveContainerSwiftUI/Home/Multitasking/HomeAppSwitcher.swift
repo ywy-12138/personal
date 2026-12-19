@@ -89,12 +89,19 @@ enum HomeAppSwitcher {
         // small or split window. The rest keep launch order to its
         // left, which read from the front window leftwards is most
         // recently launched first, as iOS lays them.
-        let front = MultitaskDockManager.shared.windowHostingView.subviews.reversed().lazy
-            .filter { !$0.isHidden && $0.alpha >= 0.1 }
-            .compactMap { $0._viewDelegate() as? DecoratedAppSceneViewController }
-            .first { decorated in entries.contains { $0.decorated === decorated } }
+        let hosted: [UIView] = MultitaskDockManager.shared.windowHostingView.subviews.reversed()
+        var front: DecoratedAppSceneViewController? = nil
+        for subview in hosted where !subview.isHidden && subview.alpha >= 0.1 {
+            guard let decorated = subview._viewDelegate() as? DecoratedAppSceneViewController
+            else { continue }
+            if entries.contains(where: { $0.decorated === decorated }) {
+                front = decorated
+                break
+            }
+        }
         if let front, let index = entries.firstIndex(where: { $0.decorated === front }) {
-            entries.append(entries.remove(at: index))
+            let entry = entries.remove(at: index)
+            entries.append(entry)
         }
         _ = present(entries: entries, frozenBackdrop: nil, locksInteraction: false)
     }
@@ -179,7 +186,7 @@ enum HomeAppSwitcher {
     /// follows, so a window being brought forward finds the stage exactly
     /// as its own entrance expects it, its genie picture included.
     static func dismiss(animated: Bool, then: (() -> Void)? = nil) {
-        guard let window, let controller else {
+        guard let window = self.window, let controller = self.controller else {
             then?()
             return
         }
@@ -274,7 +281,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIScrollVie
     private var openingIndex: Int?
 
     init(entries: [Entry], frozenBackdrop: UIView?, locksInteraction: Bool) {
-        cards = entries.map(HomeAppSwitcherCard.init)
+        cards = entries.map { entry in HomeAppSwitcherCard(entry) }
         openingIndex = entries.count - 1
         self.frozenBackdrop = frozenBackdrop
         isInteractionLocked = locksInteraction
