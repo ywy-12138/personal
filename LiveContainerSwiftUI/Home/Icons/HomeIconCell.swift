@@ -522,6 +522,13 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     private var appliedShift = CGPoint.zero
     private var peakShift = CGPoint.zero
     private var isFrozen = false
+    private var platterSeenAt: CFTimeInterval = 0
+    private var didLogSettled = false
+    private var didLogWildShift = false
+    /// How many times a container left the window soon after appearing
+    /// and was looked for again: the highlight's container being swapped
+    /// for the menu's must not end the watch, but a dismissal must.
+    private var containerLosses = 0
 
     /// The most shift any safe-area clamp could ask for: the dock needs
     /// about 18 points, a landscape dock's edge or an end icon less.
@@ -546,6 +553,10 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         displayLink = link
+        // Logged for every dock press, taps included: if a long press
+        // leaves no such line, the button's pressed state never fired
+        // and the watch never started, which no later line could show.
+        log("dock menu: press, slot \(describe(slotCenter)) icon \(Int(iconSize))")
     }
 
     /// The finger left, or the system cancelled the press as it presented
@@ -579,6 +590,9 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         peakShift = .zero
         isFrozen = false
         didDumpHierarchy = false
+        didLogSettled = false
+        didLogWildShift = false
+        containerLosses = 0
         pressEndedAt = nil
     }
 
@@ -601,12 +615,13 @@ private final class HomeDockContextMenuCalibrator: NSObject {
                     + "slot \(describe(slotCenter)) icon \(Int(iconSize)) "
                     + "safeInsets t\(Int(found.safeAreaInsets.top)) b\(Int(found.safeAreaInsets.bottom)) "
                     + "l\(Int(found.safeAreaInsets.left)) r\(Int(found.safeAreaInsets.right))")
-            } else if let ended = pressEndedAt, now - ended > 0.8 {
-                // A tap is not worth a log line; a hold that produced no
-                // container we can recognise is.
-                if ended - pressedAt > 0.35 {
-                    log("dock menu: no context-menu container found, system menu left alone")
-                }
+            } else if let ended = pressEndedAt, now - ended > 1.2 {
+                // Always logged, with how long the button said it was
+                // pressed: a hold whose pressed state the system cancelled
+                // early, before the menu appeared, is exactly the case a
+                // duration threshold here would have hidden.
+                log("dock menu: no context-menu container found "
+                    + "(pressed \(Int((ended - pressedAt) * 1000))ms), system menu left alone")
                 stop()
             } else if now - pressedAt > 15 {
                 stop()
@@ -615,6 +630,26 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         }
 
         guard let window = container.window else {
+            // A container that leaves soon after appearing may be the
+            // highlight's, swapped for the menu's own; ending the watch
+            // there would leave the real menu uncalibrated with nothing
+            // in the log but this line. Look again a couple of times --
+            // the press-ended grace above bounds each look, and the
+            // platter still has to be found near this slot -- and only
+            // a container that lived a while is taken for a dismissal.
+            if !isFrozen, containerLosses < 2, now - containerSeenAt < 2 {
+                containerLosses += 1
+                log("dock menu: container left after \(Int((now - containerSeenAt) * 1000))ms, looking again")
+                restore()
+                self.container = nil
+                platter = nil
+                backdrops = []
+                appliedShift = .zero
+                didDumpHierarchy = false
+                didLogSettled = false
+                pressEndedAt = now
+                return
+            }
             log("dock menu: gone, peak shift \(describe(peakShift)), transforms restored")
             stop()
             return
@@ -633,19 +668,53 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         }
         guard let platter, platter.window === window,
               let drawn = Self.drawnCenter(of: platter, in: window) else {
-            // The platter left without the container: the drag has it.
-            freeze(reason: "platter left the container")
+            // The platter left without the container. That is the drag
+            // taking it -- which HomeIconCell freezes through the model
+            // -- or the system swapping the highlight's platter for the
+            // menu's, and freezing here would leave the real menu
+            // uncalibrated for good. Look again instead: a drag's
+            // container is on its way out, and nothing found near the
+            // slot means nothing is shifted.
+            log("dock menu: platter left the container, looking again")
+            self.platter = nil
+            didLogSettled = false
             return
         }
 
         let target = targetCenter(in: window)
-        let shift = CGPoint(x: appliedShift.x + target.x - drawn.x,
-                            y: appliedShift.y + target.y - drawn.y)
+        // Feedback from the transform the container actually has, not
+        // the one last applied: if the system's layout or animation
+        // resets it, the applied shift would be added to the error it
+        // no longer cancels, doubling every frame until the limit
+        // below froze the watch with the menu still clamped. Read back,
+        // a reset is just an error to cancel again this frame. The base
+        // transform is identity in practice; a scaled or turned one
+        // would only bias this by its own amount.
+        let actual = CGPoint(x: container.transform.tx - containerBase.tx,
+                             y: container.transform.ty - containerBase.ty)
+        let shift = CGPoint(x: actual.x + target.x - drawn.x,
+                            y: actual.y + target.y - drawn.y)
         guard abs(shift.x) <= Self.maximumShift, abs(shift.y) <= Self.maximumShift else {
-            freeze(reason: "shift \(describe(shift)) past any clamp")
+            // One wild frame -- the platter measured mid-swap, or a
+            // neighbouring icon's menu -- must not freeze the watch;
+            // the frame is skipped and the last good shift stays, which
+            // is all freezing would have drawn anyway. A real drag out
+            // is frozen through the model.
+            if !didLogWildShift {
+                didLogWildShift = true
+                log("dock menu: shift \(describe(shift)) past any clamp, frame skipped "
+                    + "drawn \(describe(drawn)) slot \(describe(target)) actual \(describe(actual))")
+            }
             return
         }
-        guard abs(shift.x - appliedShift.x) > 0.01 || abs(shift.y - appliedShift.y) > 0.01 else { return }
+        if !didLogSettled, now - platterSeenAt > 0.7 {
+            didLogSettled = true
+            log("dock menu: settled drawn \(describe(drawn)) slot \(describe(target)) "
+                + "applied \(describe(appliedShift)) actual \(describe(actual)) "
+                + "platter bounds \(describe(platter.bounds)) frame \(describe(platter.frame)) "
+                + "container frame \(describe(container.frame))")
+        }
+        guard abs(shift.x - actual.x) > 0.01 || abs(shift.y - actual.y) > 0.01 else { return }
         apply(shift)
     }
 
@@ -727,27 +796,38 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     }
 
     private func findContainer(in window: UIWindow) -> UIView? {
-        var controller = window.rootViewController?.presentedViewController
-        while let presented = controller {
-            let presentation = presented.presentationController.map { name(of: $0) } ?? ""
-            if name(of: presented).contains("ContextMenu") || presentation.contains("ContextMenu"),
-               presented.view.window === window {
-                return presented.view
-            }
-            controller = presented.presentedViewController
-        }
-        // The container the system adds to the window itself, or, if it
-        // has been renamed, any large context-menu view near the top of
-        // it. Large, so a hold's highlight is never taken for the menu.
+        // The container the system adds to the window itself
+        // (_UIContextMenuContainerView, still so named on iOS 27) is
+        // asked for first. A presented controller named for the context
+        // menu may also exist, but its view need not be that container
+        // -- it can be the actions' or the preview's own, with no
+        // platter inside it -- and taking it first locked the watch
+        // onto a view the platter search could never succeed in, with
+        // no second look. Large, below, so a hold's highlight is never
+        // taken for the menu.
         let views = descendants(of: window, depth: 3, limit: 400)
         if let named = views.first(where: { name(of: $0.view).contains("ContextMenuContainer") }) {
             return named.view
         }
-        return views.first {
+        if let large = views.first(where: {
             name(of: $0.view).contains("ContextMenu")
                 && $0.view.bounds.width >= window.bounds.width / 2
                 && $0.view.bounds.height >= window.bounds.height / 2
-        }?.view
+        }) {
+            return large.view
+        }
+        var controller = window.rootViewController?.presentedViewController
+        while let presented = controller {
+            let presentation = presented.presentationController.map { name(of: $0) } ?? ""
+            if name(of: presented).contains("ContextMenu") || presentation.contains("ContextMenu"),
+               presented.view.window === window,
+               presented.view.bounds.width >= window.bounds.width / 2,
+               presented.view.bounds.height >= window.bounds.height / 2 {
+                return presented.view
+            }
+            controller = presented.presentedViewController
+        }
+        return nil
     }
 
     private func adoptPlatter(in container: UIView, window: UIWindow) {
@@ -760,10 +840,10 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         /// About the icon's size -- the platter's own bounds may carry its
         /// glass and shadow padding, and its growth is a transform over
         /// them -- roughly square, and near the slot it was clamped from.
-        func isIconSized(_ view: UIView, reach: CGFloat) -> Bool {
+        func isIconSized(_ view: UIView, reach: CGFloat, most: CGFloat = 2.2) -> Bool {
             let size = view.bounds.size
-            guard size.width >= iconSize * 0.7, size.width <= iconSize * 2.2,
-                  size.height >= iconSize * 0.7, size.height <= iconSize * 2.2,
+            guard size.width >= iconSize * 0.7, size.width <= iconSize * most,
+                  size.height >= iconSize * 0.7, size.height <= iconSize * most,
                   size.width / max(size.height, 1) > 0.65,
                   size.width / max(size.height, 1) < 1.5 else { return false }
             let middle = center(of: view)
@@ -773,7 +853,12 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         // Breadth first throughout, so the shallowest match wins: the
         // platter itself, not the snapshot inside it.
         var found: (view: UIView, tier: String)?
-        if let match = views.first(where: { name(of: $0.view).contains("Platter") && isIconSized($0.view, reach: 160) }) {
+        // A platter by name is allowed to be larger: its bounds may
+        // carry a wide soft shadow around a 68-point icon, and its
+        // center is the icon's however much padding is symmetric
+        // around it. The shift limit still refuses anything whose
+        // center is not really the slot's.
+        if let match = views.first(where: { name(of: $0.view).contains("Platter") && isIconSized($0.view, reach: 200, most: 3.2) }) {
             found = (match.view, "platter name")
         } else if let match = views.first(where: {
             name(of: $0.view).contains("ContextMenu") && name(of: $0.view).contains("Preview")
@@ -788,8 +873,15 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         guard let found else { return }
 
         platter = found.view
+        platterSeenAt = CACurrentMediaTime()
+        // On a second adoption the old backdrops still carry the
+        // inverse shift; put them back before their transforms are
+        // read as bases again, then re-apply the shift in force so the
+        // new set is held against it from this frame.
+        for backdrop in backdrops { backdrop.view.transform = backdrop.base }
         backdrops = []
         collectBackdrops(in: container, depth: 3, window: window, platter: found.view)
+        if appliedShift != .zero { apply(appliedShift) }
         log("dock menu: platter \(name(of: found.view)) (\(found.tier)) "
             + "bounds \(describe(found.view.bounds)) center \(describe(center(of: found.view))) "
             + "slot \(describe(target)), backdrops "

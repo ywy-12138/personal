@@ -115,6 +115,15 @@ final class HomeNativeZoomMirror {
     /// swipe that meant to close from one that sprang back — and close it
     /// itself, animated, if no system interaction ever took the gesture.
     var onEdgeInteractionEnded: ((CGFloat, CGFloat) -> Void)?
+    /// The hand let go past the commit line: this swipe is closing,
+    /// said the instant it is decided — before the synthetic drive
+    /// home, before the gesture is ended to the system, and so well
+    /// before `onEdgeInteractionEnded`, which a driven release only
+    /// reports at the end of the drive. The guest's chance to put
+    /// its pause beyond resuming while the picture is still under
+    /// the driver's hand; a spring-back never fires it. Nil for
+    /// Settings/Sources, which have no guest to pause.
+    var onEdgeInteractionCommitted: (() -> Void)?
     /// A finger just landed on a strip, before any swipe: the owner's
     /// chance to capture the close picture now, so the synchronous
     /// snapshot of a remote scene is paid at touch-down instead of on
@@ -412,6 +421,7 @@ final class HomeNativeZoomMirror {
         gesture.onEnded = { [weak self] progress, velocity in
             self?.onEdgeInteractionEnded?(progress, velocity)
         }
+        gesture.onCommitted = { [weak self] in self?.onEdgeInteractionCommitted?() }
         gesture.onTouchBegan = { [weak self] window in
             // The surest scan there is: a finger is on the edge, the
             // presentation has long settled, and whatever dismissal
@@ -1039,6 +1049,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// Release progress (a share of the span) and velocity; (0, 0) when
     /// the touch was cancelled rather than let go.
     var onEnded: ((CGFloat, CGFloat) -> Void)?
+    /// The release crossed the commit line (see the mirror's
+    /// `onEdgeInteractionCommitted`): fired once, at the decision,
+    /// before the drive home or the ended that follows it.
+    var onCommitted: (() -> Void)?
     /// A finger just landed on a strip: the owner's chance for one last,
     /// surest scan for the system's dismissal interaction.
     var onTouchBegan: ((UIWindow) -> Void)?
@@ -1153,10 +1167,35 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private var currentVelocity: CGFloat = 0
     private var hasBegun = false
     private var currentTranslation: CGPoint = .zero
-    /// The native pinch-dismiss targets, also called directly with one last
-    /// changed update when a short swipe is released so their cached progress
-    /// sees the commit values before the ended event.
+    /// The native pinch-dismiss targets, also called directly with the
+    /// changed updates of a release completion (see below), which run
+    /// after the finger has left and so cannot ride a touch event.
     var systemTargets: [(target: AnyObject, action: Selector)] = []
+
+    /// A committed release the hand did not carry far enough, being
+    /// driven the rest of the way (see `startReleaseCompletion`).
+    /// While one stands, this recognizer is still mid-gesture as far
+    /// as the system is concerned: the tracked touch is kept, new
+    /// touches are turned away, and `reset` leaves the values alone.
+    private struct ReleaseCompletion {
+        let edge: LCEdgeSide
+        let width: CGFloat
+        let height: CGFloat
+        /// Outward travel at release, and the travel being driven to.
+        let startTravel: CGFloat
+        let targetTravel: CGFloat
+        /// The hand's vertical offset at release, held: the screen
+        /// keeps the height it was let go at while it shrinks, the
+        /// fitted room under it only growing.
+        let dy: CGFloat
+        let startedAt: TimeInterval
+        let duration: TimeInterval
+        /// What the owner is told when the gesture really ends.
+        let progress: CGFloat
+        let releaseVelocity: CGFloat
+    }
+    private var releaseCompletion: ReleaseCompletion?
+    private var releaseDisplayLink: CADisplayLink?
 
     private var window: UIWindow? {
         (view as? UIWindow) ?? view?.window ?? driverWindow
@@ -1167,7 +1206,16 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         samples.removeAll()
     }
 
-    func releaseSystemPinchIfNeeded() {}
+    /// Teardown's way out of a release completion: the cover is going
+    /// away under it, so the drive stops where it stands and nobody
+    /// is told a gesture ended — the owner tearing this down already
+    /// knows. A no-op on every ordinary path, which clears the
+    /// completion before it can be called.
+    func releaseSystemPinchIfNeeded() {
+        releaseDisplayLink?.invalidate()
+        releaseDisplayLink = nil
+        releaseCompletion = nil
+    }
 
     /// 尚未开始驱动系统关闭交互时悄悄放弃跟踪（例如第二根手指落下，这是
     /// 真正的双指捏合）。绝不能把 state 设成 .cancelled：那会通知系统
@@ -1211,6 +1259,13 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         // 不调用 super：单指捏合会被系统判失败，这里自己驱动状态。
+        // A release is still being driven to its close: a finger
+        // landing inside those few frames is landing on a cover that
+        // is already leaving, and must not restart the driver under it.
+        if releaseCompletion != nil {
+            for touch in touches { ignore(touch, for: event) }
+            return
+        }
         guard let window else { return }
         guard isTrackingEnabled else {
             // The entrance is still running. The strip has claimed the
@@ -1343,19 +1398,18 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let width = max(window.bounds.width, 320)
         let height = max(window.bounds.height, 320)
         let anchorX = anchorX(for: edge, width: width)
-        func updateReportedPoint() {
-            // The native zoom interaction moves the screen opposite
-            // the pinch centroid vertically in this presentation.
-            // Mirror the finger's vertical offset around where it
-            // started so the screen follows the hand up and down in
-            // the same direction. Guest included: freezing its
-            // centroid y (device: c=(12,530) every frame) changed
-            // nothing on screen, and Settings' mirrored y is the
-            // accepted behaviour.
-            let mirroredY = min(max(startPoint.y - dy, 0), height)
-            reportedPoint = CGPoint(x: anchorX, y: mirroredY)
-        }
-        updateReportedPoint()
+        // The centroid never moves for the whole swipe: the edge the
+        // finger came from, at the height it landed. On device the
+        // interaction plainly anchors on the centroid it is handed at
+        // began and does not re-read it while changing — mirroring the
+        // finger's vertical offset into the centroid (with translation
+        // y cleared) left the shrunken screen unable to move up or
+        // down at all, however far the hand travelled. Vertical
+        // following therefore belongs in the translation, the one
+        // input proven to move the picture (see `fittedTranslation`),
+        // and a centroid that stays put is also the fixed pivot that
+        // translation is fitted against.
+        reportedPoint = CGPoint(x: anchorX, y: startPoint.y)
 
         let isHorizontal: Bool
         switch edge {
@@ -1364,19 +1418,19 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         case .left:
             isHorizontal = dx > 3 && abs(dx) > abs(dy) * 0.8
         }
-        if !isHorizontal {
-            if hasBegun {
-                // Keep following vertical finger motion, and keep the fitted
-                // translation so the screen never leaves the display.
-                currentTranslation = fittedTranslation(dx: dx, dy: dy,
-                                                       scale: currentScale,
-                                                       anchorX: anchorX, anchorY: point.y,
-                                                       width: width, height: height)
-            } else {
-                currentTranslation = CGPoint(x: dx, y: dy)
-            }
+        if !isHorizontal, !hasBegun {
+            currentTranslation = CGPoint(x: dx, y: dy)
             return
         }
+        // Once begun, every move is driven, horizontal or not. This
+        // gate used to return here for a begun swipe too, values
+        // updated but no changed ever dispatched, so the moment the
+        // hand travelled more up or down than across — exactly the
+        // move that should carry the shrunken screen with it — the
+        // system simply stopped hearing from the finger. Pulling
+        // back toward the edge was silenced the same way, freezing
+        // the scale wherever the last horizontal frame left it
+        // instead of growing the screen back to full.
 
         if !hasBegun {
             // 还没开始驱动系统前，如果第二根手指也在场就是双指捏合，安静放弃。
@@ -1406,7 +1460,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         samples.append((time, point))
         samples.removeAll { time - $0.time > 0.1 }
 
-        let travel = abs(dx)
+        // Outward only, signed by the edge: identical to `abs(dx)` for
+        // every frame of a swipe heading across, but a hand pulled
+        // back past where it landed now reads as no travel and a
+        // scale of 1, instead of shrinking the screen again on the
+        // wrong side of its own starting point.
+        let travel = max(0, edge == .left ? dx : -dx)
         // Constant, modest shrink: the screen follows the finger through the
         // translation, and the pivot adds a steady fraction of opposite-side
         // drift for the whole swipe.
@@ -1422,7 +1481,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             dx: dx,
             dy: dy,
             scale: currentScale,
-            anchorX: anchorX, anchorY: reportedPoint.y,
+            anchorX: anchorX, anchorY: startPoint.y,
             width: width, height: height)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
             // Signed by the swipe direction so pulling back toward the edge
@@ -1494,10 +1553,29 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
     }
 
-    /// Horizontal translation that keeps the scaled screen inside the display
-    /// with a small margin. Vertical following comes from the mirrored pinch
-    /// centroid, so the translation stays purely horizontal to avoid opposing
-    /// the centroid's vertical motion.
+    /// Translation that keeps the scaled screen inside the display:
+    /// horizontally with a small margin, vertically the finger's own
+    /// `dy`, whole, until the shrunken screen's top or bottom would
+    /// leave the display. That is the system's own pinch behaviour —
+    /// the content under the centroid travels with the hand — with
+    /// the room to travel growing exactly as the screen shrinks, and
+    /// no extra attenuation: `translation(in:)` already converts
+    /// this window-space vector through `coordinateView`, the same
+    /// conversion the accepted horizontal following rides, so up and
+    /// down match across in sign and size by construction.
+    ///
+    /// `anchorY` must be the fixed pivot the interaction anchored on
+    /// at began (`startPoint.y`), never the finger's current height.
+    /// Fitting against the moving finger is what ran the screen
+    /// backwards on device: every point the hand moved down raised
+    /// the anchor, which shrank the room below by that point times
+    /// `1 - scale`, so past the clamp the reported y *fell* as the
+    /// finger descended. Clearing y and mirroring the centroid
+    /// instead only traded backwards for frozen, because the
+    /// centroid is not re-read while changing. No vertical margin,
+    /// unlike x: the bounds then always contain zero, so a purely
+    /// horizontal swipe reports y = 0 at every scale and the screen
+    /// never drifts toward the middle on its own.
     private func fittedTranslation(dx: CGFloat, dy: CGFloat, scale: CGFloat,
                                    anchorX: CGFloat, anchorY: CGFloat,
                                    width: CGFloat, height: CGFloat) -> CGPoint {
@@ -1505,7 +1583,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let minX = marginX - anchorX * (1 - scale)
         let maxX = (width - anchorX) * (1 - scale) - marginX
         let x = minX <= maxX ? min(max(dx, minX), maxX) : (minX + maxX) / 2
-        return CGPoint(x: x, y: 0)
+        let minY = -anchorY * (1 - scale)
+        let maxY = (height - anchorY) * (1 - scale)
+        let y = min(max(dy, minY), maxY)
+        return CGPoint(x: x, y: y)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -1520,52 +1601,91 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // used to swallow the release whole, leaving the guest cover with
         // an unsettled interaction, a hidden live scene and no fallback.
         if hasBegun {
-            // The guest cover's own measure of the swipe, taken before the
-            // release commit below floors the velocity: progress over the
+            // The guest cover's own measure of the swipe, taken before
+            // anything below touches the velocity: progress over the
             // span its fallback was tuned against, and the hand's real
             // release velocity.
             var progress: CGFloat = 0
             let releaseVelocity = currentVelocity
-            // 右缘单指滑动比左缘更常遇到短距离松手：系统捏合关闭的完成判定
-            // 绑在捏合中心点离开起点的位移上（3.8.88.12 能收起就是因为松手把
-            // 中心点移到了手指处，而后续版本把中心点固定在边缘，所以无论怎么
-            // 改 scale / translation 都回弹）。松手时把中心点推进到屏幕中部，
-            // 同时按新支点重算位移，让缩放后的界面仍钉在原来的屏幕范围内——
-            // 视觉位置完全不变，但系统能读到已经越过完成阈值的中心点位移。
             if let window, let edge = startEdge {
                 let width = max(window.bounds.width, 320)
                 let height = max(window.bounds.height, 320)
-                let travel = abs(latestPoint.x - startPoint.x)
-                // A swipe whose only moved event was the identity
-                // began (see touchesMoved) still releases with the
-                // scale its travel earned, never scale 1.
-                if currentScale >= 1, travel > 0 {
-                    currentScale = max(0.22, 1 - travel / width)
-                }
-                progress = travel / (width * 0.48)
-                let commitTravel = max(8, width * 0.02)
+                let dx = latestPoint.x - startPoint.x
+                let dy = latestPoint.y - startPoint.y
                 let outward: CGFloat = edge == .left ? 1 : -1
-                let baseAnchorX = anchorX(for: edge, width: width)
+                // Outward, signed, as in touchesMoved: a hand pulled
+                // back to the edge it came from has travelled nothing,
+                // whatever side of its landing point it stops on.
+                let travel = max(0, outward * dx)
+                progress = travel / (width * 0.48)
+                // The natural values where the finger actually left,
+                // which a fast hand can be a frame past its last moved
+                // event: the same scale and fitted translation the
+                // drag itself would have reported there, centroid
+                // still on its edge at the height it landed.
+                currentScale = max(0.22, 1 - travel / width)
+                currentTranslation = fittedTranslation(
+                    dx: dx, dy: dy, scale: currentScale,
+                    anchorX: anchorX(for: edge, width: width),
+                    anchorY: startPoint.y, width: width, height: height)
+                // The one line between closing and springing back, and
+                // it is the hand's, not the system's: a swipe that
+                // travelled this far and let go meant to go home, and
+                // one pulled back inside it meant to stay. Twelve
+                // points is past a landing finger's wander and well
+                // inside the smallest deliberate swipe; because it is
+                // read off the travel at release, dragging halfway
+                // across and back to the edge springs back to full
+                // screen exactly as before, guest resuming with it.
+                let commitTravel = max(12, width * 0.03)
                 if travel >= commitTravel {
-                    let releaseAnchorX = baseAnchorX + outward * width * 0.5
-                    currentTranslation = fittedTranslation(
-                        dx: outward * width,
-                        dy: 0,
-                        scale: currentScale,
-                        anchorX: releaseAnchorX,
-                        anchorY: reportedPoint.y,
-                        width: width,
-                        height: height
-                    )
-                    reportedPoint = CGPoint(x: releaseAnchorX, y: reportedPoint.y)
-                    currentVelocity = min(currentVelocity, -8.0)
-                    // Deliver one changed update with the displaced centroid
-                    // while the state is still `.changed`, then end normally.
-                    for pair in systemTargets where state == .began || state == .changed {
-                        (pair.target as? NSObject)?.perform(pair.action, with: self)
+                    // Committed is committed in what the owner hears
+                    // too: the guest cover reads progress to tell a
+                    // swipe that meant to close from one that sprang
+                    // back, and its fallback is the net under a system
+                    // interaction that was never found, or that bounces
+                    // anyway. A short swipe's raw progress read as a
+                    // spring-back there.
+                    progress = max(progress, 1)
+                    // Closing, from this instant — not from the end
+                    // of the drive below, and not from the ended
+                    // the system is about to be handed. The owner
+                    // seals the guest's pause here, so nothing the
+                    // dismissal provokes can play it for a beat on
+                    // its way into the icon.
+                    onCommitted?()
+                    if travel < width * 0.54, !systemTargets.isEmpty,
+                       state == .began || state == .changed {
+                        // Short of where the system finishes a dismissal
+                        // itself: drive it the rest of the way first,
+                        // and end the gesture only once it is there.
+                        // Nothing is settled, reported or cleared here —
+                        // the completion owns all of that, and the guest
+                        // stays paused under the shrinking picture until
+                        // it does.
+                        startReleaseCompletion(edge: edge, travel: travel, dy: dy,
+                                               width: width, height: height,
+                                               progress: progress,
+                                               releaseVelocity: releaseVelocity)
+                        return
                     }
+                    // Far enough that the system closes it on the spot,
+                    // as it always has past the middle of the screen.
+                    // Only the velocity is floored, and gently: a hand
+                    // that dragged there and stopped reports none, and
+                    // -2.5 is an ordinary flick's worth (about a
+                    // thousand points a second of finger on this
+                    // screen), where the -8 this used to claim was
+                    // three times any real hand and still bought
+                    // nothing on a short swipe.
+                    currentVelocity = min(currentVelocity, -2.5)
+                    LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f decision=close-now",
+                             diagnosticLabel, edge == .left ? "left" : "right",
+                             travel, currentScale, currentVelocity)
                 } else {
-                    reportedPoint = CGPoint(x: baseAnchorX, y: reportedPoint.y)
+                    LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f decision=spring-back",
+                             diagnosticLabel, edge == .left ? "left" : "right",
+                             travel, currentScale, currentVelocity)
                 }
             } else {
                 reportedPoint = latestPoint
@@ -1583,7 +1703,141 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         releaseSystemPinchIfNeeded()
     }
 
+    /// A committed swipe the hand let go of early, carried the rest
+    /// of the way by driving the interaction exactly as the finger
+    /// was driving it — the same edge centroid, the same
+    /// scale-per-travel, the same fitted translation, one changed
+    /// per display frame — and only then ended.
+    ///
+    /// Forging the ended values is what every earlier round tried,
+    /// and on device none of it closed a short swipe: a velocity of
+    /// -8 (three times any real hand), the centroid jumped to
+    /// mid-screen with the translation refitted around it, a scale
+    /// forced to 0.55, each handed over in one last changed before
+    /// ending. What did close, every time, was a finger that kept
+    /// going past the middle of the screen — travel past about half
+    /// the width, which under this driver's mapping is a scale past
+    /// about 0.5 and a fitted translation to match. The interaction
+    /// judges where it was actually driven to, in the events it
+    /// received while changing, and a single jumped frame at the
+    /// end is evidently not that. So this invents no commit state
+    /// at all: it replays the one swipe already proven to close,
+    /// from wherever the hand stopped, at a hand's speed, and lets
+    /// the system take the picture into the icon from a state a
+    /// finger could really have left it in. No teleport either,
+    /// which a forced scale could never avoid: the screen simply
+    /// goes on shrinking for a few frames instead of springing back.
+    ///
+    /// The target is 0.62 of the width — a scale of 0.38, a fitted
+    /// translation of about 0.60 widths — comfortably past the
+    /// middle the hand had to cross, and no deeper: the rest of the
+    /// shrink, and the flight to the icon, stay the system's own
+    /// animation rather than this driver's imitation of it.
+    private func startReleaseCompletion(edge: LCEdgeSide, travel: CGFloat, dy: CGFloat,
+                                        width: CGFloat, height: CGFloat,
+                                        progress: CGFloat, releaseVelocity: CGFloat) {
+        let targetTravel = width * 0.62
+        let needed = max(targetTravel - travel, 1)
+        // A hand's speed, the hand's own where it had one: the
+        // release velocity read back into points a second, floored
+        // so a swipe dragged out slowly and let go from a standstill
+        // still leaves promptly, capped so a hard flick is carried
+        // at a flick's pace and not fired off the screen.
+        let releaseSpeed = max(0, -releaseVelocity * width)
+        let speed = min(max(releaseSpeed, 1250), 2200)
+        let duration = min(max(TimeInterval(needed / speed), 0.07), 0.24)
+        // Changed from here on, even if the swipe's only moved event
+        // was its began: the interaction is handed changes, and the
+        // state it reads them under should say so.
+        if state == .began { state = .changed }
+        releaseCompletion = ReleaseCompletion(
+            edge: edge, width: width, height: height,
+            startTravel: travel, targetTravel: targetTravel, dy: dy,
+            startedAt: CACurrentMediaTime(), duration: duration,
+            progress: progress, releaseVelocity: releaseVelocity)
+        LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f decision=drive-home target=%.0f duration=%.3f",
+                 diagnosticLabel, edge == .left ? "left" : "right",
+                 travel, currentScale, releaseVelocity, targetTravel, duration)
+        let link = CADisplayLink(target: self, selector: #selector(releaseCompletionTick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        releaseDisplayLink = link
+    }
+
+    @objc private func releaseCompletionTick() {
+        guard let completion = releaseCompletion else {
+            releaseDisplayLink?.invalidate()
+            releaseDisplayLink = nil
+            return
+        }
+        // The system moved this recognizer on under the drive (failed,
+        // or ended by something else): there is no interaction left
+        // to feed, so settle and report the committed release now,
+        // which is what arms the guest cover's own fallback.
+        guard state == .began || state == .changed else {
+            LCNavLog("[LCNav] %@ release drive cut short: recognizer state=%d",
+                     diagnosticLabel, state.rawValue)
+            finishReleaseCompletion()
+            return
+        }
+        let t = min(max(CGFloat((CACurrentMediaTime() - completion.startedAt)
+                                / completion.duration), 0), 1)
+        // Gathering pace gently — seven tenths of the average speed
+        // at the start, thirteen at the end — so a screen let go from
+        // a standstill does not lurch, and one handed to the system
+        // is still travelling when it gets there rather than parked
+        // at the threshold for it to judge.
+        let eased = t * (0.7 + 0.3 * t)
+        let travel = completion.startTravel
+            + (completion.targetTravel - completion.startTravel) * eased
+        let outward: CGFloat = completion.edge == .left ? 1 : -1
+        currentScale = max(0.22, 1 - travel / completion.width)
+        currentTranslation = fittedTranslation(
+            dx: outward * travel, dy: completion.dy, scale: currentScale,
+            anchorX: anchorX(for: completion.edge, width: completion.width),
+            anchorY: startPoint.y,
+            width: completion.width, height: completion.height)
+        // The velocity this drive is really moving at, the curve's
+        // own derivative in the pinch's units — around -3 to -4 by
+        // the end of an ordinary one, a brisk flick and nothing
+        // like the -8 that used to be claimed out of nowhere, and
+        // capped there however hard the hand flicked, so the system
+        // never inherits a spring it has to spend flying.
+        let speed = (completion.targetTravel - completion.startTravel)
+            * (0.7 + 0.6 * t) / CGFloat(completion.duration)
+        currentVelocity = max(-speed / completion.width, -5)
+        // Straight to the system's handler, and only there: no touch
+        // event stands behind these frames for UIKit to dispatch
+        // from, and setting the state as well could hand the same
+        // frame over twice, the second copy a change of nothing in
+        // no time at all.
+        for pair in systemTargets {
+            (pair.target as? NSObject)?.perform(pair.action, with: self)
+        }
+        if t >= 1 { finishReleaseCompletion() }
+    }
+
+    /// The drive is where a closing finger would have left it: end
+    /// the gesture for real, and settle everything `touchesEnded`
+    /// left standing, in its own order.
+    private func finishReleaseCompletion() {
+        guard let completion = releaseCompletion else { return }
+        releaseCompletion = nil
+        releaseDisplayLink?.invalidate()
+        releaseDisplayLink = nil
+        currentVelocity = min(currentVelocity, -2.5)
+        if state == .began || state == .changed { state = .ended }
+        hasBegun = false
+        onEnded?(completion.progress, completion.releaseVelocity)
+        diagFlush("ended")
+        clearTracking()
+    }
+
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        // The tracked finger already lifted and its release is being
+        // driven home; a bystander touch cancelling now does not get
+        // to cancel a close the hand already committed to.
+        if releaseCompletion != nil { return }
         if claimsOnlyStrips, let trackedTouch, !touches.contains(trackedTouch) { return }
         if hasBegun {
             if state == .began || state == .changed { state = .cancelled }
@@ -1598,6 +1852,13 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func reset() {
+        // Mid-completion the values are the gesture: a reset here
+        // (UIKit tidying up after the last touch left, say) must not
+        // hand the interaction scale 1 and no translation halfway
+        // through its close. The completion clears itself before it
+        // ends the gesture, so the reset that follows a real ended
+        // runs whole.
+        if releaseCompletion != nil { return }
         super.reset()
         diagFlush("reset")
         clearTracking()

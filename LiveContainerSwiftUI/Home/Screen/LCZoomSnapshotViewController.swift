@@ -229,6 +229,17 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// one ordinary commit behind it, and a finger that leaves
     /// without swiping puts the live window straight back.
     private var interactionArmed = false
+    /// The standing gesture was let go past the commit line: it is
+    /// closing, whatever the system makes of it. From the decision
+    /// itself (the driver's commit, before its synthetic drive
+    /// home and the ended after it) until the gesture settles, no
+    /// path here may read it as a spring-back — a `viewDidAppear`
+    /// from a dismissal the system bounced used to settle it as
+    /// cancelled whole, resuming the guest, and the fallback then
+    /// closed a playing app into the icon. The poll and the
+    /// fallback own a committed gesture; only their own refusal
+    /// (no cover to close) puts the live window back.
+    private var interactionCommittedToClose = false
 
     /// A close gesture has begun: capture the scene as it is right now, hand it
     /// to `updateSnapshot`, then hide the live scene (not the whole window —
@@ -269,6 +280,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         mirror.onEdgeInteractionBegan = { [weak self] in
             guard let self else { return }
             self.interactionUnsettled = true
+            self.interactionCommittedToClose = false
             if !self.didPresent { self.gestureBeganDuringEntrance = true }
             // Normally armed whole at touch-down and this changes
             // nothing; only a began whose touch-down never armed
@@ -281,6 +293,9 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
         mirror.onEdgeInteractionEnded = { [weak self] progress, velocity in
             self?.interactionEnded(progress: progress, velocity: velocity)
+        }
+        mirror.onEdgeInteractionCommitted = { [weak self] in
+            self?.noteCommittedToClose()
         }
         mirror.onEdgeTouchBegan = { [weak self] in self?.edgeTouchBegan() }
         mirror.onEdgeTouchAbandoned = { [weak self] in self?.edgeTouchAbandoned() }
@@ -490,7 +505,17 @@ final class LCZoomSnapshotViewController: UIViewController {
         // landing under the finger, and settling it here would cancel
         // the very swipe that interrupted the opening.
         if interactionUnsettled, !gestureBeganDuringEntrance, view.window != nil {
-            settleInteraction(closed: false)
+            if interactionCommittedToClose {
+                // Appearing again after a committed swipe is the
+                // system bouncing a dismissal the hand already
+                // decided, not a spring-back: settling it here
+                // resumed the guest and killed the poll whose
+                // fallback was about to close it. The gesture
+                // stands unsettled, paused, for that fallback.
+                LCNavLog("[LCNav] guest cover reappeared under a committed close; fallback owns it, guest stays paused")
+            } else {
+                settleInteraction(closed: false)
+            }
         }
         // Install before the window is told the entrance landed:
         // `onPresented` adopts the live window into this cover and can
@@ -557,11 +582,44 @@ final class LCZoomSnapshotViewController: UIViewController {
         return current
     }
 
+    /// This swipe is closing: the guest's inactive pause becomes
+    /// the background hold it goes home under, now, in place —
+    /// same deactivation reasons, foreground off, nothing lifted
+    /// first (see `LCSceneUpgradePauseHoldToBackground`). Waiting
+    /// for cleanup left the whole shrink standing under an inactive
+    /// hold the hosting controller could activate straight through,
+    /// and the video played for a beat inside the shrinking picture
+    /// before cleanup paused it again. Idempotent, and a no-op when
+    /// no inactive pause stands (the background fallback, a pause
+    /// that never landed), so the ended and the fallback may say it
+    /// again. A committed close that still falls back to staying
+    /// resumes through the window's own pause generation, which the
+    /// upgrade remembered.
+    private func noteCommittedToClose() {
+        interactionCommittedToClose = true
+        // The adopted live window, or — a swipe that interrupted the
+        // entrance, before the adoption — the one window this cover
+        // is standing for.
+        let window: DecoratedAppSceneViewController? = children.compactMap { $0 as? DecoratedAppSceneViewController }.first
+            ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow()
+        guard let scene = window?.appSceneVC?.presenter?.scene else {
+            LCNavLog("[LCNav] guest close committed; no scene to seal the pause on")
+            return
+        }
+        _ = LCSceneUpgradePauseHoldToBackground(scene)
+    }
+
     private func interactionEnded(progress: CGFloat, velocity: CGFloat) {
         guard interactionUnsettled else { return }
         // The same line the driver itself commits at (its release-velocity
         // floor starts at 0.26 of the span), plus a short fast flick.
         let meantToClose = progress >= 0.26 || (progress >= 0.10 && velocity <= -3.0)
+        // Sealed before the beat below, not after it: the driver's
+        // commit already said this for an ordinary swipe, and this
+        // covers a release that reached the line any other way.
+        // The fallback closes under the same hold, never a resumed
+        // guest. A spring-back says nothing and keeps its resume.
+        if meantToClose { noteCommittedToClose() }
         // A beat first: the recognizer's target action is not dispatched
         // synchronously inside `touchesEnded`, so the coordinator for a
         // dismissal the system really took may not exist on the very turn
@@ -599,6 +657,7 @@ final class LCZoomSnapshotViewController: UIViewController {
                 LCNavLog("[LCNav] edge swipe had no system interaction; closing the cover animated (progress %.2f)", progress)
                 self.interactionUnsettled = false
                 self.interactionArmed = false
+                self.interactionCommittedToClose = false
                 self.settlePoll?.cancel()
                 self.settlePoll = nil
                 if !LCZoomCoverState.shared.dismiss(self, animated: true) {
@@ -635,6 +694,7 @@ final class LCZoomSnapshotViewController: UIViewController {
                 LCNavLog("[LCNav] unconditional fallback: closing cover animated")
                 self.interactionUnsettled = false
                 self.interactionArmed = false
+                self.interactionCommittedToClose = false
                 self.settlePoll?.cancel()
                 self.settlePoll = nil
                 if !LCZoomCoverState.shared.dismiss(self, animated: true) {
@@ -666,6 +726,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         guard interactionUnsettled else { return }
         interactionUnsettled = false
         interactionArmed = false
+        interactionCommittedToClose = false
         gestureBeganDuringEntrance = false
         settlePoll?.cancel()
         settlePoll = nil
@@ -700,6 +761,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         isDismissing = true
         interactionUnsettled = false
         interactionArmed = false
+        interactionCommittedToClose = false
         settlePoll?.cancel()
         settlePoll = nil
         onDismissed = nil
@@ -730,6 +792,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         dismissalReported = true
         interactionUnsettled = false
         interactionArmed = false
+        interactionCommittedToClose = false
         settlePoll?.cancel()
         settlePoll = nil
         mirror.remove()
