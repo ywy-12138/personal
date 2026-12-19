@@ -41,7 +41,7 @@ struct LCDataManagementView : View {
         _folderPaths = State(initialValue: [
             LCFolderPath(path: LCPath.docPath, desc: "Private Container"),
             LCFolderPath(path: LCPath.lcGroupDocPath, desc: "App Group Container"),
-            LCFolderPath(path: Bundle.main.bundleURL, desc: "zContainer Bundle"),
+            LCFolderPath(path: Bundle.main.bundleURL, desc: "LiveContainer Bundle"),
         ])
     }
     

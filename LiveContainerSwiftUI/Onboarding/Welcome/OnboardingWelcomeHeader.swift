@@ -24,9 +24,9 @@ struct OnboardingWelcomeHeader: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// "Welcome to zContainer", with the name in pink.
+    /// "Welcome to LiveContainer", with the name in pink.
     private var title: AttributedString {
-        let name = "zContainer"
+        let name = "LiveContainer"
         var title = AttributedString("zc.onboarding.welcome.title %@".localizeWithFormat(name))
         if let range = title.range(of: name) {
             title[range].swiftUI.foregroundColor = OnboardingDesign.accent

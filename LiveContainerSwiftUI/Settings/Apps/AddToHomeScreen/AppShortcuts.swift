@@ -81,7 +81,7 @@ enum AppShortcuts {
             "PayloadDescription": summary,
             "PayloadDisplayName": name,
             "PayloadIdentifier": identifier,
-            "PayloadOrganization": "zContainer",
+            "PayloadOrganization": "LiveContainer",
             "PayloadRemovalDisallowed": false,
             "PayloadType": "Configuration",
             "PayloadUUID": UUID().uuidString,

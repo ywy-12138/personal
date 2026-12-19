@@ -1,6 +1,6 @@
 # Building on Linux
 
-These scripts build the zContainer IPA on Linux without Xcode, matching what
+These scripts build the LiveContainer IPA on Linux without Xcode, matching what
 LiveContainer's official CI builds with Xcode. They follow the Release configuration of
 `LiveContainer.xcodeproj` and read `project.pbxproj` for bundle IDs, versions,
 entitlements and Info.plist settings, so the Xcode project stays the reference.
@@ -23,7 +23,7 @@ entitlements and Info.plist settings, so the Xcode project stays the reference.
 Scripts/zc/build.sh
 ```
 
-builds `build/zc/zContainer.ipa` with every extension. Settings come from the
+builds `build/zc/LiveContainer.ipa` with every extension. Settings come from the
 environment (all of them are listed in `env.sh`):
 
 | Variable | Default | Meaning |
@@ -31,8 +31,8 @@ environment (all of them are listed in `env.sh`):
 | `ZC_BUNDLE_ID` | `com.kdt.ncontainer` | Main app bundle ID; the extension IDs are derived from it |
 | `ZC_EXTENSIONS` | `1` | `0` leaves out every `.appex` |
 | `ZC_DISPLAY_NAME` | (from Info.plist) | Home Screen name, and the share extension's (the name the share sheet shows) |
-| `ZC_URL_SCHEME` | `zcontainer` | URL scheme the app declares first and makes its own links with |
-| `ZC_IPA_NAME` | `zContainer.ipa` | Output file in `build/zc/` |
+| `ZC_URL_SCHEME` | `livecontainer` | URL scheme the app declares first and makes its own links with |
+| `ZC_IPA_NAME` | `LiveContainer.ipa` | Output file in `build/zc/` |
 | `ZC_MIN_IOS` | `17.0` | Deployment target of every binary |
 | `ZC_RECORDED_SDK` | `26.2` | SDK version the binaries and Info.plists record (see below) |
 | `ZC_ADHOC_SIGN` | `1` | `0` leaves the IPA unsigned |
@@ -41,30 +41,30 @@ environment (all of them are listed in `env.sh`):
 For example, a test build without extensions under an App ID it borrows:
 
 ```sh
-ZC_BUNDLE_ID=com.rileytestut.Delta ZC_EXTENSIONS=0 ZC_DISPLAY_NAME="zContainer Test" \
-ZC_IPA_NAME=zContainer-Test.ipa Scripts/zc/build.sh
+ZC_BUNDLE_ID=com.rileytestut.Delta ZC_EXTENSIONS=0 ZC_DISPLAY_NAME="LiveContainer Test" \
+ZC_IPA_NAME=LiveContainer-Test.ipa Scripts/zc/build.sh
 ```
 
 `ZC_BUNDLE_ID` sets the app's bundle ID and its extensions' (`<ID>.LiveProcess`
 and so on). The app group stays `group.app.reiko.zeus` for every build: it is the
-group zContainer shares with Zeus, and installers add the team (Zeus assigns
+group LiveContainer shares with Zeus, and installers add the team (Zeus assigns
 `group.app.reiko.zeus.<team>`; SideStore, AltStore and Impactor append the team the
-same way). zContainer picks it from its own entitlements
+same way). LiveContainer picks it from its own entitlements
 (`LCSharedUtils.appGroupID`). The 128 keychain groups
 (`<team>.com.kdt.ncontainer.shared` and `.1` to `.127`) stay the same for every
-build too, as LiveContainer's do. So does the URL scheme, `zcontainer`, unless
+build too, as LiveContainer's do. So does the URL scheme, `livecontainer`, unless
 `ZC_URL_SCHEME` names another: the app reads its scheme from its own Info.plist
 (`LCSharedUtils.hostAppUrlScheme`) for every link it makes or takes as its own.
 
-Don't install a test build and zContainer on one iPhone together. Both answer to
-`zcontainer://`, so iOS may hand either one install links, web clips, the Launch
+Don't install a test build and LiveContainer on one iPhone together. Both answer to
+`livecontainer://`, so iOS may hand either one install links, web clips, the Launch
 App shortcut, or the links LiveProcess sends back to its app. A scheme of its own,
-for example `ZC_URL_SCHEME=zcontainer-test`, stops the two from taking each
+for example `ZC_URL_SCHEME=livecontainer-test`, stops the two from taking each
 other's links. It keeps nothing private: any app can declare a scheme, which is
 why links from Zeus carry nothing secret. Installed by one team, both builds also
 share Zeus's app group, so they see the same shared apps, shared settings and
-requests from Zeus. A build under another App ID never borrows zContainer's
-LiveProcess extension (only zContainer's own copies look for it), so a test build
+requests from Zeus. A build under another App ID never borrows LiveContainer's
+LiveProcess extension (only LiveContainer's own copies look for it), so a test build
 without extensions has no multitasking.
 
 Like the official IPA, the build is ad-hoc signed the way Xcode signs an archive
@@ -78,7 +78,7 @@ Zeus signs with the entitlements of the profile it makes instead. It gives the
 shared app group only to official builds from build 2 on, the ones whose SHA-256
 its source lists, and keeps every other app it signs out of the group.
 
-The main Info.plist carries `ZeusCompanion = {Kind: zContainer, Protocol: 1}`.
+The main Info.plist carries `ZeusCompanion = {Kind: LiveContainer, Protocol: 1}`.
 Zeus looks for it before it puts `ZeusCertificate.plist` (its signing certificate
 as a .p12, with the password) inside the app, which `LiveContainer/LCZeusCertificate.m`
 takes in on launch.
@@ -111,7 +111,7 @@ Objects, logs and the staged app are kept in `build/zc/<name>/`.
   points, symbols looked up by name, signatures and entitlements), the
   Info.plists (including the ZeusCompanion marker), the App Intents metadata and
   the string tables, that nothing of SideStore or AltStore is left in the bundle,
-  the license texts the About page names, and zContainer's identity: the build's
+  the license texts the About page names, and LiveContainer's identity: the build's
   scheme (`ZC_URL_SCHEME`) first and no `livecontainer` scheme, the name (the
   share extension's too), the keychain groups and app group, and no user-facing string
   that still says LiveContainer (the About page's credits, `lc.about.*`, and links

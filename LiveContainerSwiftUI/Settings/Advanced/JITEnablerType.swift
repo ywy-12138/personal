@@ -54,9 +54,9 @@ enum JITEnablerType: Int, CaseIterable, Identifiable {
         switch self {
         case .Zeus: "Zeus"
         case .StikJIT: "StikDebug"
-        case .StikJITLC: "StikDebug (Another zContainer/Multitask)"
+        case .StikJITLC: "StikDebug (Another LiveContainer/Multitask)"
         case .StosDebug: "StosDebug"
-        case .StosDebugLC: "StosDebug (Another zContainer/Multitask)"
+        case .StosDebugLC: "StosDebug (Another LiveContainer/Multitask)"
         case .SideStore: "SideStore"
         case .JITStreamerEBLegacy: "JitStreamer-EB (Relaunch)"
         case .SideJITServer: "SideJITServer/JITStreamer 2.0"
