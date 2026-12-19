@@ -14,13 +14,14 @@
 //  entrance has finished (and its scene hidden again the moment a close gesture
 //  begins, revealing a picture taken that same instant).
 //
-//  The edge swipes that close it do NOT live here or on the host window: a touch
-//  that starts on the guest scene goes straight to the guest process, so a
-//  window-level gesture never sees it (which is exactly why Settings, all host
-//  views, worked and an app did not). The window puts this controller's two
-//  sensor strips inside its own container, above the scene, and the drivers on
-//  those strips feed the system's pinch dismissal — same transition, same
-//  curve, same spring as Settings.
+//  A touch that starts on the guest scene goes straight to the guest process,
+//  so a window-level gesture alone never sees an app's edges (which is exactly
+//  why Settings, all host views, worked and an app did not). The window puts
+//  this controller's two sensor strips inside its own container, above the
+//  scene, to claim those touches for the host — and the one driver, on the
+//  window exactly as for Settings, knows a strip touch by `touch.view` and
+//  feeds the system's pinch dismissal. Drivers on the strips themselves
+//  tracked the finger without ever moving the dismissal with it on device.
 //
 
 import Combine
@@ -180,7 +181,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// The presentation is gone by the user's hand: the app is back home.
     @objc var onDismissed: (() -> Void)?
     /// Left-edge arbitration, asked synchronously in the strip's hit test: true
-    /// only when the guest is positively on a root screen.
+    /// unless the guest is confirmed able to go back.
     @objc var leftEdgeShouldClaim: (() -> Bool)?
     /// The SwiftUI cover's entrance finished: show the live window.
     @objc var onPresented: (() -> Void)?
@@ -191,6 +192,11 @@ final class LCZoomSnapshotViewController: UIViewController {
     @objc init(withSnapshotView snapshotView: UIView?) {
         self.snapshot = snapshotView
         super.init(nibName: nil, bundle: nil)
+        // No edge swipe until the entrance has settled: one caught just
+        // after opening sent the picture off to the top of the screen on
+        // device. `viewDidAppear` (or the window's finish, if that never
+        // lands) turns it on.
+        mirror.edgeInteractionEnabled = false
         mirror.onEdgeInteractionBegan = { [weak self] in
             guard let self else { return }
             self.interactionUnsettled = true
@@ -217,7 +223,10 @@ final class LCZoomSnapshotViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // The adopted live window fills the cover, whatever frame it had
-        // on the stage or while the cover had no size yet.
+        // on the stage or while the cover had no size yet — and so does the
+        // picture under it, whose autoresizing alone leaves it at whatever
+        // size it was captured or installed at when the cover had none yet.
+        snapshot?.frame = view.bounds
         for child in children { child.view.frame = view.bounds }
     }
 
@@ -289,9 +298,20 @@ final class LCZoomSnapshotViewController: UIViewController {
             didPresent = true
             onPresented?()
         }
+        // Settled, entrance or spring-back alike: the edges are live.
+        mirror.edgeInteractionEnabled = true
         if let window = view.window {
             mirror.install(in: window, presentedController: self)
         }
+    }
+
+    /// The window finished the open itself (its timeout found the cover up
+    /// and only the appearance report missing): the edges must not stay
+    /// gated for a `viewDidAppear` that is never coming. No `onPresented`
+    /// here — the caller is that report's own work.
+    @objc func notePresentationSettled() {
+        didPresent = true
+        mirror.edgeInteractionEnabled = true
     }
 
     // MARK: - How a close gesture settled

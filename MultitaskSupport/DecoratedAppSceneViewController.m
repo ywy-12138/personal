@@ -110,7 +110,7 @@ static const char *LCWindowTouchedNotificationPrefix = "com.kdt.ncontainer.windo
 // How far in from each screen edge a full-screen window's sensor strip
 // reaches: enough for a finger starting at the edge, narrow enough that the
 // guest keeps its own edge controls. The left strip only claims a touch when
-// the guest is positively on a root screen; the right always goes home.
+// the guest is not confirmed able to go back; the right always goes home.
 static const CGFloat LCZoomEdgeStripWidth = 24;
 // The first half's share of the screen along the split, shared by
 // the two snapped windows and the divider between them. A new pair
@@ -2320,15 +2320,20 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self lc_openFullScreenWithZoomAnimated:self.view.hidden || self.view.alpha < 0.1];
 }
 
-/// Whether the guest is positively on a root screen, read synchronously from
-/// the state it publishes (see TweakLoader's guest hooks). Can-go-back and
-/// unknown both answer NO: the left strip is physically hidden then (and
-/// declines in its hit test besides), so the guest's own interactive pop —
-/// or whatever a self-drawn navigation does with the edge — gets the touch
-/// untouched. The right edge always goes home, so
-/// an app whose structure cannot be read is never trapped.
+/// Whether the left edge goes home, read synchronously from the state the
+/// guest publishes (see TweakLoader's guest hooks). Only a confirmed
+/// can-go-back answers NO — then the left strip is physically hidden (and
+/// declines in its hit test besides), so the guest's own interactive pop
+/// gets the touch untouched. Root and unknown both go home: unknown used
+/// to hide the strip too, and on device that read as a left edge that
+/// simply never reacted in any app whose structure could not be proven,
+/// which was most of them. The trade is stated plainly: a self-drawn
+/// stack the guest cannot see into (Flutter, a game) goes home from its
+/// second level on the left as well as the right, because nothing here
+/// can tell its levels apart. A missing uuid or a failed notify call is
+/// unknown like any other, never a dead edge.
 - (BOOL)lc_guestLeftEdgeShouldGoHome {
-    if (!self.dataUUID.length) return NO;
+    if (!self.dataUUID.length) return YES;
     if (!self.hasGuestNavNotifyToken) {
         // One registration, for dispatch: its token answers
         // notify_get_state synchronously here, and its handler hears the
@@ -2342,21 +2347,21 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         uint32_t status = notify_register_dispatch(name.UTF8String, &token, dispatch_get_main_queue(), ^(int receivedToken) {
             [weakSelf lc_applyLeftEdgeStripVisibility];
         });
-        if (status != NOTIFY_STATUS_OK) return NO;
+        if (status != NOTIFY_STATUS_OK) return YES;
         self.guestNavNotifyToken = token;
         self.hasGuestNavNotifyToken = YES;
     }
     uint64_t state = LC_GUEST_NAV_STATE_UNKNOWN;
-    if (notify_get_state(self.guestNavNotifyToken, &state) != NOTIFY_STATUS_OK) return NO;
+    if (notify_get_state(self.guestNavNotifyToken, &state) != NOTIFY_STATUS_OK) return YES;
     if (!self.hasLastGuestNavState || state != self.lastGuestNavState) {
         self.hasLastGuestNavState = YES;
         self.lastGuestNavState = state;
         NSLog(@"[LCNav] state=%llu (0 unknown, 1 root, 2 can-go-back) uuid=%@", state, self.dataUUID);
     }
-    return state == LC_GUEST_NAV_STATE_ROOT;
+    return state != LC_GUEST_NAV_STATE_CAN_GO_BACK;
 }
 
-/// The left strip, physically present only on a guest root screen.
+/// The left strip, physically present unless the guest can go back.
 ///
 /// Declining the touch in `pointInside` was not enough on device: the
 /// strip is a tinted host view above a remote scene, and once the window
@@ -2426,7 +2431,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// Puts the two sensors where they belong: inside this container, above the
 /// scene, below the traffic lights and the resize handle, 24 points of each
 /// edge for the whole height. The guest keeps everything between them, and the
-/// left one only ever claims a touch on a root screen.
+/// left one never claims a touch the guest is confirmed able to go back from.
 - (void)lc_installZoomEdgeStrips {
     if (self.zoomEdgeStrips.count == 2) {
         [self lc_layoutZoomEdgeStrips];
@@ -2445,7 +2450,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (self.resizeHandle) [self.view bringSubviewToFront:self.resizeHandle];
     // Also what registers the navigation dispatch handler, so changes
     // are heard from the presentation's first moment, not from the first
-    // edge touch. Unknown or can-go-back starts with no left strip.
+    // edge touch. Only a confirmed can-go-back starts with no left strip.
     [self lc_applyLeftEdgeStripVisibility];
 }
 
@@ -2621,6 +2626,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self lc_restoreSiblingsAfterZoom];
         return;
     }
+    // The entrance is over by whichever report landed here, so the edge
+    // driver comes off its transition gate even when viewDidAppear was
+    // the report that went missing.
+    [vc notePresentationSettled];
     // Already the snapshot's child; this only re-fronts it over the
     // picture and restores the scene delegate the move cleared.
     [self lc_adoptIntoZoomPresentation];

@@ -20,40 +20,39 @@ enum LCEdgeSide { case left, right }
 /// its gate first — synchronously, inside the hit test — and declining means
 /// the touch falls through to the scene below untouched, so the guest's own
 /// interactive pop runs exactly as if the strip were not there.
+///
+/// The strip only *claims* the touch; it carries no recognizer of its own.
+/// The driver lives on the window, exactly as it does for Settings, and
+/// recognises a strip touch by `touch.view`. A driver on the 24-point strip
+/// itself (exclusive touch, touches cancelled in the view, the system's
+/// targets copied onto it after the fact) tracked the finger on device but
+/// never moved the system's dismissal with it — the cover only closed when
+/// the release fallback fired. Whatever the private interaction checks
+/// about the recognizer feeding it, the window-level shape is the one
+/// proven to follow the finger, so the guest now uses that shape verbatim
+/// and the strips are reduced to touch arbitration.
 final class LCEdgeSensorView: UIView {
     let side: LCEdgeSide
-    /// Left only: true when the guest is positively on a root screen.
+    /// Left only: true unless the guest is confirmed able to go back.
     var shouldClaim: (() -> Bool)?
 
     init(side: LCEdgeSide) {
         self.side = side
         super.init(frame: .zero)
-        // The same faintest tint the drag strip carries: a fully clear view
-        // does not claim touches over the guest scene in this window stack.
+        // The same faintest tint the drag strip carries, and nothing else:
+        // a fully clear view does not claim touches over the guest scene in
+        // this window stack. A stretched near-clear `layer.contents` pixel
+        // was added here on a touch-deferring theory and was plainly
+        // visible as a pale band down the right edge on device, while the
+        // plain tinted top strip claims its touches fine — so one layer,
+        // like the top strip, view alpha untouched, not opaque.
         backgroundColor = UIColor(white: 1, alpha: 0.01)
-        // Faint real contents, not just a tint: touch deferring over a
-        // remote scene is decided from rendered content, and a view with
-        // no contents can be deducted from the host's region entirely,
-        // handing the edge straight to the guest. A 1x1 near-clear pixel
-        // stretched over the strip keeps it in the host's region.
-        let pixel = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { context in
-            UIColor(white: 1, alpha: 0.01).setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
-        }
-        layer.contents = pixel.cgImage
-        layer.contentsGravity = .resize
+        alpha = 1
+        isOpaque = false
         accessibilityElementsHidden = true
-        isExclusiveTouch = true
-        // Live from birth, with its driver attached the moment it is made
-        // (see `sensorViews`). It used to stay off until the system's pinch
-        // dismissal was found and copied — and on device, through the
-        // SwiftUI cover, that scan apparently never landed, so both edges
-        // stayed dead for the presentation's whole life. The strip's own
-        // driver needs no system interaction to track a swipe: the pinch
-        // targets are added to it whenever they are found (retries, and a
-        // fresh scan at every touch), and a swipe that still has no system
-        // interaction behind it closes the cover with the system's own
-        // animated zoom on release instead of doing nothing.
+        // No exclusive touch either: the window's driver must be offered
+        // this touch as an ancestor's recognizer, and exclusivity is one
+        // more difference from the accepted Settings shape for nothing.
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -66,7 +65,7 @@ final class LCEdgeSensorView: UIView {
         // claim the edge, and a tinted host view that has claimed a touch
         // cannot hand it on to the guest afterwards — level 2 went home.
         // The window also physically hides this strip whenever the guest
-        // is not on a root screen; this is the belt to that brace.
+        // is confirmed able to go back; this is the belt to that brace.
         guard side == .left else { return true }
         return shouldClaim?() ?? false
     }
@@ -80,7 +79,8 @@ final class LCEdgeSensorView: UIView {
 @MainActor
 final class HomeNativeZoomMirror {
     private weak var installedWindow: UIWindow?
-    private var drivers: [EdgePinchDismissDriver] = []
+    /// The one driver, on the window, guest and Settings alike.
+    private var driver: EdgePinchDismissDriver?
     private var strips: [LCEdgeSensorView] = []
     /// A close gesture has begun: whoever put a live view above the presented
     /// picture must step it aside now, or the system's scaling would be
@@ -92,23 +92,28 @@ final class HomeNativeZoomMirror {
     /// itself, animated, if no system interaction ever took the gesture.
     var onEdgeInteractionEnded: ((CGFloat, CGFloat) -> Void)?
     private weak var nativeLeftEdgePan: UIGestureRecognizer?
-    /// The system's own pinch-dismiss recognizer our drivers copied their
-    /// target/action from. On the guest path it stays disabled for the
-    /// presentation's life (see `attempt`); kept weak so the suppression
-    /// passes can re-disable this exact recognizer if the system turns it
-    /// back on, even if a name-based scan would not recognise it.
-    private weak var nativePinchDismiss: UIGestureRecognizer?
     private weak var presentedController: UIViewController?
     private var retries: [DispatchWorkItem] = []
     private var leftPanSuppression: [DispatchWorkItem] = []
     private var isInstalledFlag = false
     private let gestureDelegate = EdgePinchGestureDelegate()
+    /// False while a guest cover's entrance is still running: a swipe
+    /// caught mid-transition fed the dismissal a picture the system was
+    /// still growing, and on device the screen ran off to the top of the
+    /// display. The snapshot controller turns this off at birth and on
+    /// when the presentation has settled. Settings/Sources never touch
+    /// it, so their accepted behaviour is unchanged.
+    var edgeInteractionEnabled = true {
+        didSet { driver?.isTrackingEnabled = edgeInteractionEnabled }
+    }
 
     /// The two edge sensors for a guest window, for the window to place inside
-    /// its own container above the scene (left first). Once these exist the
-    /// drivers attach to them, never to the window: a scene touch never
-    /// reaches a window-level gesture. `leftGate` is asked synchronously in
-    /// the left strip's hit test.
+    /// its own container above the scene (left first). They claim touches
+    /// only; the driver is made on the window at `install` and knows a strip
+    /// touch by `touch.view`. A scene touch never reaches the host at all,
+    /// but a touch a host strip has claimed is an ordinary host touch, and
+    /// an ancestor's recognizer is offered it like any other.
+    /// `leftGate` is asked synchronously in the left strip's hit test.
     func sensorViews(leftGate: @escaping () -> Bool) -> [UIView] {
         if strips.isEmpty {
             let left = LCEdgeSensorView(side: .left)
@@ -117,33 +122,44 @@ final class HomeNativeZoomMirror {
         } else {
             strips.first?.shouldClaim = leftGate
         }
-        ensureStripDrivers()
+        for strip in strips { strip.isUserInteractionEnabled = true }
         return strips
     }
 
-    /// One driver per strip, attached at once and kept for the strips' life.
-    /// Whether the system's pinch targets are on it yet is a separate fact
-    /// (`isInstalledFlag`): tracking the finger never waits for them.
-    private func ensureStripDrivers() {
-        guard !strips.isEmpty, drivers.isEmpty else { return }
-        drivers = strips.map { strip in
-            let gesture = makeDriver(fixedEdge: strip.side)
-            strip.addGestureRecognizer(gesture)
-            strip.isUserInteractionEnabled = true
-            return gesture
+    /// The guest's one window driver, made at `install` whether or not the
+    /// system's pinch dismissal has been found yet: tracking the finger
+    /// never waits for it, the targets join whenever a scan lands, and a
+    /// swipe that still has no system interaction behind it closes the
+    /// cover animated on release instead of doing nothing. Settings keeps
+    /// its old shape — its driver is made in `attempt`, with the targets.
+    private func ensureWindowDriver(in window: UIWindow) {
+        if let driver {
+            if driver.view === window { return }
+            // A driver from another window carries that presentation's
+            // targets; it never moves house.
+            driver.view?.removeGestureRecognizer(driver)
+            self.driver = nil
+            isInstalledFlag = false
         }
+        let gesture = makeDriver(guest: true)
+        gesture.driverWindow = window
+        window.addGestureRecognizer(gesture)
+        driver = gesture
     }
 
-    private func makeDriver(fixedEdge: LCEdgeSide?) -> EdgePinchDismissDriver {
+    private func makeDriver(guest: Bool) -> EdgePinchDismissDriver {
         let gesture = EdgePinchDismissDriver(target: nil, action: nil)
-        // On a sensor strip the touch is already the strip's alone — the
-        // guest never saw it — so cancelling it in the view costs nothing
-        // and keeps one recognizer the touch's only owner. On the host
-        // window (Settings/Sources) the accepted behaviour stands.
-        gesture.cancelsTouchesInView = fixedEdge != nil
+        // Verbatim the accepted Settings shape, guest included: on the
+        // window, touches not cancelled in the view, nothing delayed.
+        gesture.cancelsTouchesInView = false
         gesture.delaysTouchesBegan = false
         gesture.delegate = gestureDelegate
-        gesture.fixedEdge = fixedEdge
+        gesture.isTrackingEnabled = edgeInteractionEnabled
+        if guest {
+            gesture.claimsOnlyStrips = true
+            gesture.leftStrip = strips.first
+            gesture.rightStrip = strips.last
+        }
         gesture.onBegan = { [weak self] in self?.onEdgeInteractionBegan?() }
         gesture.onEnded = { [weak self] progress, velocity in
             self?.onEdgeInteractionEnded?(progress, velocity)
@@ -166,8 +182,14 @@ final class HomeNativeZoomMirror {
     @discardableResult
     func install(in window: UIWindow, presentedController: UIViewController?) -> Bool {
         if installedWindow === window, isInstalledFlag { return true }
-        if window !== installedWindow { remove(detachingStrips: false) }
+        // `installedWindow` is the window this mirror is working in, set
+        // below whether or not the pinch has been found: asking again in
+        // the same window (viewWillAppear, then viewDidAppear) must not
+        // tear the guest's driver down and remake it.
+        if let installedWindow, window !== installedWindow { remove(detachingStrips: false) }
+        installedWindow = window
         self.presentedController = presentedController
+        if !strips.isEmpty { ensureWindowDriver(in: window) }
 
         // 系统左缘 pan 可能比捏合驱动晚装上，也可能被系统重新启用，
         // 在呈现后的几秒内持续压住它，避免左缘两个手势互相抢导致松手回弹。
@@ -202,42 +224,40 @@ final class HomeNativeZoomMirror {
         if strips.isEmpty {
             // Settings/Sources, unchanged: 左缘系统 pan 与我们的左缘触发
             // 二选一，避免它抢走左缘手势。That path is accepted on device
-            // and keeps its exact old behaviour.
+            // and keeps its exact old behaviour, bare screen-edge rule and
+            // all — the exact guest rule below is not worth re-testing it.
             Self.disableNativeLeftEdgePans(in: window)
         } else {
-            // Guest, exactly as Settings (accepted on device): only the
-            // native left-edge pan goes off. The original pinch stays
-            // enabled — Settings never disables it and works; disabling
-            // it here may switch off the very interaction our copied
-            // target feeds.
-            Self.disableNativeLeftEdgePans(in: window)
+            // Guest: the system's zoom edge pans off, exactly matched and
+            // all of them. The original pinch stays enabled — Settings
+            // never disables it and works; disabling it here may switch
+            // off the very interaction our copied target feeds.
+            Self.disableNativeZoomEdgePans(in: window)
         }
 
         if strips.isEmpty {
-            let gesture = makeDriver(fixedEdge: nil)
+            let gesture = makeDriver(guest: false)
             gesture.driverWindow = window
             for pair in pairs {
                 gesture.addTarget(pair.target, action: pair.action)
             }
             gesture.pinchTargetsInstalled = true
             window.addGestureRecognizer(gesture)
-            drivers = [gesture]
+            driver = gesture
         } else {
-            // The strips' own drivers, already tracking fingers since the
-            // strips were made; the system's pinch targets simply join
-            // them. Everything after the touch lands — scale, velocity,
-            // release — is the very driver Settings/Sources use, unchanged.
-            ensureStripDrivers()
-            for gesture in drivers {
-                gesture.driverWindow = window
-                for pair in pairs {
-                    gesture.addTarget(pair.target, action: pair.action)
-                }
-                gesture.pinchTargetsInstalled = true
+            // The one window driver, already tracking fingers since
+            // `install`; the system's pinch targets simply join it.
+            // Everything after the touch lands — scale, velocity, release
+            // — is the very driver Settings/Sources use, unchanged.
+            ensureWindowDriver(in: window)
+            guard let gesture = driver else { return }
+            for pair in pairs {
+                gesture.addTarget(pair.target, action: pair.action)
             }
+            gesture.pinchTargetsInstalled = true
         }
-        NSLog("[LCNav] system pinch dismissal found (%@), drivers=%@",
-              NSStringFromClass(type(of: source)), String(drivers.count))
+        NSLog("[LCNav] system pinch dismissal installed on window driver (%@), guest=%@",
+              NSStringFromClass(type(of: source)), strips.isEmpty ? "no" : "yes")
         installedWindow = window
         isInstalledFlag = true
 
@@ -248,30 +268,24 @@ final class HomeNativeZoomMirror {
         retries.removeAll()
         leftPanSuppression.forEach { $0.cancel() }
         leftPanSuppression.removeAll()
+        // The driver always goes, teardown or window change alike: it is
+        // on a window and may carry that presentation's pinch targets, so
+        // leaving it would let a dead cover's driver claim edges under the
+        // next presentation — a Settings cover's, or another guest's. A
+        // window change remakes it at the next `install`; the strips are
+        // the window's own views and only a teardown takes them.
+        if let driver { driver.view?.removeGestureRecognizer(driver) }
+        driver = nil
         if detachingStrips {
-            for driver in drivers { driver.view?.removeGestureRecognizer(driver) }
-            drivers = []
             for strip in strips { strip.removeFromSuperview() }
             strips = []
-        } else if strips.isEmpty {
-            for driver in drivers { driver.view?.removeGestureRecognizer(driver) }
-            drivers = []
-        } else {
-            // A window change, not a teardown: the strips and their drivers
-            // stay live, only the old presentation's pinch targets go.
-            for driver in drivers {
-                driver.removeTarget(nil, action: nil)
-                driver.pinchTargetsInstalled = false
-                driver.driverWindow = nil
-            }
         }
         nativeLeftEdgePan?.isEnabled = true
         nativeLeftEdgePan = nil
-        // The system's pinch/edge dismiss recognizers are NOT re-enabled:
-        // they belong to the presentation that is coming down, and turning
-        // them back on mid-dismissal would hand the dismissal a second
-        // driver. They die with the transition.
-        nativePinchDismiss = nil
+        // The system's edge dismiss recognizers are NOT re-enabled: they
+        // belong to the presentation that is coming down, and turning them
+        // back on mid-dismissal would hand the dismissal a second driver.
+        // They die with the transition.
         presentedController = nil
         installedWindow = nil
         isInstalledFlag = false
@@ -307,11 +321,40 @@ final class HomeNativeZoomMirror {
         }
     }
 
+    /// Where the dismissal is looked for, nearest first: the presented
+    /// view and its ancestors up to the window (the presentation container
+    /// the system hangs its dismissal on is one of them), then the rest of
+    /// this window, then every other window. Through the SwiftUI cover the
+    /// desktop stays in the window under the presentation, so a flat
+    /// hierarchy walk meets the desktop's recognizers first — which is how
+    /// a loose match copies a bystander. Tiers keep the loose passes, but
+    /// make them look at this cover before anything else.
+    private func recognizerTiers(in window: UIWindow) -> [[UIGestureRecognizer]] {
+        var seen: [UIGestureRecognizer] = []
+        func fresh(_ list: [UIGestureRecognizer]) -> [UIGestureRecognizer] {
+            let result = list.filter { recognizer in
+                !(recognizer is EdgePinchDismissDriver)
+                    && !seen.contains(where: { $0 === recognizer })
+            }
+            seen += result
+            return result
+        }
+        var ancestors: [UIGestureRecognizer] = []
+        var view = presentedController?.viewIfLoaded
+        while let current = view {
+            ancestors += current.gestureRecognizers ?? []
+            if current === window { break }
+            view = current.superview
+        }
+        var inWindow: [UIGestureRecognizer] = []
+        Self.collect(in: window, into: &inWindow)
+        return [fresh(ancestors), fresh(inWindow), fresh(Self.allRecognizers(in: window))]
+    }
+
     /// 捏合关闭驱动：实际类名是私有的 `_UITransformGestureRecognizer`，
     /// target 是 `_UIPinchDismissSubInteraction`、selector 是 `handlePinch:`。
     private func findPinchDismiss(in window: UIWindow) -> UIGestureRecognizer? {
-        let recognizers = Self.allRecognizers(in: window)
-            .filter { !($0 is EdgePinchDismissDriver) }
+        let tiers = recognizerTiers(in: window)
         func names(_ recognizer: UIGestureRecognizer) -> (className: String, pairs: [(selector: String, targetClass: String)]) {
             (NSStringFromClass(type(of: recognizer)).lowercased(),
              Self.targetPairs(of: recognizer).map {
@@ -319,26 +362,64 @@ final class HomeNativeZoomMirror {
                   NSStringFromClass(type(of: $0.target)).lowercased())
              })
         }
-        // Exact first. The old single loose pass accepted ANY
-        // `_UITransformGestureRecognizer` with a target, in hierarchy
-        // order — and through the SwiftUI cover the desktop stays in the
-        // window under the presentation, so some other transform
-        // recognizer could be copied instead of the dismissal's, leaving
-        // drivers that feed a bystander. The dismissal's own target, then
-        // its own selector, and only then the old loose match.
-        for recognizer in recognizers where names(recognizer).pairs.contains(where: { $0.targetClass.contains("pinchdismiss") }) {
-            return recognizer
+        // Exact passes first, then the baseline's loose passes restored
+        // verbatim — narrowing this to exact-only is one of the changes
+        // that left the guest's edges with no follow-finger at all on
+        // device, and the baseline scan is the one Settings was accepted
+        // with. Every pass walks the tiers nearest-first, and every hit is
+        // logged whole, so a device log says exactly what was copied and
+        // from where if a bystander ever wins.
+        func firstMatch(pass: String, where matches: (UIGestureRecognizer) -> Bool) -> UIGestureRecognizer? {
+            for (tier, recognizers) in tiers.enumerated() {
+                for recognizer in recognizers where matches(recognizer) {
+                    let found = names(recognizer)
+                    NSLog("[LCNav] pinch scan hit pass=%@ tier=%d class=%@ targets=%@ view=%@ enabled=%@",
+                          pass, tier, NSStringFromClass(type(of: recognizer)),
+                          found.pairs.map { "\($0.targetClass).\($0.selector)" }.joined(separator: ","),
+                          recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil",
+                          recognizer.isEnabled ? "yes" : "no")
+                    return recognizer
+                }
+            }
+            return nil
         }
-        for recognizer in recognizers where names(recognizer).pairs.contains(where: { $0.selector.contains("handlepinch") && $0.targetClass.contains("dismiss") }) {
-            return recognizer
-        }
-        // Exact only: a loose transform/pinch match copies a bystander
-        // and the drivers feed nothing while looking installed.
-        NSLog("[LCNav] pinch scan: no exact dismissal among %d recognizers", recognizers.count)
+        if let hit = firstMatch(pass: "exact-target", where: {
+            names($0).pairs.contains(where: { $0.targetClass.contains("pinchdismiss") })
+        }) { return hit }
+        if let hit = firstMatch(pass: "exact-selector", where: {
+            names($0).pairs.contains(where: { $0.selector.contains("handlepinch") && $0.targetClass.contains("dismiss") })
+        }) { return hit }
+        // The loose passes only once the presentation has settled (always
+        // true for Settings, whose gate never closes): run during a guest
+        // entrance, before the system has installed its dismissal at all,
+        // they could only copy a bystander — and copying anything marks
+        // this installed and stops every later scan. The retries run for
+        // seconds past the entrance and every edge touch scans again, so
+        // nothing is lost by waiting for the real thing to exist.
+        guard edgeInteractionEnabled else { return nil }
+        // Baseline, word for word: any pair whose selector names a pinch,
+        // whose target is the pinch dismissal, or whose recognizer is the
+        // private transform recognizer.
+        if let hit = firstMatch(pass: "baseline-loose", where: { recognizer in
+            let found = names(recognizer)
+            return found.pairs.contains { pair in
+                pair.selector.contains("pinch")
+                    || pair.targetClass.contains("pinchdismiss")
+                    || found.className.contains("transformgesturerecognizer")
+            }
+        }) { return hit }
+        if let hit = firstMatch(pass: "baseline-pinch", where: {
+            $0 is UIPinchGestureRecognizer && !Self.targetPairs(of: $0).isEmpty
+        }) { return hit }
+        NSLog("[LCNav] pinch scan: nothing among %d recognizers",
+              tiers.reduce(0) { $0 + $1.count })
         return nil
     }
 
     /// 原生左缘关闭 pan：`_UIParallaxTransitionPanGestureRecognizer` → `_UIEdgePanDismissSubInteraction.handlePan:`。
+    /// Settings/Sources only, baseline verbatim — the guest's exact rule is
+    /// `disableNativeZoomEdgePans` below, and says why this one never
+    /// switched the system pan off through a cover.
     private static func findNativeLeftEdgePan(in window: UIWindow) -> UIGestureRecognizer? {
         for recognizer in allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
             if let edge = recognizer as? UIScreenEdgePanGestureRecognizer,
@@ -365,55 +446,37 @@ final class HomeNativeZoomMirror {
         }
     }
 
-    /// Guest path only: every system zoom-dismissal recognizer in the
-    /// window stack, off — the original pinch (`_UIPinchDismissSubInteraction`),
-    /// and the edge pans on BOTH edges (`_UIParallaxTransitionPanGestureRecognizer`
-    /// → `_UIEdgePanDismissSubInteraction.handlePan:`), however many the
-    /// system installed and whenever it installed them. Our strip drivers
-    /// feed the same dismissal by target/action, so nothing of the
-    /// transition is lost; what is lost is the second driver.
+    /// Guest path only: the system's zoom edge pans, all of them, exactly
+    /// matched — `_UIParallaxTransitionPanGestureRecognizer` by class, or a
+    /// target naming `_UIEdgePanDismissSubInteraction`. Edge pans only:
+    /// the original pinch stays enabled, as it does for Settings.
     ///
-    /// Deliberately NOT matched: a bare `handlePan:` (the dock handle's own
-    /// pan is exactly that selector, and disabling it would kill the side
-    /// dock) and a bare `UIScreenEdgePanGestureRecognizer` with a target
-    /// (a navigation controller's interactive pop is one, and the host's
-    /// stacks under the presentation must keep theirs). A recognizer only
-    /// counts when its class or its target names the system's dismissal
-    /// machinery, or a screen-edge pan's action is `handlePan:` itself
-    /// with no navigation target.
-    static func disableNativeZoomDismissRecognizers(in window: UIWindow) {
+    /// The old finder returned the *first* match and tried a bare
+    /// `UIScreenEdgePanGestureRecognizer` before the exact rule, with no
+    /// `isEnabled` filter: through the cover the desktop is still in the
+    /// window, its navigation pop is exactly such a bare left edge pan and
+    /// comes first in the walk, so the system's own parallax pan was never
+    /// the one switched off — a left swipe just after opening was the
+    /// system pan and our driver driving the same cover at once. No bare
+    /// rule here, so no navigation pop, the desktop's included, can match.
+    static func disableNativeZoomEdgePans(in window: UIWindow) {
         for recognizer in allRecognizers(in: window)
-        where !(recognizer is EdgePinchDismissDriver) && recognizer.isEnabled {
-            if isNativeZoomDismissRecognizer(recognizer) {
-                recognizer.isEnabled = false
-            }
+        where !(recognizer is EdgePinchDismissDriver) && recognizer.isEnabled
+            && isNativeZoomEdgePan(recognizer) {
+            recognizer.isEnabled = false
+            NSLog("[LCNav] disabled system zoom edge pan %@ on %@",
+                  NSStringFromClass(type(of: recognizer)),
+                  recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil")
         }
     }
 
-    private static func isNativeZoomDismissRecognizer(_ recognizer: UIGestureRecognizer) -> Bool {
-        let className = NSStringFromClass(type(of: recognizer)).lowercased()
-        if className.contains("parallaxtransition") { return true }
-        for pair in targetPairs(of: recognizer) {
-            let selector = NSStringFromSelector(pair.action).lowercased()
-            let targetClass = NSStringFromClass(type(of: pair.target)).lowercased()
-            // A navigation stack's pop is never the zoom's to switch off.
-            if targetClass.contains("navigation") { continue }
-            if targetClass.contains("edgepandismiss")
-                || targetClass.contains("pandismiss")
-                || targetClass.contains("pinchdismiss")
-                || targetClass.contains("subinteraction") {
-                return true
-            }
-            if (selector.contains("handlepan") || selector.contains("handlepinch")),
-               targetClass.contains("dismiss") || className.contains("parallax") {
-                return true
-            }
-            if recognizer is UIScreenEdgePanGestureRecognizer,
-               selector == "handlepan:" || targetClass.contains("dismiss") {
-                return true
-            }
+    private static func isNativeZoomEdgePan(_ recognizer: UIGestureRecognizer) -> Bool {
+        if NSStringFromClass(type(of: recognizer)).lowercased().contains("parallaxtransition") {
+            return true
         }
-        return false
+        return targetPairs(of: recognizer).contains {
+            NSStringFromClass(type(of: $0.target)).lowercased().contains("edgepandismiss")
+        }
     }
 
     private func scheduleLeftPanSuppression(in window: UIWindow) {
@@ -427,7 +490,7 @@ final class HomeNativeZoomMirror {
                 if self.strips.isEmpty {
                     Self.disableNativeLeftEdgePans(in: window)
                 } else {
-                    Self.disableNativeLeftEdgePans(in: window)
+                    Self.disableNativeZoomEdgePans(in: window)
                 }
             }
             if let work {
@@ -508,13 +571,21 @@ final class HomeNativeZoomMirror {
 /// velocity 为负、中心点就是手指真实位置。它把系统的 `handlePinch:` 当作
 /// 自己的 target，所以缩放、跟手、松手回图标全部由系统原生 zoom 关闭交互完成。
 private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
-    /// Set when the driver sits on a sensor strip: that strip's edge, already
-    /// arbitrated by its hit test. Nil on the host window (Settings/Sources),
-    /// where the touch's x decides, exactly as it always has.
-    var fixedEdge: LCEdgeSide?
+    /// Guest only: this window driver takes a touch only when a sensor
+    /// strip claimed it (`touch.view` is one of the two strips, which is
+    /// also what names the edge). Every other host touch — traffic lights,
+    /// the dock, the desktop under the cover — is ignored outright, so
+    /// moving the driver back to the window cannot widen what it claims.
+    /// False for Settings/Sources, where the touch's x decides, exactly as
+    /// it always has.
+    var claimsOnlyStrips = false
+    weak var leftStrip: LCEdgeSensorView?
+    weak var rightStrip: LCEdgeSensorView?
+    /// Off while a guest cover's entrance runs (see the mirror).
+    var isTrackingEnabled = true
     /// Fired once when the edge swipe turns into a real gesture (before the
     /// state change hands the system its first pinch), and again when the
-    /// finger leaves. Nil on the host window.
+    /// finger leaves.
     var onBegan: (() -> Void)?
     /// Release progress (a share of the span) and velocity; (0, 0) when
     /// the touch was cancelled rather than let go.
@@ -522,8 +593,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// A finger just landed on a strip: the owner's chance for one last,
     /// surest scan for the system's dismissal interaction.
     var onTouchBegan: ((UIWindow) -> Void)?
-    /// The system's pinch targets are on this driver. Only then may the
-    /// system's own dismissal recognizers be switched off.
+    /// The system's pinch targets are on this driver — logged at every
+    /// claimed touch and every began, so a device log separates "no
+    /// system interaction was ever copied" from "copied, and it did not
+    /// follow the finger".
     var pinchTargetsInstalled = false
     weak var driverWindow: UIWindow?
     private var trackedTouch: UITouch?
@@ -537,8 +610,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private var currentTranslation: CGPoint = .zero
 
     private var window: UIWindow? {
-        // The view's window first: a strip driver exists before any scan
-        // names a window, and the cover's window is wherever the strip is.
         (view as? UIWindow) ?? view?.window ?? driverWindow
     }
 
@@ -552,22 +623,50 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         return touch.location(in: window)
     }
 
+    private func stripEdge(for touch: UITouch) -> LCEdgeSide? {
+        if let leftStrip, touch.view === leftStrip { return .left }
+        if let rightStrip, touch.view === rightStrip { return .right }
+        return nil
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         // 不调用 super：单指捏合会被系统判失败，这里自己驱动状态。
-        guard let touch = touches.first, let window, let point = point(of: touch) else { return }
-        if let fixedEdge {
-            // A sensor strip: its hit test already arbitrated this touch
-            // (left only on a guest root screen, right always), so the edge
-            // is known and no position or host-navigation check applies.
-            // One last scan, now that the presentation has certainly
-            // settled; then, only if the pinch is really ours, the system's
-            // own dismissal recognizers go back off before this touch can
-            // be arbitrated against them. Without the pinch they stay on:
-            // a native edge pan above the strip closing the cover beats a
-            // dead edge, and the release fallback covers the rest.
+        guard let window else { return }
+        guard isTrackingEnabled else {
+            // The entrance is still running. The strip has claimed the
+            // touch, so nothing else gets it either; it simply does not
+            // become a dismissal the system is still growing.
+            if claimsOnlyStrips { for touch in touches { ignore(touch, for: event) } }
+            return
+        }
+        let touch: UITouch
+        if claimsOnlyStrips {
+            guard trackedTouch == nil,
+                  let claimed = touches.first(where: { stripEdge(for: $0) != nil }) else {
+                for other in touches { ignore(other, for: event) }
+                return
+            }
+            touch = claimed
+            for other in touches where other !== touch { ignore(other, for: event) }
+        } else {
+            guard let first = touches.first else { return }
+            touch = first
+        }
+        guard let point = point(of: touch) else { return }
+        if claimsOnlyStrips {
+            // A sensor strip claimed it: its hit test already arbitrated
+            // this touch (left unless the guest is confirmed able to go
+            // back, right always), so the edge is known and no position or
+            // host-navigation check applies. One last scan, now that the
+            // presentation has certainly settled, then the system's own
+            // zoom edge pans back off — exactly matched, pinch untouched —
+            // before this touch can be arbitrated against them. If no pinch
+            // was ever found the release fallback still closes the cover,
+            // so a native pan left on would only be a second driver.
+            guard let edge = stripEdge(for: touch) else { return }
             onTouchBegan?(window)
-            HomeNativeZoomMirror.disableNativeLeftEdgePans(in: window)
-            startEdge = fixedEdge
+            HomeNativeZoomMirror.disableNativeZoomEdgePans(in: window)
+            startEdge = edge
         } else {
             let width = window.bounds.width
             let edgeWidth: CGFloat = 34
@@ -583,9 +682,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             }
         }
         // One line per claimed edge swipe, so a device log says which edge
-        // the driver actually took (and whether it took one at all).
-        NSLog("[LCNav] driver touchesBegan edge=%@ on=%@ x=%.0f",
-              startEdge == .left ? "left" : "right", fixedEdge != nil ? "strip" : "window", point.x)
+        // the driver actually took, whether the window driver was offered
+        // the strip's touch at all, and whether the system's targets are
+        // on it by then.
+        NSLog("[LCNav] driver touchesBegan edge=%@ guest=%@ x=%.0f pinchTargets=%@",
+              startEdge == .left ? "left" : "right", claimsOnlyStrips ? "yes" : "no",
+              point.x, pinchTargetsInstalled ? "installed" : "MISSING")
         trackedTouch = touch
         startPoint = point
         latestPoint = point
@@ -597,8 +699,13 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let touch = touches.first ?? trackedTouch, trackedTouch != nil,
-              let point = point(of: touch), let window, let edge = startEdge else { return }
+        guard let trackedTouch else { return }
+        // The tracked finger, not whichever touch a set happens to yield
+        // first: on the window this driver is offered other host touches
+        // too. A guest swipe only ever moves on its own strip touch.
+        if claimsOnlyStrips, !touches.contains(trackedTouch) { return }
+        let touch = touches.contains(trackedTouch) ? trackedTouch : (touches.first ?? trackedTouch)
+        guard let point = point(of: touch), let window, let edge = startEdge else { return }
         latestPoint = point
         let time = touch.timestamp
         samples.append((time, point))
@@ -624,6 +731,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         if !hasBegun {
             hasBegun = true
+            NSLog("[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f",
+                  edge == .left ? "left" : "right",
+                  pinchTargetsInstalled ? "installed" : "MISSING",
+                  state.rawValue, currentScale)
             onBegan?()
             if state == .possible { state = .began }
         } else if state == .began || state == .changed {
@@ -632,7 +743,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        if hasBegun, state == .began || state == .changed {
+        if claimsOnlyStrips, let trackedTouch, !touches.contains(trackedTouch) { return }
+        // `hasBegun` alone, never the recognizer's state besides: a state
+        // the system had already moved on (failed, reset under the finger)
+        // used to swallow the release whole, leaving the owner with an
+        // unsettled interaction, a hidden live scene and no fallback.
+        if hasBegun {
             // 右缘单指滑动比左缘更常遇到短距离松手：系统捏合关闭会按
             // 最终 scale / velocity 决定完成还是回弹。滑过一定距离后给一个
             // 最低收尾速度，避免拖到一半松手偶尔被判成取消而弹回去。
@@ -648,15 +764,18 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     }
                 }
             }
-            state = .ended
+            if state == .began || state == .changed { state = .ended }
+            hasBegun = false
             onEnded?(progress, currentVelocity)
         }
         clearTracking()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        if hasBegun, state == .began || state == .changed {
-            state = .cancelled
+        if claimsOnlyStrips, let trackedTouch, !touches.contains(trackedTouch) { return }
+        if hasBegun {
+            if state == .began || state == .changed { state = .cancelled }
+            hasBegun = false
             onEnded?(0, 0)
         }
         clearTracking()
@@ -664,6 +783,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
     override func reset() {
         super.reset()
+        clearTracking()
         hasBegun = false
         currentScale = 1
         currentVelocity = 0

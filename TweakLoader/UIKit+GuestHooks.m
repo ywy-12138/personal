@@ -30,15 +30,21 @@ static void LCPostWindowTouched(void) {
 // straight here, so the guest itself says whether its visible screen can go
 // back. It publishes the answer as the *state* of a Darwin notification named
 // for its container (notify_set_state), which the host reads synchronously
-// (notify_get_state) inside its left-edge sensor's pointInside: can-go-back or
-// unknown and the sensor declines the touch, so the guest's own interactive pop
-// gets it untouched; only a positively identified root screen lets the host
-// claim the edge and drive the system zoom dismissal home.
+// (notify_get_state) inside its left-edge sensor's pointInside. Only a
+// confirmed can-go-back takes the sensor away, so the guest's own interactive
+// pop gets that edge untouched; root and unknown both go home, because
+// unknown hiding the strip read on device as a left edge that never reacted.
+//
+// That makes can-go-back the claim that has to be exact, so it is only ever
+// about the screen actually on display: a presented controller is evaluated,
+// not assumed; a page controller is no claim at all; a web view must be in
+// the window and intersecting it; and the window read is the app's own
+// normal-level one, not whatever alert or overlay sits highest.
 //
 // Honest limits: only UIKit structure is visible here. A self-drawn navigation
 // stack, a game, a Flutter/React Native surface or a custom container that
 // shows no navigation/tab/split controller reports unknown, so its left edge
-// stays the app's and going home is the right edge (or the yellow dot). A web
+// goes home from every level — nothing here can tell its levels apart. A web
 // view only counts when its own back/forward gestures are on, since otherwise
 // the edge does nothing in the app either. SwiftUI NavigationStack/TabView do
 // show up, as the navigation/tab controllers they are built on.
@@ -47,15 +53,27 @@ static const char *LCGuestNavStateName(void) {
     static char name[256];
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        // The bootstrap names the container outright: HOME does not end in
+        // the data uuid for a bookmarked container, and a name built from
+        // it then publishes where no host is listening. HOME is only the
+        // fallback for a process started without it.
+        const char *uuid = getenv("LC_DATA_UUID");
         const char *home = getenv("HOME");
-        NSString *folder = home ? @(home).lastPathComponent : @"";
+        NSString *folder = (uuid && uuid[0]) ? @(uuid)
+            : (home ? @(home).lastPathComponent : @"");
         snprintf(name, sizeof(name), "%s%s", LC_GUEST_NAV_STATE_NOTIFICATION_PREFIX, folder.UTF8String);
     });
     return name;
 }
 
+/// In a window, showing, and actually intersecting that window: a cached
+/// page or a web view parked off to the side is in the hierarchy and in no
+/// sense on screen, and it used to claim the left edge for a screen nobody
+/// was looking at.
 static BOOL LCNavViewIsOnScreen(UIView *view) {
-    return view && !view.hidden && view.alpha > 0.01 && view.window != nil;
+    if (!view || view.hidden || view.alpha <= 0.01 || !view.window) return NO;
+    CGRect frame = [view convertRect:view.bounds toView:view.window];
+    return !CGRectIsEmpty(frame) && CGRectIntersectsRect(frame, view.window.bounds);
 }
 
 /// A visible web view that can go back *and* takes the edge gesture itself.
@@ -67,7 +85,7 @@ static BOOL LCNavWebViewCanGoBack(UIView *view, NSInteger depth) {
     // page, long after the first evaluation. Main thread only, as published.
     static Class webViewClass;
     if (!webViewClass) webViewClass = NSClassFromString(@"WKWebView");
-    if (webViewClass && [view isKindOfClass:webViewClass]
+    if (webViewClass && [view isKindOfClass:webViewClass] && LCNavViewIsOnScreen(view)
         && [[view valueForKey:@"canGoBack"] boolValue]
         && [[view valueForKey:@"allowsBackForwardNavigationGestures"] boolValue]) {
         return YES;
@@ -85,10 +103,17 @@ static BOOL LCNavWebViewCanGoBack(UIView *view, NSInteger depth) {
 /// controller alone proves nothing about what it draws.
 static uint64_t LCNavEvaluateController(UIViewController *vc, BOOL *sawStructure, NSInteger depth) {
     if (!vc || depth > 16) return LC_GUEST_NAV_STATE_UNKNOWN;
-    // A modal or an alert owns the screen, edges included.
+    // A presented controller owns the screen, so it is the screen that is
+    // evaluated — never assumed able to go back, which took the left edge
+    // away under every plain sheet, picker and full-screen page, and never
+    // fallen through to the covered presenter either. An alert is the one
+    // exception: it has no structure to read and the app is waiting on it.
     UIViewController *presented = vc.presentedViewController;
     if (presented && !presented.isBeingDismissed) {
-        return LC_GUEST_NAV_STATE_CAN_GO_BACK;
+        if ([presented isKindOfClass:UIAlertController.class]) {
+            return LC_GUEST_NAV_STATE_CAN_GO_BACK;
+        }
+        return LCNavEvaluateController(presented, sawStructure, depth + 1);
     }
     if ([vc isKindOfClass:UINavigationController.class]) {
         *sawStructure = YES;
@@ -118,10 +143,10 @@ static uint64_t LCNavEvaluateController(UIViewController *vc, BOOL *sawStructure
         }
         return LC_GUEST_NAV_STATE_UNKNOWN;
     }
-    // A paging controller's own swipe is the edge's first claim.
-    if ([vc isKindOfClass:UIPageViewController.class]) {
-        return LC_GUEST_NAV_STATE_CAN_GO_BACK;
-    }
+    // No page-controller claim: any UIPageViewController anywhere on the
+    // screen — a banner, an onboarding strip, a photo cell — used to take
+    // the whole left edge. Its visible children are walked below like any
+    // other container's, which is all the evidence there is.
     for (UIViewController *child in vc.childViewControllers) {
         if (child.isViewLoaded && LCNavViewIsOnScreen(child.view)
             && LCNavEvaluateController(child, sawStructure, depth + 1) == LC_GUEST_NAV_STATE_CAN_GO_BACK) {
@@ -134,17 +159,43 @@ static uint64_t LCNavEvaluateController(UIViewController *vc, BOOL *sawStructure
     return LC_GUEST_NAV_STATE_UNKNOWN;
 }
 
-static void LCPublishGuestNavState(void) {
-    UIWindow *window = nil;
+/// The app's own window: foreground first, normal level before any overlay,
+/// then the largest, then key. The old pick — key, else the highest level —
+/// read an alert, a keyboard or a status overlay's root controller whenever
+/// one was up, and answered for a screen that was not the app's.
+static UIWindow *LCNavMainWindow(void) {
+    UIWindow *best = nil;
+    NSInteger bestForeground = -1;
+    BOOL bestNormal = NO;
+    CGFloat bestArea = 0;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        NSInteger foreground = scene.activationState == UISceneActivationStateForegroundActive ? 2
+            : scene.activationState == UISceneActivationStateForegroundInactive ? 1 : 0;
         for (UIWindow *candidate in ((UIWindowScene *)scene).windows) {
-            if (candidate.hidden || !candidate.rootViewController) continue;
-            if (candidate.isKeyWindow) { window = candidate; break; }
-            if (!window || candidate.windowLevel > window.windowLevel) window = candidate;
+            if (candidate.hidden || candidate.alpha <= 0.01 || !candidate.rootViewController) continue;
+            CGFloat area = candidate.bounds.size.width * candidate.bounds.size.height;
+            if (area <= 0) continue;
+            BOOL normal = candidate.windowLevel == UIWindowLevelNormal;
+            BOOL better;
+            if (!best) better = YES;
+            else if (foreground != bestForeground) better = foreground > bestForeground;
+            else if (normal != bestNormal) better = normal;
+            else if (area != bestArea) better = area > bestArea;
+            else better = candidate.isKeyWindow && !best.isKeyWindow;
+            if (better) {
+                best = candidate;
+                bestForeground = foreground;
+                bestNormal = normal;
+                bestArea = area;
+            }
         }
-        if (window.isKeyWindow) break;
     }
+    return best;
+}
+
+static void LCPublishGuestNavState(BOOL force) {
+    UIWindow *window = LCNavMainWindow();
     uint64_t state = LC_GUEST_NAV_STATE_UNKNOWN;
     if (window.rootViewController) {
         BOOL sawStructure = NO;
@@ -160,10 +211,16 @@ static void LCPublishGuestNavState(void) {
         if (!registered) return;
     }
     static uint64_t lastState = UINT64_MAX;
-    if (state != lastState) {
+    // Forced on becoming active: the host may have put its strip up against
+    // a state this process published before it went away, or missed the
+    // post entirely, and an unchanged answer would otherwise never be
+    // said again.
+    if (force || state != lastState) {
         lastState = state;
         notify_set_state(token, state);
         notify_post(LCGuestNavStateName());
+        NSLog(@"[LCNav] guest publish state=%llu (0 unknown, 1 root, 2 can-go-back) force=%d name=%s",
+              state, force, LCGuestNavStateName());
     }
 }
 
@@ -175,7 +232,7 @@ static void LCScheduleGuestNavStateUpdate(void) {
     scheduled = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
         scheduled = NO;
-        LCPublishGuestNavState();
+        LCPublishGuestNavState(NO);
     });
 }
 
@@ -210,7 +267,20 @@ static void UIKitGuestHooksInit() {
         int navToken = 0;
         if (notify_register_check(LCGuestNavStateName(), &navToken) == NOTIFY_STATUS_OK) {
             notify_set_state(navToken, LC_GUEST_NAV_STATE_UNKNOWN);
+            notify_post(LCGuestNavStateName());
         }
+        void (^republish)(NSNotification *) = ^(NSNotification *note) {
+            (void)note;
+            LCPublishGuestNavState(YES);
+        };
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                        object:nil
+                                                         queue:NSOperationQueue.mainQueue
+                                                    usingBlock:republish];
+        [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification
+                                                        object:nil
+                                                         queue:NSOperationQueue.mainQueue
+                                                    usingBlock:republish];
         swizzle(UIViewController.class, @selector(viewDidAppear:), @selector(hook_viewDidAppear:));
         swizzle(UIViewController.class, @selector(viewDidDisappear:), @selector(hook_viewDidDisappear:));
     }

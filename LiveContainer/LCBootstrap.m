@@ -323,6 +323,10 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if(dataUUID == nil) {
         return @"Container not found!";
     }
+    // Named outright for the guest hooks: HOME below does not end in this
+    // uuid for a bookmarked container, and a notification name built from
+    // HOME then never reaches the host window listening for the container.
+    setenv("LC_DATA_UUID", dataUUID.UTF8String, 1);
     
     if(isLiveProcess) {
         lcAppUrlScheme = [lcUserDefaults stringForKey:@"hostUrlScheme"];
