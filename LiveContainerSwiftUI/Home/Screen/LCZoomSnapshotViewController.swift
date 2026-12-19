@@ -183,8 +183,8 @@ final class LCZoomSnapshotViewController: UIViewController {
             self.interactionUnsettled = true
             self.onInteractionBegan?()
         }
-        mirror.onEdgeInteractionEnded = { [weak self] in
-            self?.interactionEnded()
+        mirror.onEdgeInteractionEnded = { [weak self] progress, velocity in
+            self?.interactionEnded(progress: progress, velocity: velocity)
         }
     }
 
@@ -253,6 +253,18 @@ final class LCZoomSnapshotViewController: UIViewController {
         mirror.sensorViews { [weak self] in self?.leftEdgeShouldClaim?() ?? false }
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // The scan starts with the entrance, not after it, as the Settings
+        // cover's host view does from `didMoveToWindow`: whenever in the
+        // presentation the system installs its dismissal interaction, a
+        // retry is already running. `viewDidAppear` asks again, and every
+        // edge touch asks once more.
+        if let window = view.window {
+            mirror.install(in: window, presentedController: self)
+        }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // Appearing again after a close gesture is the system saying it sprang
@@ -285,18 +297,54 @@ final class LCZoomSnapshotViewController: UIViewController {
         return current
     }
 
-    private func interactionEnded() {
+    private func interactionEnded(progress: CGFloat, velocity: CGFloat) {
         guard interactionUnsettled else { return }
-        if let coordinator = coverAncestor.transitionCoordinator ?? transitionCoordinator {
-            coordinator.animate(alongsideTransition: nil) { [weak self] context in
-                guard let self else { return }
-                if context.isCancelled {
-                    self.settleInteraction(closed: false)
-                }
-                // Not cancelled: viewDidDisappear reports the dismissal itself.
+        // The same line the driver itself commits at (its release-velocity
+        // floor starts at 0.26 of the span), plus a short fast flick.
+        let meantToClose = progress >= 0.26 || (progress >= 0.10 && velocity <= -3.0)
+        // A beat first: the recognizer's target action is not dispatched
+        // synchronously inside `touchesEnded`, so the coordinator for a
+        // dismissal the system really took may not exist on the very turn
+        // the finger lifted. After it, exactly one of three things is true.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, self.interactionUnsettled else { return }
+            if self.view.window == nil {
+                return // Gone; the cover's onDismiss owns that report.
             }
+            let coordinator = self.coverAncestor.transitionCoordinator ?? self.transitionCoordinator
+            if coordinator != nil || self.coverAncestor.isBeingDismissed || self.isBeingDismissed {
+                // The system took the gesture: its coordinator says whether
+                // it finished or sprang back, polling only backs it up.
+                coordinator?.animate(alongsideTransition: nil) { [weak self] context in
+                    guard let self else { return }
+                    if context.isCancelled {
+                        self.settleInteraction(closed: false)
+                    }
+                    // Not cancelled: the cover's onDismiss reports it.
+                }
+                self.pollForSettle(deadline: Date().addingTimeInterval(2.5))
+                return
+            }
+            if meantToClose {
+                // No system interaction ever took this swipe — the pinch was
+                // never found in the cover, or was found and did nothing,
+                // which on device read as edges with no reaction at all.
+                // The picture is already up and the live scene already
+                // aside, so clearing the cover item plays the system's own
+                // zoom back into the real icon: not follow-finger, but the
+                // same animated close, never a dead edge. `onDismissed`
+                // stays armed, so teardown runs as the user's hand, once.
+                NSLog("[LCNav] edge swipe had no system interaction; closing the cover animated (progress %.2f)", progress)
+                self.interactionUnsettled = false
+                self.settlePoll?.cancel()
+                self.settlePoll = nil
+                if !LCZoomCoverState.shared.dismiss(self, animated: true) {
+                    self.onInteractionCancelled?()
+                }
+                return
+            }
+            self.settleInteraction(closed: false)
         }
-        pollForSettle(deadline: Date().addingTimeInterval(2.5))
     }
 
     private func pollForSettle(deadline: Date) {
