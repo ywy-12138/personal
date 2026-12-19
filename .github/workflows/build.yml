@@ -16,9 +16,7 @@ jobs:
     runs-on: macos-15
     env:
       scheme: LiveContainer
-      # The IPA the build hands out, which the artifact is named: zcontainer,
-      # so the build's package reads as zContainer's, as it is built to be.
-      ipa: zcontainer.ipa
+      ipa: personal.ipa
       archive_path: archive
     outputs:
       scheme: ${{ steps.scheme.outputs.scheme }}
