@@ -81,13 +81,26 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     private var sourceByBundleId: [String: String] = [:]
     private override init() { super.init() }
 
-    func noteSource(_ sourceID: String, bundleId: String) {
-        guard !bundleId.isEmpty, !sourceID.isEmpty else { return }
-        sourceByBundleId[bundleId] = sourceID
+    /// Both names an app goes by: the window asks by `relativeBundlePath`
+    /// (`appSceneVC.bundleId` is the folder, not the bundle identifier),
+    /// while the desktop knows the bundle identifier. Keying only the
+    /// latter meant the lookup always missed, the cover was never
+    /// presented at all, and the edges had nothing to drive — on device
+    /// two builds in a row with no reaction whatsoever.
+    func noteSource(_ sourceID: String, bundleId: String, relativeBundlePath: String?) {
+        guard !sourceID.isEmpty else { return }
+        if !bundleId.isEmpty { sourceByBundleId[bundleId] = sourceID }
+        if let relativeBundlePath, !relativeBundlePath.isEmpty {
+            sourceByBundleId[relativeBundlePath] = sourceID
+        }
+        NSLog("[LCNav] noteSource id=%@ bundleId=%@ relativeBundlePath=%@",
+              sourceID, bundleId, relativeBundlePath ?? "nil")
     }
     @objc func sourceID(forBundleId bundleId: String?) -> String? {
         guard let bundleId else { return nil }
-        return sourceByBundleId[bundleId]
+        let found = sourceByBundleId[bundleId]
+        NSLog("[LCNav] sourceID lookup key=%@ -> %@", bundleId, found ?? "MISS")
+        return found
     }
     @objc var isCoverUp: Bool { cover != nil }
 
@@ -317,12 +330,14 @@ final class LCZoomSnapshotViewController: UIViewController {
                 // it finished or sprang back, polling only backs it up.
                 coordinator?.animate(alongsideTransition: nil) { [weak self] context in
                     guard let self else { return }
-                    if context.isCancelled {
+                    if context.isCancelled, !meantToClose {
                         self.settleInteraction(closed: false)
                     }
+                    // Cancelled but meant to close: the poll's
+                    // unconditional fallback still closes it.
                     // Not cancelled: the cover's onDismiss reports it.
                 }
-                self.pollForSettle(deadline: Date().addingTimeInterval(2.5))
+                self.pollForSettle(deadline: Date().addingTimeInterval(meantToClose ? 0.7 : 2.5), forceClose: meantToClose)
                 return
             }
             if meantToClose {
@@ -347,7 +362,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
     }
 
-    private func pollForSettle(deadline: Date) {
+    private func pollForSettle(deadline: Date, forceClose: Bool = false) {
         settlePoll?.cancel()
         var work: DispatchWorkItem?
         work = DispatchWorkItem { [weak self] in
@@ -355,13 +370,26 @@ final class LCZoomSnapshotViewController: UIViewController {
             if self.view.window == nil {
                 return // Gone; the cover's onDismiss owns that report.
             }
-            if !self.coverAncestor.isBeingDismissed, !self.isBeingDismissed,
+            if !forceClose, !self.coverAncestor.isBeingDismissed, !self.isBeingDismissed,
                self.coverAncestor.transitionCoordinator == nil, self.transitionCoordinator == nil {
                 self.settleInteraction(closed: false)
                 return
             }
             if Date() < deadline {
-                self.pollForSettle(deadline: deadline)
+                self.pollForSettle(deadline: deadline, forceClose: forceClose)
+            } else if forceClose {
+                // Unconditional: a swipe that meant to close, still on
+                // screen after the system had its chance, closes the
+                // cover animated whatever the coordinator claims. Gating
+                // this on coordinator absence left dead edges when a
+                // stale coordinator existed.
+                NSLog("[LCNav] unconditional fallback: closing cover animated")
+                self.interactionUnsettled = false
+                self.settlePoll?.cancel()
+                self.settlePoll = nil
+                if !LCZoomCoverState.shared.dismiss(self, animated: true) {
+                    self.onInteractionCancelled?()
+                }
             } else {
                 // The deadline is the deadline, `isBeingDismissed` or not:
                 // a dismissal the system still claims to be running after

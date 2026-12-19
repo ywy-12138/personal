@@ -55,7 +55,7 @@ extension HomeScreenModel {
         // The real icon this app's SwiftUI zoom cover grows out of, noted
         // only when that icon is on screen to be the matched source.
         if iconRect != nil, let item {
-            LCZoomCoverState.shared.noteSource(item.id, bundleId: app.bundleIdentifier)
+            LCZoomCoverState.shared.noteSource(item.id, bundleId: app.bundleIdentifier, relativeBundlePath: app.appInfo.relativeBundlePath)
         }
         let frame = iconRect ?? centeredIconFrame()
         let returnPage = page ?? 0

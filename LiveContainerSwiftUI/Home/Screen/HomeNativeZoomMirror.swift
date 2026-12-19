@@ -31,6 +31,17 @@ final class LCEdgeSensorView: UIView {
         // The same faintest tint the drag strip carries: a fully clear view
         // does not claim touches over the guest scene in this window stack.
         backgroundColor = UIColor(white: 1, alpha: 0.01)
+        // Faint real contents, not just a tint: touch deferring over a
+        // remote scene is decided from rendered content, and a view with
+        // no contents can be deducted from the host's region entirely,
+        // handing the edge straight to the guest. A 1x1 near-clear pixel
+        // stretched over the strip keeps it in the host's region.
+        let pixel = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { context in
+            UIColor(white: 1, alpha: 0.01).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        layer.contents = pixel.cgImage
+        layer.contentsGravity = .resize
         accessibilityElementsHidden = true
         isExclusiveTouch = true
         // Live from birth, with its driver attached the moment it is made
@@ -194,18 +205,12 @@ final class HomeNativeZoomMirror {
             // and keeps its exact old behaviour.
             Self.disableNativeLeftEdgePans(in: window)
         } else {
-            // Guest: the strips are the only close gesture there may be.
-            // Copying the system's pinch target/action and leaving the
-            // original `_UITransformGestureRecognizer` enabled left two
-            // recognizers driving one dismissal — whichever the system
-            // arbitrated first won, which on device read as edges that
-            // sometimes did nothing and a right edge that flashed home
-            // with no animation. The original goes off, and so does every
-            // system edge-pan dismissal, both edges, not just the first
-            // left one found.
-            nativePinchDismiss = source
-            source.isEnabled = false
-            Self.disableNativeZoomDismissRecognizers(in: window)
+            // Guest, exactly as Settings (accepted on device): only the
+            // native left-edge pan goes off. The original pinch stays
+            // enabled — Settings never disables it and works; disabling
+            // it here may switch off the very interaction our copied
+            // target feeds.
+            Self.disableNativeLeftEdgePans(in: window)
         }
 
         if strips.isEmpty {
@@ -324,23 +329,12 @@ final class HomeNativeZoomMirror {
         for recognizer in recognizers where names(recognizer).pairs.contains(where: { $0.targetClass.contains("pinchdismiss") }) {
             return recognizer
         }
-        for recognizer in recognizers where names(recognizer).pairs.contains(where: { $0.selector.contains("handlepinch") }) {
+        for recognizer in recognizers where names(recognizer).pairs.contains(where: { $0.selector.contains("handlepinch") && $0.targetClass.contains("dismiss") }) {
             return recognizer
         }
-        for recognizer in recognizers {
-            let found = names(recognizer)
-            let matches = found.pairs.contains { pair in
-                pair.selector.contains("pinch")
-                    || pair.targetClass.contains("pinchdismiss")
-                    || found.className.contains("transformgesturerecognizer")
-            }
-            if matches { return recognizer }
-        }
-        for recognizer in recognizers {
-            if let pinch = recognizer as? UIPinchGestureRecognizer, !Self.targetPairs(of: pinch).isEmpty {
-                return pinch
-            }
-        }
+        // Exact only: a loose transform/pinch match copies a bystander
+        // and the drivers feed nothing while looking installed.
+        NSLog("[LCNav] pinch scan: no exact dismissal among %d recognizers", recognizers.count)
         return nil
     }
 
@@ -432,18 +426,8 @@ final class HomeNativeZoomMirror {
                 if let work { self.leftPanSuppression.removeAll { $0 === work } }
                 if self.strips.isEmpty {
                     Self.disableNativeLeftEdgePans(in: window)
-                } else if self.isInstalledFlag {
-                    // The system can install its dismissal recognizers
-                    // late, or turn them back on; once our drivers carry
-                    // the pinch, every pass puts the whole set — and the
-                    // exact pinch recognizer we copied — back off. Before
-                    // that, nothing of the system's is touched: switching
-                    // its edge pans off while we had no driver of our own
-                    // behind the strips is how both edges went fully dead
-                    // on device, and an ancestor edge pan that sees a strip
-                    // touch may yet close the cover natively.
-                    self.nativePinchDismiss?.isEnabled = false
-                    Self.disableNativeZoomDismissRecognizers(in: window)
+                } else {
+                    Self.disableNativeLeftEdgePans(in: window)
                 }
             }
             if let work {
@@ -582,9 +566,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // a native edge pan above the strip closing the cover beats a
             // dead edge, and the release fallback covers the rest.
             onTouchBegan?(window)
-            if pinchTargetsInstalled {
-                HomeNativeZoomMirror.disableNativeZoomDismissRecognizers(in: window)
-            }
+            HomeNativeZoomMirror.disableNativeLeftEdgePans(in: window)
             startEdge = fixedEdge
         } else {
             let width = window.bounds.width
