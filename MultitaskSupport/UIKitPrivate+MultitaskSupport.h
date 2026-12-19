@@ -328,3 +328,30 @@ API_AVAILABLE(ios(17.4)) // 17.0
 // Not really private ones
 UIEdgeInsets LCUIEdgeInsetsRotateToOrientation(UIEdgeInsets insets, UIInterfaceOrientation orientation);
 void UIKitFixesInit(void);
+
+/// Per-scene lifecycle hold (UIKitHooks.m). A one-shot settings write
+/// cannot win against the hosting controller: it answers a window
+/// changing parents, hiding or leaving the window with its own
+/// foreground/deactivation diff, after (or before) ours, and whoever
+/// writes last decides whether a video pauses or keeps playing at
+/// home. While a hold stands, every settings update that reaches the
+/// scene — the hosting controller's included, through any of the
+/// three update entry points — is forced back to the held
+/// foreground/deactivation values after its own block ran. Geometry,
+/// orientation, safe area and everything else pass through untouched,
+/// so a resize under a hold still resizes.
+///
+/// Foreground hold returns a generation token (0 for no scene); a
+/// release only lands if that generation is still the standing
+/// foreground hold, so a stale timer can never lift a newer hold or
+/// the background hold that replaced it. The background hold stays
+/// until cleared by a reopen. Clearing returns whether a hold stood.
+NSUInteger LCSceneHoldForeground(FBScene *scene);
+void LCSceneHoldBackground(FBScene *scene);
+BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);
+BOOL LCSceneClearHold(FBScene *scene);
+/// One background write with no hold behind it, for a foreground hold
+/// released while LiveContainer itself is in the background: the
+/// diff the hold swallowed is answered, but the system's own
+/// foreground diff on return must still be free to land.
+void LCSceneWriteBackgroundOnce(FBScene *scene);
