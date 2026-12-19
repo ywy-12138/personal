@@ -21,11 +21,6 @@ struct HomeAppIcon: View {
     let darkModeIcon: Bool
     /// Marks the icon as the place its settings zoom out of.
     let zoomSource: HomeZoomSource
-    /// Whether this app's icon is the one a system zoom presentation is
-    /// currently growing out of / shrinking into. A tiny object that
-    /// publishes nothing else, so the icons re-render only when a zoom
-    /// starts or ends.
-    @ObservedObject private var zoomHiddenIcon = LCZoomHiddenIconState.shared
 
     var body: some View {
         VStack(spacing: HomeDesign.labelSpacing) {
@@ -49,11 +44,8 @@ struct HomeAppIcon: View {
                 }
                 .modifier(HomeIconPointerLift(cornerRadius: metrics.iconCornerRadius))
                 .modifier(zoomSource)
-                // Only the picture, never the name: while the system zoom
-                // holds this app, the desktop shows the empty place and
-                // the label, exactly as the Home Screen does. The frame
-                // stands, so nothing on the page moves.
-                .opacity(zoomHiddenIcon.bundleId == app.bundleIdentifier ? 0 : 1)
+                // No hand-hiding: SwiftUI's zoom owns this icon now and
+                // hides it itself while the guest cover is up.
                 .accessibilityHidden(true)
 
             if showsLabel {

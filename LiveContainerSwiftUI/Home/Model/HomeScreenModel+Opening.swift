@@ -52,6 +52,11 @@ extension HomeScreenModel {
         // The tapped icon on screen, when there is one: a full-screen
         // multitask window zooms open out of it and shrinks back into it.
         let iconRect = startFrame ?? item.flatMap(iconFrame(of:))
+        // The real icon this app's SwiftUI zoom cover grows out of, noted
+        // only when that icon is on screen to be the matched source.
+        if iconRect != nil, let item {
+            LCZoomCoverState.shared.noteSource(item.id, bundleId: app.bundleIdentifier)
+        }
         let frame = iconRect ?? centeredIconFrame()
         let returnPage = page ?? 0
         let opened = app.homeKey.map(HomeItem.app)

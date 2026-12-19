@@ -774,21 +774,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self layoutTrafficLightsAnimated:NO];
     }
     [self lc_layoutZoomEdgeStrips];
-    if (self.zoomSnapshotVC && self.zoomSourceView && self.view.window
-        && !CGSizeEqualToSize(self.zoomWindowSize, self.view.window.bounds.size)
-        && !CGSizeEqualToSize(self.zoomWindowSize, CGSizeZero)) {
-        // Rotated: the icon rect was measured on the other screen, and where
-        // the icon sits now is the desktop's to know, not this window's. The
-        // source re-anchors to the middle rather than shrinking the app into
-        // a place its icon is not; the next open measures the icon afresh.
-        self.zoomWindowSize = self.view.window.bounds.size;
-        self.zoomIconRect = CGRectZero;
-        UIView *presenterView = self.zoomSourceView.superview;
-        if (presenterView) {
-            CGRect rect = [self lc_validatedZoomIconRectInWindow:self.view.window];
-            self.zoomSourceView.frame = [presenterView convertRect:rect fromView:self.view.window];
-        }
-    }
+    // Rotation needs no re-anchoring: SwiftUI's zoom source is the real
+    // icon, wherever the desktop puts it now.
     if (self.splitPickerVC) {
         CGRect pickerFrame = [self snapFrameForSlot:self.splitPickerSlot];
         if (!CGRectEqualToRect(self.splitPickerVC.view.frame, pickerFrame)) {
@@ -2307,7 +2294,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.pendingZoomOpen = NO;
     if (self.zoomSnapshotVC) {
         if (self.zoomPresenting
-            || (self.zoomSnapshotVC.view.window && self.zoomSnapshotVC.presentingViewController)) {
+            || self.zoomSnapshotVC.view.window) { // the cover's child: in a window is up
             // Its picture is really up (or on its way up): the live window
             // goes back on top of it.
             [self lc_restoreLiveParts];
@@ -2322,7 +2309,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // a presenter torn down under it. Trusting it here reported
         // success while showing nothing, and the icon took tap after tap.
         // It comes down properly and the app opens afresh below.
+        LCZoomSnapshotViewController *dead = self.zoomSnapshotVC;
         self.zoomSnapshotVC = nil;
+        [dead dismissZoomAnimated:NO completion:nil]; // clears any stale cover item
         [self lc_cleanupZoomGoesHome:YES];
     }
     // Already on stage (a dock tap on a window nothing covered): the
@@ -2543,37 +2532,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         return;
     }
     UIWindow *window = self.view.window;
-    UIViewController *presenter = window.rootViewController;
-    while (presenter.presentedViewController
-           && ![presenter.presentedViewController isKindOfClass:LCZoomSnapshotViewController.class]) {
-        presenter = presenter.presentedViewController;
-    }
-    if (!window || !presenter || presenter.presentedViewController
-        || [presenter isKindOfClass:UIAlertController.class]
-        || !presenter.view.window) {
-        // Nowhere sound to present from (an alert on top, a presentation
-        // already up): the window simply shows, as it did before any of
-        // this, rather than stranding a guest behind a picture nobody put up.
+    // The real desktop icon, by item id, noted at tap time. No icon on
+    // screen (search, a link, the dock's quick switch) or a cover already
+    // up: the window simply shows, as before any of this, rather than a
+    // zoom from nowhere or two covers tearing each other down.
+    NSString *sourceID = [[LCZoomCoverState shared] sourceIDForBundleId:self.appSceneVC.bundleId];
+    if (!window || !sourceID.length || [LCZoomCoverState shared].isCoverUp) {
         self.view.hidden = NO;
         return;
     }
-
-    // A stand-in at the icon's frame inside the *presenter's own* hierarchy,
-    // with the icon's corners: the zoom transition only adopts a source view
-    // that belongs to the presenting controller (a clear view in the
-    // window alone makes UIKit fall back to its plain
-    // transition, which reads as no animation).
-    CGRect iconRect = [self lc_validatedZoomIconRectInWindow:window];
-    UIView *presenterView = presenter.view;
-    UIView *source = [[UIView alloc] initWithFrame:[presenterView convertRect:iconRect fromView:window]];
-    source.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
-    source.userInteractionEnabled = NO;
-    source.layer.cornerRadius = iconRect.size.width * 0.2237;
-    source.layer.cornerCurve = kCACornerCurveContinuous;
-    source.clipsToBounds = YES;
-    [presenterView addSubview:source];
-    [presenterView bringSubviewToFront:source];
-    self.zoomSourceView = source;
     self.zoomWindowSize = window.bounds.size;
 
     // What the system scales: the scene this instant when it is on screen, the
@@ -2581,7 +2548,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // system background on a cold launch.
     UIView *snapshot = [self lc_captureZoomSnapshot];
 
-    LCZoomSnapshotViewController *vc = [[LCZoomSnapshotViewController alloc] initWithSnapshotView:snapshot sourceView:source];
+    LCZoomSnapshotViewController *vc = [[LCZoomSnapshotViewController alloc] initWithSnapshotView:snapshot];
     __weak typeof(self) weakSelf = self;
     vc.leftEdgeShouldClaim = ^BOOL { return [weakSelf lc_guestLeftEdgeShouldGoHome]; };
     // A close gesture started: the picture is retaken now, of exactly what is
@@ -2596,6 +2563,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [strongSelf lc_cleanupZoomGoesHome:YES];
     };
 
+    vc.onPresented = ^{ [weakSelf lc_finishZoomPresentation:weakVC]; };
     self.zoomSnapshotVC = vc;
     LCZoomPresentedWindow = self;
     self.zoomPresenting = YES;
@@ -2605,20 +2573,18 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
     [self lc_installZoomEdgeStrips];
     [self lc_hideSiblingsForZoom];
-    // The source above is a transparent stand-in; the real SwiftUI icon
-    // must not sit on the desktop under its own zoom. Set before the
-    // presentation runs, cleared in cleanup, only if still this app's.
-    if (self.appSceneVC.bundleId.length) {
-        [LCZoomHiddenIconState shared].bundleId = self.appSceneVC.bundleId;
-    }
     self.view.hidden = YES;
     // The window is adopted by the snapshot controller while nothing of it
     // shows, not after the entrance: re-parenting a visible guest scene at
     // the end of the zoom is a flash of whatever was under it.
     [self lc_adoptIntoZoomPresentation];
-    [presenter presentViewController:vc animated:animated completion:^{
-        [weakSelf lc_finishZoomPresentation:vc];
-    }];
+    if (![[LCZoomCoverState shared] presentController:vc sourceID:sourceID animated:animated]) {
+        // The cover refused (another landed first): tear this down and
+        // simply show the window, never strand it adopted and hidden.
+        self.zoomSnapshotVC = nil;
+        [self lc_cleanupZoomGoesHome:NO];
+        return;
+    }
     // A presentation whose completion never lands must not wedge this
     // window: `zoomPresenting` stuck on refuses every later open, which
     // on device is an icon that takes tap after tap and does nothing.

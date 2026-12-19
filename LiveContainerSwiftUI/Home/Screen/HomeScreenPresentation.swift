@@ -14,6 +14,8 @@ struct HomeScreenPresentation: ViewModifier {
     @Bindable var model: HomeScreenModel
     /// The namespace the icons are marked in as zoom sources.
     let zoomNamespace: Namespace.ID
+    /// The guest app cover, when one is up (see LCZoomCoverState).
+    @ObservedObject private var guestCover = LCZoomCoverState.shared
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
@@ -28,6 +30,22 @@ struct HomeScreenPresentation: ViewModifier {
                     // Clear behind the screen so a trailing-edge swipe that
                     // shrinks it toward its icon shows the Home Screen, not a
                     // black cover, as the leading-edge zoom dismissal does.
+                    .presentationBackground(.clear)
+            }
+            // A guest app, through this very presentation: the same
+            // namespace, the real icon as source, the snapshot-and-live-
+            // window controller as content. Not a UIKit zoom from a
+            // stand-in view — that left the real icon on the desktop.
+            .fullScreenCover(item: $guestCover.cover, onDismiss: {
+                // onDismiss carries no item; the state already cleared it,
+                // so the controller that was up is handed over below.
+                if let gone = LCZoomCoverState.shared.lastController {
+                    LCZoomCoverState.shared.coverDidDismiss(gone)
+                }
+            }) { cover in
+                LCZoomCoverView(controller: cover.controller)
+                    .ignoresSafeArea()
+                    .navigationTransition(.zoom(sourceID: cover.id, in: zoomNamespace))
                     .presentationBackground(.clear)
             }
         } else if SharedModel.isPhone {
