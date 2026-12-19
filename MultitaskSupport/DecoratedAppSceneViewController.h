@@ -109,7 +109,7 @@ API_AVAILABLE(ios(16.0))
 /// child and the window host is in no window at all, so anything that
 /// used to find the frontmost window through the host — the status bar
 /// tap above all — must ask here first.
-+ (DecoratedAppSceneViewController *)lc_zoomPresentedWindow;
++ (nullable DecoratedAppSceneViewController *)lc_zoomPresentedWindow NS_SWIFT_NAME(lc_zoomPresentedWindow());
 
 // Tap-outside scrim （挡板）: a tinted view over the guest scene, below
 // the window controls and resize handle. While the multitask dock is

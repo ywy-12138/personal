@@ -2,11 +2,16 @@
 //  HomeAppSwitcher.swift
 //  LiveContainerSwiftUI
 //
-//  The app switcher, iOS's: a swipe up on the Home Screen (HomeSpringboard)
-//  puts every running window up as a card — the one in front on the right,
-//  the rest behind it to the left, most recently launched nearest — over the
-//  desktop blurred dark. Swipe sideways through them, swipe a card up to
-//  close its app, tap one to go to it, tap the ground to go back home.
+//  The app switcher, iOS's: an edge swipe in a full-screen app that
+//  pauses well in instead of letting go (the driver's dwell, in
+//  HomeNativeZoomMirror) puts every running window up as a card — the
+//  one in front on the right, the rest behind it to the left, most
+//  recently launched nearest — sliding in from the left over the
+//  screen blurred dark, as iOS's cards arrive. Swipe sideways through
+//  them, swipe a card up to close its app, tap one to go to it, tap
+//  the ground to go back home. The desktop has no door of its own any
+//  more: the swipe up there used to be is gone, as it is on iOS, where
+//  the switcher is reached from inside an app or not at all.
 //
 //  Pure UIKit in a window of its own, one level over the desktop and never
 //  made key: the windows themselves live in the host over the SwiftUI
@@ -28,69 +33,130 @@
 //  and given back untouched, or the app's icon when the window was never
 //  pictured.
 //
-//  The first version's edges, said plainly: the cards do not grow out of
-//  the windows they picture or back into them (a fade and a settle), every
+//  The edges, said plainly: the cards do not grow out of the windows
+//  they picture or back into them (they slide in whole), the finger
+//  that paused must lift before the cards are its to move, every
 //  card is the screen's shape whatever shape its window is, so a small or
 //  split window's picture stands whole inside its card rather than filling
 //  it, the order behind the front window is launch order — nothing here
-//  records which window was last used — and there is no long-press menu,
-//  no swipe down to dismiss, and no way in from inside an app: a guest's
-//  touches never reach the host, so the Home Screen's swipe up is the one
-//  door.
+//  records which window was last used — and there is no long-press menu
+//  and no swipe down to dismiss. Inside an app is the one way in, and
+//  only a full-screen one: the strips that read the pause live in the
+//  zoom cover, so a small or split window has no edge to pause on.
 //
 
 import UIKit
 
-/// Puts the app switcher up and takes it down. One at a time, and nothing
-/// at all while no window is running: a swipe up on an empty desktop is
-/// just a swipe up.
+/// Puts the app switcher up and takes it down. One at a time, and
+/// nothing at all while no window is running.
 enum HomeAppSwitcher {
     private static var window: UIWindow?
     private static var controller: HomeAppSwitcherViewController?
 
     static var isShown: Bool { window != nil }
 
-    /// Shows a card for every running window, if there is one. The registry
-    /// is the multitask dock's own list, the one every icon tap finds its
-    /// window through, so the switcher can neither show a window the dock
-    /// has lost nor miss one it holds; a window whose app is dead, or whose
-    /// view answers to no window at all, gets no card — bringing a corpse
-    /// back is the failure `lc_isDead` exists to stop.
-    static func show() {
-        guard window == nil else { return }
-        let manager = MultitaskDockManager.shared
+    /// A card for every running window. The registry is the multitask
+    /// dock's own list, the one every icon tap finds its window
+    /// through, so the switcher can neither show a window the dock
+    /// has lost nor miss one it holds; a window whose app is dead, or
+    /// whose view answers to no window at all, gets no card —
+    /// bringing a corpse back is the failure `lc_isDead` exists to
+    /// stop.
+    private static func runningEntries() -> [HomeAppSwitcherViewController.Entry] {
         var seen = Set<String>()
         var entries: [HomeAppSwitcherViewController.Entry] = []
-        for app in manager.apps where seen.insert(app.appUUID).inserted {
+        for app in MultitaskDockManager.shared.apps where seen.insert(app.appUUID).inserted {
             guard let decorated = app.view?._viewDelegate() as? DecoratedAppSceneViewController,
                   !decorated.lc_isDead else { continue }
             entries.append(.init(app: app, decorated: decorated))
         }
-        guard !entries.isEmpty else { return }
+        return entries
+    }
 
+    /// The cards from the stage as it stands, nobody named in front:
+    /// the frontmost window showing stands last, or the last launched
+    /// with everything minimized. No door reaches this today — the
+    /// desktop swipe up is gone and the edge pause names its window —
+    /// but the stage's own answer is kept whole rather than rebuilt
+    /// the day a door from the desktop is wanted again.
+    static func show() {
+        guard window == nil else { return }
+        var entries = runningEntries()
+        guard !entries.isEmpty else { return }
         // The window in front, as the host stacks them — the frontmost
-        // one showing. A full-screen window under the zoom cover is the
-        // cover's child and in no host, but the desktop cannot be swiped
-        // under a cover either, so what shows here is a small or split
-        // window; with everything minimized there is no front, and the
-        // last launched stands where iOS puts the current app. The rest
-        // keep launch order to its left, which read from the front window
-        // leftwards is most recently launched first, as iOS lays them.
-        let front = manager.windowHostingView.subviews.reversed().lazy
+        // one showing. A full-screen window under the zoom cover is
+        // the cover's child and in no host, so what shows here is a
+        // small or split window. The rest keep launch order to its
+        // left, which read from the front window leftwards is most
+        // recently launched first, as iOS lays them.
+        let front = MultitaskDockManager.shared.windowHostingView.subviews.reversed().lazy
             .filter { !$0.isHidden && $0.alpha >= 0.1 }
             .compactMap { $0._viewDelegate() as? DecoratedAppSceneViewController }
             .first { decorated in entries.contains { $0.decorated === decorated } }
         if let front, let index = entries.firstIndex(where: { $0.decorated === front }) {
             entries.append(entries.remove(at: index))
         }
+        _ = present(entries: entries, frozenBackdrop: nil, locksInteraction: false)
+    }
 
-        guard let scene = UIApplication.shared.connectedScenes
+    /// The cards from inside `front`, whose edge swipe paused. That
+    /// window is named, never looked for: it is the zoom cover's
+    /// child, in no host, its scene hidden under the picture being
+    /// swiped, so the stage cannot see it in front and its scene
+    /// cannot be pictured — `picture`, a copy of the cover's own, is
+    /// its card's. It stands last and centred, the rest in launch
+    /// order to its left. `frozenBackdrop` is the screen as the pause
+    /// found it, static under the blur: the cancelled dismissal
+    /// springs back and the cover is torn down under these cards,
+    /// and a live blur would show both moving. Touches are shielded
+    /// until `enableInteraction`, which that teardown's completion
+    /// calls — a card tapped over a cover still standing would
+    /// bring its window forward into a presentation half gone.
+    ///
+    /// False, with nothing put up, when the cards are already up,
+    /// when `front` has no card to stand in (dead, or lost by the
+    /// dock), or when there is no scene to put a window in: the
+    /// driver then unlocks and the swipe goes on as a swipe.
+    static func show(front: DecoratedAppSceneViewController, picture: UIView?,
+                     frozenBackdrop: UIView?) -> Bool {
+        guard window == nil else {
+            LCNavLog("[LCNav] switcher refused: already up")
+            return false
+        }
+        var entries = runningEntries()
+        guard let index = entries.firstIndex(where: { $0.decorated === front }) else {
+            LCNavLog("[LCNav] switcher refused: front window has no card (%d running)", entries.count)
+            return false
+        }
+        var entry = entries.remove(at: index)
+        entry.injectedPicture = picture
+        entries.append(entry)
+        let shown = present(entries: entries, frozenBackdrop: frozenBackdrop,
+                            locksInteraction: true)
+        LCNavLog("[LCNav] switcher hold show: cards=%d shown=%@ shielded=yes",
+                 entries.count, shown ? "yes" : "no")
+        return shown
+    }
+
+    /// The cover under the cards is gone and the stage is as a tap
+    /// expects it: the shield comes off. A switcher already down, or
+    /// never shielded, makes this nothing.
+    static func enableInteraction() {
+        controller?.setInteractionLocked(false)
+    }
+
+    private static func present(entries: [HomeAppSwitcherViewController.Entry],
+                                frozenBackdrop: UIView?, locksInteraction: Bool) -> Bool {
+        guard window == nil, !entries.isEmpty,
+              let scene = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive })
             ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
-        else { return }
+        else { return false }
 
-        let controller = HomeAppSwitcherViewController(entries: entries)
+        let controller = HomeAppSwitcherViewController(entries: entries,
+                                                       frozenBackdrop: frozenBackdrop,
+                                                       locksInteraction: locksInteraction)
         let window = UIWindow(windowScene: scene)
         // One level over the desktop, the window host and the quick bar,
         // and under nothing the person is meant to reach; never key, so
@@ -105,6 +171,7 @@ enum HomeAppSwitcher {
         window.isHidden = false
         controller.appear()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        return true
     }
 
     /// Takes the switcher down whole — every lent picture given back, every
@@ -153,6 +220,12 @@ private final class HomeAppSwitcherViewController: UIViewController, UIScrollVie
     struct Entry {
         let app: DockAppModel
         let decorated: DecoratedAppSceneViewController
+        /// The front window's picture, handed in by the cover that
+        /// was swiped: its scene is hidden and its cached picture is
+        /// in the cover's hierarchy, so `lc_switcherSnapshotView`
+        /// can lend neither. The card's own, never lent — dropped
+        /// with the card, no geometry to give back.
+        var injectedPicture: UIView? = nil
     }
 
     /// Where the cards stand on this screen: one shape for all of them,
@@ -173,6 +246,26 @@ private final class HomeAppSwitcherViewController: UIViewController, UIScrollVie
     /// apps closed when they land, or at once if the switcher goes first.
     private var departing: [HomeAppSwitcherCard] = []
     private let scrollView = UIScrollView()
+    /// The screen as the pause found it, static under the blur, or
+    /// nil from the stage. Opaque and whole from the first frame:
+    /// what moves under the cards — a spring-back, a teardown — is
+    /// covered by it, not faded over.
+    private let frozenBackdrop: UIView?
+    /// The blur and the dim over it, kept by name because the
+    /// entrance fades these and only these: the view itself stands
+    /// at full alpha at once (the frozen picture is the cover), and
+    /// the cards slide rather than fade.
+    private let backdropView = UIVisualEffectView(effect: nil)
+    private let dimView = UIView()
+    /// Every touch, swallowed, while a cover is being torn down
+    /// under the cards. A shield rather than interaction switched
+    /// off: a disabled window hands its touches to whatever stands
+    /// under it, which here is a cover mid-spring-back with live
+    /// edge strips in it. The finger that paused is not stolen by
+    /// it — that touch was routed to its strip long before — it
+    /// simply has to lift before the cards answer.
+    private let touchShield = UIView()
+    private var isInteractionLocked: Bool
     private var metrics: Metrics?
     private var laidOutSize: CGSize = .zero
     /// The card to stand in the middle at the first layout: the front
@@ -180,10 +273,17 @@ private final class HomeAppSwitcherViewController: UIViewController, UIScrollVie
     /// the left as on iOS.
     private var openingIndex: Int?
 
-    init(entries: [Entry]) {
+    init(entries: [Entry], frozenBackdrop: UIView?, locksInteraction: Bool) {
         cards = entries.map(HomeAppSwitcherCard.init)
         openingIndex = entries.count - 1
+        self.frozenBackdrop = frozenBackdrop
+        isInteractionLocked = locksInteraction
         super.init(nibName: nil, bundle: nil)
+    }
+
+    func setInteractionLocked(_ locked: Bool) {
+        isInteractionLocked = locked
+        if isViewLoaded { touchShield.isHidden = !locked }
     }
 
     @available(*, unavailable)
@@ -193,19 +293,31 @@ private final class HomeAppSwitcherViewController: UIViewController, UIScrollVie
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // The desktop, blurred and darkened, as iOS leaves it behind the
-        // cards. The blur is of whatever stands under this window, the
-        // windows on stage included; where it takes nothing in, the dark
-        // material and the dim over it still read as the switcher.
-        let backdrop = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-        backdrop.frame = view.bounds
-        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(backdrop)
-        let dim = UIView(frame: view.bounds)
-        dim.backgroundColor = UIColor.black.withAlphaComponent(0.18)
-        dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        dim.isUserInteractionEnabled = false
-        view.addSubview(dim)
+        // The screen frozen as the pause found it, first and whole,
+        // where there is one; then it blurred and darkened, as iOS
+        // leaves it behind the cards. The blur takes in whatever
+        // stands under it in this window — the frozen picture when
+        // there is one, so nothing moving underneath ever shows
+        // through it, and the stage itself from the desktop. No
+        // effect yet and no dim: the entrance brings both in, the
+        // effect animated rather than the effect view's alpha,
+        // which is the one way a blur fades without popping.
+        if let frozenBackdrop {
+            frozenBackdrop.frame = view.bounds
+            frozenBackdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            frozenBackdrop.isUserInteractionEnabled = false
+            view.addSubview(frozenBackdrop)
+        }
+        backdropView.frame = view.bounds
+        backdropView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdropView.isUserInteractionEnabled = false
+        view.addSubview(backdropView)
+        dimView.frame = view.bounds
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.18)
+        dimView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        dimView.isUserInteractionEnabled = false
+        dimView.alpha = 0
+        view.addSubview(dimView)
 
         scrollView.frame = view.bounds
         scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -237,30 +349,63 @@ private final class HomeAppSwitcherViewController: UIViewController, UIScrollVie
             scrollView.panGestureRecognizer.require(toFail: card.swipeGesture)
             scrollView.addSubview(card)
         }
-        view.alpha = 0
+        touchShield.frame = view.bounds
+        touchShield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        touchShield.backgroundColor = .clear
+        touchShield.isHidden = !isInteractionLocked
+        view.addSubview(touchShield)
+        // Whole at once, never faded up: from an edge pause the
+        // frozen picture has to cover the spring-back from the
+        // first frame, and a view fading in would show it through
+        // the whole fade. The blur, the dim and the cards are the
+        // entrance.
+        view.alpha = 1
     }
 
-    /// In, once the window shows and the row stands where it opens: the
-    /// ground fades up and the cards settle from a touch small. Not the
-    /// windows shrinking into their cards — that is a later version's,
-    /// and a picture that pretended badly would read worse than this.
+    /// In, once the window shows and the row stands where it opens:
+    /// the cards slide in from the left to the middle, the front one
+    /// landing centred with the one behind it peeking in, as iOS's
+    /// arrive whichever edge was swiped — the row is laid out whole
+    /// first and only its transform travels, so the scroll, the
+    /// snap and every card's place are already the settled ones
+    /// underneath the slide. The ground alone fades: the blur's
+    /// effect and the dim, over a frozen picture that never moved.
+    /// Not the window shrinking into its card — the picture the
+    /// finger was holding is springing back under the frozen
+    /// backdrop, and a card that pretended to be it would have to
+    /// start from geometry the system, not this, owns.
     func appear() {
         view.layoutIfNeeded()
+        let blur = UIBlurEffect(style: .systemUltraThinMaterialDark)
         if UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: 0.18) { self.view.alpha = 1 }
+            UIView.animate(withDuration: 0.18) {
+                self.backdropView.effect = blur
+                self.dimView.alpha = 1
+            }
             return
         }
-        settleTransform(0.94)
-        UIView.animate(withDuration: 0.34, delay: 0, usingSpringWithDamping: 0.86,
+        // 0.85 of the width, not a whole screen: the front card's
+        // trailing edge is just in frame as the slide starts, so
+        // the row reads as arriving rather than as a blurred screen
+        // waiting for something.
+        scrollView.transform = CGAffineTransform(translationX: -view.bounds.width * 0.85, y: 0)
+        UIView.animate(withDuration: 0.30, delay: 0, options: [.curveEaseOut]) {
+            self.backdropView.effect = blur
+            self.dimView.alpha = 1
+        }
+        UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.88,
                        initialSpringVelocity: 0, options: [.allowUserInteraction]) {
-            self.view.alpha = 1
-            self.settleTransform(1)
+            self.scrollView.transform = .identity
         }
     }
 
-    /// The whole row a touch small or whole, around the screen's middle.
-    /// The scroll view rather than each card, so the row keeps its shape
-    /// and no card's own swipe transform is touched.
+    /// The whole row a touch small, around the screen's middle, on
+    /// the way out only. The scroll view rather than each card, so
+    /// the row keeps its shape and no card's own swipe transform is
+    /// touched; the dismissal begins from the current state, so a
+    /// ground tapped with the entrance slide still running is
+    /// carried from where the row is, never snapped to identity to
+    /// leave from there.
     func settleTransform(_ scale: CGFloat) {
         scrollView.transform = scale == 1 ? .identity : CGAffineTransform(scaleX: scale, y: scale)
     }
@@ -357,8 +502,21 @@ private final class HomeAppSwitcherViewController: UIViewController, UIScrollVie
         touch.view === scrollView
     }
 
+    /// The ground is home, both ways the cards can be standing.
+    /// From an edge pause the cover was already torn down under
+    /// them and the app is home, so taking the cards down is the
+    /// desktop and nothing else may be closed. A zoom window still
+    /// up behind them — cards raised over a cover by some other
+    /// door — is closed through its own zoom once the cards are
+    /// gone whole, animated, so the picture shrinks into its icon
+    /// in the open rather than under a fading switcher.
     @objc private func groundTapped() {
-        HomeAppSwitcher.dismiss(animated: true)
+        let zoomWindow = DecoratedAppSceneViewController.lc_zoomPresentedWindow()
+        LCNavLog("[LCNav] switcher ground tapped: zoom window behind=%@",
+                 zoomWindow != nil ? "yes, closing it home" : "no, desktop already")
+        HomeAppSwitcher.dismiss(animated: true) {
+            zoomWindow?.lc_closeFullScreenWithZoom(animated: true, completion: {})
+        }
     }
 
     /// To the card's app: this window down whole first, unanimated — an
@@ -505,10 +663,18 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         standingIcon.isUserInteractionEnabled = false
         pictureView.addSubview(standingIcon)
 
-        if let picture = decorated.lc_switcherSnapshotView() {
-            lent = (picture.layer.transform, picture.layer.position, picture.bounds,
-                    picture.layer.anchorPoint, picture.layer.opacity, picture.isHidden,
-                    picture.autoresizingMask, picture.isUserInteractionEnabled)
+        // Handed in first: the front window's scene is hidden under
+        // its cover and its cached picture stands in that cover's
+        // hierarchy, so asking the window would get nothing (or a
+        // genie picture of some earlier screen). An injected picture
+        // is this card's own — no `lent`, nothing to give back.
+        let handed = entry.injectedPicture
+        if let picture = handed ?? decorated.lc_switcherSnapshotView() {
+            if handed == nil {
+                lent = (picture.layer.transform, picture.layer.position, picture.bounds,
+                        picture.layer.anchorPoint, picture.layer.opacity, picture.isHidden,
+                        picture.autoresizingMask, picture.isUserInteractionEnabled)
+            }
             // Whole and showing, whatever trip left it as it stands: the
             // genie's picture lands in its icon at no opacity under a
             // perspective transform, the zoom's under its cover's size.

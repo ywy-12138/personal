@@ -133,6 +133,16 @@ final class HomeNativeZoomMirror {
     /// beginning: whatever the owner armed at touch-down — the guest
     /// arms its whole picture swap there now — must be put back.
     var onEdgeTouchAbandoned: (() -> Void)?
+    /// The edge swipe travelled well in and then held still — iOS's
+    /// pause on the way home, the app switcher's one door. Answers
+    /// whether the switcher really took the screen: true cancels
+    /// this driver (the system springs the picture back underneath
+    /// the cards, unseen, and no ended is ever reported for that
+    /// finger), false unlocks it whole and the swipe goes on exactly
+    /// as it was. Guest only by construction — the driver only ever
+    /// dwells for a strip touch outside the entrance — and nil for
+    /// Settings/Sources besides, so their edges cannot open cards.
+    var onEdgeInteractionHeld: (() -> Bool)?
     /// Which cover this is, for the drive log: guest, settings,
     /// sources or appSettings, so one device log never has to guess.
     var diagnosticLabel = "settings" {
@@ -441,6 +451,7 @@ final class HomeNativeZoomMirror {
             }
         }
         gesture.onTouchAbandoned = { [weak self] in self?.onEdgeTouchAbandoned?() }
+        gesture.onHold = { [weak self] in self?.onEdgeInteractionHeld?() ?? false }
         gesture.onSuppressEdgePans = { [weak self] window in
             self?.suppressZoomEdgePansAtTouch(in: window)
         }
@@ -1062,6 +1073,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// A claimed finger left, or was abandoned, before the swipe
     /// began (see the mirror's `onEdgeTouchAbandoned`).
     var onTouchAbandoned: (() -> Void)?
+    /// The swipe held still well in (see the mirror's
+    /// `onEdgeInteractionHeld`): true when the switcher took the
+    /// screen, and this driver is cancelled under it.
+    var onHold: (() -> Bool)?
     var diagnosticLabel = "settings"
     /// The system's pinch targets are on this driver — logged at every
     /// claimed touch and every began, so a device log separates "no
@@ -1222,12 +1237,163 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         samples.removeAll()
     }
 
+    // MARK: The hold that opens the app switcher
+
+    /// A pause well into a guest edge swipe, iOS's own: swipe fast
+    /// or let go and the swipe is exactly the accepted one — same
+    /// math, same commit line, same velocities, nothing below
+    /// touches any of it — but travel in and hold still and the
+    /// cards come up instead. The dwell is read off the finger
+    /// alone, at the end of `touchesMoved`, after the system has
+    /// already been handed that frame unchanged.
+    ///
+    /// Armed only past 18% of the width (clamped to 64...120
+    /// points, so a small screen is not asked for a proportionally
+    /// longer pull than a large one), disarmed again inside 14% —
+    /// the gap is hysteresis, so a finger resting near the line
+    /// does not arm and disarm by trembling. Still means inside 12
+    /// points of where the timer was set for 0.45 seconds: leaving
+    /// that radius re-anchors and re-times it, so a slow deliberate
+    /// drag across never fires mid-travel, however long it takes,
+    /// and only a hand that actually stopped does.
+    private var dwellWork: DispatchWorkItem?
+    private var dwellGeneration = 0
+    private var dwellAnchor: CGPoint?
+    /// This touch may dwell at all, decided where it landed: a
+    /// strip claimed it, outside the entrance. Decided then and
+    /// not re-read, so a swipe that began mid-entrance cannot
+    /// become eligible when the entrance lands under it.
+    private var holdEligibleThisTouch = false
+    /// The switcher refused this touch once (no cards to show, no
+    /// window to show them for): the swipe is unlocked whole and
+    /// not asked again under the same finger, or a hand resting
+    /// there would re-ask every half second.
+    private var holdDeclinedThisTouch = false
+    /// The switcher took the screen. Sticky for this driver's whole
+    /// life on purpose: the cover it drove is torn down under the
+    /// cards and this driver removed with it, and until then no
+    /// finger — the one still down, a second one landing on a
+    /// strip through the cards' shield, one arriving after UIKit
+    /// resets the cancelled recognizer — may drive the picture
+    /// under the cards or report an ended for a gesture the
+    /// switcher owns.
+    private var holdConsumed = false
+
+    /// Guest strips only, never the entrance (`acceptsWindowEdges`
+    /// is the mirror's `entranceInProgress`, mirrored in), never
+    /// Settings, and only while somebody is listening.
+    private var holdEnabled: Bool {
+        claimsOnlyStrips && !acceptsWindowEdges && holdEligibleThisTouch
+            && !holdDeclinedThisTouch && onHold != nil
+    }
+
+    private func cancelDwell(reason: String? = nil) {
+        if dwellAnchor != nil, let reason {
+            LCNavLog("[LCNav] %@ hold dwell cancelled: %@", diagnosticLabel, reason)
+        }
+        dwellGeneration += 1
+        dwellWork?.cancel()
+        dwellWork = nil
+        dwellAnchor = nil
+    }
+
+    /// One moved frame's worth of dwell, after the frame itself has
+    /// been driven. No log here, armed or re-anchored: a log line
+    /// opens and closes a file, and this runs inside the gesture
+    /// it would be describing.
+    private func updateDwell(point: CGPoint, travel: CGFloat, width: CGFloat) {
+        guard hasBegun, holdEnabled, !holdConsumed else {
+            if dwellAnchor != nil { cancelDwell() }
+            return
+        }
+        let armingTravel = min(max(width * 0.18, 64), 120)
+        // 14% on a phone; never above the arming line itself, which
+        // the clamp makes it in landscape (14% of 874 is past the
+        // 120 cap), where the hysteresis would invert and a pause
+        // at the line arm and disarm by trembling after all.
+        if travel < min(width * 0.14, armingTravel - 12) {
+            cancelDwell(reason: "pulled back inside the line")
+            return
+        }
+        if let anchor = dwellAnchor {
+            let dx = point.x - anchor.x
+            let dy = point.y - anchor.y
+            guard (dx * dx + dy * dy).squareRoot() > 12 else { return }
+            // Out of the radius: a hand still travelling re-anchors
+            // where it is, one that has drifted back under the
+            // arming line (but not yet inside the disarming one)
+            // simply disarms — the cards are for a pause well in,
+            // not for one on the way back out.
+            guard travel >= armingTravel else {
+                cancelDwell(reason: "drifted back under the arming line")
+                return
+            }
+        } else {
+            guard travel >= armingTravel else { return }
+        }
+        dwellGeneration += 1
+        let generation = dwellGeneration
+        dwellWork?.cancel()
+        dwellAnchor = point
+        var work: DispatchWorkItem?
+        work = DispatchWorkItem { [weak self] in
+            guard let self, self.dwellGeneration == generation else { return }
+            self.fireHold()
+            _ = work
+        }
+        dwellWork = work
+        if let work {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+        }
+    }
+
+    /// The hand stopped, well in, for long enough. The switcher is
+    /// asked first and this driver cancelled only once its window
+    /// really stands over the picture — cancelling first would
+    /// spring the screen back in the open and then cover it, and a
+    /// switcher that refused would have cost the swipe its gesture
+    /// for nothing. Velocities are cleared before the cancelled is
+    /// handed over, so the system springs back from rest under the
+    /// cards rather than flinging a dismissal it was never let go
+    /// into. No ended follows, ever: `holdConsumed` owns the rest
+    /// of this finger, and the cover's teardown owns the rest of
+    /// the gesture.
+    private func fireHold() {
+        dwellWork = nil
+        dwellAnchor = nil
+        dwellGeneration += 1
+        guard hasBegun, trackedTouch != nil, holdEnabled, !holdConsumed,
+              state == .began || state == .changed else {
+            LCNavLog("[LCNav] %@ hold dropped: begun=%@ tracking=%@ state=%d",
+                     diagnosticLabel, hasBegun ? "yes" : "no",
+                     trackedTouch != nil ? "yes" : "no", state.rawValue)
+            return
+        }
+        let travel = startEdge == .right
+            ? startPoint.x - latestPoint.x : latestPoint.x - startPoint.x
+        holdConsumed = true
+        LCNavLog("[LCNav] %@ hold fired edge=%@ travel=%.0f scale=%.3f",
+                 diagnosticLabel, startEdge == .left ? "left" : "right",
+                 travel, currentScale)
+        guard onHold?() == true else {
+            holdConsumed = false
+            holdDeclinedThisTouch = true
+            LCNavLog("[LCNav] %@ hold declined; driver unlocked, swipe goes on", diagnosticLabel)
+            return
+        }
+        currentVelocity = 0
+        currentTranslationVelocity = .zero
+        if state == .began || state == .changed { state = .cancelled }
+        LCNavLog("[LCNav] %@ hold accepted; driver cancelled at rest under the cards", diagnosticLabel)
+    }
+
     /// Teardown's way out of a release completion: the cover is going
     /// away under it, so the drive stops where it stands and nobody
     /// is told a gesture ended — the owner tearing this down already
     /// knows. A no-op on every ordinary path, which clears the
     /// completion before it can be called.
     func releaseSystemPinchIfNeeded() {
+        cancelDwell()
         releaseDisplayLink?.invalidate()
         releaseDisplayLink = nil
         releaseCompletion = nil
@@ -1241,6 +1407,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // abandoning it must put the live window back, or a second
         // finger would leave a still picture holding the screen.
         let wasTracking = trackedTouch != nil
+        cancelDwell()
         clearTracking()
         if wasTracking { onTouchAbandoned?() }
         startEdge = nil
@@ -1279,6 +1446,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // landing inside those few frames is landing on a cover that
         // is already leaving, and must not restart the driver under it.
         if releaseCompletion != nil {
+            for touch in touches { ignore(touch, for: event) }
+            return
+        }
+        // The cards stand over this cover and it is being torn down
+        // under them: no new finger drives it meanwhile.
+        if holdConsumed {
             for touch in touches { ignore(touch, for: event) }
             return
         }
@@ -1399,9 +1572,17 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         currentScale = 1
         currentVelocity = 0
         currentTranslation = .zero
+        cancelDwell()
+        holdDeclinedThisTouch = false
+        holdEligibleThisTouch = claimsOnlyStrips && !acceptsWindowEdges
+            && stripEdge(for: touch) != nil
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        // The switcher owns this finger now; the picture under the
+        // cards is springing back on the system's own, and a moved
+        // frame fed into a cancelled recognizer could only fight it.
+        if holdConsumed { return }
         // 只跟着开始跟踪的那根手指，别的手指移动一律忽略。
         guard let tracked = touches.first(where: { $0 === trackedTouch }),
               let window, let edge = startEdge else { return }
@@ -1569,6 +1750,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 reportedPoint.x, reportedPoint.y, currentVelocity,
                 travel, point.x, point.y))
         }
+        // Last, after the system has this frame whole: the dwell
+        // reads the finger and changes nothing it was handed.
+        updateDwell(point: point, travel: travel, width: width)
     }
 
     /// Translation that keeps the scaled screen inside the display:
@@ -1611,6 +1795,16 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // A finger we never tracked (e.g. a second finger during an already
         // committed edge swipe) lifting must not finish the gesture.
         guard let touch = touches.first(where: { $0 === trackedTouch }) else { return }
+        cancelDwell(reason: "finger lifted")
+        if holdConsumed {
+            // Let go over the cards: cleared, and nothing reported.
+            // An ended here would settle the cover as a spring-back
+            // or a close under a teardown already running.
+            hasBegun = false
+            clearTracking()
+            releaseSystemPinchIfNeeded()
+            return
+        }
         if let point = point(of: touch) {
             latestPoint = point
         }
@@ -1845,6 +2039,13 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // to cancel a close the hand already committed to.
         if releaseCompletion != nil { return }
         if claimsOnlyStrips, let trackedTouch, !touches.contains(trackedTouch) { return }
+        cancelDwell(reason: "touch cancelled")
+        if holdConsumed {
+            hasBegun = false
+            clearTracking()
+            releaseSystemPinchIfNeeded()
+            return
+        }
         if hasBegun {
             if state == .began || state == .changed { state = .cancelled }
             hasBegun = false
@@ -1866,6 +2067,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // runs whole.
         if releaseCompletion != nil { return }
         super.reset()
+        cancelDwell()
+        // `holdConsumed` stands through the reset UIKit runs after
+        // the hold's own cancelled: this driver dies with its cover
+        // under the cards, and must not come back eligible first.
         diagFlush("reset")
         clearTracking()
         hasBegun = false

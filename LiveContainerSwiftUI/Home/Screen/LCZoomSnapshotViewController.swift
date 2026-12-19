@@ -240,6 +240,18 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// fallback own a committed gesture; only their own refusal
     /// (no cover to close) puts the live window back.
     private var interactionCommittedToClose = false
+    /// The app switcher's cards stand over this cover and the cover
+    /// is being taken down under them (see `edgeInteractionHeld`).
+    /// From the moment the cards are asked for, no path here may
+    /// read the cancelled gesture as a spring-back, a close or an
+    /// appearance: the system springs the picture back unseen, the
+    /// poll below waits for that to settle, and the unanimated
+    /// teardown home is the only report this cover still makes.
+    /// Never cleared on the way through — this controller dies
+    /// with the teardown — only when the switcher refuses and the
+    /// swipe is handed back whole.
+    private var switcherTeardownPending = false
+    private var switcherSettlePoll: DispatchWorkItem?
 
     /// A close gesture has begun: capture the scene as it is right now, hand it
     /// to `updateSnapshot`, then hide the live scene (not the whole window —
@@ -299,6 +311,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
         mirror.onEdgeTouchBegan = { [weak self] in self?.edgeTouchBegan() }
         mirror.onEdgeTouchAbandoned = { [weak self] in self?.edgeTouchAbandoned() }
+        mirror.onEdgeInteractionHeld = { [weak self] in self?.edgeInteractionHeld() ?? false }
     }
 
     required init?(coder: NSCoder) {
@@ -332,6 +345,133 @@ final class LCZoomSnapshotViewController: UIViewController {
         LCNavLog("[LCNav] guest edge touch abandoned; live window restored")
         onInteractionCancelled?()
         flushSettledReportIfNeeded()
+    }
+
+    /// The edge swipe paused well in: the app switcher, iOS's door
+    /// in place of the desktop swipe up there used to be. The order
+    /// is the whole of it. The cards' own window goes up first —
+    /// frozen picture of this instant under its blur, touches
+    /// shielded — and only a switcher really standing answers
+    /// true, which is what cancels the driver at rest: the system
+    /// springs this picture back underneath the cards where nobody
+    /// sees it, the poll waits for its coordinator to settle, and
+    /// the window then goes home unanimated under the cards, the
+    /// cards live only once it has. A switcher that refuses (no
+    /// window to name, no card to show) answers false with nothing
+    /// changed, and the swipe goes on under the same finger.
+    ///
+    /// The front card's picture is a copy of this cover's own: the
+    /// scene is hidden under it and cannot be pictured again, and
+    /// the cover's picture itself is what the system is still
+    /// springing back, so neither can be lent to a card. A copy of
+    /// a snapshot view, taken in its own bounds — where the system
+    /// has scaled this cover to does not enter into it.
+    private func edgeInteractionHeld() -> Bool {
+        guard !switcherTeardownPending, interactionUnsettled, didPresent else {
+            LCNavLog("[LCNav] guest hold refused: pending=%@ unsettled=%@ presented=%@",
+                     switcherTeardownPending ? "yes" : "no",
+                     interactionUnsettled ? "yes" : "no", didPresent ? "yes" : "no")
+            return false
+        }
+        // This cover's one child is the live window adopted into
+        // it; the presented window by name is the same window, for
+        // a cover whose adoption anything has since undone.
+        guard let decorated = children.compactMap({ $0 as? DecoratedAppSceneViewController }).first
+            ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow() else {
+            LCNavLog("[LCNav] guest hold refused: no window under the cover")
+            return false
+        }
+        let picture = snapshot?.snapshotView(afterScreenUpdates: false)
+        let cardPicture = (picture?.bounds.width ?? 0) >= 8 && (picture?.bounds.height ?? 0) >= 8
+            ? picture : nil
+        // This instant whole, cover mid-swipe and desktop around
+        // it: static under the cards' blur, so the spring-back and
+        // the teardown under them move nothing anybody can see.
+        let frozen = viewIfLoaded?.window?.snapshotView(afterScreenUpdates: false)
+        // The guard before the cards, not after: putting a window
+        // up can report appearances, and none of them may settle
+        // this gesture while the switcher is rising.
+        switcherTeardownPending = true
+        settlePoll?.cancel()
+        settlePoll = nil
+        guard HomeAppSwitcher.show(front: decorated, picture: cardPicture,
+                                   frozenBackdrop: frozen) else {
+            switcherTeardownPending = false
+            LCNavLog("[LCNav] guest hold refused: switcher would not show")
+            return false
+        }
+        LCNavLog("[LCNav] guest hold: cards up, picture=%@ frozen=%@; waiting for the spring-back to settle",
+                 cardPicture != nil ? "copied" : "MISSING", frozen != nil ? "yes" : "no")
+        pollForSwitcherSettle(decorated: decorated,
+                              deadline: Date().addingTimeInterval(0.9))
+        return true
+    }
+
+    /// The cancelled dismissal settling under the cards, asked
+    /// every 80ms: its coordinator gone and nothing being
+    /// dismissed is the spring-back landed (or no system
+    /// interaction ever took the swipe, in which case there is
+    /// nothing to land). The deadline is the deadline either way —
+    /// a coordinator still claiming a transition after 0.9 seconds
+    /// is one that will never report, and the cards must not stand
+    /// shielded over a cover nobody can reach.
+    private func pollForSwitcherSettle(decorated: DecoratedAppSceneViewController, deadline: Date) {
+        switcherSettlePoll?.cancel()
+        var work: DispatchWorkItem?
+        // This controller held whole for the poll's life, a cycle
+        // the teardown breaks: a guest dying under the cards takes
+        // its cover down by another path, and a weak self gone with
+        // it would leave the cards shielded for good.
+        work = DispatchWorkItem {
+            guard self.switcherTeardownPending else { return }
+            let coordinator = self.coverAncestor.transitionCoordinator ?? self.transitionCoordinator
+            let settled = coordinator == nil
+                && !self.coverAncestor.isBeingDismissed && !self.isBeingDismissed
+            if settled || Date() >= deadline {
+                LCNavLog("[LCNav] guest hold settle: settled=%@ deadline=%@ coordinator=%@",
+                         settled ? "yes" : "no", Date() >= deadline ? "hit" : "no",
+                         coordinator != nil ? "standing" : "none")
+                self.tearDownUnderSwitcher(decorated: decorated)
+            } else {
+                self.pollForSwitcherSettle(decorated: decorated, deadline: deadline)
+            }
+            _ = work
+        }
+        switcherSettlePoll = work
+        if let work {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+        }
+    }
+
+    /// Home, unanimated, under the cards — the window's own one
+    /// way down (`lc_dismissZoomAnimated:NO goesHome:YES`, by its
+    /// public name), so the guest is left paused under its
+    /// background hold, the window back on the stage hidden, the
+    /// strips and this driver gone, exactly as a swipe home leaves
+    /// them. That is also what makes the cards honest from here:
+    /// a card tapped finds its window on the stage and takes the
+    /// ordinary entrance, this app's included, and the ground
+    /// tapped is simply the desktop, this app already home. The
+    /// cards take touches only in the completion, never over a
+    /// cover still standing.
+    private func tearDownUnderSwitcher(decorated: DecoratedAppSceneViewController) {
+        switcherSettlePoll?.cancel()
+        switcherSettlePoll = nil
+        let live = {
+            LCNavLog("[LCNav] guest hold teardown done; cards live")
+            HomeAppSwitcher.enableInteraction()
+        }
+        guard decorated.isZoomPresented else {
+            // The window no longer owns this cover (a teardown
+            // landed first, by a path that left the cover item
+            // standing): the cover itself comes down, or the cards
+            // would be handed a desktop with a picture over it.
+            LCNavLog("[LCNav] guest hold teardown: window owns no cover; cover down on its own")
+            dismissZoom(animated: false, completion: live)
+            return
+        }
+        LCNavLog("[LCNav] guest hold teardown: cover home unanimated under the cards")
+        decorated.lc_closeFullScreenWithZoom(animated: false, completion: live)
     }
 
     /// The mirror installed the moment this cover reaches a window,
@@ -499,6 +639,14 @@ final class LCZoomSnapshotViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // Appearing again under the cards is the cancelled
+        // dismissal springing back, and nothing here may answer
+        // it: no settle, no live scene shown, no scans. The
+        // switcher's poll and teardown own this cover now.
+        if switcherTeardownPending {
+            LCNavLog("[LCNav] guest cover reappeared under the cards; teardown owns it")
+            return
+        }
         // Appearing again after a close gesture is the system saying it sprang
         // back — the surest cancel signal there is. Unless the gesture
         // began during the entrance: this appearance is that entrance
@@ -594,7 +742,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     }
 
     private func interactionEnded(progress: CGFloat, velocity: CGFloat) {
-        guard interactionUnsettled else { return }
+        guard interactionUnsettled, !switcherTeardownPending else { return }
         // The same line the driver itself commits at (its release-velocity
         // floor starts at 0.26 of the span), plus a short fast flick.
         let meantToClose = progress >= 0.26 || (progress >= 0.10 && velocity <= -3.0)
@@ -609,7 +757,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         // dismissal the system really took may not exist on the very turn
         // the finger lifted. After it, exactly one of three things is true.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            guard let self, self.interactionUnsettled else { return }
+            guard let self, self.interactionUnsettled, !self.switcherTeardownPending else { return }
             if self.view.window == nil {
                 return // Gone; the cover's onDismiss owns that report.
             }
@@ -658,7 +806,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         settlePoll?.cancel()
         var work: DispatchWorkItem?
         work = DispatchWorkItem { [weak self] in
-            guard let self, self.interactionUnsettled else { return }
+            guard let self, self.interactionUnsettled, !self.switcherTeardownPending else { return }
             if self.view.window == nil {
                 return // Gone; the cover's onDismiss owns that report.
             }
@@ -707,7 +855,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     }
 
     private func settleInteraction(closed: Bool) {
-        guard interactionUnsettled else { return }
+        guard interactionUnsettled, !switcherTeardownPending else { return }
         interactionUnsettled = false
         interactionArmed = false
         interactionCommittedToClose = false
