@@ -6,6 +6,7 @@
 import SwiftUI
 import UIKit
 import ObjectiveC
+import Darwin
 
 enum LCEdgeSide { case left, right }
 
@@ -167,17 +168,19 @@ final class HomeNativeZoomMirror {
         }
     }
 
-    /// A finger on a strip: the dismissal as it really stands now, not
-    /// as a scan some seconds ago found it. Forced on this cover's
-    /// first touch and whenever the last full scan is over a second
-    /// old — a swipe a second after the last is the normal case, and
-    /// the scan is paid at touch-down, before the snapshot and before
-    /// any frame the system is waiting on.
+    /// A finger on a strip: the known pans back off, and nothing
+    /// more. A forced full scan used to run here — first touch, and
+    /// any touch a second after the last scan, which is the normal
+    /// swipe — stalling the main thread at touch-down so the first
+    /// moved frames arrived coalesced into one jump the dismissal
+    /// then anchored on. The cache is settled only over the finished
+    /// hierarchy (see `suppressZoomEdgePans`), and an empty or
+    /// unsettled cache still scans in full below, so no cover loses
+    /// its one real scan; a known one is just re-disabled.
     private func suppressZoomEdgePansAtTouch(in window: UIWindow) {
         let first = !hasEdgeTouchThisCover
         hasEdgeTouchThisCover = true
-        suppressZoomEdgePans(in: window,
-                             forceFullScan: first || CFAbsoluteTimeGetCurrent() - lastFullPanScanAt > 1)
+        suppressZoomEdgePans(in: window)
         if first { logAncestorRecognizers("first edge touch") }
     }
 
@@ -375,7 +378,13 @@ final class HomeNativeZoomMirror {
         // whole life, with no log line saying why.
         if let presentedController {
             self.presentedController = presentedController
-            driver?.coordinateView = presentedController.view
+            // Guest: the window, never the presented view. That view
+            // is the very layer the system is scaling, so translation
+            // converted through it shrank (and swung) with the
+            // transition feeding on it — a feedback loop Settings,
+            // whose presented view the same code names, somehow rides
+            // out, and the guest's left edge did not.
+            driver?.coordinateView = strips.isEmpty ? presentedController.view : window
         }
         if installedWindow === window, isInstalledFlag { return true }
         // `installedWindow` is the window this mirror is working in, set
@@ -476,7 +485,7 @@ final class HomeNativeZoomMirror {
         // presented view's coordinate space for translation, the system
         // pinch the delegate must never run alongside, and its targets
         // for the one last changed update on release.
-        driver?.coordinateView = presentedController?.view ?? window
+        driver?.coordinateView = strips.isEmpty ? (presentedController?.view ?? window) : window
         driver?.systemPinch = source
         driver?.systemTargets = pairs.map { (target: $0.target, action: $0.action) }
         nativePinch = source
@@ -966,7 +975,62 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// the far edge pinned inside the screen, instead of the translation
     /// saturating a sixth of the way across.
     private func anchorX(for edge: LCEdgeSide, width: CGFloat) -> CGFloat {
-        edge == .left ? 0 : width
+        // Guest: where the finger actually landed, fixed at
+        // touch-down and held off the very edge. A pivot at x = 0
+        // put the pinch centroid on the display's rim, where the
+        // system's own clamping of a centroid it expects inside the
+        // screen had nothing sane to anchor the shrink on; the
+        // landing point is the centroid a real pinch would report.
+        if claimsOnlyStrips, let guestAnchorX { return guestAnchorX }
+        return edge == .left ? 0 : width
+    }
+    /// Guest pivot, set once in `touchesBegan` (see `anchorX`).
+    private var guestAnchorX: CGFloat?
+    /// Guest: the travel the last frame reported, so no frame may
+    /// report more than 24 points past it (see `touchesMoved`).
+    private var lastTravel: CGFloat?
+    /// Guest diagnostics, buffered and written as one line when the
+    /// finger leaves: `LCNavLog` opens, writes and closes a file per
+    /// call, and a line per frame would stall the very gesture it is
+    /// measuring. Frames and getter callers, both capped.
+    private var diagFrames: [String] = []
+    private var diagGetters: [(kind: String, view: String, near: UInt, far: UInt)] = []
+
+    @inline(never)
+    private func diagRecordGetter(_ kind: String, view: UIView?) {
+        guard claimsOnlyStrips, hasBegun, diagGetters.count < 8 else { return }
+        // Return addresses only, resolved at flush: `callStackSymbols`
+        // symbolicates the whole stack here, mid-gesture. Two frames
+        // up is the getter's caller on one path and the getter itself
+        // on the other (`translation` passes through `translation(in:)`),
+        // so both are kept and the log can tell.
+        let stack = Thread.callStackReturnAddresses
+        diagGetters.append((kind,
+                            view.map { NSStringFromClass(type(of: $0)) } ?? "nil",
+                            stack.count > 2 ? stack[2].uintValue : 0,
+                            stack.count > 3 ? stack[3].uintValue : 0))
+    }
+
+    private func diagFlush(_ label: String) {
+        guard claimsOnlyStrips, !diagFrames.isEmpty || !diagGetters.isEmpty else {
+            diagFrames = []; diagGetters = []; return
+        }
+        func symbol(_ address: UInt) -> String {
+            guard address != 0, let pointer = UnsafeRawPointer(bitPattern: address) else { return "-" }
+            var info = Dl_info()
+            guard dladdr(pointer, &info) != 0, let name = info.dli_sname else {
+                return String(format: "%#lx", address)
+            }
+            return String(cString: name)
+        }
+        let getters = diagGetters.map {
+            "\($0.kind)[view=\($0.view) \(symbol($0.near)) <- \(symbol($0.far))]"
+        }.joined(separator: " ")
+        LCNavLog("[LCNav] guest drive %@: %@ || getters: %@", label,
+                 diagFrames.joined(separator: " | "),
+                 getters.isEmpty ? "none" : getters)
+        diagFrames = []
+        diagGetters = []
     }
     /// View whose flipped coordinate space the native zoom interaction reads
     /// translation in.
@@ -978,9 +1042,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private var currentScale: CGFloat = 1
     private var currentVelocity: CGFloat = 0
     private var hasBegun = false
-    /// Guest: the identity began is out, the first changed has not
-    /// landed yet (see the absorption in `touchesMoved`).
-    private var awaitingFirstChanged = false
     private var currentTranslation: CGPoint = .zero
     /// The native pinch-dismiss targets, also called directly with one last
     /// changed update when a short swipe is released so their cached progress
@@ -1114,11 +1175,14 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         originalStartPoint = point
         startTimestamp = touch.timestamp
         let startWidth = max(window.bounds.width, 320)
+        guestAnchorX = claimsOnlyStrips ? min(max(point.x, 12), startWidth - 12) : nil
+        lastTravel = nil
+        diagFrames = []
+        diagGetters = []
         let anchorX = anchorX(for: startEdge ?? .left, width: startWidth)
         reportedPoint = CGPoint(x: anchorX, y: point.y)
         samples = [(touch.timestamp, point)]
         hasBegun = false
-        awaitingFirstChanged = false
         currentScale = 1
         currentVelocity = 0
         currentTranslation = .zero
@@ -1138,24 +1202,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let time = touch.timestamp
         var dx = point.x - startPoint.x
         var dy = point.y - startPoint.y
-        if claimsOnlyStrips, hasBegun, awaitingFirstChanged {
-            // The first changed absorbs whatever the finger walked
-            // while the began was being delivered (snapshot, scans, a
-            // late frame): past 18 points the start shifts with the
-            // finger so this frame reports exactly 18, and the samples
-            // go, so no velocity is invented from the gap either. The
-            // identity began alone still let a fast swipe's second
-            // frame jump straight to a fifth shrunk, anchor and all.
-            // Later frames are the finger in full; the release still
-            // measures the whole hand from `originalStartPoint`.
-            awaitingFirstChanged = false
-            let walked = edge == .left ? dx : -dx
-            if walked > 18 {
-                startPoint.x += edge == .left ? walked - 18 : -(walked - 18)
-                dx = point.x - startPoint.x
-                samples = []
-            }
-        }
         let width = max(window.bounds.width, 320)
         let height = max(window.bounds.height, 320)
         let anchorX = anchorX(for: edge, width: width)
@@ -1223,36 +1269,43 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // 手指几乎总是 20–40ms 内落下的，这样永远不会先启动再被抢走
             // 造成系统关闭交互跳一下。
             let travelNow = abs(dx)
-            // Guest: no 45ms gate. It exists so a real two-finger pinch's
-            // second finger can land first — over a strip there is no
-            // such pinch (the strip claims one finger, scene touches
-            // never reach the host), and the wait only gave any system
-            // dismissal gesture left enabled a head start on the touch,
-            // then began ours mid-swipe. Settings keeps it verbatim.
-            if !claimsOnlyStrips, time - startTimestamp < 0.045 && travelNow < 16 {
+            // Guest waits behind the same gate, on the finger's real
+            // travel. Dropping it for the guest — no second finger can
+            // land over a strip, so what was it for — began the
+            // dismissal a frame or two after touch-down, at whatever
+            // the coalesced samples then said, where Settings begins
+            // 16 points or 45ms in with a swipe already shaped like
+            // one. The gate was never only about the second finger.
+            if time - startTimestamp < 0.045 && travelNow < 16 {
                 currentTranslation = CGPoint(x: dx, y: dy)
                 return
             }
             if claimsOnlyStrips {
-                // Began, normalised: re-base on this point, 3 points of
-                // travel kept, so the system's first frame is always
-                // scale ~ 1 and translation ~ 0. Unnormalised, a fast
+                // Began, normalised: re-base on this point keeping the
+                // gate's own 16 points (or the whole of a slower swipe
+                // the 45ms let through), so the system's first frame is
+                // the one Settings gives it — scale ~0.96, a fitted
+                // translation a few points in, real velocity — never an
+                // identity, and never a fifth shrunk either. Unnormalised, a fast
                 // swipe (or one whose first moved frame waited behind a
                 // scan) began already shrunk a fifth with its centroid
                 // on the edge, and the interaction built its anchor on
                 // that — the picture jumped, up-left on a left swipe.
                 // Compatible with the fitted math as it stands: the
-                // anchor is the edge itself, not the start point, and
+                // anchor is the landing point, not the start point, and
                 // the fitted translation clamps dx into the room the
-                // scale leaves, so a 3-point dx simply sits at ~0. What
+                // scale leaves. What
                 // it costs is the distance already walked — a fast swipe
                 // shrinks that much later — while the release still
                 // measures the whole hand from `originalStartPoint`, so
                 // the commit line and the fallback progress are unmoved.
-                startPoint = CGPoint(x: point.x - (edge == .left ? 3 : -3), y: point.y)
+                let kept = min(16, max(0, edge == .left ? dx : -dx))
+                startPoint = CGPoint(x: point.x - (edge == .left ? kept : -kept), y: point.y)
                 dx = point.x - startPoint.x
                 dy = 0
-                samples = []
+                // Samples stay: they are the finger's real points, and
+                // clearing them began every guest dismissal at velocity
+                // zero however fast the hand was already moving.
                 updateReportedPoint()
             }
         }
@@ -1263,7 +1316,21 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // Guest travel is directional and stops at the start: retreating
         // past it must grow the screen back to full, not (abs) shrink it
         // further the other way.
-        let travel = claimsOnlyStrips ? max(0, edge == .left ? dx : -dx) : abs(dx)
+        let rawTravel = claimsOnlyStrips ? max(0, edge == .left ? dx : -dx) : abs(dx)
+        var travel = rawTravel
+        if claimsOnlyStrips {
+            // No frame reports more than 24 points past the last, in
+            // either direction. A late frame delivers the finger
+            // coalesced — 60, 90 points on from the frame before —
+            // and reporting that whole was the picture bolting for
+            // the corner in one step; capped, it catches up over the
+            // next frames at a speed no hand outruns for long. Only
+            // the report is capped: the release still commits on the
+            // hand's real travel from `originalStartPoint`.
+            if let lastTravel { travel = min(max(travel, lastTravel - 24), lastTravel + 24) }
+            travel = max(0, travel)
+            lastTravel = travel
+        }
         // Constant, modest shrink: the screen follows the finger through the
         // translation, and the pivot adds a steady fraction of opposite-side
         // drift for the whole swipe.
@@ -1288,6 +1355,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             let outward = edge == .left ? deltaX : -deltaX
             let speed = outward / (last.time - first.time)
             currentVelocity = -(speed / width) * shrinkPerWidth
+            // Guest: a coalesced gap divided by a short sample window
+            // invents velocities no pinch reports, and the interaction
+            // extrapolates from them. Three a second is a fast hand.
+            if claimsOnlyStrips { currentVelocity = min(max(currentVelocity, -3), 3) }
         }
         if !hasBegun {
             hasBegun = true
@@ -1296,23 +1367,17 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                   pinchTargetsInstalled ? "installed" : "MISSING",
                   state.rawValue, currentScale)
             onBegan?()
-            if claimsOnlyStrips {
-                // The began the system anchors its dismissal on is the
-                // identity, exactly: the re-base above leaves 3 points
-                // of travel in the scale and a fitted translation a
-                // point or two off zero, and a fast first frame can
-                // carry real velocity — an anchor built on any of that
-                // is an anchor built crooked. The next moved frame
-                // reports the finger in full; nothing is lost but one
-                // frame of shrink. Settings keeps its accepted began.
-                currentScale = 1
-                currentTranslation = .zero
-                currentVelocity = 0
-                awaitingFirstChanged = true
-            }
             if state == .possible { state = .began }
         } else if state == .began || state == .changed {
             state = .changed
+        }
+        if claimsOnlyStrips, diagFrames.count < 12 {
+            diagFrames.append(String(
+                format: "f%d st=%d s=%.3f t=(%.1f,%.1f) c=(%.0f,%.0f) v=%.2f travel=%.0f raw=%.0f x=%.0f",
+                diagFrames.count, state.rawValue, currentScale,
+                currentTranslation.x, currentTranslation.y,
+                reportedPoint.x, reportedPoint.y, currentVelocity,
+                travel, rawTravel, point.x))
         }
     }
 
@@ -1386,7 +1451,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                         height: height
                     )
                     reportedPoint = CGPoint(x: releaseAnchorX, y: reportedPoint.y)
-                    currentVelocity = min(currentVelocity, -8.0)
+                    // Guest -3.5, not -8: eight is past anything the
+                    // capped drive ever reported, and a release that
+                    // suddenly claims it is one more jump for the
+                    // interaction to extrapolate. Settings keeps -8.
+                    currentVelocity = min(currentVelocity, claimsOnlyStrips ? -3.5 : -8.0)
                     // Deliver one changed update with the displaced centroid
                     // while the state is still `.changed`, then end normally.
                     for pair in systemTargets where state == .began || state == .changed {
@@ -1402,6 +1471,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             hasBegun = false
             onEnded?(progress, releaseVelocity)
         }
+        diagFlush("ended")
         clearTracking()
         releaseSystemPinchIfNeeded()
     }
@@ -1413,15 +1483,18 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             hasBegun = false
             onEnded?(0, 0)
         }
+        diagFlush("cancelled")
         clearTracking()
         releaseSystemPinchIfNeeded()
     }
 
     override func reset() {
         super.reset()
+        diagFlush("reset")
         clearTracking()
         hasBegun = false
-        awaitingFirstChanged = false
+        lastTravel = nil
+        guestAnchorX = nil
         currentScale = 1
         currentVelocity = 0
         currentTranslation = .zero
@@ -1450,6 +1523,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// the window-space y directly made the zoomed screen move opposite the
     /// finger vertically while horizontal movement stayed correct.
     private func translation(in view: UIView?) -> CGPoint {
+        diagRecordGetter("translation", view: view)
         guard let window, let view, view !== window else { return currentTranslation }
         let origin = window.convert(CGPoint.zero, to: view)
         let moved = window.convert(currentTranslation, to: view)
@@ -1489,12 +1563,14 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // 和 3.8.88 一样：只要收到过触摸，结束时也持续返回最后的手指位置。
         // 松手后系统收尾动画仍会读取这个位置来决定图标落点，结束后清掉
         // 就会退回 super（0,0 左上角），让缩回图标的动画变得很别扭。
+        diagRecordGetter("locationOfTouch", view: view)
         guard hasLocation, let window else { return super.location(ofTouch: touchIndex, in: view) }
         guard let view, view !== window else { return reportedPoint }
         return window.convert(reportedPoint, to: view)
     }
 
     override func location(in view: UIView?) -> CGPoint {
+        diagRecordGetter("location", view: view)
         guard hasLocation, let window else { return super.location(in: view) }
         guard let view, view !== window else { return reportedPoint }
         return window.convert(reportedPoint, to: view)
