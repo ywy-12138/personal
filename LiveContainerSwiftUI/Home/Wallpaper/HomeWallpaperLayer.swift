@@ -35,21 +35,33 @@ final class HomeWallpaperLayer {
     /// the Home Screen.
     private var screenZoom: CGFloat = 0
     private let blurContext = CIContext()
-    /// One still, blurred picture of the desktop, shared by every
+    /// The one live blur over the desktop, shared by every
     /// surface that stands over it: a zoom cover opening or going
     /// home (where the setting allows), an edge pause the instant
-    /// its haptic fires, and the app switcher's ground. A still,
-    /// never a live effect view: the system dims and then removes
-    /// the presenting desktop while a cancelled dismissal springs
-    /// back under the cards, so a live blur sampled first a dark
-    /// desktop and then a black window before the teardown gave
-    /// the bright one back — the deep-then-light flash, and
-    /// Settings' black one, on device. Taken at scale 1 with the
-    /// dim baked in, so the same picture at the same tone is what
-    /// every handoff shows; retaken as each cover opens.
-    private(set) var desktopBlurImage: UIImage?
-    private let desktopBlurView = UIImageView()
+    /// its haptic fires, the desktop peek, the nothing-behind
+    /// flash, and the app switcher's ground. One instance, one
+    /// material, one dim, the whole way through — the layer the
+    /// pause haptic raises is the very layer the cards stand on,
+    /// never swapped, never stacked under a second one, its
+    /// effect faded in once and then held, so there is no
+    /// deep-then-light of our own making. The still gaussian
+    /// picture this replaces never stood on device at all, in
+    /// either of its versions; the live ultra-thin material is
+    /// what run #47 plainly showed. What no live layer can
+    /// promise away: while the system itself dims the presenting
+    /// desktop under a dismissal and gives it back at the
+    /// teardown, the blur samples that dimming too — standing
+    /// the layer before the transition and never touching its
+    /// own numbers keeps that to the system's share alone.
+    private let desktopBlurView = UIVisualEffectView(effect: nil)
+    private let desktopBlurDim = UIView()
     private var desktopBlurWanted = false
+    /// The cards are up: the layer stands pinned at the front of
+    /// the main window (their window is over it), where a cover
+    /// torn down under them cannot take it away with its
+    /// transition container. Cleared when the blur goes.
+    private var desktopBlurPinned = false
+    private var desktopBlurGeneration = 0
     var desktopBlurIsShown: Bool { desktopBlurWanted }
 
     /// Settings > Appearance: the desktop blurred while a screen
@@ -90,6 +102,19 @@ final class HomeWallpaperLayer {
         folderDimmingView.alpha = 0
         folderDimmingView.isUserInteractionEnabled = false
         folderDimmingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+
+        desktopBlurView.isUserInteractionEnabled = false
+        desktopBlurView.accessibilityElementsHidden = true
+        desktopBlurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // Black 0.04 over the ultra-thin material, everywhere and
+        // always: run #47's switcher stood at 0.02 and was plainly
+        // seen; a touch more, so the blur is never mistaken for
+        // none, and one number, so no handoff changes tone.
+        desktopBlurDim.backgroundColor = UIColor.black.withAlphaComponent(0.04)
+        desktopBlurDim.alpha = 0
+        desktopBlurDim.isUserInteractionEnabled = false
+        desktopBlurDim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        desktopBlurView.contentView.addSubview(desktopBlurDim)
 
         flipHost.backgroundColor = .clear
         flipHost.isUserInteractionEnabled = false
@@ -239,116 +264,150 @@ final class HomeWallpaperLayer {
         }
     }
 
-    // MARK: The blurred desktop, one picture for zoom, pause and cards
+    // MARK: The blurred desktop, one live layer for zoom, pause and cards
 
-    /// The desktop as it stands now, wallpaper and icons whole,
-    /// gaussian-blurred and a touch darkened. The two views are
-    /// drawn by name, never the window: a cover standing over the
-    /// desktop is in the window's model tree at full screen, and
-    /// picturing the window was the full-screen flash an earlier
-    /// round removed. Sigma 16 at scale 1 under black 0.04 baked
-    /// in — a live ultra-thin material in dark mode laid its own
-    /// dark tint over the wallpaper besides, which is why the
-    /// cards' ground read darker than an open folder's; this is
-    /// the wallpaper's own colours, softened.
-    func captureDesktopBlur() {
-        // Only a desktop actually standing on the glass may be
-        // pictured, and a refusal keeps the last good picture
-        // whole. On device the blur vanished altogether: the
-        // picture was taken from onChange, by which time the
-        // full-screen cover had the presenting root off the
-        // window (Settings' own teardown says as much), so the
-        // root drew nothing and the still was wallpaper alone,
-        // overwriting any good one. Callers now picture the
-        // desktop before the state that raises a cover, and
-        // this gate makes every later ask harmless.
-        guard let window, window.bounds.width > 0, window.bounds.height > 0,
-              let rootVC = window.rootViewController,
-              rootVC.presentedViewController == nil,
-              rootVC.view.window === window else { return }
-        let bounds = window.bounds
-        let overlayWasHidden = desktopBlurView.isHidden
-        desktopBlurView.isHidden = true
-        defer { desktopBlurView.isHidden = overlayWasHidden }
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
-        // The window whole, the folder backdrop's own proven
-        // door: at rest nothing stands over the desktop but
-        // what belongs to it, and drawing the wallpaper and
-        // the root by name is what let an off-window root
-        // contribute an empty half in silence.
-        var drew = false
-        let snapshot = renderer.image { _ in
-            drew = window.drawHierarchy(in: bounds, afterScreenUpdates: false)
-        }
-        guard drew else { return }
-        guard let picture = snapshot.cgImage else { return }
-        let input = CIImage(cgImage: picture)
-        let blurred = input.clampedToExtent()
-            .applyingGaussianBlur(sigma: 16)
-            .cropped(to: input.extent)
-        guard let output = blurContext.createCGImage(blurred, from: blurred.extent)
-        else { return }
-        let soft = UIImage(cgImage: output)
-        desktopBlurImage = renderer.image { _ in
-            soft.draw(in: bounds)
-            UIColor.black.withAlphaComponent(0.04).setFill()
-            UIRectFill(bounds)
-        }
-        if desktopBlurWanted { desktopBlurView.image = desktopBlurImage }
-    }
-
-    /// The switcher's ground: the picture already taken, or one
-    /// taken now where none stands (a cover that arrived by a
-    /// door that never captured). Nil only with no window at all,
-    /// where the cards keep their live effect.
-    func switcherBackdropImage() -> UIImage? {
-        if desktopBlurImage == nil { captureDesktopBlur() }
-        return desktopBlurImage
-    }
-
-    /// The blurred desktop over the desktop itself, under any
-    /// cover by construction: the overlay is the root view's own
-    /// top subview, so the system's zoom scales it with the icons
-    /// it covers and a presented screen always stands over it.
-    /// Oversized by a margin, so a desktop the zoom scales down a
-    /// little never bares a sharp rim. Never interactive, and
-    /// taken out whole once faded, so the plain desktop carries
-    /// no extra view.
-    func setDesktopBlur(_ shown: Bool, duration: TimeInterval = 0.32) {
-        desktopBlurWanted = shown
-        guard let window, let root = window.rootViewController?.view else { return }
-        if shown {
-            if desktopBlurImage == nil { captureDesktopBlur() }
-            guard let desktopBlurImage else { return }
-            desktopBlurView.image = desktopBlurImage
-            desktopBlurView.contentMode = .scaleToFill
-            desktopBlurView.isUserInteractionEnabled = false
-            desktopBlurView.accessibilityElementsHidden = true
-            desktopBlurView.isHidden = false
-            desktopBlurView.frame = root.bounds.insetBy(dx: -48, dy: -48)
-            desktopBlurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            if desktopBlurView.superview !== root {
-                desktopBlurView.alpha = 0
-                root.addSubview(desktopBlurView)
+    /// Where the layer stands, and the whole of why it can be
+    /// seen. Never inside the root hosting view — a foreign
+    /// subview there is SwiftUI's to drop, which is where the
+    /// still picture went — and never in a window of its own,
+    /// which would blur the cover with the desktop. It stands
+    /// immediately over the root view in whatever superview the
+    /// root is in this instant: the window at rest, the system's
+    /// transition container while a zoom or an edge dismissal
+    /// has moved the root into one, always under the cover that
+    /// stands over the root there. With the root off the glass
+    /// whole (a cover settled) it keeps its place, or takes the
+    /// one over the wallpaper, under the cover's container.
+    /// Pinned, for the cards, it stands at the front of the main
+    /// window instead. Moving is placement only: the effect and
+    /// the dim are never touched here.
+    private func placeDesktopBlur() {
+        guard desktopBlurWanted, let window else { return }
+        let root = window.rootViewController?.view
+        if desktopBlurPinned {
+            if desktopBlurView.superview !== window {
+                window.addSubview(desktopBlurView)
             } else {
-                root.bringSubviewToFront(desktopBlurView)
+                window.bringSubviewToFront(desktopBlurView)
+            }
+            desktopBlurView.frame = window.bounds
+        } else if let root, let host = root.superview {
+            let placed = desktopBlurView.superview === host
+                && (host.subviews.firstIndex(where: { $0 === desktopBlurView }) ?? -1)
+                    > (host.subviews.firstIndex(where: { $0 === root }) ?? -1)
+            if !placed {
+                host.insertSubview(desktopBlurView, aboveSubview: root)
+            }
+            desktopBlurView.frame = host.bounds
+        } else if desktopBlurView.window !== window {
+            window.insertSubview(desktopBlurView, aboveSubview: container)
+            desktopBlurView.frame = window.bounds
+        }
+        desktopBlurDim.frame = desktopBlurView.bounds
+    }
+
+    private var desktopBlurPlacement: Task<Void, Never>?
+
+    /// The system moves the presenting root a beat after a cover
+    /// is asked for, and again as a dismissal begins; the same
+    /// layer is re-placed over it a few times on that clock, so
+    /// it is standing where the desktop actually is rather than
+    /// where it was. Placement only, never the effect.
+    private func followDesktopBlurPlacement() {
+        desktopBlurPlacement?.cancel()
+        desktopBlurPlacement = Task { @MainActor in
+            for delay in [60, 140, 300] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, desktopBlurWanted else { return }
+                placeDesktopBlur()
             }
         }
+    }
+
+    /// The blur in or out, once. Asked for where it already
+    /// stands — the pause haptic over a zoom blur, the cards
+    /// over the pause's — it is only re-placed: the fade in
+    /// flight or finished is never restarted, no second layer
+    /// rises, and the material and dim never change, so the
+    /// ground can only go soft once and then hold. The effect
+    /// itself is animated, never the effect view's alpha, which
+    /// is the one way a blur fades without popping.
+    func setDesktopBlur(_ shown: Bool, duration: TimeInterval = 0.32) {
+        if shown {
+            let already = desktopBlurWanted
+            desktopBlurWanted = true
+            desktopBlurGeneration += 1
+            placeDesktopBlur()
+            followDesktopBlurPlacement()
+            guard !already, desktopBlurView.superview != nil else { return }
+            if duration <= 0 {
+                desktopBlurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+                desktopBlurDim.alpha = 1
+                return
+            }
+            UIView.animate(withDuration: duration, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                self.desktopBlurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+                self.desktopBlurDim.alpha = 1
+            }
+            return
+        }
+        let was = desktopBlurWanted
+        desktopBlurWanted = false
+        desktopBlurPinned = false
+        desktopBlurGeneration += 1
+        desktopBlurPlacement?.cancel()
         guard desktopBlurView.superview != nil else { return }
+        // Asked down where it is already going down (the cover's
+        // state after the driver's own close): the fade in flight
+        // finishes, never cut short by the second ask.
+        if !was, duration > 0 { return }
         if duration <= 0 {
             desktopBlurView.layer.removeAllAnimations()
-            desktopBlurView.alpha = shown ? 1 : 0
-            if !shown { desktopBlurView.removeFromSuperview() }
+            desktopBlurView.effect = nil
+            desktopBlurDim.alpha = 0
+            desktopBlurView.removeFromSuperview()
             return
         }
         UIView.animate(withDuration: duration, delay: 0,
                        options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
-            self.desktopBlurView.alpha = shown ? 1 : 0
+            self.desktopBlurView.effect = nil
+            self.desktopBlurDim.alpha = 0
         } completion: { _ in
             if !self.desktopBlurWanted { self.desktopBlurView.removeFromSuperview() }
+        }
+    }
+
+    /// The cards' ground, taken over without a seam: the layer
+    /// the haptic raised, pinned to the front of the main window
+    /// so the cover's teardown under the cards cannot carry it
+    /// off, its effect exactly as it stood. Only where no blur
+    /// stands at all (a door that never paused) does it fade in
+    /// here, on the entrance's own clock.
+    func pinDesktopBlurForSwitcher(duration: TimeInterval) {
+        desktopBlurPinned = true
+        setDesktopBlur(true, duration: duration)
+        placeDesktopBlur()
+    }
+
+    /// A cover gone under the cards, the root given back to the
+    /// window wherever the system put it: the same layer put
+    /// back over it, nothing else touched.
+    func reassertDesktopBlur() { placeDesktopBlur() }
+
+    /// Nothing behind the desktop: the same layer flashed once
+    /// with the two taps and gone — no window of its own, no
+    /// second material. A blur already standing is left whole,
+    /// and one raised for real in between is never taken down
+    /// by the flash's own clock.
+    func flashDesktopBlur() {
+        guard !desktopBlurWanted else { return }
+        setDesktopBlur(true, duration: 0.14)
+        let generation = desktopBlurGeneration
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard desktopBlurGeneration == generation else { return }
+            setDesktopBlur(false, duration: 0.18)
         }
     }
 
@@ -359,34 +418,17 @@ final class HomeWallpaperLayer {
         setDesktopBlur(Self.zoomBlurEnabled, duration: 0.24)
     }
 
-    /// Before the state that raises a cover, never after it:
-    /// picture the desktop while it is still on the glass and
-    /// stand the blurred still in the root in the same breath,
-    /// so whatever the system zoom does with the presenting
-    /// view — live, snapshot, or off the window and back for
-    /// the dismissal — the blur is already part of it. Asked
-    /// from onChange it was too late on device: no blur
-    /// opening, none coming home, and the switcher grounded
-    /// on the same empty still.
+    /// Before the state that raises a cover, never after it: the
+    /// layer stood over the desktop in the same breath, so the
+    /// zoom opens over a ground already going soft, and the
+    /// placement checks that follow carry it into whatever
+    /// container the system moves the root to. Said plainly:
+    /// while a cover stands settled the desktop is off the glass
+    /// and the layer shows nothing, which is right; an edge
+    /// dismissal gives the root back and the driver's first move
+    /// re-places the layer over it.
     func prepareDesktopBlurForCover() {
-        captureDesktopBlur()
         if Self.zoomBlurEnabled { setDesktopBlur(true, duration: 0.38) }
-    }
-
-    private var desktopBlurRefresh: Task<Void, Never>?
-
-    /// The desktop settled — a page turned, a cover gone, the
-    /// screen just up: retake the still a beat later, once,
-    /// so a door that never pictures it itself still finds a
-    /// current one. The capture's own gate refuses if a cover
-    /// rose in between.
-    func scheduleDesktopBlurRefresh() {
-        desktopBlurRefresh?.cancel()
-        desktopBlurRefresh = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(650))
-            guard !Task.isCancelled else { return }
-            captureDesktopBlur()
-        }
     }
 
     /// The same doors, for callers the compiler cannot prove are
@@ -397,20 +439,24 @@ final class HomeWallpaperLayer {
     /// view controller, the desktop's edge), so the isolation
     /// is assumed, never hopped: a blur that arrived a runloop
     /// later would miss the haptic it belongs to.
-    nonisolated static func captureDesktopBlur() {
-        MainActor.assumeIsolated { shared.captureDesktopBlur() }
-    }
-
-    nonisolated static func switcherBackdropImage() -> UIImage? {
-        MainActor.assumeIsolated { shared.switcherBackdropImage() }
-    }
-
     nonisolated static var desktopBlurIsShown: Bool {
         MainActor.assumeIsolated { shared.desktopBlurIsShown }
     }
 
     nonisolated static func setDesktopBlur(_ shown: Bool, duration: TimeInterval) {
         MainActor.assumeIsolated { shared.setDesktopBlur(shown, duration: duration) }
+    }
+
+    nonisolated static func pinDesktopBlurForSwitcher(duration: TimeInterval) {
+        MainActor.assumeIsolated { shared.pinDesktopBlurForSwitcher(duration: duration) }
+    }
+
+    nonisolated static func reassertDesktopBlur() {
+        MainActor.assumeIsolated { shared.reassertDesktopBlur() }
+    }
+
+    nonisolated static func flashDesktopBlur() {
+        MainActor.assumeIsolated { shared.flashDesktopBlur() }
     }
 
     nonisolated static func restoreDesktopBlurForCover() {
@@ -454,6 +500,7 @@ final class HomeWallpaperLayer {
 
     /// Takes the wallpaper out of the window, for when the Home Screen is gone.
     func hide() {
+        setDesktopBlur(false, duration: 0)
         container.removeFromSuperview()
         container.alpha = 0
         imageView.image = nil

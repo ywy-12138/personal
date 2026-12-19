@@ -171,30 +171,11 @@ enum HomeAppSwitcher {
     /// Its own window, never interactive, the desktop unmoved
     /// under it and no card anywhere; 0.14s in, 0.18s out.
     static func flashBlur(in window: UIWindow) {
-        guard let scene = window.windowScene else { return }
-        let flash = UIWindow(windowScene: scene)
-        flash.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 0.5)
-        flash.frame = scene.coordinateSpace.bounds
-        flash.isUserInteractionEnabled = false
-        let effect = UIVisualEffectView(effect: nil)
-        effect.frame = flash.bounds
-        effect.isUserInteractionEnabled = false
-        let dim = UIView(frame: flash.bounds)
-        dim.backgroundColor = UIColor.black.withAlphaComponent(0.02)
-        dim.alpha = 0
-        dim.isUserInteractionEnabled = false
-        flash.addSubview(effect)
-        flash.addSubview(dim)
-        flash.isHidden = false
-        UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut]) {
-            effect.effect = UIBlurEffect(style: .systemUltraThinMaterial)
-            dim.alpha = 1
-        } completion: { _ in
-            UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseIn]) {
-                effect.effect = nil
-                dim.alpha = 0
-            } completion: { _ in flash.isHidden = true }
-        }
+        // The one shared live layer (HomeWallpaperLayer), flashed:
+        // same instance, material and dim the cards would have
+        // stood on, no window of its own.
+        _ = window
+        HomeWallpaperLayer.flashDesktopBlur()
     }
 
     /// A card for every running window, then the built-ins. The
@@ -473,6 +454,9 @@ enum HomeAppSwitcher {
     /// expects it: the shield comes off. A switcher already down, or
     /// never shielded, makes this nothing.
     static func enableInteraction() {
+        // The cover gone and the root given back wherever the
+        // system put it: the same blur layer back over it.
+        HomeWallpaperLayer.reassertDesktopBlur()
         controller?.setInteractionLocked(false)
     }
 
@@ -486,11 +470,6 @@ enum HomeAppSwitcher {
             ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
         else { return false }
 
-        // From the desktop the picture is taken now, page and
-        // all; from inside a cover the one taken as it opened
-        // stands, the desktop under a transition being nobody's
-        // to picture.
-        if sourceRect == nil { HomeWallpaperLayer.captureDesktopBlur() }
         let controller = HomeAppSwitcherViewController(entries: entries,
                                                        frozenBackdrop: frozenBackdrop,
                                                        locksInteraction: locksInteraction,
@@ -560,7 +539,14 @@ enum HomeAppSwitcher {
             window.rootViewController = nil
             then?()
         }
+        if !animated {
+            // A card's app already whole on the glass, or a peek
+            // retreated: the pinned layer goes in the same breath,
+            // never left blurring the app it stood under.
+            HomeWallpaperLayer.setDesktopBlur(false, duration: 0)
+        }
         if animated && !UIAccessibility.isReduceMotionEnabled {
+            HomeWallpaperLayer.setDesktopBlur(false, duration: 0.38)
             // Out the way the stack came in: the whole stack
             // slides off the left edge and the blur and dim go
             // with it on the same clock — never a fade in place.
@@ -573,6 +559,7 @@ enum HomeAppSwitcher {
                 teardown()
             }
         } else if animated {
+            HomeWallpaperLayer.setDesktopBlur(false, duration: 0.18)
             UIView.animate(withDuration: 0.18, animations: { controller.view.alpha = 0 }) { _ in
                 teardown()
             }
@@ -672,21 +659,12 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// entrance shrinks from here; see the file's head for the
     /// one-frame jump this cannot promise away.
     private let sourceRect: CGRect?
-    /// The blur and the dim over it, kept by name because the
-    /// entrance fades these and only these: the view itself stands
-    /// at full alpha at once (the frozen picture is the cover), and
-    /// the cards travel rather than fade, the front one above all.
-    private let backdropView = UIVisualEffectView(effect: nil)
-    /// The still blurred desktop (HomeWallpaperLayer), the ground
-    /// proper: a live effect sampled whatever the system had
-    /// done to the presenting desktop under a cancelled
-    /// dismissal — dimmed, then removed, then given back at the
-    /// teardown — which was the deep-then-light flash from a
-    /// guest and the black one from Settings. The still cannot
-    /// change under the cards. The effect view stands only for
-    /// the no-picture fallback.
-    private let backdropImageView = UIImageView()
-    private let dimView = UIView()
+    // No blur or dim of this window's own: the ground is the one
+    // live layer in the main window (HomeWallpaperLayer), raised
+    // at the pause haptic and pinned there for the cards — the
+    // same instance, material and dim the whole way, so nothing
+    // here can swap it, stack on it or change its tone. This
+    // window stays clear over it, as run #47's did.
     /// Every touch, swallowed, while a cover is being torn down
     /// under the cards. A shield rather than interaction switched
     /// off: a disabled window hands its touches to whatever stands
@@ -721,7 +699,6 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         guard isPeeking, !entranceBegun else { return }
         let visible = min(max(travel - 6, 0) * 0.75, 92)
         applyPeek(shift: 40 + visible)
-        dimView.alpha = visible / 92
     }
 
     private func applyPeek(shift: CGFloat) {
@@ -737,7 +714,6 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         UIView.animate(withDuration: 0.24, delay: 0,
                        options: [.curveEaseIn, .beginFromCurrentState]) {
             self.applyPeek(shift: 0)
-            self.dimView.alpha = 0
         } completion: { _ in then() }
     }
 
@@ -766,49 +742,15 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     override func viewDidLoad() {
         super.viewDidLoad()
         // The screen frozen as the pause found it, first and whole,
-        // where there is one; then it blurred and darkened, as iOS
-        // leaves it behind the cards. The blur takes in whatever
-        // stands under it in this window — the frozen picture when
-        // there is one, so nothing moving underneath ever shows
-        // through it, and the desktop itself from the desktop. No
-        // effect yet and no dim: the entrance brings both in, the
-        // effect animated rather than the effect view's alpha,
-        // which is the one way a blur fades without popping.
+        // where there is one. The blurred ground is not here at
+        // all: it is the one live layer in the main window under
+        // this clear one, already standing from the haptic.
         if let frozenBackdrop {
             frozenBackdrop.frame = view.bounds
             frozenBackdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             frozenBackdrop.isUserInteractionEnabled = false
             view.addSubview(frozenBackdrop)
         }
-        backdropView.frame = view.bounds
-        backdropView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        backdropView.isUserInteractionEnabled = false
-        view.addSubview(backdropView)
-        backdropImageView.image = HomeWallpaperLayer.switcherBackdropImage()
-        backdropImageView.contentMode = .scaleToFill
-        backdropImageView.frame = view.bounds
-        backdropImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        backdropImageView.isUserInteractionEnabled = false
-        // Already blurred under the hand (the pause put it there
-        // at its haptic): the same picture stands whole from this
-        // window's first frame, so nothing the system does to the
-        // desktop underneath can show. From a peek still being
-        // drawn in it fades with the entrance instead.
-        backdropImageView.alpha = HomeWallpaperLayer.desktopBlurIsShown ? 1 : 0
-        view.addSubview(backdropImageView)
-        dimView.frame = view.bounds
-        // An open folder's backdrop, a touch lighter: the folder
-        // is a sigma-9 gaussian of the desktop under black 0.10
-        // (HomeDesign.folderBackdropBlurRadius / folderDim), its
-        // glass ultra-thin. A live effect view cannot be given a
-        // sigma, so this takes the folder glass's own ultra-thin
-        // material — never the dark one it had — under 0.06.
-        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.02)
-        dimView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        dimView.isUserInteractionEnabled = false
-        dimView.alpha = 0
-        view.addSubview(dimView)
-
         stackView.frame = view.bounds
         stackView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(stackView)
@@ -974,15 +916,6 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     func prepareEntrance() {
         view.layoutIfNeeded()
         frozenBackdrop?.frame = view.bounds
-        // The ground whole and current at the first frame: the
-        // picture may have been retaken since viewDidLoad, and
-        // a frame stood at whatever bounds the view loaded
-        // with is nobody's ground.
-        if let picture = HomeWallpaperLayer.switcherBackdropImage() {
-            backdropImageView.image = picture
-        }
-        backdropImageView.frame = view.bounds
-        backdropView.frame = view.bounds
         entrancePrepared = true
         standAtEntranceStart()
     }
@@ -1048,30 +981,19 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     func beginEntrance() {
         guard entrancePrepared, !entranceBegun else { return }
         entranceBegun = true
-        // The pause's blur may have arrived after this window
-        // stood (a peek, armed under the finger): take the same
-        // picture over whole, then the desktop's own copy goes,
-        // so one blurred desktop stands and the exit's fade
-        // reveals the sharp one, never a second blur under it.
-        if HomeWallpaperLayer.desktopBlurIsShown, backdropImageView.image != nil {
-            backdropImageView.alpha = 1
-        }
-        HomeWallpaperLayer.setDesktopBlur(false, duration: 0)
-        let blur = UIBlurEffect(style: .systemUltraThinMaterial)
-        let ground = {
-            if self.backdropImageView.image != nil {
-                self.backdropImageView.alpha = 1
-            } else {
-                self.backdropView.effect = blur
-            }
-            self.dimView.alpha = 1
-        }
-        if UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: 0.18, animations: ground)
-            return
-        }
-        UIView.animate(withDuration: 0.42, delay: 0, options: [.curveEaseOut],
-                       animations: ground)
+        // The ground, taken over without a seam: the very layer
+        // the pause haptic raised, pinned to the front of the
+        // main window so the cover's teardown under the cards
+        // cannot carry it off — same instance, material, dim and
+        // fade, nothing swapped or stacked, so no deep-then-light
+        // of ours. Only a door that never paused fades it in
+        // here, on the entrance's clock. What remains the
+        // system's: it dims the presenting desktop under a
+        // cancelled dismissal and gives it back at the teardown,
+        // and a live blur samples that share too.
+        HomeWallpaperLayer.pinDesktopBlurForSwitcher(
+            duration: UIAccessibility.isReduceMotionEnabled ? 0.18 : 0.42)
+        if UIAccessibility.isReduceMotionEnabled { return }
         for (index, card) in cards.enumerated() {
             // Damping 1.0, one segment: from where the hand held
             // it straight to its card, monotone, no overshoot to
@@ -1123,9 +1045,8 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         }
         stackView.transform = CGAffineTransform(
             translationX: -(rightmost + 56), y: 0)
-        backdropView.effect = nil
-        backdropImageView.alpha = 0
-        dimView.alpha = 0
+        // The shared layer goes on the dismissal's own clock
+        // (HomeAppSwitcher.dismiss), not from inside this block.
         frozenBackdrop?.alpha = 0
     }
 
@@ -1412,7 +1333,8 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         overlay.layer.add(corners, forKey: "lcCardCorners")
         UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut]) {
             for other in self.cards where other !== card { other.alpha = 0 }
-            self.dimView.alpha = 0
+            // The blur holds whole under the growing picture; it
+            // goes with this window once the real app is up.
         }
         UIView.animate(withDuration: 0.46, delay: 0,
                        usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
@@ -1456,7 +1378,6 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                         self.touchShield.isHidden = !self.isInteractionLocked
                         UIView.animate(withDuration: 0.2) {
                             for other in self.cards { other.alpha = 1 }
-                            self.dimView.alpha = 1
                         }
                     } else {
                         poll()
@@ -2348,9 +2269,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             // this hand's travel has always shown — the same
             // share under the same cap, only the moment moved,
             // from the drag's first points to the pause itself.
-            // Before the blur, so the desktop pictured for their
-            // ground is still the sharp one and the blur then
-            // fades in under them rather than standing whole.
+            // The blur follows in the same breath, under them.
             // A refusal (Reduce Motion above all) leaves the
             // release to raise them plain, as it always has.
             if peekHasCards, !peekUp, let window = edgePan.view {

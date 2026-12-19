@@ -1600,7 +1600,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         onHoldArmedMoved?(currentScale, heldRect())
         HomeAppSwitcher.pauseArmedHaptic()
         // The ground blurs from the haptic itself, not from the
-        // release: the same still picture the cards will stand
+        // release: the same one live layer the cards will stand
         // on, faded in under the held screen (already standing
         // where the zoom-blur setting put it there, in which
         // case this changes nothing). Taken back whole if the
@@ -1998,11 +1998,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         if !hasBegun {
             hasBegun = true
             // The dismissal gives the presenting root back; the
-            // blurred still is re-asserted in it at the hand's
-            // first move, where the setting allows, so the
-            // screen shrinks over a blurred desktop even if the
-            // hosting view dropped the foreign subview while
-            // the cover stood.
+            // one live blur layer is re-placed over it at the
+            // hand's first move, where the setting allows, and
+            // follows it into the system's transition container,
+            // so the screen shrinks over a blurred desktop.
             if HomeWallpaperLayer.zoomBlurEnabled {
                 HomeWallpaperLayer.setDesktopBlur(true, duration: 0.18)
             }

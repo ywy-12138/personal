@@ -149,9 +149,8 @@ extension HomeScreenModel {
     /// icon and covers the screen, and so it does on iPad on iOS 17, so the
     /// status bar follows it from then on.
     func present(_ screen: HomePresentedScreen) {
-        // Pictured and blurred before the state moves: from
-        // onChange the cover already had the root off the
-        // window and the blur never stood (HomeWallpaperLayer).
+        // The one live blur layer stood before the state moves,
+        // while the desktop is on the glass (HomeWallpaperLayer).
         HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
         if HomeScreenPresentation.coversHomeScreen {
             isCoveredByScreen = true

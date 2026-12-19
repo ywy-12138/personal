@@ -47,21 +47,20 @@ struct HomeScreenPresentation: ViewModifier {
                     .navigationTransition(.zoom(sourceID: cover.sourceID, in: zoomNamespace))
                     .presentationBackground(.clear)
             }
-            // A guest's zoom over the same blurred desktop a
-            // built-in screen gets (HomeScreenView): pictured as
-            // the cover opens, in with the zoom where the setting
-            // allows, out as it leaves. Small and split windows
-            // raise no cover and keep the plain desktop.
+            // A guest's zoom over the same one live blurred layer
+            // a built-in screen gets (HomeScreenView): stood as
+            // the cover opens, out as it leaves, kept where the
+            // cards stand on it. Small and split windows raise no
+            // cover and keep the plain desktop.
             .onChange(of: guestCover.cover?.id) { _, coverID in
-                // Pictured before the cover state moved
-                // (LCZoomCoverState.present); re-asserted only.
+                // Stood before the cover state moved
+                // (LCZoomCoverState.present); re-placed only.
                 if coverID != nil {
                     if HomeWallpaperLayer.zoomBlurEnabled {
                         HomeWallpaperLayer.shared.setDesktopBlur(true, duration: 0.38)
                     }
                 } else if !HomeAppSwitcher.isShown {
                     HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.35)
-                    HomeWallpaperLayer.shared.scheduleDesktopBlurRefresh()
                 }
             }
         } else if SharedModel.isPhone {
