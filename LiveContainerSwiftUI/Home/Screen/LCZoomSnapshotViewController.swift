@@ -142,6 +142,9 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         // the new cover is still up and not in the queue, so the claim
         // finds nothing and touches nothing.
         awaitingDismiss.removeAll { $0.dismissalReported }
+        // Before the cover state, while the desktop is still
+        // on the glass (HomeWallpaperLayer.prepareDesktopBlurForCover).
+        HomeWallpaperLayer.prepareDesktopBlurForCover()
         if animated {
             cover = Cover(sourceID: sourceID, controller: controller)
         } else {

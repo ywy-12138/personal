@@ -974,6 +974,15 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     func prepareEntrance() {
         view.layoutIfNeeded()
         frozenBackdrop?.frame = view.bounds
+        // The ground whole and current at the first frame: the
+        // picture may have been retaken since viewDidLoad, and
+        // a frame stood at whatever bounds the view loaded
+        // with is nobody's ground.
+        if let picture = HomeWallpaperLayer.switcherBackdropImage() {
+            backdropImageView.image = picture
+        }
+        backdropImageView.frame = view.bounds
+        backdropView.frame = view.bounds
         entrancePrepared = true
         standAtEntranceStart()
     }

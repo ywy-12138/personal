@@ -1997,6 +1997,15 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         if !hasBegun {
             hasBegun = true
+            // The dismissal gives the presenting root back; the
+            // blurred still is re-asserted in it at the hand's
+            // first move, where the setting allows, so the
+            // screen shrinks over a blurred desktop even if the
+            // hosting view dropped the foreign subview while
+            // the cover stood.
+            if HomeWallpaperLayer.zoomBlurEnabled {
+                HomeWallpaperLayer.setDesktopBlur(true, duration: 0.18)
+            }
             LCNavLog("[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f",
                   edge == .left ? "left" : "right",
                   pinchTargetsInstalled ? "installed" : "MISSING",

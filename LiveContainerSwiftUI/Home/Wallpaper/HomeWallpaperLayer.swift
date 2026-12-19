@@ -252,8 +252,20 @@ final class HomeWallpaperLayer {
     /// cards' ground read darker than an open folder's; this is
     /// the wallpaper's own colours, softened.
     func captureDesktopBlur() {
+        // Only a desktop actually standing on the glass may be
+        // pictured, and a refusal keeps the last good picture
+        // whole. On device the blur vanished altogether: the
+        // picture was taken from onChange, by which time the
+        // full-screen cover had the presenting root off the
+        // window (Settings' own teardown says as much), so the
+        // root drew nothing and the still was wallpaper alone,
+        // overwriting any good one. Callers now picture the
+        // desktop before the state that raises a cover, and
+        // this gate makes every later ask harmless.
         guard let window, window.bounds.width > 0, window.bounds.height > 0,
-              let root = window.rootViewController?.view else { return }
+              let rootVC = window.rootViewController,
+              rootVC.presentedViewController == nil,
+              rootVC.view.window === window else { return }
         let bounds = window.bounds
         let overlayWasHidden = desktopBlurView.isHidden
         desktopBlurView.isHidden = true
@@ -262,10 +274,16 @@ final class HomeWallpaperLayer {
         format.scale = 1
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
+        // The window whole, the folder backdrop's own proven
+        // door: at rest nothing stands over the desktop but
+        // what belongs to it, and drawing the wallpaper and
+        // the root by name is what let an off-window root
+        // contribute an empty half in silence.
+        var drew = false
         let snapshot = renderer.image { _ in
-            container.drawHierarchy(in: bounds, afterScreenUpdates: false)
-            root.drawHierarchy(in: bounds, afterScreenUpdates: false)
+            drew = window.drawHierarchy(in: bounds, afterScreenUpdates: false)
         }
+        guard drew else { return }
         guard let picture = snapshot.cgImage else { return }
         let input = CIImage(cgImage: picture)
         let blurred = input.clampedToExtent()
@@ -341,6 +359,36 @@ final class HomeWallpaperLayer {
         setDesktopBlur(Self.zoomBlurEnabled, duration: 0.24)
     }
 
+    /// Before the state that raises a cover, never after it:
+    /// picture the desktop while it is still on the glass and
+    /// stand the blurred still in the root in the same breath,
+    /// so whatever the system zoom does with the presenting
+    /// view — live, snapshot, or off the window and back for
+    /// the dismissal — the blur is already part of it. Asked
+    /// from onChange it was too late on device: no blur
+    /// opening, none coming home, and the switcher grounded
+    /// on the same empty still.
+    func prepareDesktopBlurForCover() {
+        captureDesktopBlur()
+        if Self.zoomBlurEnabled { setDesktopBlur(true, duration: 0.38) }
+    }
+
+    private var desktopBlurRefresh: Task<Void, Never>?
+
+    /// The desktop settled — a page turned, a cover gone, the
+    /// screen just up: retake the still a beat later, once,
+    /// so a door that never pictures it itself still finds a
+    /// current one. The capture's own gate refuses if a cover
+    /// rose in between.
+    func scheduleDesktopBlurRefresh() {
+        desktopBlurRefresh?.cancel()
+        desktopBlurRefresh = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled else { return }
+            captureDesktopBlur()
+        }
+    }
+
     /// The same doors, for callers the compiler cannot prove are
     /// on the main actor — the switcher's plain enum above all,
     /// whose direct reach for this @MainActor layer's `shared`
@@ -367,6 +415,10 @@ final class HomeWallpaperLayer {
 
     nonisolated static func restoreDesktopBlurForCover() {
         MainActor.assumeIsolated { shared.restoreDesktopBlurForCover() }
+    }
+
+    nonisolated static func prepareDesktopBlurForCover() {
+        MainActor.assumeIsolated { shared.prepareDesktopBlurForCover() }
     }
 
     /// Follows the screen's zoom transition, or a trailing-edge swipe that is

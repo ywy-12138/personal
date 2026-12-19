@@ -22,6 +22,28 @@ struct HomeScreenView: View {
     /// is drawn here in full until.
     @State private var isBackdropUp = false
     @Namespace private var zoomNamespace
+    /// The guest cover, read here only so the desktop under it
+    /// can stand blurred (below).
+    @ObservedObject private var guestCover = LCZoomCoverState.shared
+
+    /// A cover up and the setting allowing: the desktop itself
+    /// blurred, in SwiftUI, under the blurred still the
+    /// wallpaper layer stands in the root. The still is the
+    /// picture wanted — wallpaper and all — but it is a
+    /// foreign subview in a hosting view the system takes off
+    /// the window and gives back, and on device that left the
+    /// zoom over a sharp desktop. This filter is part of the
+    /// desktop's own tree and cannot be left behind; where
+    /// the still stands it covers this whole, so the two are
+    /// never seen together. Geometry untouched, so the zoom
+    /// source, the follow-finger and the close mathematics
+    /// read exactly what they read before; the desktop is off
+    /// the glass while a cover stands, so the filter only ever
+    /// renders through a transition.
+    private var coverBlurred: Bool {
+        HomeWallpaperLayer.zoomBlurEnabled
+            && (model.presentedScreen != nil || guestCover.cover != nil)
+    }
 
     var body: some View {
         // The wallpaper, its Dark Mode dimming and an open folder's blurred
@@ -32,6 +54,8 @@ struct HomeScreenView: View {
         // of it lets them follow the wallpaper's own slight zoom instead.
         let isDimmed = wallpaper.isCustom && wallpaper.dimsInDarkMode && system.isDark
         homeScreen
+            .blur(radius: coverBlurred ? 16 : 0)
+            .animation(.easeOut(duration: 0.35), value: coverBlurred)
             .background {
                 HomeWallpaperOverlay(isBackdropUp: isBackdropUp)
                 HomeWallpaperLayerHost(
@@ -57,17 +81,25 @@ struct HomeScreenView: View {
                 // as the screen goes home. A swipe that springs
                 // back changes no state here, so the blur simply
                 // stands; an edge pause brings its own.
+                // Pictured before the state moved (the model's
+                // present); here only re-asserted, never retaken
+                // from a root the cover may already have taken
+                // off the window.
                 if screenID != nil {
-                    HomeWallpaperLayer.shared.captureDesktopBlur()
                     if HomeWallpaperLayer.zoomBlurEnabled {
                         HomeWallpaperLayer.shared.setDesktopBlur(true, duration: 0.38)
                     }
                 } else {
                     HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.35)
+                    HomeWallpaperLayer.shared.scheduleDesktopBlurRefresh()
                 }
             }
             .onAppear {
                 HomeWallpaperLayer.shared.setScreenZoom(progress: model.presentedScreen == nil ? 0 : 1, animated: false)
+                HomeWallpaperLayer.shared.scheduleDesktopBlurRefresh()
+            }
+            .onChange(of: model.page) { _, _ in
+                HomeWallpaperLayer.shared.scheduleDesktopBlurRefresh()
             }
     }
 

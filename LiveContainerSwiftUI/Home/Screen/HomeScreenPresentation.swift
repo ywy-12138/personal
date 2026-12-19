@@ -53,13 +53,15 @@ struct HomeScreenPresentation: ViewModifier {
             // allows, out as it leaves. Small and split windows
             // raise no cover and keep the plain desktop.
             .onChange(of: guestCover.cover?.id) { _, coverID in
+                // Pictured before the cover state moved
+                // (LCZoomCoverState.present); re-asserted only.
                 if coverID != nil {
-                    HomeWallpaperLayer.shared.captureDesktopBlur()
                     if HomeWallpaperLayer.zoomBlurEnabled {
                         HomeWallpaperLayer.shared.setDesktopBlur(true, duration: 0.38)
                     }
                 } else if !HomeAppSwitcher.isShown {
                     HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.35)
+                    HomeWallpaperLayer.shared.scheduleDesktopBlurRefresh()
                 }
             }
         } else if SharedModel.isPhone {
