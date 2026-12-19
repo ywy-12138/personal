@@ -88,6 +88,14 @@ struct HomeSpringboard: View {
                 HomeLaunchZoomView(zoom: zoom, metrics: metrics)
                     .id(zoom.id)
             }
+
+            // The app switcher's desktop door: no view of its own,
+            // a probe that puts a gated left screen-edge pan on the
+            // window (HomeAppSwitcherDesktopEdge). Never hit: the
+            // recognizer is on the window, this only says which.
+            HomeAppSwitcherDesktopEdge(model: model)
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
         }
         .frame(width: metrics.size.width, height: metrics.size.height)
         .coordinateSpace(.named(HomeDesign.coordinateSpace))

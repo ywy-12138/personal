@@ -388,6 +388,34 @@ final class LCZoomSnapshotViewController: UIViewController {
         // it: static under the cards' blur, so the spring-back and
         // the teardown under them move nothing anybody can see.
         let frozen = viewIfLoaded?.window?.snapshotView(afterScreenUpdates: false)
+        // Where the picture stands at this pause, as the cover
+        // reports it: its bounds converted to the window through
+        // whatever transform the system has on it or its container.
+        // An interactive dismissal usually writes that transform to
+        // the model, and then this is the shrunk picture itself and
+        // the front card shrinks on from exactly there; if the
+        // system held the swipe in the presentation layer alone,
+        // this reads as the full screen and the card shrinks from
+        // full screen — a jump of one frame either way is possible,
+        // the system's geometry not being ours to read for certain.
+        // Anything implausible (a sliver, a rect past the window)
+        // is no geometry at all, and the card takes the desktop's
+        // entrance instead of shrinking from nonsense.
+        var sourceRect: CGRect? = nil
+        if let window = viewIfLoaded?.window, let host = coverAncestor.viewIfLoaded {
+            let rect = host.convert(host.bounds, to: window)
+            if rect.width >= window.bounds.width * 0.30,
+               rect.width <= window.bounds.width * 1.05,
+               rect.height >= window.bounds.height * 0.30,
+               rect.height <= window.bounds.height * 1.05,
+               rect.intersects(window.bounds) {
+                sourceRect = rect
+            }
+            LCNavLog("[LCNav] guest hold source rect=%.0f,%.0f %.0fx%.0f window=%.0fx%.0f used=%@",
+                     rect.origin.x, rect.origin.y, rect.width, rect.height,
+                     window.bounds.width, window.bounds.height,
+                     sourceRect != nil ? "yes" : "no")
+        }
         // The guard before the cards, not after: putting a window
         // up can report appearances, and none of them may settle
         // this gesture while the switcher is rising.
@@ -395,7 +423,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         settlePoll?.cancel()
         settlePoll = nil
         guard HomeAppSwitcher.show(front: decorated, picture: cardPicture,
-                                   frozenBackdrop: frozen) else {
+                                   frozenBackdrop: frozen, sourceRect: sourceRect) else {
             switcherTeardownPending = false
             LCNavLog("[LCNav] guest hold refused: switcher would not show")
             return false

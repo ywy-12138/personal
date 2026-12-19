@@ -1095,11 +1095,16 @@ class AppInfoProvider {
         // left at level 2+. `zoomPresentationCount` re-runs this when the
         // last presentation comes down.
         if isDockHidden && isVisible && !isZoomPresented && isQuickBarEnabled {
-            let leftEdgeGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
-            leftEdgeGesture.edges = .left
-            keyWindow.addGestureRecognizer(leftEdgeGesture)
-            self.leftEdgeGesture = leftEdgeGesture
-
+            // No left-edge swipe any more: the left edge is the app
+            // switcher's, in an app and on the desktop alike
+            // (HomeAppSwitcherDesktopEdge, a window-level pan on
+            // this same window), and two screen-edge pans on one
+            // edge would answer one hand twice — the bar out at 30
+            // points, the cards up at the pause. The bar keeps its
+            // ear, tapped or pulled, and the right edge below.
+            // `leftEdgeGesture` stays declared and removed above,
+            // so a recognizer an earlier build of this process
+            // installed can never outlive the next setup.
             let rightEdgeGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
             rightEdgeGesture.edges = .right
             keyWindow.addGestureRecognizer(rightEdgeGesture)

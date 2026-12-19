@@ -133,8 +133,10 @@ final class HomeNativeZoomMirror {
     /// beginning: whatever the owner armed at touch-down — the guest
     /// arms its whole picture swap there now — must be put back.
     var onEdgeTouchAbandoned: (() -> Void)?
-    /// The edge swipe travelled well in and then held still — iOS's
-    /// pause on the way home, the app switcher's one door. Answers
+    /// The LEFT edge swipe travelled well in and then held still —
+    /// iOS's pause on the way home, the app switcher's in-app door
+    /// (the right edge never dwells; the desktop has its own left
+    /// edge, in HomeAppSwitcher). Answers
     /// whether the switcher really took the screen: true cancels
     /// this driver (the system springs the picture back underneath
     /// the cards, unseen, and no ended is ever reported for that
@@ -1574,8 +1576,13 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         currentTranslation = .zero
         cancelDwell()
         holdDeclinedThisTouch = false
+        // The LEFT strip alone: the switcher has one edge, in an
+        // app and on the desktop alike, and the right edge only
+        // ever goes home — a pause there is a swipe held, nothing
+        // more, and letting go or travelling on behaves exactly
+        // as it always has.
         holdEligibleThisTouch = claimsOnlyStrips && !acceptsWindowEdges
-            && stripEdge(for: touch) != nil
+            && stripEdge(for: touch) == .left
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
