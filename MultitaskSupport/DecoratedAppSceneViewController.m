@@ -95,23 +95,42 @@ static const CGFloat LCDockFadeShare = 0.35;
 // That, with the shape sampled only every 18ms and strips that
 // could only scale (a staircase whenever the icon stood off to one
 // side), was the stutter and the un-Mac-like sheet on device. Now
-// the render server gets one texture, 48 plain layers showing
+// the render server gets cropped bands, 28 plain layers showing
 // bands of it, and keyframes denser than a 120Hz frame, each strip
 // the exact trapezoid between its two edges. Snapshot views remain
 // only as the fallback for a flattened picture that comes back
 // without the guest in it, and fewer of them.
-static const NSInteger LCGenieStripCount = 48;
-static const NSInteger LCGenieSnapshotStripCount = 24;
-static const NSTimeInterval LCGenieDuration = 0.62;
-// Samples handed to the layers as keyframes: 81 over 0.62s is one
-// every 7.75ms, inside a 120Hz frame, so the linear steps between
+static const NSInteger LCGenieStripCount = 28;
+static const NSInteger LCGenieSnapshotStripCount = 16;
+static const NSTimeInterval LCGenieDuration = 0.70;
+// Samples handed to the layers as keyframes: 61 over 0.70s; the
+// render server interpolates between them at up to 120Hz (the
+// animations ask for that rate explicitly), so the steps between
 // them never land on screen as a change of speed.
-static const NSInteger LCGenieSampleCount = 81;
+static const NSInteger LCGenieSampleCount = 61;
 
 /// Smoothstep, clamped: the genie's one easing, bent per edge below.
 static CGFloat LCGenieSmooth(CGFloat u) {
     u = MIN(MAX(u, 0), 1);
     return u * u * (3 - 2 * u);
+}
+
+/// The edges' travel easing: smoothstep diluted with linear.
+/// Pure smoothstep (worse, bent by powers, as this first shipped)
+/// peaks at half again the average speed inside a window already
+/// shorter than the whole trip, so the far edge crossed tens of
+/// points per displayed frame mid-flight — read on device as
+/// frame-by-frame stutter even with every frame delivered. The
+/// blend keeps soft ends at a peak near 1.35x average. Approach
+/// after the open-source genies (Ciechan/BCGenieEffect, MIT:
+/// slices animated by Core Animation over 0.7s; Harshil Shah's
+/// SpriteKit warp write-up and the macOS Dock's own two phases:
+/// bend the sides into a funnel, then drain through it) — no code
+/// copied, and no private CAMeshTransform, whose degenerate-mesh
+/// hangs and unverified iOS 27 ABI are not worth one draw call.
+static CGFloat LCGenieEase(CGFloat u) {
+    u = MIN(MAX(u, 0), 1);
+    return 0.3 * u + 0.7 * LCGenieSmooth(u);
 }
 
 /// Whether a flattened picture of the window has the guest in it.
@@ -3857,7 +3876,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
     CGFloat scale = self.view.window.screen.scale;
     if (scale <= 0) scale = UIScreen.mainScreen.scale;
-    format.scale = MIN(scale, 3);
+    // 2x, not the screen's 3x: the picture is in motion and
+    // shrinking for its whole life, and 3x made every strip sample
+    // a ~1000x1400 texture (with trilinear mipmaps to build on the
+    // first frame) for sharpness no frame stands still to show.
+    format.scale = MIN(scale, 2);
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format];
     __block BOOL drawn = NO;
     UIView *view = self.view;
@@ -3869,17 +3892,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 }
 
 /// The window's picture cut into strips. Each strip is a plain
-/// view whose layer shows its band of the one flattened picture
-/// (contents shared, contentsRect per strip): no subview, no
-/// clipping, no mask, no shadow — the window's corners are pixels
-/// in the end strips already, and it casts no shadow to carry —
-/// so a frame of the genie is 48 textured quads out of one texture
-/// and nothing renders offscreen, the fade included, a lone layer's
-/// opacity being free where a clipped tree's was a pass per strip.
-/// Trilinear minification, so the picture carries mipmaps into the
-/// funnel instead of shimmering down from full size; a band
-/// bleeding a texel into its neighbour at the narrow end is the
-/// neighbour's own pixels.
+/// view whose layer holds its own band, cropped out of the one
+/// flattened 2x picture as a small image: no subview, no clipping,
+/// no mask, no shadow — the window's corners are pixels in the end
+/// strips already, and it casts no shadow to carry — so a frame of
+/// the genie is 28 small textured quads and nothing renders
+/// offscreen, the fade included, a lone layer's opacity being free
+/// where a clipped tree's was a pass per strip. Linear filtering
+/// only: the bands move and shrink for their whole life, and no
+/// mipmaps are asked for.
 ///
 /// A flattened picture without the guest falls back to what this
 /// file knows always has the app in it, a snapshot view per strip
@@ -3904,15 +3925,26 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         strip.userInteractionEnabled = NO;
         if (picture) {
             CALayer *layer = strip.layer;
-            layer.contents = (__bridge id)picture.CGImage;
-            layer.contentsRect = CGRectMake(band.origin.x / bounds.size.width,
-                                            band.origin.y / bounds.size.height,
-                                            band.size.width / bounds.size.width,
-                                            band.size.height / bounds.size.height);
-            layer.contentsScale = picture.scale;
+            // The band cropped out as its own small image, not the
+            // whole picture behind a contentsRect: a contentsRect
+            // still binds the full texture per layer, and trilinear
+            // minification (as first shipped) asks the render
+            // server for mipmaps of it before the first frame.
+            // A cropped band is a few dozen pixel rows, linear
+            // filtering is plenty while it moves.
+            CGFloat pictureScale = picture.scale;
+            CGRect pixelBand = CGRectMake(floor(band.origin.x * pictureScale),
+                                          floor(band.origin.y * pictureScale),
+                                          ceil(band.size.width * pictureScale),
+                                          ceil(band.size.height * pictureScale));
+            CGImageRef cropped = CGImageCreateWithImageInRect(picture.CGImage, pixelBand);
+            layer.contents = cropped ? (__bridge id)cropped : (__bridge id)picture.CGImage;
+            if (cropped) CGImageRelease(cropped);
+            layer.contentsScale = pictureScale;
             layer.contentsGravity = kCAGravityResize;
-            layer.minificationFilter = kCAFilterTrilinear;
+            layer.minificationFilter = kCAFilterLinear;
             layer.magnificationFilter = kCAFilterLinear;
+            layer.allowsEdgeAntialiasing = NO;
         } else {
             UIView *snapshot = [self.view snapshotViewAfterScreenUpdates:NO];
             if (!snapshot) return nil;
@@ -3923,6 +3955,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
         [strips addObject:strip];
     }
+    NSLog(@"[LCGenie] flattened=%d strips=%ld", picture != nil, (long)strips.count);
     return strips;
 }
 
@@ -4016,9 +4049,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         CGFloat t = reverse ? 1 - played : played;
         [keyTimes addObject:@(played)];
         [opacities addObject:@(1 - LCGenieSmooth((t - 0.92) / 0.08))];
-        // The whole window's early lean toward the icon, shared by
-        // every edge in proportion to the trip it has left.
-        CGFloat lean = 0.06 * LCGenieSmooth(t / 0.5);
+        // Phase one of the Mac's two: the sides bend into the
+        // funnel, done by a little past half time, whether or not
+        // an edge has travelled that far yet (below).
+        CGFloat bend = LCGenieSmooth(t / 0.55);
 
         CGFloat edgePrimary[65];
         CGFloat edgeCenter[65];
@@ -4027,29 +4061,39 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             CGFloat fraction = (CGFloat)j / count;
             // 1 at the edge nearest the icon, 0 at the far one.
             CGFloat leading = leadingAtEnd ? fraction : 1 - fraction;
-            // This edge's window of the duration: the leading edge
-            // 0 to 0.48, the far edge 0.26 to 1, the ones between
-            // crowded toward the neck by the powers, so the funnel
-            // forms early and the wide end comes in late.
-            CGFloat start = 0.26 * pow(1 - leading, 1.25);
-            CGFloat end = 1 - 0.52 * pow(leading, 1.35);
+            // This edge's window of the duration (phase two, the
+            // drain): the leading edge 0 to 0.62, the far edge
+            // 0.14 to 1. Wider and far more overlapped than first
+            // shipped (0-0.48 / 0.26-1): every edge is moving for
+            // most of the trip at a low peak speed (LCGenieEase),
+            // where narrow staggered windows had bands setting
+            // off and stopping in sequence, which reads as steps
+            // however many frames are delivered.
+            CGFloat start = 0.14 * pow(1 - leading, 1.2);
+            CGFloat end = 1 - 0.38 * pow(leading, 1.3);
             CGFloat u = end > start ? (t - start) / (end - start) : (t >= end ? 1 : 0);
-            // Eased in and out, bent by where the edge stands: the
-            // leading edge out fast and settling into the icon, the
-            // far edge slow to leave and fast to land.
-            CGFloat q = pow(LCGenieSmooth(u), 1.25 - 0.55 * leading);
-            q += (1 - q) * lean;
+            CGFloat q = LCGenieEase(u);
             CGFloat from = windowPrimary + fraction * windowPrimaryLength;
             CGFloat to = iconPrimary + fraction * iconPrimaryLength;
             edgePrimary[j] = from + (to - from) * q;
-            // Centre ahead of width, both by ground covered: the
-            // sheet bends toward the icon before it narrows, and
-            // narrows sharply only as it arrives.
+            // Across the trip, the bend leads the drain: an edge
+            // narrows and centres on the icon by whichever is
+            // further along, its own travel or the funnel forming
+            // around the leading end (bend, weighted to that end),
+            // so the thin neck stands early and the wide end pours
+            // through it, as a Mac's does. No second easing on top
+            // of q: easing an eased value was what rushed the
+            // narrowing into the last frames.
+            CGFloat funnel = bend * leading * leading;
+            CGFloat centerQ = MAX(pow(q, 0.9), funnel * 0.75);
+            CGFloat widthQ = MAX(pow(q, 1.1), funnel * 0.88);
+            // Both still land exactly on the icon, and start exact.
+            if (t <= 0) { centerQ = 0; widthQ = 0; }
+            if (t >= 1) { centerQ = 1; widthQ = 1; }
             edgeCenter[j] = windowSecondaryCenter
-                + (iconSecondaryCenter - windowSecondaryCenter) * pow(LCGenieSmooth(q), 0.9);
+                + (iconSecondaryCenter - windowSecondaryCenter) * MIN(centerQ, 1);
             edgeLength[j] = windowSecondaryLength
-                + (iconSecondaryLength - windowSecondaryLength)
-                    * pow(LCGenieSmooth((q - 0.05) / 0.95), 1.25);
+                + (iconSecondaryLength - windowSecondaryLength) * MIN(widthQ, 1);
         }
         // An icon the window already covers sends some edges back
         // the way they came, and left alone neighbours would cross
@@ -4106,6 +4150,17 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
     }
 
+    // A clipped snapshot strip faded by layer opacity is a group-
+    // opacity offscreen pass per strip per frame; a plain picture
+    // layer's opacity is free. Only the picture fades; the
+    // fallback lands squeezed onto the icon and is taken down.
+    BOOL plainPicture = strips.firstObject.subviews.count == 0;
+    // One frame's grace before the motion: the strips stand in
+    // place (fillMode both) while the render server uploads their
+    // textures and the desktop relayouts behind the hide, instead
+    // of that hitch eating the first frames and the sheet jumping
+    // to catch up with its own clock.
+    CFTimeInterval beginTime = CACurrentMediaTime() + 0.025;
     [CATransaction begin];
     if (completion) {
         [CATransaction setCompletionBlock:completion];
@@ -4119,16 +4174,26 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         layer.position = [positions[i].lastObject CGPointValue];
         layer.transform = [transforms[i].lastObject CATransform3DValue];
         layer.opacity = opacities.lastObject.floatValue;
-        NSDictionary<NSString *, NSArray *> *tracks = @{
+        NSDictionary<NSString *, NSArray *> *tracks = plainPicture ? @{
             @"position": positions[i],
             @"transform": transforms[i],
             @"opacity": opacities,
+        } : @{
+            @"position": positions[i],
+            @"transform": transforms[i],
         };
+        if (!plainPicture) layer.opacity = 1;
         for (NSString *keyPath in tracks) {
             CAKeyframeAnimation *animation = [CAKeyframeAnimation animationWithKeyPath:keyPath];
             animation.values = tracks[keyPath];
             animation.keyTimes = keyTimes;
             animation.duration = LCGenieDuration;
+            animation.beginTime = beginTime;
+            // Ask for the display's full rate by name: left to its
+            // defaults a CA animation may be paced at 60Hz on a
+            // 120Hz phone, which alone doubles every step the
+            // sheet takes. (iOS 15+; the target is past that.)
+            animation.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
             animation.calculationMode = kCAAnimationLinear;
             animation.fillMode = kCAFillModeBoth;
             animation.removedOnCompletion = NO;

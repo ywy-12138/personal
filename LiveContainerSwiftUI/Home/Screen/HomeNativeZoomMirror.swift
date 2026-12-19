@@ -400,6 +400,16 @@ final class HomeNativeZoomMirror {
         // window, touches not cancelled in the view, nothing delayed.
         gesture.cancelsTouchesInView = false
         gesture.delaysTouchesBegan = false
+        // A committed short release is driven home for a few frames
+        // after the finger leaves (see startReleaseCompletion), with
+        // this recognizer still .changed and no touches left. With
+        // the default YES, UIKit withholds that touch's ended from
+        // the view and holds the whole touch-processing loop open on
+        // a recognizer that has no touches until the drive resolves
+        // it -- the state WWDC's subclassing session warns can hang
+        // touch processing. Nothing here needs the ended delayed:
+        // cancelsTouchesInView is already false.
+        gesture.delaysTouchesEnded = false
         gesture.delegate = gestureDelegate
         gesture.isTrackingEnabled = edgeInteractionEnabled
         gesture.diagnosticLabel = diagnosticLabel
@@ -618,7 +628,7 @@ final class HomeNativeZoomMirror {
         // next presentation — a Settings cover's, or another guest's. A
         // window change remakes it at the next `install`; the strips are
         // the window's own views and only a teardown takes them.
-        driver?.releaseSystemPinchIfNeeded()
+        driver?.tearDownForRemoval()
         if let driver { (driver.view ?? installedWindow)?.removeGestureRecognizer(driver) }
         nativePinch = nil
         driver = nil
@@ -1122,6 +1132,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
     @inline(never)
     private func diagRecordGetter(_ kind: String, view: UIView?) {
+        if releaseCompletion != nil { releaseGetterCalls += 1 }
         guard hasBegun, diagGetters.count < 8 else { return }
         // Return addresses only, resolved at flush: `callStackSymbols`
         // symbolicates the whole stack here, mid-gesture. Two frames
@@ -1196,6 +1207,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
     private var releaseCompletion: ReleaseCompletion?
     private var releaseDisplayLink: CADisplayLink?
+    private var releaseTicks = 0
+    /// How often the system actually read this recognizer's values
+    /// during the drive: zero in the finished log means the changed
+    /// frames were dispatched to nobody, which no other line can say.
+    private var releaseGetterCalls = 0
 
     private var window: UIWindow? {
         (view as? UIWindow) ?? view?.window ?? driverWindow
@@ -1215,6 +1231,34 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         releaseDisplayLink?.invalidate()
         releaseDisplayLink = nil
         releaseCompletion = nil
+    }
+
+    /// The driver is leaving the window for good (cover dismissed,
+    /// window changed, a new presentation taking over): no drive may
+    /// outlive it, no recognizer may be left .changed with no touches,
+    /// and no strong reference to the dead presentation's system
+    /// interaction may stand. The previous round left all three
+    /// possible -- `reset` returned early mid-drive, a cancel was
+    /// ignored mid-drive, and `systemTargets` held the dismissed
+    /// cover's `_UIPinchDismissSubInteraction` strongly -- so a drive
+    /// whose cover came down under it kept feeding changed/ended into
+    /// an interaction whose presentation was already gone, and the
+    /// next presentation (the next icon tapped) was the first thing
+    /// to touch the state that left behind. Cancelling here is safe:
+    /// the cover is already going or gone, so there is no picture
+    /// left for a cancel to spring back.
+    func tearDownForRemoval() {
+        if releaseCompletion != nil {
+            LCNavLog("[LCNav] %@ release drive aborted at teardown ticks=%d state=%d",
+                     diagnosticLabel, releaseTicks, state.rawValue)
+        }
+        releaseSystemPinchIfNeeded()
+        if state == .began || state == .changed { state = .cancelled }
+        systemTargets = []
+        systemPinch = nil
+        hasBegun = false
+        startEdge = nil
+        clearTracking()
     }
 
     /// 尚未开始驱动系统关闭交互时悄悄放弃跟踪（例如第二根手指落下，这是
@@ -1736,7 +1780,19 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private func startReleaseCompletion(edge: LCEdgeSide, travel: CGFloat, dy: CGFloat,
                                         width: CGFloat, height: CGFloat,
                                         progress: CGFloat, releaseVelocity: CGFloat) {
-        let targetTravel = width * 0.62
+        // Deeper and slower than the first round (0.62 widths in at
+        // most 0.24s, ended the instant it arrived), which sprang
+        // back on device. The interaction does not judge the values
+        // it was last handed; it judges its own animator, whose
+        // presentation lags the input through its spring -- a real
+        // finger past the middle has usually been travelling long
+        // enough for the picture to be there too, and a 0.1s synthetic
+        // drive ended on arrival had not. So the drive now goes to
+        // 0.78 widths (scale 0.22, the driver's own floor) over
+        // enough time for the presentation to be well past the
+        // middle by the ended, easing out so the last frames are
+        // the picture settling deep rather than a parked dwell.
+        let targetTravel = width * 0.78
         let needed = max(targetTravel - travel, 1)
         // A hand's speed, the hand's own where it had one: the
         // release velocity read back into points a second, floored
@@ -1744,8 +1800,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // still leaves promptly, capped so a hard flick is carried
         // at a flick's pace and not fired off the screen.
         let releaseSpeed = max(0, -releaseVelocity * width)
-        let speed = min(max(releaseSpeed, 1250), 2200)
-        let duration = min(max(TimeInterval(needed / speed), 0.07), 0.24)
+        let speed = min(max(releaseSpeed, 900), 1800)
+        let duration = min(max(TimeInterval(needed / speed), 0.22), 0.42)
         // Changed from here on, even if the swipe's only moved event
         // was its began: the interaction is handed changes, and the
         // state it reads them under should say so.
@@ -1758,6 +1814,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f decision=drive-home target=%.0f duration=%.3f",
                  diagnosticLabel, edge == .left ? "left" : "right",
                  travel, currentScale, releaseVelocity, targetTravel, duration)
+        releaseTicks = 0
+        releaseGetterCalls = 0
         let link = CADisplayLink(target: self, selector: #selector(releaseCompletionTick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
@@ -1775,19 +1833,33 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // to feed, so settle and report the committed release now,
         // which is what arms the guest cover's own fallback.
         guard state == .began || state == .changed else {
-            LCNavLog("[LCNav] %@ release drive cut short: recognizer state=%d",
-                     diagnosticLabel, state.rawValue)
+            LCNavLog("[LCNav] %@ release drive cut short: recognizer state=%d ticks=%d",
+                     diagnosticLabel, state.rawValue, releaseTicks)
             finishReleaseCompletion()
             return
         }
+        // The cover came down under the drive (dismissed by code, a
+        // new presentation, teardown that missed this driver): never
+        // feed another frame into a dead presentation's interaction.
+        guard view != nil, window != nil else {
+            LCNavLog("[LCNav] %@ release drive aborted: driver off window ticks=%d",
+                     diagnosticLabel, releaseTicks)
+            releaseSystemPinchIfNeeded()
+            hasBegun = false
+            clearTracking()
+            return
+        }
+        releaseTicks += 1
         let t = min(max(CGFloat((CACurrentMediaTime() - completion.startedAt)
                                 / completion.duration), 0), 1)
-        // Gathering pace gently — seven tenths of the average speed
-        // at the start, thirteen at the end — so a screen let go from
-        // a standstill does not lurch, and one handed to the system
-        // is still travelling when it gets there rather than parked
-        // at the threshold for it to judge.
-        let eased = t * (0.7 + 0.3 * t)
+        // Ease-out, not the first round's gathering pace: fast away
+        // from the release point (no hesitation where the finger
+        // left), then ever slower into the deep target, so the
+        // system's spring presentation -- which lags the input --
+        // has caught up past the middle long before the ended,
+        // instead of still chasing a target that was accelerating
+        // away from it when the gesture ended.
+        let eased = 1 - (1 - t) * (1 - t) * (1 - t)
         let travel = completion.startTravel
             + (completion.targetTravel - completion.startTravel) * eased
         let outward: CGFloat = completion.edge == .left ? 1 : -1
@@ -1797,23 +1869,25 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             anchorX: anchorX(for: completion.edge, width: completion.width),
             anchorY: startPoint.y,
             width: completion.width, height: completion.height)
-        // The velocity this drive is really moving at, the curve's
-        // own derivative in the pinch's units — around -3 to -4 by
-        // the end of an ordinary one, a brisk flick and nothing
-        // like the -8 that used to be claimed out of nowhere, and
-        // capped there however hard the hand flicked, so the system
-        // never inherits a spring it has to spend flying.
+        // The curve's own derivative in the pinch's units, capped so
+        // the system never inherits a spring it has to spend flying.
         let speed = (completion.targetTravel - completion.startTravel)
-            * (0.7 + 0.6 * t) / CGFloat(completion.duration)
-        currentVelocity = max(-speed / completion.width, -5)
-        // Straight to the system's handler, and only there: no touch
-        // event stands behind these frames for UIKit to dispatch
-        // from, and setting the state as well could hand the same
-        // frame over twice, the second copy a change of nothing in
-        // no time at all.
-        for pair in systemTargets {
-            (pair.target as? NSObject)?.perform(pair.action, with: self)
-        }
+            * 3 * (1 - t) * (1 - t) / CGFloat(completion.duration)
+        // Floored: the ease-out's own velocity is near zero at the
+        // target, and an ended reporting no velocity at all is a
+        // hand that parked there -- the position should carry it,
+        // but there is no reason to hand the system that argument.
+        currentVelocity = min(max(-speed / completion.width, -5), -2.5)
+        // Through UIKit, exactly as a moved touch dispatches: setting
+        // .changed on a continuous recognizer sends the action every
+        // time, touches or not, and UIKit stamps the recognizer's own
+        // internal event/timestamp state on the way. The first round
+        // called the system's handler directly with perform(), which
+        // bypasses that dispatch entirely -- the one structural
+        // difference from every frame proven to move the dismissal on
+        // device, all of which arrived through a state assignment in
+        // touchesMoved. No double delivery: the direct call is gone.
+        state = .changed
         if t >= 1 { finishReleaseCompletion() }
     }
 
@@ -1826,6 +1900,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         releaseDisplayLink?.invalidate()
         releaseDisplayLink = nil
         currentVelocity = min(currentVelocity, -2.5)
+        LCNavLog("[LCNav] %@ release drive finished ticks=%d getterCalls=%d scale=%.3f t=(%.0f,%.0f) v=%.2f state=%d",
+                 diagnosticLabel, releaseTicks, releaseGetterCalls, currentScale,
+                 currentTranslation.x, currentTranslation.y,
+                 currentVelocity, state.rawValue)
         if state == .began || state == .changed { state = .ended }
         hasBegun = false
         onEnded?(completion.progress, completion.releaseVelocity)
@@ -1834,10 +1912,26 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        // The tracked finger already lifted and its release is being
-        // driven home; a bystander touch cancelling now does not get
-        // to cancel a close the hand already committed to.
-        if releaseCompletion != nil { return }
+        // A cancel mid-drive is the system taking the gesture away
+        // (the view left the window, the presentation came down, an
+        // interruption): the drive stops with it. Ignoring it, as the
+        // first round did, left the display link feeding changed into
+        // an interaction whose cover could already be gone. The
+        // committed close is still reported below through the normal
+        // cancel path's owner call only if a gesture stands; the
+        // guest fallback owns a committed cover either way.
+        if releaseCompletion != nil {
+            LCNavLog("[LCNav] %@ release drive aborted by cancel ticks=%d",
+                     diagnosticLabel, releaseTicks)
+            let completion = releaseCompletion
+            releaseSystemPinchIfNeeded()
+            if state == .began || state == .changed { state = .cancelled }
+            hasBegun = false
+            if let completion { onEnded?(completion.progress, completion.releaseVelocity) }
+            diagFlush("cancelled")
+            clearTracking()
+            return
+        }
         if claimsOnlyStrips, let trackedTouch, !touches.contains(trackedTouch) { return }
         if hasBegun {
             if state == .began || state == .changed { state = .cancelled }
@@ -1852,13 +1946,20 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func reset() {
-        // Mid-completion the values are the gesture: a reset here
-        // (UIKit tidying up after the last touch left, say) must not
-        // hand the interaction scale 1 and no translation halfway
-        // through its close. The completion clears itself before it
-        // ends the gesture, so the reset that follows a real ended
-        // runs whole.
-        if releaseCompletion != nil { return }
+        // UIKit calls reset only once the recognizer is terminal or
+        // being taken out of service -- never merely because the last
+        // touch left a .changed recognizer, which is exactly the
+        // state the release drive stands in. So a reset mid-drive
+        // means the drive's gesture is already over (removed,
+        // disabled, cancelled from above), and returning early here,
+        // as the first round did, kept the display link, the tracked
+        // touch and the stale scale alive past it, feeding a dead
+        // presentation. The drive dies with the reset, whole.
+        if releaseCompletion != nil {
+            LCNavLog("[LCNav] %@ release drive aborted by reset ticks=%d",
+                     diagnosticLabel, releaseTicks)
+            releaseSystemPinchIfNeeded()
+        }
         super.reset()
         diagFlush("reset")
         clearTracking()

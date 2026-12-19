@@ -453,14 +453,18 @@ private struct HomeDockIconProbe: UIViewRepresentable {
 /// interaction beside it.
 ///
 /// So the presented menu is shifted back, by measurement rather than by
-/// a guessed 18 points. From the press, a display link watches the
-/// windows for the container the system presents the menu in, finds the
-/// platter inside it, and every frame sets the container's transform so
-/// the platter's center -- read from the presentation layers, so it is
-/// where the platter is drawn this frame, mid-morph and all -- is the
-/// slot's center recorded when the finger landed. The clamp is thus
-/// cancelled as it animates in, a point or so a frame, instead of the
-/// menu arriving high and then jumping down; the menu, in the same
+/// a guessed 18 points. From the press, a run-loop observer just ahead
+/// of Core Animation's commit and a display link watch the windows for
+/// the container the system presents the menu in and the platter
+/// inside it. Per-frame feedback alone still hopped: the menu was
+/// committed clamped before the first tick could see it, and each
+/// correction then trailed the morph by the frame it had sampled. So
+/// the platter's model moving -- the presentation or dismissal
+/// beginning, caught before that commit -- is answered with a copy of
+/// the system's own motion animation carrying the opposite shift, and
+/// velocity-predicted feedback from the presentation layers holds the
+/// slot whenever no animation can be copied and after one ends. The
+/// menu, in the same
 /// container, comes down with the platter and keeps its own spacing to
 /// it; and on dismissal the shift walks itself back to nothing as the
 /// platter morphs into the slot. The container is the view shifted
@@ -529,6 +533,29 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     /// and was looked for again: the highlight's container being swapped
     /// for the menu's must not end the watch, but a dismissal must.
     private var containerLosses = 0
+    /// Watches the end of each run-loop cycle, just before Core
+    /// Animation commits it, so a menu the system has just built or
+    /// re-laid out is calibrated before its first frame is ever drawn;
+    /// see pressBegan.
+    private var preCommitObserver: CFRunLoopObserver?
+    private var isStepping = false
+    /// The platter's unshifted model center at the last look, and when.
+    /// The model is where the system is sending the platter, so this
+    /// changing is the presentation (or dismissal) beginning, caught
+    /// the cycle it begins rather than a frame into its animation.
+    private var lastModelCenter: CGPoint?
+    private var lastModelAt: CFTimeInterval = 0
+    /// While a copied system animation is carrying the shift (see
+    /// installFeedforward), when it began and when it ends: feedback
+    /// stands off until then, since the animation overrides the model
+    /// transform feedback would set.
+    private var feedforwardStartedAt: CFTimeInterval = 0
+    private var feedforwardEndsAt: CFTimeInterval = 0
+    /// The last unshifted drawn center feedback sampled, for the
+    /// velocity it predicts the next displayed frame with.
+    private var lastDrawnSample: (center: CGPoint, at: CFTimeInterval)?
+    private var didLogNoMotion = false
+    private static let shiftAnimationKeys = ["lcDockMenuShift.x", "lcDockMenuShift.y", "lcDockMenuShift"]
 
     /// The most shift any safe-area clamp could ask for: the dock needs
     /// about 18 points, a landscape dock's edge or an end icon less.
@@ -549,10 +576,34 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         iconSize = probe.bounds.width
         pressedAt = CACurrentMediaTime()
         pressEndedAt = nil
-        let link = CADisplayLink(target: self, selector: #selector(tick))
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         displayLink = link
+        // A display link alone is always late, which was the visible
+        // hop up and back: the system builds and lays out the menu
+        // inside a run-loop cycle and Core Animation commits it at the
+        // end of that cycle, so by the next display-link tick the
+        // platter has already been drawn clamped, and correcting the
+        // frame after only pulls it back down in view. This observer
+        // runs at the same before-waiting moment, ordered just ahead
+        // of Core Animation's own commit observer (order 2,000,000)
+        // and after UIKit's layout, so the container, the platter's
+        // new model position and the animation the system attached to
+        // it are all there to be read, and the shift -- animated by a
+        // copy of that very animation -- is in place in the same
+        // commit as the menu itself. If the order ever stops meaning
+        // that, the look is merely an early one and the display link's
+        // predicted feedback below still holds the slot.
+        let observer = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_999
+        ) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.step(preCommit: true, link: nil) }
+        }
+        if let observer {
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+            preCommitObserver = observer
+        }
         // Logged for every dock press, taps included: if a long press
         // leaves no such line, the button's pressed state never fired
         // and the watch never started, which no later line could show.
@@ -574,12 +625,27 @@ private final class HomeDockContextMenuCalibrator: NSObject {
             return
         }
         isFrozen = true
+        // A copied animation may be mid-flight; pin the shift where it
+        // is drawn now rather than letting it carry on to its end
+        // under the finger, or snapping to the model when removed.
+        if let container {
+            let drawn = presentationShift(of: container)
+            removeShiftAnimations()
+            apply(drawn)
+        }
+        feedforwardEndsAt = 0
         log("dock menu: frozen (\(reason)) at shift \(describe(appliedShift))")
     }
 
     /// Ends the watch now, restoring anything shifted: the icon is going
     /// away, or a new press is starting over.
     func stop() {
+        if let preCommitObserver {
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), preCommitObserver, .commonModes)
+            CFRunLoopObserverInvalidate(preCommitObserver)
+            self.preCommitObserver = nil
+        }
+        removeShiftAnimations()
         restore()
         displayLink?.invalidate()
         displayLink = nil
@@ -594,42 +660,68 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         didLogWildShift = false
         containerLosses = 0
         pressEndedAt = nil
+        lastModelCenter = nil
+        feedforwardStartedAt = 0
+        feedforwardEndsAt = 0
+        lastDrawnSample = nil
+        didLogNoMotion = false
     }
 
-    @objc private nonisolated func tick() {
-        MainActor.assumeIsolated { step() }
+    @objc private nonisolated func tick(_ link: CADisplayLink) {
+        MainActor.assumeIsolated { step(preCommit: false, link: link) }
     }
 
     // MARK: Each frame
 
-    private func step() {
+    /// One look, from either watch. The pre-commit look only finds the
+    /// menu and catches the platter's model moving -- the presentation
+    /// layers are still last frame's render tree there, so no feedback
+    /// is taken from them -- and the display link's look does
+    /// everything, feedback included.
+    private func step(preCommit: Bool, link: CADisplayLink?) {
+        guard !isStepping else { return }
+        isStepping = true
+        defer { isStepping = false }
         let now = CACurrentMediaTime()
 
-        guard let container else {
-            if let found = findContainer() {
-                self.container = found
+        if container == nil {
+            // The pre-commit look runs every run-loop cycle, so it only
+            // checks the windows' own subviews, where the container is
+            // added; the full tiered search stays on the display link.
+            if let found = preCommit ? findContainerFast() : findContainer() {
+                container = found
                 containerBase = found.transform
                 containerSeenAt = now
                 log("dock menu: container \(name(of: found)) frame \(describe(found.frame)) "
                     + "in \(found.window === sourceWindow ? "source" : "other") window, "
                     + "slot \(describe(slotCenter)) icon \(Int(iconSize)) "
                     + "safeInsets t\(Int(found.safeAreaInsets.top)) b\(Int(found.safeAreaInsets.bottom)) "
-                    + "l\(Int(found.safeAreaInsets.left)) r\(Int(found.safeAreaInsets.right))")
-            } else if let ended = pressEndedAt, now - ended > 1.2 {
-                // Always logged, with how long the button said it was
-                // pressed: a hold whose pressed state the system cancelled
-                // early, before the menu appeared, is exactly the case a
-                // duration threshold here would have hidden.
-                log("dock menu: no context-menu container found "
-                    + "(pressed \(Int((ended - pressedAt) * 1000))ms), system menu left alone")
-                stop()
-            } else if now - pressedAt > 15 {
-                stop()
+                    + "l\(Int(found.safeAreaInsets.left)) r\(Int(found.safeAreaInsets.right)) "
+                    + "\(preCommit ? "before first commit" : "on display link")")
+                // No return here, as there used to be: returning spent
+                // the very frame the container was found in drawing it
+                // clamped, and the correction a frame later was the
+                // hop back down.
+            } else {
+                if preCommit { return }
+                if let ended = pressEndedAt, now - ended > 1.2 {
+                    // Always logged, with how long the button said it was
+                    // pressed: a hold whose pressed state the system cancelled
+                    // early, before the menu appeared, is exactly the case a
+                    // duration threshold here would have hidden.
+                    log("dock menu: no context-menu container found "
+                        + "(pressed \(Int((ended - pressedAt) * 1000))ms), system menu left alone")
+                    stop()
+                } else if now - pressedAt > 15 {
+                    stop()
+                }
+                return
             }
-            return
         }
+        guard let container else { return }
 
         guard let window = container.window else {
+            if preCommit { return }
             // A container that leaves soon after appearing may be the
             // highlight's, swapped for the menu's own; ending the watch
             // there would leave the real menu uncalibrated with nothing
@@ -640,6 +732,7 @@ private final class HomeDockContextMenuCalibrator: NSObject {
             if !isFrozen, containerLosses < 2, now - containerSeenAt < 2 {
                 containerLosses += 1
                 log("dock menu: container left after \(Int((now - containerSeenAt) * 1000))ms, looking again")
+                removeShiftAnimations()
                 restore()
                 self.container = nil
                 platter = nil
@@ -647,6 +740,9 @@ private final class HomeDockContextMenuCalibrator: NSObject {
                 appliedShift = .zero
                 didDumpHierarchy = false
                 didLogSettled = false
+                lastModelCenter = nil
+                feedforwardEndsAt = 0
+                lastDrawnSample = nil
                 pressEndedAt = now
                 return
             }
@@ -656,18 +752,20 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         }
         if isFrozen { return }
 
+        var justAdopted = false
         if platter == nil {
             adoptPlatter(in: container, window: window)
+            justAdopted = platter != nil
             if platter == nil {
-                if !didDumpHierarchy, now - containerSeenAt > 0.5 {
+                if !preCommit, !didDumpHierarchy, now - containerSeenAt > 0.5 {
                     didDumpHierarchy = true
                     log("dock menu: no platter recognised; hierarchy: \(dump(container))")
                 }
                 return
             }
         }
-        guard let platter, platter.window === window,
-              let drawn = Self.drawnCenter(of: platter, in: window) else {
+        guard let platter, platter.window === window else {
+            if preCommit { return }
             // The platter left without the container. That is the drag
             // taking it -- which HomeIconCell freezes through the model
             // -- or the system swapping the highlight's platter for the
@@ -678,22 +776,123 @@ private final class HomeDockContextMenuCalibrator: NSObject {
             log("dock menu: platter left the container, looking again")
             self.platter = nil
             didLogSettled = false
+            lastModelCenter = nil
+            lastDrawnSample = nil
             return
         }
 
         let target = targetCenter(in: window)
-        // Feedback from the transform the container actually has, not
-        // the one last applied: if the system's layout or animation
-        // resets it, the applied shift would be added to the error it
-        // no longer cancels, doubling every frame until the limit
-        // below froze the watch with the menu still clamped. Read back,
-        // a reset is just an error to cancel again this frame. The base
-        // transform is identity in practice; a scaled or turned one
-        // would only bias this by its own amount.
-        let actual = CGPoint(x: container.transform.tx - containerBase.tx,
-                             y: container.transform.ty - containerBase.ty)
-        let shift = CGPoint(x: actual.x + target.x - drawn.x,
-                            y: actual.y + target.y - drawn.y)
+        // Where the system is sending the platter, without our shift:
+        // the model layers, less the model shift actually on the
+        // container (read back, not the one last applied, so a system
+        // reset is just an error to cancel again rather than a doubled
+        // correction).
+        guard let model = Self.center(of: platter, in: window, presentation: false) else { return }
+        let modelShift = CGPoint(x: container.transform.tx - containerBase.tx,
+                                 y: container.transform.ty - containerBase.ty)
+        let modelCenter = CGPoint(x: model.x - modelShift.x, y: model.y - modelShift.y)
+        let previousModel = lastModelCenter
+        let previousModelAt = lastModelAt
+        lastModelCenter = modelCenter
+        lastModelAt = now
+
+        // The platter's model moving is the presentation or the
+        // dismissal beginning. Caught before the commit, the animation
+        // the system attached has not drawn a frame yet, and a copy of
+        // it carrying the opposite shift cancels the clamp at every
+        // instant of the morph, springs and overshoot included, where
+        // per-frame feedback can only ever correct the frame it
+        // sampled and so trails the morph by its velocity -- the rest
+        // of the hop. The start is where the platter is drawn right
+        // now: before the commit the presentation layers still hold
+        // exactly that, and on the display link the previous model is
+        // the best record of it.
+        if let previousModel, hypot(modelCenter.x - previousModel.x, modelCenter.y - previousModel.y) > 0.5 {
+            var startCenter = previousModel
+            if preCommit, let drawn = drawnUnshiftedCenter(of: platter, in: window, container: container) {
+                startCenter = drawn
+            }
+            let startShift = CGPoint(x: target.x - startCenter.x, y: target.y - startCenter.y)
+            let endShift = CGPoint(x: target.x - modelCenter.x, y: target.y - modelCenter.y)
+            if abs(endShift.x) <= Self.maximumShift, abs(endShift.y) <= Self.maximumShift,
+               installFeedforward(startShift: startShift, endShift: endShift,
+                                  preCommit: preCommit, previousModelAt: previousModelAt, now: now) {
+                lastDrawnSample = nil
+                return
+            }
+            // No animation to copy, or a shift past any clamp: feedback
+            // below (or its limit) deals with it, as before.
+        } else if justAdopted {
+            let endShift = CGPoint(x: target.x - modelCenter.x, y: target.y - modelCenter.y)
+            let drawn = drawnUnshiftedCenter(of: platter, in: window, container: container)
+            log("dock menu: first sight model \(describe(modelCenter)) "
+                + "drawn \(drawn.map { describe($0) } ?? "uncommitted") slot \(describe(target)) "
+                + "clamp \(describe(endShift)) \(preCommit ? "before commit" : "on display link")")
+            if hypot(endShift.x, endShift.y) > 0.5,
+               abs(endShift.x) <= Self.maximumShift, abs(endShift.y) <= Self.maximumShift {
+                // First seen already clamped: the highlight's container
+                // was never separate, and the morph the system attached
+                // starts from the slot (or from wherever the render
+                // tree still has it), so the copied shift starts there
+                // too. With no motion animation at all the platter is
+                // simply sitting clamped, and the whole shift belongs
+                // in this same commit, not a frame later.
+                let startCenter = drawn ?? target
+                let startShift = CGPoint(x: target.x - startCenter.x, y: target.y - startCenter.y)
+                if installFeedforward(startShift: startShift, endShift: endShift,
+                                      preCommit: preCommit, previousModelAt: previousModelAt, now: now) {
+                    lastDrawnSample = nil
+                    return
+                }
+                if preCommit, motionAnimations().isEmpty { apply(endShift) }
+            }
+        }
+        if preCommit { return }
+
+        guard let drawn = Self.drawnCenter(of: platter, in: window) else { return }
+        if now < feedforwardEndsAt {
+            // The copied animation is carrying the shift and overrides
+            // the model transform, so feedback could not move what is
+            // drawn anyway. It is only checked: a copy that is plainly
+            // not holding the slot -- a curve or a layer misread -- is
+            // dropped for predicted feedback rather than ridden out.
+            let error = hypot(target.x - drawn.x, target.y - drawn.y)
+            if error > 4, now - feedforwardStartedAt > 0.032 {
+                log("dock menu: copied animation off slot by \(String(format: "%.1f", error))pt, "
+                    + "falling back to predicted feedback")
+                removeShiftAnimations()
+                feedforwardEndsAt = 0
+                lastDrawnSample = nil
+            } else {
+                return
+            }
+        }
+
+        // Feedback, for a morph with no animation to copy and for
+        // everything after one ends. The presentation layers say where
+        // the platter is drawn at the sampling instant, but a transform
+        // set now is displayed at the link's target timestamp, a frame
+        // of morph later; correcting the sample as it stands trails
+        // the morph by that frame's travel and then settles back, which
+        // is a small hop of its own. So the unshifted center is carried
+        // forward at its sampled velocity to the frame the shift will
+        // actually be seen in.
+        let presShift = presentationShift(of: container)
+        let unshifted = CGPoint(x: drawn.x - presShift.x, y: drawn.y - presShift.y)
+        var predicted = unshifted
+        if let sample = lastDrawnSample, let link {
+            let elapsed = now - sample.at
+            if elapsed > 0.003, elapsed < 0.05 {
+                let horizon = min(max(link.targetTimestamp - now, 0), 0.025)
+                func carry(_ delta: CGFloat) -> CGFloat {
+                    min(max(delta / CGFloat(elapsed), -700), 700) * CGFloat(horizon)
+                }
+                predicted = CGPoint(x: unshifted.x + carry(unshifted.x - sample.center.x),
+                                    y: unshifted.y + carry(unshifted.y - sample.center.y))
+            }
+        }
+        lastDrawnSample = (unshifted, now)
+        let shift = CGPoint(x: target.x - predicted.x, y: target.y - predicted.y)
         guard abs(shift.x) <= Self.maximumShift, abs(shift.y) <= Self.maximumShift else {
             // One wild frame -- the platter measured mid-swap, or a
             // neighbouring icon's menu -- must not freeze the watch;
@@ -703,18 +902,18 @@ private final class HomeDockContextMenuCalibrator: NSObject {
             if !didLogWildShift {
                 didLogWildShift = true
                 log("dock menu: shift \(describe(shift)) past any clamp, frame skipped "
-                    + "drawn \(describe(drawn)) slot \(describe(target)) actual \(describe(actual))")
+                    + "drawn \(describe(drawn)) slot \(describe(target)) actual \(describe(modelShift))")
             }
             return
         }
         if !didLogSettled, now - platterSeenAt > 0.7 {
             didLogSettled = true
             log("dock menu: settled drawn \(describe(drawn)) slot \(describe(target)) "
-                + "applied \(describe(appliedShift)) actual \(describe(actual)) "
+                + "applied \(describe(appliedShift)) actual \(describe(modelShift)) "
                 + "platter bounds \(describe(platter.bounds)) frame \(describe(platter.frame)) "
                 + "container frame \(describe(container.frame))")
         }
-        guard abs(shift.x - actual.x) > 0.01 || abs(shift.y - actual.y) > 0.01 else { return }
+        guard abs(shift.x - modelShift.x) > 0.01 || abs(shift.y - modelShift.y) > 0.01 else { return }
         apply(shift)
     }
 
@@ -749,18 +948,31 @@ private final class HomeDockContextMenuCalibrator: NSObject {
 
     /// Where a view's center is drawn this frame, through the
     /// presentation layers: each layer's animated bounds, anchor,
-    /// transform and position, from the view up to the window. The model
-    /// layers would give where the morph is going, and shifting by that
-    /// at once would start the platter a clamp's width below the slot
-    /// and let it rise into place. Sublayer transforms are not read; the
-    /// menu's hierarchy has none worth the name, and one appearing would
-    /// only bias the measurement, not break it.
+    /// transform and position, from the view up to the window. Sublayer
+    /// transforms are not read; the menu's hierarchy has none worth the
+    /// name, and one appearing would only bias the measurement, not
+    /// break it.
     private static func drawnCenter(of view: UIView, in window: UIWindow) -> CGPoint? {
-        let first = view.layer.presentation() ?? view.layer
+        center(of: view, in: window, presentation: true)
+    }
+
+    /// The same walk through the model layers (where the system is
+    /// sending the view) or, with `requirePresentation`, only through a
+    /// render tree that really exists: before a newly built menu's
+    /// first commit there is none, and falling back to the model there
+    /// would mistake the clamp's destination for what is drawn.
+    private static func center(of view: UIView, in window: UIWindow,
+                               presentation: Bool, requirePresentation: Bool = false) -> CGPoint? {
+        func resolvedLayer(of view: UIView) -> CALayer? {
+            guard presentation else { return view.layer }
+            if let presented = view.layer.presentation() { return presented }
+            return requirePresentation ? nil : view.layer
+        }
+        guard let first = resolvedLayer(of: view) else { return nil }
         var point = CGPoint(x: first.bounds.midX, y: first.bounds.midY)
         var current: UIView? = view
         while let step = current, step !== window {
-            let layer = step.layer.presentation() ?? step.layer
+            guard let layer = resolvedLayer(of: step) else { return nil }
             let bounds = layer.bounds
             let anchor = CGPoint(x: bounds.minX + layer.anchorPoint.x * bounds.width,
                                  y: bounds.minY + layer.anchorPoint.y * bounds.height)
@@ -772,7 +984,318 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         return current === window ? point : nil
     }
 
+    /// The shift the container is drawn with right now, a copied
+    /// animation's mid-flight value included.
+    private func presentationShift(of container: UIView) -> CGPoint {
+        if let presented = container.layer.presentation() {
+            return CGPoint(x: presented.transform.m41 - containerBase.tx,
+                           y: presented.transform.m42 - containerBase.ty)
+        }
+        return CGPoint(x: container.transform.tx - containerBase.tx,
+                       y: container.transform.ty - containerBase.ty)
+    }
+
+    /// Where the platter is drawn without our shift, or nil while it
+    /// has never been committed.
+    private func drawnUnshiftedCenter(of platter: UIView, in window: UIWindow,
+                                      container: UIView) -> CGPoint? {
+        guard let drawn = Self.center(of: platter, in: window, presentation: true,
+                                      requirePresentation: true) else { return nil }
+        let shift = presentationShift(of: container)
+        return CGPoint(x: drawn.x - shift.x, y: drawn.y - shift.y)
+    }
+
+    private func removeShiftAnimations() {
+        for key in Self.shiftAnimationKeys {
+            container?.layer.removeAnimation(forKey: key)
+            for backdrop in backdrops { backdrop.view.layer.removeAnimation(forKey: key) }
+        }
+    }
+
+    // MARK: Copying the system's own animation
+
+    private struct MotionAnimation {
+        let layer: CALayer
+        let animation: CAPropertyAnimation
+        var keyPath: String { animation.keyPath ?? "" }
+    }
+
+    /// The animations that could be moving the platter's center, on it
+    /// or on a wrapper between it and the container: position or
+    /// translation, whole or by axis (a UIKit spring is per axis), and
+    /// a whole transform only when its translation really changes, so
+    /// the highlight's scale is never mistaken for the move.
+    private func motionAnimations() -> [MotionAnimation] {
+        guard let platter, let container else { return [] }
+        let moving = ["position", "position.x", "position.y",
+                      "transform.translation", "transform.translation.x", "transform.translation.y"]
+        var result: [MotionAnimation] = []
+        var current: UIView? = platter
+        while let view = current, view !== container {
+            for key in view.layer.animationKeys() ?? [] {
+                guard let animation = view.layer.animation(forKey: key) as? CAPropertyAnimation,
+                      let keyPath = animation.keyPath,
+                      animation.duration > 0, animation.speed != 0 else { continue }
+                if moving.contains(keyPath)
+                    || (keyPath == "transform"
+                        && Self.displacement(of: animation).map { hypot($0.x, $0.y) > 0.5 } == true) {
+                    result.append(MotionAnimation(layer: view.layer, animation: animation))
+                }
+            }
+            current = view.superview
+        }
+        return result
+    }
+
+    private func animationKeyDump() -> String {
+        guard let platter, let container else { return "none" }
+        var parts: [String] = []
+        var current: UIView? = platter
+        while let view = current, view !== container, parts.count < 12 {
+            for key in view.layer.animationKeys() ?? [] {
+                let animation = view.layer.animation(forKey: key)
+                let keyPath = (animation as? CAPropertyAnimation)?.keyPath ?? "?"
+                parts.append("\(name(of: view)):\(key)=\(keyPath)")
+            }
+            current = view.superview
+        }
+        return parts.isEmpty ? "none" : parts.joined(separator: ",")
+    }
+
+    /// Carries the shift from `startShift` to `endShift` on a copy of
+    /// the animation the system is moving the platter with -- same
+    /// begin time, duration, timing curve and spring, only the values
+    /// turned around -- so the clamp is cancelled at every instant of
+    /// the morph instead of a frame after each sample of it. The
+    /// copied values are the slot's own shifts, not the platter's
+    /// positions, so a scaled wrapper or a shadow's padding cannot
+    /// bias them; a spring's initial velocity is relative to its own
+    /// travel and is kept as copied. The model transform is set to the
+    /// end shift first, so the animation ending lands exactly where
+    /// feedback would hold it. False, with nothing touched, when no
+    /// animation can be copied: the caller falls back to predicted
+    /// feedback, and the menu is never left worse than the system's.
+    private func installFeedforward(startShift: CGPoint, endShift: CGPoint, preCommit: Bool,
+                                    previousModelAt: CFTimeInterval, now: CFTimeInterval) -> Bool {
+        guard let container else { return false }
+        let motions = motionAnimations()
+        func best(_ keyPaths: [String]) -> MotionAnimation? {
+            motions.filter { keyPaths.contains($0.keyPath) }.max { first, second in
+                let a = Self.displacement(of: first.animation).map { hypot($0.x, $0.y) } ?? 0
+                let b = Self.displacement(of: second.animation).map { hypot($0.x, $0.y) } ?? 0
+                return a < b
+            }
+        }
+        let xMotion = best(["position.x", "transform.translation.x"])
+        let yMotion = best(["position.y", "transform.translation.y"])
+        let whole = xMotion == nil && yMotion == nil
+            ? best(["position", "transform.translation", "transform"]) : nil
+        guard xMotion != nil || yMotion != nil || whole != nil else {
+            if !didLogNoMotion {
+                didLogNoMotion = true
+                log("dock menu: clamp \(describe(endShift)) with no motion animation to copy "
+                    + "(keys \(animationKeyDump())), predicted feedback holds it")
+            }
+            return false
+        }
+
+        // Built whole before anything is touched, so a copy that fails
+        // halfway cannot leave the full shift applied at once.
+        var planned: [(layer: CALayer, key: String, animation: CAPropertyAnimation)] = []
+        var endsAt = now
+        var used: [String] = []
+        let targets: [(view: UIView, base: CGAffineTransform, sign: CGFloat)] =
+            [(container, containerBase, 1)] + backdrops.map { ($0.view, $0.base, -1) }
+        for target in targets {
+            if let whole {
+                guard let copied = copyMotion(whole, for: target.view.layer, preCommit: preCommit,
+                                              previousModelAt: previousModelAt, now: now),
+                      Self.setWhole(copied.animation, motion: whole, base: target.base,
+                                    sign: target.sign, start: startShift, end: endShift)
+                else { continue }
+                planned.append((target.view.layer, Self.shiftAnimationKeys[2], copied.animation))
+                endsAt = max(endsAt, copied.endsAt)
+                if target.view === container {
+                    used.append("\(whole.keyPath) \(String(format: "%.2f", whole.animation.duration))s")
+                }
+                continue
+            }
+            for (motion, isX) in [(xMotion, true), (yMotion, false)] {
+                guard let motion,
+                      let copied = copyMotion(motion, for: target.view.layer, preCommit: preCommit,
+                                              previousModelAt: previousModelAt, now: now)
+                else { continue }
+                copied.animation.keyPath = isX ? "transform.translation.x" : "transform.translation.y"
+                let base = isX ? target.base.tx : target.base.ty
+                let start = base + target.sign * (isX ? startShift.x : startShift.y)
+                let end = base + target.sign * (isX ? endShift.x : endShift.y)
+                guard Self.setComponent(copied.animation, start: start, end: end) else { continue }
+                planned.append((target.view.layer, Self.shiftAnimationKeys[isX ? 0 : 1], copied.animation))
+                endsAt = max(endsAt, copied.endsAt)
+                if target.view === container {
+                    used.append("\(motion.keyPath) \(String(format: "%.2f", motion.animation.duration))s")
+                }
+            }
+        }
+        guard planned.contains(where: { $0.layer === container.layer }) else {
+            log("dock menu: motion animation would not copy (keys \(animationKeyDump())), "
+                + "predicted feedback holds it")
+            return false
+        }
+        removeShiftAnimations()
+        apply(endShift)
+        for plan in planned { plan.layer.add(plan.animation, forKey: plan.key) }
+        feedforwardStartedAt = now
+        feedforwardEndsAt = endsAt
+        log("dock menu: copied \(used.joined(separator: "+")) shift \(describe(startShift))->\(describe(endShift)) "
+            + "\(preCommit ? "in the menu's own commit" : "on display link, begin backdated")")
+        return true
+    }
+
+    /// A copy of a system animation with its timing intact. Before the
+    /// commit a begin time of zero is left zero, so copy and original
+    /// start in the same commit; caught on the display link instead,
+    /// the copy is backdated to between the last look at the old model
+    /// and now, so it is rendered at the original's phase rather than
+    /// replayed from the start. An explicit begin time is carried
+    /// across layer time spaces as it stands.
+    private func copyMotion(_ motion: MotionAnimation, for layer: CALayer, preCommit: Bool,
+                            previousModelAt: CFTimeInterval,
+                            now: CFTimeInterval) -> (animation: CAPropertyAnimation, endsAt: CFTimeInterval)? {
+        guard let copy = motion.animation.copy() as? CAPropertyAnimation else { return nil }
+        copy.delegate = nil
+        copy.isAdditive = false
+        copy.isCumulative = false
+        copy.fillMode = .both
+        copy.removedOnCompletion = true
+        let begin: CFTimeInterval
+        if motion.animation.beginTime != 0 {
+            begin = motion.layer.convertTime(motion.animation.beginTime, to: nil)
+            copy.beginTime = layer.convertTime(begin, from: nil)
+        } else if preCommit {
+            begin = now
+            copy.beginTime = 0
+        } else {
+            begin = previousModelAt > 0 && previousModelAt < now ? (previousModelAt + now) / 2 : now
+            copy.beginTime = layer.convertTime(begin, from: nil)
+        }
+        let speed = copy.speed == 0 ? 1.0 : Double(copy.speed)
+        return (copy, begin + copy.duration / speed + 0.05)
+    }
+
+    /// Points a copied per-axis animation at the shift's own values. A
+    /// keyframe curve is remapped by where each value sits between its
+    /// first and last, so its shape survives the turn-around.
+    private static func setComponent(_ copy: CAPropertyAnimation, start: CGFloat, end: CGFloat) -> Bool {
+        if let keyframes = copy as? CAKeyframeAnimation {
+            guard let values = keyframes.values, values.count > 1 else { return false }
+            let numbers = values.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
+            guard numbers.count == values.count, let first = numbers.first, let last = numbers.last
+            else { return false }
+            keyframes.values = numbers.map { value in
+                NSNumber(value: Double(last == first ? end : start + (end - start) * (value - first) / (last - first)))
+            }
+            return true
+        }
+        if let basic = copy as? CABasicAnimation {
+            basic.fromValue = NSNumber(value: Double(start))
+            basic.toValue = NSNumber(value: Double(end))
+            basic.byValue = nil
+            return true
+        }
+        return false
+    }
+
+    /// The same for a whole-position animation, carried on the
+    /// container's transform.
+    private static func setWhole(_ copy: CAPropertyAnimation, motion: MotionAnimation,
+                                 base: CGAffineTransform, sign: CGFloat,
+                                 start: CGPoint, end: CGPoint) -> Bool {
+        copy.keyPath = "transform"
+        func value(_ shift: CGPoint) -> NSValue {
+            NSValue(caTransform3D: CATransform3DMakeAffineTransform(
+                base.concatenating(CGAffineTransform(translationX: sign * shift.x, y: sign * shift.y))))
+        }
+        if let keyframes = copy as? CAKeyframeAnimation {
+            guard let values = keyframes.values, values.count > 1 else { return false }
+            let points = values.compactMap { pointValue($0, keyPath: motion.keyPath) }
+            guard points.count == values.count, let first = points.first, let last = points.last
+            else { return false }
+            func axis(_ value: CGFloat, _ from: CGFloat, _ to: CGFloat,
+                      _ start: CGFloat, _ end: CGFloat) -> CGFloat {
+                to == from ? end : start + (end - start) * (value - from) / (to - from)
+            }
+            keyframes.values = points.map { point in
+                value(CGPoint(x: axis(point.x, first.x, last.x, start.x, end.x),
+                              y: axis(point.y, first.y, last.y, start.y, end.y)))
+            }
+            return true
+        }
+        if let basic = copy as? CABasicAnimation {
+            basic.fromValue = value(start)
+            basic.toValue = value(end)
+            basic.byValue = nil
+            return true
+        }
+        return false
+    }
+
+    private static func pointValue(_ value: Any?, keyPath: String) -> CGPoint? {
+        guard let value = value as? NSValue else { return nil }
+        switch keyPath {
+        case "position": return value.cgPointValue
+        case "transform.translation":
+            let size = value.cgSizeValue
+            return CGPoint(x: size.width, y: size.height)
+        case "transform":
+            let transform = value.caTransform3DValue
+            return CGPoint(x: transform.m41, y: transform.m42)
+        default: return nil
+        }
+    }
+
+    /// How far an animation travels, where its values can be read, so
+    /// the layer really moving the platter wins over one idling beside
+    /// it.
+    private static func displacement(of animation: CAPropertyAnimation) -> CGPoint? {
+        let keyPath = animation.keyPath ?? ""
+        let ends: (Any?, Any?)?
+        if let basic = animation as? CABasicAnimation {
+            ends = (basic.fromValue, basic.toValue)
+        } else if let keyframes = animation as? CAKeyframeAnimation,
+                  let values = keyframes.values, let first = values.first, let last = values.last {
+            ends = (first, last)
+        } else {
+            ends = nil
+        }
+        guard let ends else { return nil }
+        if keyPath.hasSuffix(".x") || keyPath.hasSuffix(".y") {
+            guard let from = (ends.0 as? NSNumber)?.doubleValue,
+                  let to = (ends.1 as? NSNumber)?.doubleValue else { return nil }
+            return keyPath.hasSuffix(".x") ? CGPoint(x: to - from, y: 0) : CGPoint(x: 0, y: to - from)
+        }
+        guard let from = pointValue(ends.0, keyPath: keyPath),
+              let to = pointValue(ends.1, keyPath: keyPath) else { return nil }
+        return CGPoint(x: to.x - from.x, y: to.y - from.y)
+    }
+
     // MARK: Finding the system's menu
+
+    /// The pre-commit look's search: only the windows' own subviews,
+    /// where the system adds the container, cheap enough for every
+    /// run-loop cycle of a press. The tiered search below stays on the
+    /// display link for anything this misses.
+    private func findContainerFast() -> UIView? {
+        guard let sourceWindow else { return nil }
+        let windows = [sourceWindow]
+            + (sourceWindow.windowScene?.windows.filter { $0 !== sourceWindow } ?? [])
+        for window in windows {
+            if let found = window.subviews.first(where: { name(of: $0).contains("ContextMenuContainer") }) {
+                return found
+            }
+        }
+        return nil
+    }
 
     /// The container the menu is presented in, in the icon's window
     /// first, then its scene's, then any other: multitasking has several
