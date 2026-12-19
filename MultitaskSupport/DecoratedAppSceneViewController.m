@@ -80,6 +80,20 @@ static const CGFloat LCStashReturnMargin = 6.0;
 // travels to/from its icon in the dock (zc's flyer animation).
 static const NSTimeInterval LCDockAnimationDuration = 0.45;
 static const CGFloat LCDockFadeShare = 0.35;
+// The quick bar off, a small window goes into its Home Screen icon
+// the macOS way (the genie, 神奇缩放): its picture cut into strips,
+// the edge nearest the icon setting off first and stretching toward
+// it while the far edge still stands wide, the whole sheet funnelling
+// in. 28 strips keeps the steps between neighbours a few points at
+// the funnel's narrowest; each strip is one snapshot view clipped to
+// its band, moved and scaled by its layer alone, so the animation
+// itself is pure compositing. The lag is how far the leading edge
+// gets before the trailing one moves at all, as a share of the whole
+// trip on top of it: at 0.65 the leading edge is in the icon at
+// about three fifths of the duration and the rest pours in after it.
+static const NSInteger LCGenieStripCount = 28;
+static const NSTimeInterval LCGenieDuration = 0.55;
+static const CGFloat LCGenieLag = 0.65;
 // The gap between the two halves of a split screen, where the
 // divider pill sits. Kept narrow; the divider's touch area reaches
 // into the windows around the pill instead.
@@ -305,6 +319,26 @@ static CGFloat LCSplitRatio = 0.5;
 @property(nonatomic) UIVisualEffectView *stashTab;
 /// The picture of the window while it flies into the multitask dock.
 @property(nonatomic, weak) UIView *dockFlyer;
+/// The strips of the window's picture from the last genie into its
+/// Home Screen icon (the quick bar off), kept so the way back out is
+/// the same sheet poured in reverse. Kept rather than retaken: the
+/// window is hidden by then, and a snapshot of a hidden guest scene
+/// can come back blank (lc_captureZoomSnapshot keeps its last
+/// picture for the same reason). One snapshot view per strip, all of
+/// the same instant, so the surfaces behind them are shared, not
+/// copied 28 times. Dropped once the window is back.
+@property(nonatomic) NSArray<UIView *> *lc_genieStrips;
+/// Whether those strips are horizontal bands (the icon mostly above
+/// or below the window) or vertical ones (mostly beside it).
+@property(nonatomic) BOOL lc_genieHorizontalStrips;
+/// A genie back out of the icon is in flight: the window itself is
+/// still hidden under it, so a second icon tap must not start the
+/// restore again.
+@property(nonatomic) BOOL lc_genieRestoring;
+/// Which genie restore is the current one, so a completion from one
+/// whose animations were pulled out from under it cannot show or
+/// hide the window for its successor.
+@property(nonatomic) NSUInteger lc_genieGeneration;
 /// A small window's entrance is running and its icon rect has not
 /// arrived yet (LCUtils sets it on the window it just got back, right
 /// after init). With the quick bar off the entrance is replaced, the
@@ -535,6 +569,10 @@ static CGFloat LCSplitRatio = 0.5;
 - (CGRect)lc_desktopIconRectInHost:(UIView *)hostView;
 - (CGRect)lc_minimizeTargetRectInHost:(UIView *)hostView;
 - (void)lc_growLiveWindowFromRect:(CGRect)icon;
+- (BOOL)lc_genieStripsAreHorizontalFromRect:(CGRect)windowRect toRect:(CGRect)icon;
+- (NSArray<UIView *> *)lc_captureGenieStripsHorizontal:(BOOL)horizontal;
+- (UIView *)lc_genieContainerWithStrips:(NSArray<UIView *> *)strips inHost:(UIView *)hostView;
+- (void)lc_animateGenieStrips:(NSArray<UIView *> *)strips horizontal:(BOOL)horizontal windowRect:(CGRect)windowRect iconRect:(CGRect)icon reverse:(BOOL)reverse completion:(void (^)(void))completion;
 - (CGFloat)scaleIntoRect:(CGRect)rect;
 - (CGRect)stashArea;
 - (NSInteger)stashSideForVelocity:(CGPoint)velocity flung:(BOOL)flung;
@@ -3592,7 +3630,36 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.view.transform = CGAffineTransformIdentity;
     self.view.alpha = 1;
     UIView *hostView = self.view.superview;
-    UIView *flyer = hostView ? [self pictureOfWindow] : nil;
+    CGRect icon = hostView ? [self lc_minimizeTargetRectInHost:hostView] : CGRectNull;
+    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    // The quick bar off and a small or split window with its icon
+    // showing: the macOS genie into that icon, below. The bar on
+    // keeps zc's flyer into the bar exactly as it was, full screen
+    // keeps the system's zoom (or, with no cover up, the flyer it
+    // always had), and Reduce Motion and a missing icon keep the
+    // fade in place — so the picture taken here is strips only on
+    // the one path that deforms it.
+    CGRect windowRect = self.view.frame;
+    BOOL genie = hostView && !self.isMaximized && !reduceMotion
+        && !CGRectIsNull(icon)
+        && ![MultitaskDockManager shared].isQuickBarEnabled;
+    UIView *flyer = nil;
+    if (genie) {
+        BOOL horizontal = [self lc_genieStripsAreHorizontalFromRect:windowRect toRect:icon];
+        NSArray<UIView *> *strips = [self lc_captureGenieStripsHorizontal:horizontal];
+        if (strips.count) {
+            // Kept for the way back out: hidden, the guest scene
+            // cannot be pictured again (lc_genieStrips).
+            self.lc_genieStrips = strips;
+            self.lc_genieHorizontalStrips = horizontal;
+            flyer = [self lc_genieContainerWithStrips:strips inHost:hostView];
+        } else {
+            genie = NO;
+        }
+    }
+    if (!flyer) {
+        flyer = hostView ? [self pictureOfWindow] : nil;
+    }
     if (flyer) {
         // Over the other windows, under the dock it goes into.
         [hostView addSubview:flyer];
@@ -3615,19 +3682,33 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     void (^landed)(BOOL) = ^(BOOL finished) {
         [flyer removeFromSuperview];
     };
-    // Into the quick bar's icon, or — the bar off — into the icon on
-    // the Home Screen it was tapped from. Not the system's .zoom:
-    // that transition maps a whole full-screen cover onto the source
-    // icon, so a small window pictured inside one would land as a
-    // sliver at a proportional offset inside the icon, never as the
-    // icon, and putting the one guest cover up would also take the
-    // full-screen state machine (siblings, edge strips, the scene
-    // background hold a small window must not get) with it. The
-    // picture below is the closest honest thing: the same flyer,
-    // curves and timing as into the bar, aimed at the desktop icon
-    // and fading as it lands on it.
-    CGRect icon = [self lc_minimizeTargetRectInHost:hostView];
-    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    // Not the system's .zoom, on any of these paths: that transition
+    // maps a whole full-screen cover onto the source icon, so a small
+    // window pictured inside one would land as a sliver at a
+    // proportional offset inside the icon, never as the icon, and
+    // putting the one guest cover up would also take the full-screen
+    // state machine (siblings, edge strips, the scene background
+    // hold a small window must not get) with it.
+    if (genie) {
+        // Into the Home Screen icon as a Mac window goes into the
+        // Dock. The window is already hidden and untouched, exactly
+        // as under the flyer: no hold, no resize, a video in a small
+        // window plays on behind the picture as it always has.
+        UIView *container = flyer;
+        [self lc_animateGenieStrips:self.lc_genieStrips
+                         horizontal:self.lc_genieHorizontalStrips
+                         windowRect:windowRect
+                           iconRect:icon
+                            reverse:NO
+                         completion:^{
+            // Only the container goes: the strips stay for the way
+            // back out. A restore that landed mid-flight has already
+            // taken this container down and reparented them, and
+            // removing it again is nothing.
+            [container removeFromSuperview];
+        }];
+        return;
+    }
     if (CGRectIsNull(icon) || reduceMotion) {
         // With nowhere showing to go, or with Reduce Motion on, it fades away
         // where it is.
@@ -3673,6 +3754,195 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     return flyer;
 }
 
+#pragma mark - The genie into the Home Screen icon (quick bar off)
+
+/// Horizontal bands when the icon is mostly above or below the
+/// window, vertical ones when it is mostly beside it: the strips
+/// always stack along the trip, so the edge nearest the icon can
+/// lead and the sheet funnels across it. A diagonal trip short of
+/// mostly-sideways keeps the bands a Mac's has.
+- (BOOL)lc_genieStripsAreHorizontalFromRect:(CGRect)windowRect toRect:(CGRect)icon {
+    CGFloat dx = fabs(CGRectGetMidX(icon) - CGRectGetMidX(windowRect));
+    CGFloat dy = fabs(CGRectGetMidY(icon) - CGRectGetMidY(windowRect));
+    return dy >= dx * 0.6;
+}
+
+/// The window's picture cut into strips: one snapshot view each,
+/// clipped to its band, the whole picture offset inside it. A
+/// snapshot view rather than a rendered image, for the flyer's
+/// reason: the guest is a remote scene, and the snapshot is the one
+/// picture of it this file knows comes back with the app in it. The
+/// window's own corners ride along in the end strips — it clips
+/// itself to them — and there is no shadow to carry: the window
+/// masks itself to its bounds and casts none, so strips with none
+/// match the window they replace, where a shadow per strip would
+/// seam. Nil when there is nothing to picture.
+- (NSArray<UIView *> *)lc_captureGenieStripsHorizontal:(BOOL)horizontal {
+    CGRect bounds = self.view.bounds;
+    if (CGRectIsEmpty(bounds)) return nil;
+    NSMutableArray<UIView *> *strips = [NSMutableArray arrayWithCapacity:LCGenieStripCount];
+    for (NSInteger i = 0; i < LCGenieStripCount; i++) {
+        UIView *picture = [self.view snapshotViewAfterScreenUpdates:NO];
+        if (!picture) return nil;
+        CGRect band = horizontal
+            ? CGRectMake(0, bounds.size.height * i / LCGenieStripCount,
+                         bounds.size.width, bounds.size.height / LCGenieStripCount)
+            : CGRectMake(bounds.size.width * i / LCGenieStripCount, 0,
+                         bounds.size.width / LCGenieStripCount, bounds.size.height);
+        // Standing where the window stands, so even a frame shown
+        // before the animations land is the window in place.
+        UIView *strip = [[UIView alloc] initWithFrame:CGRectOffset(band, self.view.frame.origin.x, self.view.frame.origin.y)];
+        strip.userInteractionEnabled = NO;
+        strip.clipsToBounds = YES;
+        picture.frame = CGRectMake(-band.origin.x, -band.origin.y,
+                                   bounds.size.width, bounds.size.height);
+        [strip addSubview:picture];
+        [strips addObject:strip];
+    }
+    return strips;
+}
+
+/// The sheet's carrier: the whole host, in the host's own
+/// coordinates (its bounds as well as its frame), so a strip's
+/// position is where it stands on the stage, and nothing of it
+/// takes a touch — the desktop under a genie is the desktop's.
+- (UIView *)lc_genieContainerWithStrips:(NSArray<UIView *> *)strips inHost:(UIView *)hostView {
+    UIView *container = [[UIView alloc] initWithFrame:hostView.bounds];
+    container.bounds = hostView.bounds;
+    container.userInteractionEnabled = NO;
+    for (UIView *strip in strips) {
+        [container addSubview:strip];
+    }
+    return container;
+}
+
+/// The sheet between the window's rect and the icon's, sampled and
+/// handed to the layers as keyframes — into the icon, or in reverse
+/// back out of it, the same samples read the other way, so the way
+/// out is the way in undone and neither can drift from the other.
+///
+/// The shape is worked out at the strips' edges, never per strip:
+/// each edge has its own share of the trip, the edge nearest the
+/// icon setting off at once and each one behind it later (LCGenieLag),
+/// its own share eased in and out, and a strip is whatever stands
+/// between its two edges — so the sheet stretches where the leading
+/// edge pulls away, crowds where the rest catches it in the icon,
+/// and never gaps. Across the trip an edge keeps most of the
+/// window's width early and gives it up late (the power below),
+/// which is the funnel: wide where it still stands, icon-narrow
+/// where it has arrived. It ends as the picture squeezed exactly
+/// onto the icon's rect, fading only over the last tenth, where the
+/// icon's own art takes over from the squeezed window; in reverse
+/// that is the first tenth, out of the art. Only layer position,
+/// transform and opacity move: no bounds, no layout, the guest
+/// never re-laid out, and the strips' own size stays the size they
+/// were cut at, whatever rect they are poured between.
+- (void)lc_animateGenieStrips:(NSArray<UIView *> *)strips horizontal:(BOOL)horizontal windowRect:(CGRect)windowRect iconRect:(CGRect)icon reverse:(BOOL)reverse completion:(void (^)(void))completion {
+    NSInteger count = strips.count;
+    if (count == 0 || count > 64) {
+        if (completion) completion();
+        return;
+    }
+    // Along the trip (primary) and across it (secondary), so the
+    // one shape serves bands either way up.
+    CGFloat windowPrimary = horizontal ? CGRectGetMinY(windowRect) : CGRectGetMinX(windowRect);
+    CGFloat windowPrimaryLength = horizontal ? windowRect.size.height : windowRect.size.width;
+    CGFloat windowSecondaryCenter = horizontal ? CGRectGetMidX(windowRect) : CGRectGetMidY(windowRect);
+    CGFloat windowSecondaryLength = horizontal ? windowRect.size.width : windowRect.size.height;
+    CGFloat iconPrimary = horizontal ? CGRectGetMinY(icon) : CGRectGetMinX(icon);
+    CGFloat iconPrimaryLength = horizontal ? icon.size.height : icon.size.width;
+    CGFloat iconSecondaryCenter = horizontal ? CGRectGetMidX(icon) : CGRectGetMidY(icon);
+    CGFloat iconSecondaryLength = horizontal ? icon.size.width : icon.size.height;
+    // Which end of the window the icon is past: that edge leads.
+    BOOL leadingAtEnd = iconPrimary + iconPrimaryLength / 2
+        >= windowPrimary + windowPrimaryLength / 2;
+
+    const NSInteger samples = 31;
+    NSMutableArray<NSMutableArray *> *positions = [NSMutableArray arrayWithCapacity:count];
+    NSMutableArray<NSMutableArray *> *transforms = [NSMutableArray arrayWithCapacity:count];
+    for (NSInteger i = 0; i < count; i++) {
+        [positions addObject:[NSMutableArray arrayWithCapacity:samples]];
+        [transforms addObject:[NSMutableArray arrayWithCapacity:samples]];
+    }
+    NSMutableArray<NSNumber *> *opacities = [NSMutableArray arrayWithCapacity:samples];
+    NSMutableArray<NSNumber *> *keyTimes = [NSMutableArray arrayWithCapacity:samples];
+
+    for (NSInteger sample = 0; sample < samples; sample++) {
+        CGFloat played = (CGFloat)sample / (samples - 1);
+        // Where the sheet stands between window (0) and icon (1),
+        // whichever way it is travelling.
+        CGFloat t = reverse ? 1 - played : played;
+        [keyTimes addObject:@(played)];
+        [opacities addObject:@(t <= 0.9 ? 1 : 1 - (t - 0.9) / 0.1)];
+
+        CGFloat edgePrimary[65];
+        CGFloat edgeCenter[65];
+        CGFloat edgeLength[65];
+        for (NSInteger j = 0; j <= count; j++) {
+            CGFloat fraction = (CGFloat)j / count;
+            CGFloat leading = leadingAtEnd ? fraction : 1 - fraction;
+            CGFloat raw = MIN(MAX(t * (1 + LCGenieLag) - LCGenieLag * (1 - leading), 0), 1);
+            CGFloat q = raw * raw * (3 - 2 * raw);
+            CGFloat from = windowPrimary + fraction * windowPrimaryLength;
+            CGFloat to = iconPrimary + fraction * iconPrimaryLength;
+            edgePrimary[j] = from + (to - from) * q;
+            edgeCenter[j] = windowSecondaryCenter
+                + (iconSecondaryCenter - windowSecondaryCenter) * q;
+            edgeLength[j] = windowSecondaryLength
+                + (iconSecondaryLength - windowSecondaryLength) * pow(q, 1.35);
+        }
+        for (NSInteger i = 0; i < count; i++) {
+            CGFloat primaryCenter = (edgePrimary[i] + edgePrimary[i + 1]) / 2;
+            // A point over, so neighbours at a stretch meet without a
+            // hairline of desktop between them.
+            CGFloat primaryLength = fabs(edgePrimary[i + 1] - edgePrimary[i]) + 1;
+            CGFloat secondaryCenter = (edgeCenter[i] + edgeCenter[i + 1]) / 2;
+            CGFloat secondaryLength = (edgeLength[i] + edgeLength[i + 1]) / 2;
+            CGSize natural = strips[i].bounds.size;
+            CGPoint center = horizontal
+                ? CGPointMake(secondaryCenter, primaryCenter)
+                : CGPointMake(primaryCenter, secondaryCenter);
+            CGFloat scaleX = (horizontal ? secondaryLength : primaryLength)
+                / MAX(natural.width, 1);
+            CGFloat scaleY = (horizontal ? primaryLength : secondaryLength)
+                / MAX(natural.height, 1);
+            [positions[i] addObject:[NSValue valueWithCGPoint:center]];
+            [transforms[i] addObject:[NSValue valueWithCATransform3D:CATransform3DMakeScale(scaleX, scaleY, 1)]];
+        }
+    }
+
+    [CATransaction begin];
+    if (completion) {
+        [CATransaction setCompletionBlock:completion];
+    }
+    for (NSInteger i = 0; i < count; i++) {
+        CALayer *layer = strips[i].layer;
+        // Whatever trip the strips were last on ends here: a restore
+        // that landed mid-genie pours the sheet back out of the icon
+        // from the start, rather than fighting the old animations.
+        [layer removeAllAnimations];
+        layer.position = [positions[i].lastObject CGPointValue];
+        layer.transform = [transforms[i].lastObject CATransform3DValue];
+        layer.opacity = opacities.lastObject.floatValue;
+        NSDictionary<NSString *, NSArray *> *tracks = @{
+            @"position": positions[i],
+            @"transform": transforms[i],
+            @"opacity": opacities,
+        };
+        for (NSString *keyPath in tracks) {
+            CAKeyframeAnimation *animation = [CAKeyframeAnimation animationWithKeyPath:keyPath];
+            animation.values = tracks[keyPath];
+            animation.keyTimes = keyTimes;
+            animation.duration = LCGenieDuration;
+            animation.calculationMode = kCAAnimationLinear;
+            animation.fillMode = kCAFillModeBoth;
+            animation.removedOnCompletion = NO;
+            [layer addAnimation:animation forKey:[@"lcGenie." stringByAppendingString:keyPath]];
+        }
+    }
+    [CATransaction commit];
+}
+
 /// Hides the window as it goes into the dock, and sends it behind the
 /// others, so the dock brings it back in front.
 - (void)hideInDock {
@@ -3696,6 +3966,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // left by a trip home (a maximized window shrunk since, say)
     // comes off before the window shows.
     [self lc_clearSceneHoldForReopen];
+    // Already pouring back out of its icon, the window still hidden
+    // under the sheet: a second tap leaves that trip to land.
+    if (self.lc_genieRestoring) return;
     // A window brought back before its picture reached the dock comes
     // straight back out.
     [self.dockFlyer removeFromSuperview];
@@ -3717,6 +3990,49 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             self.view.alpha = 1;
             self.view.transform = CGAffineTransformIdentity;
         } completion:nil];
+        return;
+    }
+    // The quick bar off, and the strips this window went in as still
+    // kept: back out of the icon the same way, the sheet poured in
+    // reverse, and the live window shown only where the sheet lands
+    // — shown under it any earlier, its whole rectangle would stand
+    // where the funnel has not reached yet. No strips (minimized
+    // into the bar before it was turned off, out of picture in
+    // picture, a first launch, whose guest has no frame to picture
+    // yet) keeps the live window growing out of the icon below,
+    // which needs no picture at all.
+    if (!self.isMaximized && self.lc_genieStrips.count
+        && ![MultitaskDockManager shared].isQuickBarEnabled) {
+        NSArray<UIView *> *strips = self.lc_genieStrips;
+        UIView *container = [self lc_genieContainerWithStrips:strips inHost:hostView];
+        [hostView addSubview:container];
+        self.dockFlyer = container;
+        self.lc_genieRestoring = YES;
+        NSUInteger generation = ++self.lc_genieGeneration;
+        __weak typeof(self) weakSelf = self;
+        [self lc_animateGenieStrips:strips
+                         horizontal:self.lc_genieHorizontalStrips
+                         windowRect:self.view.frame
+                           iconRect:icon
+                            reverse:YES
+                         completion:^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            [container removeFromSuperview];
+            if (!strongSelf || strongSelf.lc_genieGeneration != generation) return;
+            strongSelf.lc_genieRestoring = NO;
+            strongSelf.lc_genieStrips = nil;
+            // Gone from the stage meanwhile (the app exited under the
+            // animation): nothing to show.
+            if (!strongSelf.view.superview) return;
+            strongSelf.view.alpha = 1;
+            strongSelf.view.hidden = NO;
+            // The divider refresh prepareToReturnToStage scheduled
+            // ran while the window was still hidden under the sheet,
+            // and the status bar was read the same way: both again,
+            // now that it shows.
+            [strongSelf refreshSplitDivider];
+            [[MultitaskDockManager shared] updateStatusBarFix];
+        }];
         return;
     }
     [self lc_growLiveWindowFromRect:icon];

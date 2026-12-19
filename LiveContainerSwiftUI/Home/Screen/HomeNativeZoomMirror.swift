@@ -120,6 +120,15 @@ final class HomeNativeZoomMirror {
     /// snapshot of a remote scene is paid at touch-down instead of on
     /// the first moved frame the system is waiting on.
     var onEdgeTouchBegan: (() -> Void)?
+    /// That finger left (or was abandoned) without the swipe ever
+    /// beginning: whatever the owner armed at touch-down — the guest
+    /// arms its whole picture swap there now — must be put back.
+    var onEdgeTouchAbandoned: (() -> Void)?
+    /// Which cover this is, for the drive log: guest, settings,
+    /// sources or appSettings, so one device log never has to guess.
+    var diagnosticLabel = "settings" {
+        didSet { driver?.diagnosticLabel = diagnosticLabel }
+    }
     /// The system's zoom edge pans, once a scan has found them: every
     /// later suppression (each touch, the timed ones after opening) is
     /// then just re-disabling these, never another whole-window walk
@@ -384,6 +393,7 @@ final class HomeNativeZoomMirror {
         gesture.delaysTouchesBegan = false
         gesture.delegate = gestureDelegate
         gesture.isTrackingEnabled = edgeInteractionEnabled
+        gesture.diagnosticLabel = diagnosticLabel
         gesture.acceptsWindowEdges = entranceInProgress
         if guest {
             gesture.claimsOnlyStrips = true
@@ -420,6 +430,7 @@ final class HomeNativeZoomMirror {
                 LCNavLog("[LCNav] edge touch: no system pinch dismissal found in window; release fallback armed")
             }
         }
+        gesture.onTouchAbandoned = { [weak self] in self?.onEdgeTouchAbandoned?() }
         gesture.onSuppressEdgePans = { [weak self] window in
             self?.suppressZoomEdgePansAtTouch(in: window)
         }
@@ -728,8 +739,9 @@ final class HomeNativeZoomMirror {
         // with. Every pass walks the tiers nearest-first, and every hit is
         // logged whole, so a device log says exactly what was copied and
         // from where if a bystander ever wins.
-        func firstMatch(pass: String, where matches: (UIGestureRecognizer) -> Bool) -> UIGestureRecognizer? {
-            for index in 0...2 {
+        func firstMatch(pass: String, tiers: ClosedRange<Int> = 0...2,
+                        where matches: (UIGestureRecognizer) -> Bool) -> UIGestureRecognizer? {
+            for index in tiers {
                 for recognizer in tier(index) where matches(recognizer) {
                     let found = names(recognizer)
                     LCNavLog("[LCNav] pinch scan hit pass=%@ tier=%d class=%@ targets=%@ view=%@ enabled=%@",
@@ -756,12 +768,20 @@ final class HomeNativeZoomMirror {
         // seconds past the entrance and every edge touch scans again, so
         // nothing is lost by waiting for the real thing to exist.
         // Guest only: Settings has no settled report and keeps the
-        // loose passes from the start, as accepted.
-        guard strips.isEmpty || presentationHasSettled else { return nil }
+        // loose passes from the start, as accepted. A guest entrance
+        // used to skip them whole, which is one way its opening could
+        // never be interrupted if this system renamed the interaction
+        // past the exact passes — Settings, loose passes live from
+        // `didMoveToWindow`, always could. Mid-entrance they now run
+        // on the ancestor tier alone: the dismissal hangs in that
+        // chain, and no desktop bystander is ever in it, so the
+        // bystander this gate existed for still cannot be copied.
+        let looseTiers: ClosedRange<Int> =
+            (strips.isEmpty || presentationHasSettled) ? 0...2 : 0...0
         // Baseline, word for word: any pair whose selector names a pinch,
         // whose target is the pinch dismissal, or whose recognizer is the
         // private transform recognizer.
-        if let hit = firstMatch(pass: "baseline-loose", where: { recognizer in
+        if let hit = firstMatch(pass: "baseline-loose", tiers: looseTiers, where: { recognizer in
             let found = names(recognizer)
             return found.pairs.contains { pair in
                 pair.selector.contains("pinch")
@@ -769,7 +789,7 @@ final class HomeNativeZoomMirror {
                     || found.className.contains("transformgesturerecognizer")
             }
         }) { return hit }
-        if let hit = firstMatch(pass: "baseline-pinch", where: {
+        if let hit = firstMatch(pass: "baseline-pinch", tiers: looseTiers, where: {
             $0 is UIPinchGestureRecognizer && !names($0).pairs.isEmpty
         }) { return hit }
         LCNavLog("[LCNav] pinch scan: nothing among %d recognizers",
@@ -1025,6 +1045,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// Guest: the mirror's cached edge-pan suppression, so a touch never
     /// pays a whole-window scan for pans already known.
     var onSuppressEdgePans: ((UIWindow) -> Void)?
+    /// A claimed finger left, or was abandoned, before the swipe
+    /// began (see the mirror's `onEdgeTouchAbandoned`).
+    var onTouchAbandoned: (() -> Void)?
+    var diagnosticLabel = "settings"
     /// The system's pinch targets are on this driver — logged at every
     /// claimed touch and every began, so a device log separates "no
     /// system interaction was ever copied" from "copied, and it did not
@@ -1112,7 +1136,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let getters = diagGetters.map {
             "\($0.kind)[view=\($0.view) \(symbol($0.near)) <- \(symbol($0.far))]"
         }.joined(separator: " ")
-        LCNavLog("[LCNav] %@ drive %@: %@ || getters: %@", claimsOnlyStrips ? "guest" : "settings", label,
+        LCNavLog("[LCNav] %@ drive %@: %@ || getters: %@", diagnosticLabel, label,
                  diagFrames.joined(separator: " | "),
                  getters.isEmpty ? "none" : getters)
         diagFrames = []
@@ -1149,7 +1173,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// 真正的双指捏合）。绝不能把 state 设成 .cancelled：那会通知系统
     /// `_UIPinchDismissSubInteraction` 取消并瞬间跳回 1.0，造成画面闪一下。
     private func abandonBeforeDriving() {
+        // A claimed guest touch armed the picture swap at touch-down;
+        // abandoning it must put the live window back, or a second
+        // finger would leave a still picture holding the screen.
+        let wasTracking = trackedTouch != nil
         clearTracking()
+        if wasTracking { onTouchAbandoned?() }
         startEdge = nil
         currentScale = 1
         currentVelocity = 0
@@ -1410,48 +1439,22 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                   pinchTargetsInstalled ? "installed" : "MISSING",
                   state.rawValue, currentScale)
             onBegan?()
-            if claimsOnlyStrips {
-                // The one thing a guest began has that Settings' never
-                // does: `onBegan` has just rebuilt what the system is
-                // about to animate — snapshot shown, live scene,
-                // lights and scrim hidden, container cleared — in this
-                // very event, unlaid-out and uncommitted, and the
-                // system then anchors its pinch dismissal on that
-                // hierarchy in the same breath. Device frames cleared
-                // everything else: guest and Settings report the same
-                // smooth scale, horizontal translation and centroid,
-                // the system's own pans are disabled, and changing the
-                // coordinate view changed nothing — yet the guest
-                // picture still often ran to the top-left, the shape
-                // of an anchor taken from geometry that had not
-                // settled (a snapshot still at its capture frame, a
-                // cover mid-layout), not of bad inputs. So the swap is
-                // finished before the system sees a thing: layout
-                // forced and the transaction flushed, once per swipe.
-                coordinateView?.superview?.layoutIfNeeded()
-                coordinateView?.layoutIfNeeded()
-                CATransaction.flush()
-                // And the began the system anchors on is the began a
-                // real pinch gives it: scale 1, no translation, no
-                // velocity, centroid where the finger is. Until now
-                // its first sight of a guest swipe was already
-                // s=0.94, t=16 — values it can only anchor by
-                // back-solving where the picture must have started,
-                // over the just-swapped hierarchy above. Settings
-                // survived the same first frame with nothing swapped
-                // under it; the guest is the path that cannot afford
-                // either half. The real values follow on the next
-                // moved event, one frame later, recomputed from the
-                // finger as always — no stored frame is replayed, so
-                // nothing can be stale, and a finger that stops dead
-                // here simply holds a full screen, as a real pinch
-                // that has not moved yet does.
-                currentScale = 1
-                currentTranslation = .zero
-                currentVelocity = 0
-                if state == .possible { state = .began }
-                return
-            }
+            // Began carries the finger's real scale, translation and
+            // velocity, guest and Settings alike. The guest used to
+            // report an identity began (scale 1, no translation) and
+            // flush the transaction here, on the theory that its
+            // same-event hierarchy swap needed settling before the
+            // system anchored — on device the first left swipe still
+            // ran to the top-left, and it left the guest the only
+            // path whose first frame the system could not read a
+            // dismissal from at all (a real pinch that has not moved
+            // is also a dismissal that has not started, and whatever
+            // the interaction lazily builds on its first began was
+            // built from that). The swap itself now happens whole at
+            // touch-down (see LCZoomSnapshotViewController), so this
+            // event changes nothing in the hierarchy, exactly as
+            // Settings' began never has, and there is nothing left
+            // to flush or to disguise.
             if state == .possible { state = .began }
         } else if state == .began || state == .changed {
             state = .changed
@@ -1570,6 +1573,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             if state == .began || state == .changed { state = .ended }
             hasBegun = false
             onEnded?(progress, releaseVelocity)
+        } else {
+            // A tap, or a hold that never swiped: the swap armed at
+            // touch-down goes back before anything else reads state.
+            onTouchAbandoned?()
         }
         diagFlush("ended")
         clearTracking()
@@ -1582,6 +1589,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             if state == .began || state == .changed { state = .cancelled }
             hasBegun = false
             onEnded?(0, 0)
+        } else if trackedTouch != nil {
+            onTouchAbandoned?()
         }
         diagFlush("cancelled")
         clearTracking()
@@ -1697,6 +1706,7 @@ private final class EdgePinchGestureDelegate: NSObject, UIGestureRecognizerDeleg
 @MainActor
 struct HomeNativeZoomHost: UIViewRepresentable {
     let enabled: Bool
+    var diagnosticLabel = "settings"
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -1704,6 +1714,7 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         let view = HostView()
         view.coordinator = context.coordinator
         context.coordinator.enabled = enabled
+        context.coordinator.mirror.diagnosticLabel = diagnosticLabel
         context.coordinator.hostView = view
         return view
     }
@@ -1755,7 +1766,7 @@ struct HomeNativeZoomHost: UIViewRepresentable {
     final class Coordinator {
         weak var hostView: HostView?
         var enabled = false
-        private let mirror = HomeNativeZoomMirror()
+        let mirror = HomeNativeZoomMirror()
 
         func install(on window: UIWindow, presentedController: UIViewController?) {
             guard enabled else { return }

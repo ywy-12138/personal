@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 /// One icon on the pages or in the dock, and everything it does: a tap opens
 /// it, a long press lifts it with its menu, and dragging it from there starts
@@ -43,22 +44,13 @@ struct HomeIconCell: View {
     @Environment(AppLaunchCoordinator.self) private var installCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
-    /// Whether a finger is on a dock icon's invisible menu trigger, which
-    /// darkens the icon under it as the icon's own button would.
+    /// Whether a finger is on a dock icon. The one moment its context
+    /// menu can be about to open, so the calibrator below starts and
+    /// ends its watch with this press.
     @State private var isDockPressed = false
-    /// Whether this dock icon's long-press menu is on screen, which grows
-    /// the real icon in its slot as the system's platter would have grown
-    /// its lifted copy; see HomeDockContextMenuWatcher.
-    @State private var isDockMenuLifted = false
-    /// Watches for that menu coming and going, one press at a time.
-    @State private var dockMenuWatcher = HomeDockContextMenuWatcher()
-
-    /// How much a dock icon grows while its menu is open, about what the
-    /// system's platter grew it by before the menu moved to the invisible
-    /// trigger, and the spring it grows and shrinks with, timed to the
-    /// menu's own morph.
-    private static let dockMenuLiftScale = 1.15
-    private static let dockMenuLift = Animation.spring(duration: 0.38, bounce: 0.22)
+    /// Keeps the system's own context-menu platter over this dock icon's
+    /// slot, one press at a time; see HomeDockContextMenuCalibrator.
+    @State private var dockMenuCalibrator = HomeDockContextMenuCalibrator()
 
     /// The parallel-download queue job updating this exact app, while it
     /// downloads, waits or installs.
@@ -90,10 +82,6 @@ struct HomeIconCell: View {
     private var icon: some View {
         let isMergeTarget = !isRecent && model.drag?.mergeTarget == item
         let isFormingGhost = model.folderFormationGhosts.contains { $0.item == item }
-        // Only a dock icon grows itself for its menu: a page icon is the
-        // system's own preview and its platter already grows it.
-        let isDockLifted = !showsLabel && isDockMenuLifted
-
         let button = Button(action: open) {
             HomeIconContent(
                 item: item,
@@ -133,21 +121,6 @@ struct HomeIconCell: View {
                 }
             }
         }
-        .buttonStyle(HomeIconButtonStyle())
-        // A dock icon's touches land on its invisible menu trigger below,
-        // never on this button, so the trigger's press darkens it here by
-        // the same amount HomeIconButtonStyle darkens a page icon.
-        .brightness(isDockPressed ? -0.3 : 0)
-        // The growth the platter used to give a dock icon, given back to
-        // the real icon around its own center, so it grows where it sits
-        // and is never clamped up out of its slot: the system still lifts
-        // only the clear trigger over it (attached later, so this scale
-        // doesn't touch it), and HomeDockContextMenuWatcher says when the
-        // menu is there. No shadow of our own: the icon is still in the
-        // glass, not floating over the screen, and a shadow modifier on
-        // every icon would cost the pages an offscreen pass for nothing.
-        .scaleEffect(isDockLifted ? Self.dockMenuLiftScale : 1)
-        .animation(reduceMotion ? nil : Self.dockMenuLift, value: isDockMenuLifted)
         // The bounds the context menu lifts are exactly what is drawn: an
         // icon with its name on a page, the bare icon in the dock, as a
         // folder's and a widget's menus lift only their tile (their names
@@ -157,7 +130,11 @@ struct HomeIconCell: View {
         // (2.7 points inside it on a 402x874 screen), but the label-tall
         // cell reached 16.6 points past it, and the system clamps the
         // whole lifted preview back inside the safe area, so the icon
-        // visibly jumped up out of its slot when its menu opened.
+        // jumped that much further up. Even bare, the clamp still lifts
+        // a dock icon about 18 points out of its slot -- the grown
+        // platter and the padding the system keeps around it do not fit
+        // in the 2.7 points left -- which HomeDockContextMenuCalibrator
+        // undoes on the presented menu itself, below.
         .frame(width: showsLabel ? metrics.cellWidth : metrics.iconSize,
                height: showsLabel ? metrics.cellHeight : metrics.iconSize,
                alignment: .top)
@@ -175,6 +152,7 @@ struct HomeIconCell: View {
         return Group {
             if showsLabel {
                 button
+                    .buttonStyle(HomeIconButtonStyle())
                     .contentShape(.contextMenuPreview, previewShape)
                     .contextMenu { menuItems }
                     // Lets the icon be dragged out of its menu, which starts
@@ -184,10 +162,25 @@ struct HomeIconCell: View {
                     // fixed; edit mode no longer swaps the modifier out.
                     .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
             } else {
-                // The dock, the only place an icon shows no name. Its menu
-                // hangs on an invisible trigger over the icon, never on
-                // the icon itself; see dockMenuTrigger.
-                button.overlay { dockMenuTrigger }
+                // The dock, the only place an icon shows no name. The menu
+                // is the page icons' own, on the real icon, so the system
+                // lifts, grows and shadows it exactly as it does there;
+                // an invisible trigger with the icon grown by hand under
+                // it was tried and never looked like the system's platter.
+                // Only two things are added, neither of them drawn or
+                // touched: a button style that darkens as
+                // HomeIconButtonStyle does and also says when the finger
+                // lands, and a clear probe view filling the slot, which
+                // is how the calibrator knows where the slot is in the
+                // window when the press begins. The clamp that pushes
+                // the platter up out of the slot is undone on the
+                // presented menu; see HomeDockContextMenuCalibrator.
+                button
+                    .buttonStyle(HomeDockIconButtonStyle(isPressed: $isDockPressed))
+                    .background { HomeDockIconProbe(calibrator: dockMenuCalibrator) }
+                    .contentShape(.contextMenuPreview, previewShape)
+                    .contextMenu { menuItems }
+                    .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
             }
         }
         .highPriorityGesture(editGesture, including: model.isEditing && !isRecent ? .all : .subviews)
@@ -196,34 +189,30 @@ struct HomeIconCell: View {
                 model.iconReleased(item)
             }
         }
-        // A finger landing on a dock icon's trigger is the one moment its
-        // menu can be about to open, so the watching for it starts and
-        // ends with that press. Edit mode has no menu to grow for -- its
-        // items are empty -- and neither has an icon being updated, whose
-        // trigger takes no touches at all.
+        // A finger landing on a dock icon is the one moment its menu can
+        // be about to open, so the calibrator's watch starts and ends
+        // with that press. Edit mode has no menu -- its items are empty,
+        // and its gesture above owns the finger anyway.
         .onChange(of: isDockPressed) { _, pressed in
             if pressed {
                 guard !showsLabel, !model.isEditing else { return }
-                isDockMenuLifted = false
-                dockMenuWatcher.pressBegan { lifted in
-                    isDockMenuLifted = lifted
-                }
+                dockMenuCalibrator.pressBegan()
             } else {
-                dockMenuWatcher.pressEnded()
+                dockMenuCalibrator.pressEnded()
             }
         }
-        // Dragging the icon out of its menu, or Edit Home Screen in it,
-        // ends the menu's watch here rather than when the system finishes
-        // taking the menu away: the lifted copy following the finger, or
-        // the jiggling icon, is never left grown.
-        .onChange(of: model.isEditing) { _, editing in
-            if editing { endDockMenuLift() }
+        // Dragging the icon out of its menu hands the platter to the
+        // finger: the calibrator stops holding it over the slot at once,
+        // leaving the shift it had as it was -- the menu is on its way
+        // out and the Home Screen's own lifted icon takes over -- and
+        // only watches for the menu to leave the window, to put its
+        // container back as it found it. Edit mode arriving any other
+        // way (Edit Home Screen in the menu) is left alone: the menu
+        // morphs back into the slot, and the shift walks itself back to
+        // nothing as it does.
+        .onChange(of: model.isMenuDragging) { _, dragging in
+            if dragging { dockMenuCalibrator.freeze(reason: "menu drag") }
         }
-        .onChange(of: isLifted) { _, lifted in
-            if lifted { endDockMenuLift() }
-        }
-        // Grown, the icon draws over its neighbours and the glass.
-        .zIndex(isDockLifted ? 1 : 0)
         // The badge sits over the icon, outside the drag gesture, so a tap on
         // it isn't taken for the start of a drag.
         // A folder's corner resizes it into its large tile and back, as a
@@ -261,7 +250,7 @@ struct HomeIconCell: View {
         .animation(nil, value: isOpenFolder)
         .onDisappear {
             isDockPressed = false
-            endDockMenuLift()
+            dockMenuCalibrator.stop()
             if isHeld { model.iconReleased(item) }
         }
         .accessibilityHidden(isLifted || isFormingGhost)
@@ -276,63 +265,6 @@ struct HomeIconCell: View {
                 .environment(model)
                 .environment(\.prefersDarkAppIcons, darkModeIcon)
         }
-    }
-
-    /// The invisible button a dock icon's touches land on, carrying the
-    /// very same system context menu and drag out of it that a page icon
-    /// carries on itself.
-    ///
-    /// On the icon itself the menu cannot leave it where it is. The system
-    /// hides the pressed view and shows a lifted copy of it, laid out
-    /// inside the safe area with padding of its own around it, and a dock
-    /// icon ends 2.7 points inside the bottom safe area on a 402x874
-    /// screen, so the copy is always pushed up out of the slot. Nothing
-    /// public opts out of that layout: SwiftUI's context menu and UIKit's
-    /// UIContextMenuInteraction alike expose no margins, anchor or clamp
-    /// switch, a targeted preview is laid out by the same platter, and
-    /// padding inside the preview is clamped with it -- padding under the
-    /// icon only raises the icon by that much more, and a preview cropped
-    /// shorter than the icon clips the icon to the crop. A `Menu` with a
-    /// primary action was tried on device and the icon vanished on a hold:
-    /// unlike a context menu, a button menu does not own the drag
-    /// interaction beside it, so the drag's own lift hid the icon and drew
-    /// its clear one-point preview in its place. Drawing the menu by hand
-    /// would mean a second copy of every item -- the container picker, the
-    /// toggles, the More Options and lock submenus -- that drifts from the
-    /// page icons' menu and never quite looks like the system's.
-    ///
-    /// So the system is given nothing to move. What it hides, lifts and
-    /// clamps here is a clear button the icon's exact size and shape, and
-    /// the icon under it is not part of the interaction at all: it stays
-    /// drawn in its slot, unmoved, while the same menu opens above it --
-    /// the clamped clear copy only puts the menu a little higher than the
-    /// slot, as it did when the copy was the icon. A tap opens the app and
-    /// darkens the icon while the finger is down, the drag out of the menu
-    /// is on the same view as the menu, as it is on a page, so the system
-    /// still hands the hold from the menu to the drag, and edit mode's
-    /// gesture, attached outside all of this, is untouched. No custom
-    /// preview: the default one is the trigger itself, clear corners and
-    /// all, where a preview view of our own may be given a platter
-    /// background. What the system draws around a clear preview -- any
-    /// shadow of its shape, any dimming of what is behind the menu -- is
-    /// its own business and wants the device; the icon cannot move or
-    /// vanish either way, since nothing here ever hides it.
-    private var dockMenuTrigger: some View {
-        Button(action: open) {
-            Color.clear
-                .frame(width: metrics.iconSize, height: metrics.iconSize)
-                .contentShape(.rect)
-        }
-        .buttonStyle(HomeDockIconButtonStyle(isPressed: $isDockPressed))
-        .contentShape(.contextMenuPreview, previewShape)
-        .contextMenu { menuItems }
-        .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
-        // An app being updated keeps its own touches: its progress pie
-        // pauses on a tap and offers cancellation on a hold, and it has
-        // no menu worth opening over a half-replaced app.
-        .allowsHitTesting(!isUpdatingHere)
-        // The icon under it is the button VoiceOver reads and opens.
-        .accessibilityHidden(true)
     }
 
     /// The icon's name, which VoiceOver reads even in the dock, where it
@@ -478,166 +410,475 @@ struct HomeIconCell: View {
     private func requestRemoval() {
         model.requestRemoval(of: item)
     }
+}
 
-    /// Stops watching for a dock icon's menu and puts the icon back to its
-    /// own size, for the ways a menu can end other than being dismissed.
-    private func endDockMenuLift() {
-        dockMenuWatcher.stop()
-        isDockMenuLifted = false
+/// The clear, untouched view filling a dock icon's slot, so the
+/// calibrator can ask UIKit where the slot is in the window. A
+/// GeometryReader would answer in SwiftUI's global space, which is the
+/// scene's, not necessarily this window's once multitasking windows are
+/// about; a real view converts exactly.
+private struct HomeDockIconProbe: UIViewRepresentable {
+    let calibrator: HomeDockContextMenuCalibrator
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        calibrator.probeView = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        calibrator.probeView = view
     }
 }
 
-/// Says when a dock icon's system context menu is on screen, so the real
-/// icon can grow in its slot while it is, the growth the platter gave the
-/// icon back when the menu hung on the icon itself (and pushed it up out
-/// of the dock; see HomeIconCell.dockMenuTrigger).
+/// Holds the system's own context menu over a dock icon's slot, undoing
+/// the safe-area clamp that lifts the platter out of the dock.
 ///
-/// SwiftUI's `contextMenu` reports none of this. Its items are turned into
-/// a `UIMenu`, so an `onDisappear` on them never runs when the menu is
-/// dismissed by a tap outside it. A custom preview would appear and
-/// disappear with the menu, but a preview is laid out by the platter as
-/// content of its own -- moved and sized by the system, and given a
-/// background where ours is clear -- which is the very layout the
-/// invisible trigger exists to keep away from the icon, and it would move
-/// the menu besides. UIKit's `UIContextMenuInteraction` delegate does
-/// report it (`contextMenuInteractionWillPresent` and
-/// `contextMenuInteractionDidEnd`), but only for a menu built as a
-/// `UIMenu`: there is no way to hand it the SwiftUI one, so the dock's
-/// menu would become a second copy of HomeAppMenu -- the container
-/// picker, the toggles, the More Options and lock submenus -- drifting
-/// from the page icons', and its drag would have to be rebuilt as a
-/// `UIDragInteraction` beside it. A long-press gesture of our own running
-/// alongside could say when the hold lands, but nothing about the menu
-/// going away, and it would compete with the menu's and the drag's own
-/// recognizers for the same finger.
+/// The menu is entirely the system's -- the real icon carries the same
+/// `contextMenu` a page icon does -- so the platter's growth, glass,
+/// shadow and morph are the system's own. What the system also does,
+/// with no public opt-out in SwiftUI's menu or UIKit's
+/// `UIContextMenuInteraction` (no margins, anchor or clamp switch; a
+/// targeted preview is laid out by the same platter, and padding inside
+/// the preview is clamped with it), is lay the lifted copy out inside
+/// the safe area with padding of its own around it. A dock icon ends
+/// 2.7 points inside the bottom safe area on a 402x874 screen, so the
+/// grown platter is always pushed about 18 points up out of its slot,
+/// and the menu with it. Moving the dock's layout to suit was ruled
+/// out, an invisible trigger with the icon grown by hand under it never
+/// looked like the platter, and a `Menu` lost the icon to the drag
+/// interaction beside it.
 ///
-/// What is left, and what this does, is watch the windows for the menu the
-/// system itself puts there, starting from the one moment this icon's
-/// menu can be about to open: a finger landing on its trigger. Only one
-/// context menu is ever on screen, and while one is, no icon under it
-/// takes a press, so a menu appearing during this press -- or in the
-/// moment after it, since the system cancels the button's press as it
-/// presents -- is this icon's. The menu is recognised by name only, the
-/// container view the system adds to the window or the controller it
-/// presents with a context-menu presentation controller, and nothing is
-/// ever read from either but whether it is there and whether it is being
-/// dismissed, which is what lets the icon start shrinking with the menu's
-/// own morph back instead of after it. If a future system names them
-/// something else, this simply never sees a menu: the icon stays its own
-/// size, exactly as it did before this existed, and the menu, the tap,
-/// the drag out of it and edit mode are untouched either way, since
-/// nothing here touches the interaction at all.
+/// So the presented menu is shifted back, by measurement rather than by
+/// a guessed 18 points. From the press, a display link watches the
+/// windows for the container the system presents the menu in, finds the
+/// platter inside it, and every frame sets the container's transform so
+/// the platter's center -- read from the presentation layers, so it is
+/// where the platter is drawn this frame, mid-morph and all -- is the
+/// slot's center recorded when the finger landed. The clamp is thus
+/// cancelled as it animates in, a point or so a frame, instead of the
+/// menu arriving high and then jumping down; the menu, in the same
+/// container, comes down with the platter and keeps its own spacing to
+/// it; and on dismissal the shift walks itself back to nothing as the
+/// platter morphs into the slot. The container is the view shifted
+/// because it is the one view the system is not animating: a frame or
+/// transform set on the platter or the menu mid-morph would sit in the
+/// model under the system's animation and only land, as a jump, when
+/// the animation ended. The full-screen backdrop in the container is
+/// shifted back by the same amount, so the dimming and the tap-to-close
+/// area still cover the whole screen and no undimmed strip opens at the
+/// top. Both axes are held, which is the same clamp on a landscape
+/// dock's trailing edge and on a dock's end icons, not only the bottom.
 ///
-/// The watching is short and bounded: it runs only from a press on a dock
-/// icon, gives up soon after the finger leaves without a menu (a tap, a
-/// hold slid off the icon), and ends when the menu does. Checking is a
-/// walk of each window's top two levels of subviews and its presented
-/// controllers, a few dozen views, not the Home Screen under them.
-private final class HomeDockContextMenuWatcher {
-    private var task: Task<Void, Never>?
-    private var isPressed = false
-    private var onLiftChange: ((Bool) -> Void)?
+/// The private hierarchy is found by name where it can be and by shape
+/// where it cannot, in tiers, so a rename degrades rather than breaks:
+/// a presented controller or container view named for the context menu,
+/// then any large context-menu view; a platter-named view of about the
+/// icon's size near the slot, then a preview-named one, then any
+/// shallow icon-sized square near the slot that is not inside the menu's
+/// list. If nothing is found, or the slot cannot be measured, nothing
+/// is touched at all and the menu is exactly the system's, clamp and
+/// all. Every outcome is written to the [LCNav] log -- what was found,
+/// the shift it settled at, or the hierarchy that defeated the search
+/// -- since none of this can be seen from anywhere but the device.
+///
+/// The platter is handed back the moment it is no longer the menu's:
+/// dragging the icon out of its menu freezes the shift where it is
+/// (HomeIconCell says so, and a shift asked to grow past what any clamp
+/// could need freezes itself, for a drag the model has not heard of
+/// yet), after which the link only waits for the container to leave the
+/// window and then restores every transform it set, in case the system
+/// presents the next menu in the same container. A tap, a hold slid off
+/// the icon and edit mode never get as far as a container, and the watch
+/// gives up soon after the finger leaves. Nothing here takes a touch,
+/// so the tap, the menu's own items, the drag out of it and edit mode's
+/// gesture are untouched whatever the search finds.
+@MainActor
+private final class HomeDockContextMenuCalibrator: NSObject {
+    /// The clear view in the slot; see HomeDockIconProbe.
+    weak var probeView: UIView?
 
-    /// A finger landed on the trigger: watch for this press's menu, and
-    /// report it arriving and going through `onLiftChange`.
-    func pressBegan(onLiftChange: @escaping (Bool) -> Void) {
+    private var displayLink: CADisplayLink?
+    private weak var sourceWindow: UIWindow?
+    /// The slot's center in the source window, as the finger landed --
+    /// fixed for the press, so jiggle or a reflow behind the menu cannot
+    /// move the target.
+    private var slotCenter = CGPoint.zero
+    private var iconSize: CGFloat = 0
+    private var pressedAt: CFTimeInterval = 0
+    private var pressEndedAt: CFTimeInterval?
+
+    private weak var container: UIView?
+    private weak var platter: UIView?
+    private var containerSeenAt: CFTimeInterval = 0
+    private var didDumpHierarchy = false
+    private var containerBase = CGAffineTransform.identity
+    /// The container's full-screen backdrop views and the transforms
+    /// they were found with, held strongly only until cleanup.
+    private var backdrops: [(view: UIView, base: CGAffineTransform)] = []
+    private var appliedShift = CGPoint.zero
+    private var peakShift = CGPoint.zero
+    private var isFrozen = false
+
+    /// The most shift any safe-area clamp could ask for: the dock needs
+    /// about 18 points, a landscape dock's edge or an end icon less.
+    /// Asked for more, the platter is following the finger, not being
+    /// clamped, and is let go.
+    private static let maximumShift: CGFloat = 44
+
+    // MARK: The press
+
+    func pressBegan() {
         stop()
-        self.onLiftChange = onLiftChange
-        isPressed = true
-        task = Task { @MainActor [weak self] in
-            await self?.watch()
+        guard let probe = probeView, let window = probe.window, probe.bounds.width > 1 else {
+            log("dock menu: no probe in a window, leaving the system menu alone")
+            return
         }
+        sourceWindow = window
+        slotCenter = probe.convert(CGPoint(x: probe.bounds.midX, y: probe.bounds.midY), to: window)
+        iconSize = probe.bounds.width
+        pressedAt = CACurrentMediaTime()
+        pressEndedAt = nil
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
     }
 
-    /// The finger left the trigger, or the system cancelled the press as
-    /// it presented the menu. The watch goes on a little longer for the
-    /// second of those, then gives up.
+    /// The finger left, or the system cancelled the press as it presented
+    /// the menu. The watch goes on a little longer for the second.
     func pressEnded() {
-        isPressed = false
+        if pressEndedAt == nil { pressEndedAt = CACurrentMediaTime() }
     }
 
-    /// Ends the watch without reporting anything: whoever stopped it puts
-    /// the icon back to its own size itself.
+    /// Stops holding the platter over the slot, leaving the shift as it
+    /// is until the container leaves the window and is restored.
+    func freeze(reason: String) {
+        guard displayLink != nil, !isFrozen else { return }
+        guard container != nil else {
+            stop()
+            return
+        }
+        isFrozen = true
+        log("dock menu: frozen (\(reason)) at shift \(describe(appliedShift))")
+    }
+
+    /// Ends the watch now, restoring anything shifted: the icon is going
+    /// away, or a new press is starting over.
     func stop() {
-        task?.cancel()
-        task = nil
-        isPressed = false
+        restore()
+        displayLink?.invalidate()
+        displayLink = nil
+        container = nil
+        platter = nil
+        backdrops = []
+        appliedShift = .zero
+        peakShift = .zero
+        isFrozen = false
+        didDumpHierarchy = false
+        pressEndedAt = nil
     }
 
-    @MainActor
-    private func watch() async {
-        // How often the windows are checked, and the bounds on the wait:
-        // a menu follows a cancelled press within a frame or two, so
-        // most of a second is generous, and no hold, however long an
-        // accessibility setting stretches it, is watched for ever.
-        let interval = 0.02
-        var waited = 0.0
-        var sinceRelease = 0.0
-
-        while Self.menuState() != .present {
-            try? await Task.sleep(for: .milliseconds(20))
-            if Task.isCancelled { return }
-            waited += interval
-            if !isPressed { sinceRelease += interval }
-            if waited > 10 || sinceRelease > 0.7 { return }
-        }
-        onLiftChange?(true)
-
-        while Self.menuState() == .present {
-            try? await Task.sleep(for: .milliseconds(20))
-            if Task.isCancelled { return }
-        }
-        onLiftChange?(false)
+    @objc private nonisolated func tick() {
+        MainActor.assumeIsolated { step() }
     }
 
-    private enum MenuState {
-        case absent, present, dismissing
-    }
+    // MARK: Each frame
 
-    /// Whether the system's context menu is in any window: the controller
-    /// it presents, which also says when it is being dismissed, or the
-    /// container view it adds to the window itself. All of the app's
-    /// windows are asked, since multitasking has several and the desktop
-    /// is not always the key one.
-    @MainActor
-    private static func menuState() -> MenuState {
-        var sawContainer = false
-        for scene in UIApplication.shared.connectedScenes {
-            guard let scene = scene as? UIWindowScene else { continue }
-            for window in scene.windows {
-                var controller = window.rootViewController?.presentedViewController
-                while let presented = controller {
-                    let presentation = presented.presentationController
-                        .map { NSStringFromClass(type(of: $0)) } ?? ""
-                    if NSStringFromClass(type(of: presented)).contains("ContextMenu")
-                        || presentation.contains("ContextMenu") {
-                        return presented.isBeingDismissed ? .dismissing : .present
-                    }
-                    controller = presented.presentedViewController
+    private func step() {
+        let now = CACurrentMediaTime()
+
+        guard let container else {
+            if let found = findContainer() {
+                self.container = found
+                containerBase = found.transform
+                containerSeenAt = now
+                log("dock menu: container \(name(of: found)) frame \(describe(found.frame)) "
+                    + "in \(found.window === sourceWindow ? "source" : "other") window, "
+                    + "slot \(describe(slotCenter)) icon \(Int(iconSize)) "
+                    + "safeInsets t\(Int(found.safeAreaInsets.top)) b\(Int(found.safeAreaInsets.bottom)) "
+                    + "l\(Int(found.safeAreaInsets.left)) r\(Int(found.safeAreaInsets.right))")
+            } else if let ended = pressEndedAt, now - ended > 0.8 {
+                // A tap is not worth a log line; a hold that produced no
+                // container we can recognise is.
+                if ended - pressedAt > 0.35 {
+                    log("dock menu: no context-menu container found, system menu left alone")
                 }
-                for subview in window.subviews {
-                    if isMenuContainer(subview) || subview.subviews.contains(where: isMenuContainer) {
-                        sawContainer = true
-                    }
+                stop()
+            } else if now - pressedAt > 15 {
+                stop()
+            }
+            return
+        }
+
+        guard let window = container.window else {
+            log("dock menu: gone, peak shift \(describe(peakShift)), transforms restored")
+            stop()
+            return
+        }
+        if isFrozen { return }
+
+        if platter == nil {
+            adoptPlatter(in: container, window: window)
+            if platter == nil {
+                if !didDumpHierarchy, now - containerSeenAt > 0.5 {
+                    didDumpHierarchy = true
+                    log("dock menu: no platter recognised; hierarchy: \(dump(container))")
                 }
+                return
             }
         }
-        return sawContainer ? .present : .absent
+        guard let platter, platter.window === window,
+              let drawn = Self.drawnCenter(of: platter, in: window) else {
+            // The platter left without the container: the drag has it.
+            freeze(reason: "platter left the container")
+            return
+        }
+
+        let target = targetCenter(in: window)
+        let shift = CGPoint(x: appliedShift.x + target.x - drawn.x,
+                            y: appliedShift.y + target.y - drawn.y)
+        guard abs(shift.x) <= Self.maximumShift, abs(shift.y) <= Self.maximumShift else {
+            freeze(reason: "shift \(describe(shift)) past any clamp")
+            return
+        }
+        guard abs(shift.x - appliedShift.x) > 0.01 || abs(shift.y - appliedShift.y) > 0.01 else { return }
+        apply(shift)
     }
 
-    private static func isMenuContainer(_ view: UIView) -> Bool {
-        NSStringFromClass(type(of: view)).contains("ContextMenuContainer")
+    private func apply(_ shift: CGPoint) {
+        guard let container else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        container.transform = containerBase.concatenating(
+            CGAffineTransform(translationX: shift.x, y: shift.y))
+        for backdrop in backdrops {
+            backdrop.view.transform = backdrop.base.concatenating(
+                CGAffineTransform(translationX: -shift.x, y: -shift.y))
+        }
+        CATransaction.commit()
+        appliedShift = shift
+        if hypot(shift.x, shift.y) > hypot(peakShift.x, peakShift.y) { peakShift = shift }
+    }
+
+    private func restore() {
+        guard container != nil || !backdrops.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        container?.transform = containerBase
+        for backdrop in backdrops { backdrop.view.transform = backdrop.base }
+        CATransaction.commit()
+    }
+
+    private func targetCenter(in window: UIWindow) -> CGPoint {
+        guard let sourceWindow, sourceWindow !== window else { return slotCenter }
+        return sourceWindow.convert(slotCenter, to: window)
+    }
+
+    /// Where a view's center is drawn this frame, through the
+    /// presentation layers: each layer's animated bounds, anchor,
+    /// transform and position, from the view up to the window. The model
+    /// layers would give where the morph is going, and shifting by that
+    /// at once would start the platter a clamp's width below the slot
+    /// and let it rise into place. Sublayer transforms are not read; the
+    /// menu's hierarchy has none worth the name, and one appearing would
+    /// only bias the measurement, not break it.
+    private static func drawnCenter(of view: UIView, in window: UIWindow) -> CGPoint? {
+        let first = view.layer.presentation() ?? view.layer
+        var point = CGPoint(x: first.bounds.midX, y: first.bounds.midY)
+        var current: UIView? = view
+        while let step = current, step !== window {
+            let layer = step.layer.presentation() ?? step.layer
+            let bounds = layer.bounds
+            let anchor = CGPoint(x: bounds.minX + layer.anchorPoint.x * bounds.width,
+                                 y: bounds.minY + layer.anchorPoint.y * bounds.height)
+            let turned = CGPoint(x: point.x - anchor.x, y: point.y - anchor.y)
+                .applying(CATransform3DGetAffineTransform(layer.transform))
+            point = CGPoint(x: turned.x + layer.position.x, y: turned.y + layer.position.y)
+            current = step.superview
+        }
+        return current === window ? point : nil
+    }
+
+    // MARK: Finding the system's menu
+
+    /// The container the menu is presented in, in the icon's window
+    /// first, then its scene's, then any other: multitasking has several
+    /// windows and the desktop is not always the key one. Only one
+    /// context menu is ever on screen, and this watch runs only from a
+    /// press on this icon, so a menu found now is this icon's.
+    private func findContainer() -> UIView? {
+        var windows: [UIWindow] = []
+        if let sourceWindow {
+            windows.append(sourceWindow)
+            windows += sourceWindow.windowScene?.windows.filter { $0 !== sourceWindow } ?? []
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let scene = scene as? UIWindowScene else { continue }
+            windows += scene.windows.filter { window in !windows.contains { $0 === window } }
+        }
+        for window in windows {
+            if let found = findContainer(in: window) { return found }
+        }
+        return nil
+    }
+
+    private func findContainer(in window: UIWindow) -> UIView? {
+        var controller = window.rootViewController?.presentedViewController
+        while let presented = controller {
+            let presentation = presented.presentationController.map { name(of: $0) } ?? ""
+            if name(of: presented).contains("ContextMenu") || presentation.contains("ContextMenu"),
+               presented.view.window === window {
+                return presented.view
+            }
+            controller = presented.presentedViewController
+        }
+        // The container the system adds to the window itself, or, if it
+        // has been renamed, any large context-menu view near the top of
+        // it. Large, so a hold's highlight is never taken for the menu.
+        let views = descendants(of: window, depth: 3, limit: 400)
+        if let named = views.first(where: { name(of: $0.view).contains("ContextMenuContainer") }) {
+            return named.view
+        }
+        return views.first {
+            name(of: $0.view).contains("ContextMenu")
+                && $0.view.bounds.width >= window.bounds.width / 2
+                && $0.view.bounds.height >= window.bounds.height / 2
+        }?.view
+    }
+
+    private func adoptPlatter(in container: UIView, window: UIWindow) {
+        let target = targetCenter(in: window)
+        let views = descendants(of: container, depth: 8, limit: 500).filter { !$0.view.isHidden }
+
+        func center(of view: UIView) -> CGPoint {
+            view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+        }
+        /// About the icon's size -- the platter's own bounds may carry its
+        /// glass and shadow padding, and its growth is a transform over
+        /// them -- roughly square, and near the slot it was clamped from.
+        func isIconSized(_ view: UIView, reach: CGFloat) -> Bool {
+            let size = view.bounds.size
+            guard size.width >= iconSize * 0.7, size.width <= iconSize * 2.2,
+                  size.height >= iconSize * 0.7, size.height <= iconSize * 2.2,
+                  size.width / max(size.height, 1) > 0.65,
+                  size.width / max(size.height, 1) < 1.5 else { return false }
+            let middle = center(of: view)
+            return hypot(middle.x - target.x, middle.y - target.y) <= reach
+        }
+
+        // Breadth first throughout, so the shallowest match wins: the
+        // platter itself, not the snapshot inside it.
+        var found: (view: UIView, tier: String)?
+        if let match = views.first(where: { name(of: $0.view).contains("Platter") && isIconSized($0.view, reach: 160) }) {
+            found = (match.view, "platter name")
+        } else if let match = views.first(where: {
+            name(of: $0.view).contains("ContextMenu") && name(of: $0.view).contains("Preview")
+                && isIconSized($0.view, reach: 160)
+        }) {
+            found = (match.view, "preview name")
+        } else if let match = views.first(where: {
+            isIconSized($0.view, reach: 90) && !isInsideMenuList($0.view, container: container)
+        }) {
+            found = (match.view, "icon-sized square")
+        }
+        guard let found else { return }
+
+        platter = found.view
+        backdrops = []
+        collectBackdrops(in: container, depth: 3, window: window, platter: found.view)
+        log("dock menu: platter \(name(of: found.view)) (\(found.tier)) "
+            + "bounds \(describe(found.view.bounds)) center \(describe(center(of: found.view))) "
+            + "slot \(describe(target)), backdrops "
+            + (backdrops.isEmpty ? "none" : backdrops.map { name(of: $0.view) }.joined(separator: ",")))
+    }
+
+    private func isInsideMenuList(_ view: UIView, container: UIView) -> Bool {
+        var current: UIView? = view
+        while let step = current, step !== container {
+            let stepName = name(of: step)
+            if stepName.contains("Actions") || stepName.contains("MenuList") || stepName.contains("ListView")
+                || step is UICollectionView || step is UITableView {
+                return true
+            }
+            current = step.superview
+        }
+        return false
+    }
+
+    /// The container's full-screen backdrop views, shallowest only, so a
+    /// wrapper and the blur inside it are never both shifted back. A
+    /// backdrop is named for one, is an effect view, or draws nothing
+    /// but itself -- a full-screen wrapper holding the menu must not be
+    /// taken for one, or the menu would stay where the clamp put it.
+    private func collectBackdrops(in view: UIView, depth: Int, window: UIWindow, platter: UIView) {
+        guard depth > 0 else { return }
+        for child in view.subviews where !child.isHidden {
+            let childName = name(of: child)
+            let isBackdrop = !platter.isDescendant(of: child)
+                && child.bounds.width >= window.bounds.width * 0.9
+                && child.bounds.height >= window.bounds.height * 0.9
+                && (child is UIVisualEffectView || child.subviews.isEmpty
+                    || childName.contains("Background") || childName.contains("Backdrop")
+                    || childName.contains("Blur") || childName.contains("Dim") || childName.contains("Effect"))
+            if isBackdrop {
+                backdrops.append((child, child.transform))
+            } else {
+                collectBackdrops(in: child, depth: depth - 1, window: window, platter: platter)
+            }
+        }
+    }
+
+    private func descendants(of root: UIView, depth: Int, limit: Int = 200) -> [(view: UIView, depth: Int)] {
+        var result: [(view: UIView, depth: Int)] = []
+        var queue = root.subviews.map { (view: $0, depth: 1) }
+        while !queue.isEmpty, result.count < limit {
+            let next = queue.removeFirst()
+            result.append(next)
+            if next.depth < depth {
+                queue += next.view.subviews.map { (view: $0, depth: next.depth + 1) }
+            }
+        }
+        return result
+    }
+
+    // MARK: The log
+
+    private func log(_ message: String) {
+        LCNavLog("[LCNav] %@", message)
+    }
+
+    private func name(of object: AnyObject) -> String {
+        NSStringFromClass(type(of: object))
+    }
+
+    private func describe(_ point: CGPoint) -> String {
+        String(format: "(%.1f,%.1f)", point.x, point.y)
+    }
+
+    private func describe(_ rect: CGRect) -> String {
+        String(format: "(%.0f,%.0f %.0fx%.0f)", rect.minX, rect.minY, rect.width, rect.height)
+    }
+
+    private func dump(_ root: UIView) -> String {
+        ([(view: root, depth: 0)] + descendants(of: root, depth: 4, limit: 50))
+            .map { "\(String(repeating: ".", count: $0.depth))\(name(of: $0.view))\(describe($0.view.frame))" }
+            .joined(separator: " | ")
     }
 }
 
-/// A dock icon trigger's button style: it draws nothing of its own and
-/// only reports whether the finger is on it, so the icon under it can
-/// darken as a page icon's own button darkens it.
+/// A dock icon's button style: HomeIconButtonStyle's darkening, by the
+/// same amount, and a report of whether the finger is on it, which is
+/// when HomeDockContextMenuCalibrator starts and ends its watch.
 private struct HomeDockIconButtonStyle: ButtonStyle {
     @Binding var isPressed: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .brightness(configuration.isPressed ? -0.3 : 0)
             .onChange(of: configuration.isPressed) { _, pressed in
                 isPressed = pressed
             }

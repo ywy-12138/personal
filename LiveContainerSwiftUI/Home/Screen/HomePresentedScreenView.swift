@@ -54,7 +54,7 @@ struct HomePresentedScreenView: View {
         // the window's root, so it's given again for buttons and links.
         .tint(AppAccent.color)
         .background {
-            HomeNativeZoomHost(enabled: supportsRightEdgeClose)
+            HomeNativeZoomHost(enabled: true, diagnosticLabel: diagnosticLabel)
                 .frame(width: 0, height: 0)
         }
         .onDisappear {
@@ -67,13 +67,16 @@ struct HomePresentedScreenView: View {
         size = newSize
     }
 
-    /// Only the two top-level screens the user closes with an edge swipe.
-    private var supportsRightEdgeClose: Bool {
+    /// Every screen over the Home Screen closes with the same two
+    /// edges and the same driver, an app's settings included: it was
+    /// the one cover left to the system's own left pan alone, with no
+    /// right edge at all. The driver's own navigation check keeps a
+    /// pushed page's left edge for going back, exactly as in Settings.
+    private var diagnosticLabel: String {
         switch screen {
-        case .settings, .sources:
-            return true
-        case .appSettings:
-            return false
+        case .settings: "settings"
+        case .sources: "sources"
+        case .appSettings: "appSettings"
         }
     }
 

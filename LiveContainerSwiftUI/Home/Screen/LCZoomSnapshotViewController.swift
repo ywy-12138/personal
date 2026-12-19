@@ -214,6 +214,21 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// The entrance landed under that gesture; the settled report
     /// (scans, strips-only edges) waits for the gesture to settle.
     private var settledReportPending = false
+    /// The whole close swap — fresh picture standing, guest paused,
+    /// live scene and controls aside — already done at touch-down,
+    /// before the swipe began. This is the structural half of the
+    /// first-swipe jump: Settings' began changes nothing in the
+    /// hierarchy the system anchors its dismissal on, while the
+    /// guest's used to hide the remote scene, the lights, the scrim
+    /// and the stage siblings and clear the container in that very
+    /// event, first swipe above all over a hierarchy adopted and
+    /// unhidden seconds earlier. Pre-installing the picture hidden
+    /// and flushing the transaction still left the hiding itself in
+    /// began, and the jump stayed. Now began is as still as
+    /// Settings': every change is a recognition gate and at least
+    /// one ordinary commit behind it, and a finger that leaves
+    /// without swiping puts the live window straight back.
+    private var interactionArmed = false
 
     /// A close gesture has begun: capture the scene as it is right now, hand it
     /// to `updateSnapshot`, then hide the live scene (not the whole window —
@@ -250,20 +265,94 @@ final class LCZoomSnapshotViewController: UIViewController {
         // The picture a mid-entrance swipe drives is the opening
         // snapshot already on screen; nothing is swapped under it.
         mirror.entranceInProgress = true
+        mirror.diagnosticLabel = "guest"
         mirror.onEdgeInteractionBegan = { [weak self] in
             guard let self else { return }
             self.interactionUnsettled = true
             if !self.didPresent { self.gestureBeganDuringEntrance = true }
-            self.onInteractionBegan?()
+            // Normally armed whole at touch-down and this changes
+            // nothing; only a began whose touch-down never armed
+            // (no strip door, a scan-time touch) swaps here.
+            if !self.interactionArmed {
+                self.interactionArmed = true
+                LCNavLog("[LCNav] guest swap armed late, in began")
+                self.onInteractionBegan?()
+            }
         }
         mirror.onEdgeInteractionEnded = { [weak self] progress, velocity in
             self?.interactionEnded(progress: progress, velocity: velocity)
         }
-        mirror.onEdgeTouchBegan = { [weak self] in self?.onInteractionTouchBegan?() }
+        mirror.onEdgeTouchBegan = { [weak self] in self?.edgeTouchBegan() }
+        mirror.onEdgeTouchAbandoned = { [weak self] in self?.edgeTouchAbandoned() }
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// A finger on an edge: the fresh picture, then the whole swap,
+    /// now — see `interactionArmed`. The guest pauses here too, a
+    /// recognition gate earlier than it did; a tap resumes it on
+    /// release, and the strips already claimed this touch from the
+    /// guest either way, so no guest scroll is lost that was not
+    /// lost before. Mid-entrance the picture on screen is the
+    /// opening snapshot and the capture declines; the swap still
+    /// marks the interaction in flight, so the entrance finish
+    /// defers under the finger instead of showing the live scene.
+    private func edgeTouchBegan() {
+        guard !interactionArmed, !interactionUnsettled else { return }
+        onInteractionTouchBegan?()
+        interactionArmed = true
+        LCNavLog("[LCNav] guest swap armed at touch-down entrance=%@",
+                 didPresent ? "no" : "yes")
+        onInteractionBegan?()
+    }
+
+    /// That finger left without swiping: the live window back,
+    /// through the very cancel a spring-back runs (which also runs
+    /// an entrance finish deferred under the finger).
+    private func edgeTouchAbandoned() {
+        guard interactionArmed, !interactionUnsettled else { return }
+        interactionArmed = false
+        LCNavLog("[LCNav] guest edge touch abandoned; live window restored")
+        onInteractionCancelled?()
+        flushSettledReportIfNeeded()
+    }
+
+    /// The mirror installed the moment this cover reaches a window,
+    /// through a probe view exactly as Settings' `HomeNativeZoomHost`
+    /// does — the difference that made Settings' opening
+    /// interruptible and the guest's not. The guest installed from
+    /// `viewWillAppear` only if a window was already there, and
+    /// otherwise not until `viewDidAppear`: for the whole entrance
+    /// there was often no driver on the window at all, so no edge
+    /// touch had anything to land on, whatever gates were opened.
+    /// Settings' host view installs in `didMoveToWindow`, its scan
+    /// and retries run through the animation, and the system's
+    /// dismissal targets join whenever the system installs them.
+    /// Now the guest's do too, same door, same timing.
+    private final class WindowProbeView: UIView {
+        var onWindow: ((UIWindow) -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let window { onWindow?(window) }
+        }
+    }
+
+    /// Install against the cover's topmost controller — the SwiftUI
+    /// hosting controller the system actually transitions, the role
+    /// Settings' enclosing controller has always had. The guest used
+    /// to name this child controller, so its coordinate view, its
+    /// ancestor scans and the geometry in its logs were all one
+    /// level below the view being scaled; mathematically the same
+    /// while frames coincide, and one more needless difference from
+    /// the working path when they do not (safe-area sizing of the
+    /// representable, a hosting view the system has re-framed).
+    private func installMirror(in window: UIWindow, from label: String) {
+        let presented = coverAncestor
+        LCNavLog("[LCNav] guest mirror install from %@ presented=%@",
+                 label, NSStringFromClass(type(of: presented)))
+        mirror.install(in: window, presentedController: presented)
     }
 
     override func viewDidLoad() {
@@ -273,6 +362,12 @@ final class LCZoomSnapshotViewController: UIViewController {
         // never a black flash. A cold launch has no picture and shows this.
         view.backgroundColor = .systemBackground
         if let snapshot { install(snapshot) }
+        let probe = WindowProbeView(frame: .zero)
+        probe.isUserInteractionEnabled = false
+        probe.onWindow = { [weak self] window in
+            self?.installMirror(in: window, from: "didMoveToWindow")
+        }
+        view.addSubview(probe)
     }
 
     override func viewDidLayoutSubviews() {
@@ -335,7 +430,12 @@ final class LCZoomSnapshotViewController: UIViewController {
         } else if isViewLoaded, picture.superview == nil {
             install(picture)
         }
-        picture.isHidden = true
+        // Resident and visible, under the live window whose opaque
+        // background covers it whole: a hidden picture had to be
+        // unhidden in the swap, one more render-tree change around
+        // the gesture; a standing one is simply revealed when the
+        // scene steps aside, as Settings' content always stands.
+        picture.isHidden = false
         if isViewLoaded { view.layoutIfNeeded() }
     }
 
@@ -350,7 +450,12 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// for nothing. `updateSnapshot` shows it again the moment a close
     /// begins, which is the only time it is ever seen.
     @objc func setSnapshotHidden(_ hidden: Bool) {
-        snapshot?.isHidden = hidden
+        // Deliberately never hidden any more (see `prepareSnapshot`):
+        // the live window above it is opaque, so this costs one
+        // covered layer and buys a hierarchy that does not change
+        // shape between opening, touch-down and began. The call
+        // stays so the window's restore path needs no special case.
+        snapshot?.isHidden = false
     }
 
     /// The strips' tint off while the system scales this cover, back on
@@ -373,7 +478,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         // retry is already running. `viewDidAppear` asks again, and every
         // edge touch asks once more.
         if let window = view.window {
-            mirror.install(in: window, presentedController: self)
+            installMirror(in: window, from: "viewWillAppear")
         }
     }
 
@@ -398,7 +503,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         // driver is installed by construction (it is driving), and
         // asking again would reschedule scan timers into the swipe.
         if let window = view.window, !(interactionUnsettled && gestureBeganDuringEntrance) {
-            mirror.install(in: window, presentedController: self)
+            installMirror(in: window, from: "viewDidAppear")
         }
         if !didPresent {
             didPresent = true
@@ -431,7 +536,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         // which is exactly the one whose mirror may never have been
         // installed in a window at all.
         if let window = viewIfLoaded?.window {
-            mirror.install(in: window, presentedController: self)
+            installMirror(in: window, from: "notePresentationSettled")
         }
         mirror.presentationSettled(in: viewIfLoaded?.window)
     }
@@ -493,6 +598,7 @@ final class LCZoomSnapshotViewController: UIViewController {
                 // stays armed, so teardown runs as the user's hand, once.
                 LCNavLog("[LCNav] edge swipe had no system interaction; closing the cover animated (progress %.2f)", progress)
                 self.interactionUnsettled = false
+                self.interactionArmed = false
                 self.settlePoll?.cancel()
                 self.settlePoll = nil
                 if !LCZoomCoverState.shared.dismiss(self, animated: true) {
@@ -528,6 +634,7 @@ final class LCZoomSnapshotViewController: UIViewController {
                 // stale coordinator existed.
                 LCNavLog("[LCNav] unconditional fallback: closing cover animated")
                 self.interactionUnsettled = false
+                self.interactionArmed = false
                 self.settlePoll?.cancel()
                 self.settlePoll = nil
                 if !LCZoomCoverState.shared.dismiss(self, animated: true) {
@@ -558,6 +665,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     private func settleInteraction(closed: Bool) {
         guard interactionUnsettled else { return }
         interactionUnsettled = false
+        interactionArmed = false
         gestureBeganDuringEntrance = false
         settlePoll?.cancel()
         settlePoll = nil
@@ -591,6 +699,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
         isDismissing = true
         interactionUnsettled = false
+        interactionArmed = false
         settlePoll?.cancel()
         settlePoll = nil
         onDismissed = nil
@@ -620,6 +729,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     func coverDidDismiss() {
         dismissalReported = true
         interactionUnsettled = false
+        interactionArmed = false
         settlePoll?.cancel()
         settlePoll = nil
         mirror.remove()

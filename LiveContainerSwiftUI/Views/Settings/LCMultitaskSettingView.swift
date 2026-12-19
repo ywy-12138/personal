@@ -71,55 +71,62 @@ struct LCMultitaskSettingView: View {
                 Toggle(isOn: $quickBarEnabled) {
                     Text("lc.settings.quickBar".loc)
                 }
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("lc.settings.dockWidth".loc)
-                            .foregroundColor(.primary)
-                        Spacer()
-                        Text("\(Int(dockWidth))px")
-                            .foregroundColor(.secondary)
-                            .font(.caption)
+                // The bar's own size sliders only mean anything
+                // while the bar shows: off, the section is the
+                // switch alone (the footer still says where a
+                // minimized window goes instead).
+                if quickBarEnabled {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("lc.settings.dockWidth".loc)
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text("\(Int(dockWidth))px")
+                                .foregroundColor(.secondary)
+                                .font(.caption)
+                        }
+                        Slider(value: $dockWidth, in: 20...120) {
+                            Text("lc.settings.dockWidth".loc)
+                        }
+                        .tint(.accentColor)
                     }
-                    Slider(value: $dockWidth, in: 20...120) {
-                        Text("lc.settings.dockWidth".loc)
+                    .padding(.vertical, 4)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("lc.settings.dockEarLength".loc)
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text("\(Int(dockEarLength))px")
+                                .foregroundColor(.secondary)
+                                .font(.caption)
+                        }
+                        Slider(value: $dockEarLength, in: 40...240) {
+                            Text("lc.settings.dockEarLength".loc)
+                        }
+                        .tint(.accentColor)
                     }
-                    .tint(.accentColor)
+                    .padding(.vertical, 4)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("lc.settings.dockEarWidth".loc)
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text("\(Int(dockEarWidth))px")
+                                .foregroundColor(.secondary)
+                                .font(.caption)
+                        }
+                        Slider(value: $dockEarWidth, in: 6...32) {
+                            Text("lc.settings.dockEarWidth".loc)
+                        }
+                        .tint(.accentColor)
+                    }
+                    .padding(.vertical, 4)
                 }
-                .padding(.vertical, 4)
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("lc.settings.dockEarLength".loc)
-                            .foregroundColor(.primary)
-                        Spacer()
-                        Text("\(Int(dockEarLength))px")
-                            .foregroundColor(.secondary)
-                            .font(.caption)
-                    }
-                    Slider(value: $dockEarLength, in: 40...240) {
-                        Text("lc.settings.dockEarLength".loc)
-                    }
-                    .tint(.accentColor)
-                }
-                .padding(.vertical, 4)
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("lc.settings.dockEarWidth".loc)
-                            .foregroundColor(.primary)
-                        Spacer()
-                        Text("\(Int(dockEarWidth))px")
-                            .foregroundColor(.secondary)
-                            .font(.caption)
-                    }
-                    Slider(value: $dockEarWidth, in: 6...32) {
-                        Text("lc.settings.dockEarWidth".loc)
-                    }
-                    .tint(.accentColor)
-                }
-                .padding(.vertical, 4)
             } footer: {
                 Text("lc.settings.quickBar.footer".loc)
             }
         }
+        .animation(.easeInOut(duration: 0.25), value: quickBarEnabled)
         .navigationTitle("lc.appBanner.multitask".loc)
         .navigationBarTitleDisplayMode(.inline)
     }
