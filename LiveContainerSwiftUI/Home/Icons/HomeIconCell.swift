@@ -75,8 +75,7 @@ struct HomeIconCell: View {
         let isMergeTarget = !isRecent && model.drag?.mergeTarget == item
         let isFormingGhost = model.folderFormationGhosts.contains { $0.item == item }
 
-        return Button(action: open) {
-            HomeIconContent(
+        let label = HomeIconContent(
                 item: item,
                 app: app,
                 metrics: metrics,
@@ -113,37 +112,71 @@ struct HomeIconCell: View {
                         .frame(width: metrics.iconSize, height: metrics.iconSize)
                 }
             }
-        }
-        .buttonStyle(HomeIconButtonStyle())
-        // The bounds the context menu lifts are exactly what is drawn: an
-        // icon with its name on a page, the bare icon in the dock, as a
-        // folder's and a widget's menus lift only their tile (their names
-        // are overlays, outside the tile's bounds). Reserving an empty
-        // label's height under a dock icon did the opposite of anchoring
-        // it: the dock icon itself ends just inside the bottom safe area
-        // (2.7 points inside it on a 402x874 screen), but the label-tall
-        // cell reached 16.6 points past it, and the system clamps the
-        // whole lifted preview back inside the safe area, so the icon
-        // visibly jumped up out of its slot when its menu opened.
-        .frame(width: showsLabel ? metrics.cellWidth : metrics.iconSize,
-               height: showsLabel ? metrics.cellHeight : metrics.iconSize,
-               alignment: .top)
-        .accessibilityLabel(title)
-        .homeIconMoveActions(for: item, isEnabled: !isRecent)
-        .contentShape(.contextMenuPreview, previewShape)
-        // Keep the same views attached in and out of edit mode. Switching
-        // between `content.contextMenu { ... }` and plain `content` made
-        // SwiftUI rebuild the whole icon when edit mode began, which recreated
-        // the folder glass and flashed its edges. The menu items simply go
-        // empty during edit mode; the icon's drag gesture still wins the
-        // first move.
-        .contextMenu {
-            if !model.isEditing || model.isMenuDragging {
-                HomeIconMenu(item: item, app: app, isRecent: isRecent)
-                    .environment(model)
-                    .environment(\.prefersDarkAppIcons, darkModeIcon)
+        // A page icon keeps the system's context menu, lifted preview and
+        // blurred backdrop and all. A dock icon cannot: the platter layout
+        // clamps the lifted preview inside the safe area with its own
+        // padding around it, and a dock icon ends 2.7 points inside the
+        // bottom safe area on a 402x874 screen (icon 773.3-837.3, safe
+        // edge 840), so the preview is always pushed up out of its slot
+        // by that padding less 2.7. It is not the menu's height -- there
+        // are some 700 points above the icon for a roughly 300-point menu
+        // -- and no bounds fix can help, which is why the label-tall cell,
+        // the custom cell-sized preview and the bare-icon bounds all
+        // lifted too: anything drawn inside the preview is clamped with
+        // it. SwiftUI and UIContextMenuInteraction alike expose no
+        // layout margins, anchor or clamp opt-out, and a targeted
+        // preview is still laid out by the same platter. SpringBoard
+        // does not lift its dock icons because it is not bound by the
+        // public platter layout.
+        //
+        // So the dock uses a `Menu` with a primary action instead: a tap
+        // opens the app, a hold shows the very same menu items anchored
+        // to the icon, and there is no lifted preview for the system to
+        // move -- the icon itself never leaves its slot. The costs, all
+        // visible and to be judged on device: no blurred backdrop, no
+        // icon lift or enlargement while the menu is up, and the menu
+        // anchors as a button menu does rather than as a platter.
+        // Whether the `onDrag` below still drags a dock icon out of a
+        // button menu, and how the menu behaves with its items empty in
+        // edit mode, are system behaviours no code reading settles;
+        // both need the device. Edit mode's own drag gesture is
+        // unchanged either way.
+        return Group {
+            if showsLabel {
+                Button(action: open) { label }
+                    .buttonStyle(HomeIconButtonStyle())
+                    // The bounds the context menu lifts are exactly what
+                    // is drawn: an icon with its name, as a folder's and
+                    // a widget's menus lift only their tile.
+                    .frame(width: metrics.cellWidth, height: metrics.cellHeight, alignment: .top)
+                    .contentShape(.contextMenuPreview, previewShape)
+                    // Keep the same views attached in and out of edit
+                    // mode. Switching between `content.contextMenu { ... }`
+                    // and plain `content` made SwiftUI rebuild the whole
+                    // icon when edit mode began, which recreated the
+                    // folder glass and flashed its edges. The menu items
+                    // simply go empty during edit mode; the icon's drag
+                    // gesture still wins the first move.
+                    .contextMenu { menuItems }
+            } else {
+                // The dock, the only place an icon shows no name. The
+                // same view in and out of edit mode, its items simply
+                // empty while editing, for the reason above.
+                Menu {
+                    menuItems
+                } label: {
+                    label
+                } primaryAction: {
+                    open()
+                }
+                .menuIndicator(.hidden)
+                .modifier(HomeDockMenuOrder())
+                .buttonStyle(HomeIconButtonStyle())
+                .frame(width: metrics.iconSize, height: metrics.iconSize, alignment: .top)
             }
         }
+        .accessibilityLabel(title)
+        .homeIconMoveActions(for: item, isEnabled: !isRecent)
         // Lets the icon be dragged out of its menu, which starts edit mode.
         // UIKit draws nothing under the finger: the Home Screen's own lifted
         // icon follows it, through HomeIconDropDelegate. Whether a recent app
@@ -200,6 +233,18 @@ struct HomeIconCell: View {
     /// doesn't show.
     private var title: String {
         model.title(of: item)
+    }
+
+    /// This icon's menu, shared by a page icon's context menu and a dock
+    /// icon's anchored menu: the same items either way, and none while
+    /// editing, unless the icon is being dragged out of its menu.
+    @ViewBuilder
+    private var menuItems: some View {
+        if !model.isEditing || model.isMenuDragging {
+            HomeIconMenu(item: item, app: app, isRecent: isRecent)
+                .environment(model)
+                .environment(\.prefersDarkAppIcons, darkModeIcon)
+        }
     }
 
     /// Whether this is a folder's icon while the folder is open over the Home
@@ -338,6 +383,19 @@ struct HomeIconCell: View {
 
     private func requestRemoval() {
         model.requestRemoval(of: item)
+    }
+}
+
+/// A dock menu's items in the order they are written, top to bottom, as
+/// a page icon's context menu shows them. A button menu opening upward
+/// would otherwise reverse them to put the first item nearest the icon.
+private struct HomeDockMenuOrder: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.menuOrder(.fixed)
+        } else {
+            content
+        }
     }
 }
 

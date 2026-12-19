@@ -33,14 +33,24 @@ enum LCEdgeSide { case left, right }
 /// proven to follow the finger, so the guest now uses that shape verbatim
 /// and the strips are reduced to touch arbitration.
 final class LCEdgeSensorView: UIView {
-    /// 1/255 of white, one place only: still a non-clear pixel (the
-    /// "a clear view does not claim touches over the guest scene"
-    /// assumption keeps all its margin), a quarter of the 0.01 that
-    /// showed as a pale band down the right edge of a dark app.
-    /// During the close interaction itself the tint goes fully clear
-    /// (see `setStripTintVisible`) — a background-colour change never
-    /// cancels a touch; only hidden / alpha < 0.01 / interaction off do.
-    static var tint: UIColor { UIColor(white: 1, alpha: 0.004) }
+    /// Fully clear. Even 0.004 white (about 1/255) showed on device as a
+    /// pale 24-point band with a sharp inner edge over dark guests — an
+    /// OLED's true black makes the first step above black visible, and
+    /// the strip draws nothing else (no contents, border, shadow or
+    /// blur), so the tint was the whole of it. UIKit hit testing never
+    /// looks at `backgroundColor`: `hitTest` skips only hidden views,
+    /// views with `alpha < 0.01` and interaction-off views, and this
+    /// strip keeps `alpha = 1`, interaction on and its own
+    /// `point(inside:)`, sitting above the scene view in the host
+    /// window — so the host's hit test should claim the touch before
+    /// any deferral to the guest is considered. "Should", not proven:
+    /// whether the scene's event-deferring path adds a pixel/colour
+    /// test of its own over a remote scene is not documented, and the
+    /// earlier non-clear tint rested on that unproven worry. This
+    /// needs a device check (both edges, level 1 and level 2); if a
+    /// clear strip ever fails to claim there, the fallback is the
+    /// smallest non-clear tint, at the cost of the visible band.
+    static var tint: UIColor { .clear }
     let side: LCEdgeSide
     /// Left only: true unless the guest is confirmed able to go back.
     var shouldClaim: (() -> Bool)?
@@ -48,13 +58,11 @@ final class LCEdgeSensorView: UIView {
     init(side: LCEdgeSide) {
         self.side = side
         super.init(frame: .zero)
-        // The same faintest tint the drag strip carries, and nothing else:
-        // a fully clear view does not claim touches over the guest scene in
-        // this window stack. A stretched near-clear `layer.contents` pixel
-        // was added here on a touch-deferring theory and was plainly
-        // visible as a pale band down the right edge on device, while the
-        // plain tinted top strip claims its touches fine — so one layer,
-        // like the top strip, view alpha untouched, not opaque.
+        // Clear, and nothing else: no `layer.contents` (a stretched
+        // near-clear pixel was plainly visible as a pale band on
+        // device), no border, shadow or blur. View alpha stays 1 —
+        // that, not the background colour, is what `hitTest` checks
+        // (see `tint`). Not opaque, so nothing is composited at all.
         backgroundColor = Self.tint
         alpha = 1
         isOpaque = false
@@ -220,6 +228,47 @@ final class HomeNativeZoomMirror {
         return result
     }
 
+    /// The view whose coordinate space bare `translation` reports in:
+    /// the *presented* controller's view, never a child of it.
+    ///
+    /// Device getters proved the system reads the bare `translation`
+    /// property, no view attached: the view in the log was
+    /// `PresentationHostingView` for Settings and a plain `UIView`
+    /// for the guest, and the guest's presented controller is a
+    /// SwiftUI hosting controller exactly like Settings' — the
+    /// snapshot controller is its `UIViewControllerRepresentable`
+    /// child, a controller UIKit's presentation never names. So
+    /// that `UIView` was not the system's choice; it was our own
+    /// `coordinateView`, substituted inside the bare getter, and
+    /// the one input where guest and Settings still differed in
+    /// kind: Settings converted through the very view the system
+    /// presented (and transforms, or pointedly does not), the
+    /// guest through a descendant inside SwiftUI's content, whose
+    /// accumulated transform is whatever the zoom, the hosting
+    /// flip and the representable's layout make of it frame by
+    /// frame. Walking to the top of the parent chain names the
+    /// same role on both paths by construction — Settings'
+    /// hosting controller has no parent and stands unchanged —
+    /// so the system's readings can no longer diverge here,
+    /// whichever layer the private transition really transforms.
+    private func resolvedCoordinateView() -> UIView? {
+        guard var top = presentedController else { return nil }
+        while let parent = top.parent { top = parent }
+        return top.viewIfLoaded ?? presentedController?.viewIfLoaded
+    }
+
+    /// Point the driver at that view, and keep the presented
+    /// child beside it for the frame log alone, so one device log
+    /// shows both conversions and both transforms and says
+    /// outright whether they ever differed.
+    private func applyCoordinateView() {
+        guard let driver else { return }
+        let resolved = resolvedCoordinateView()
+        if let resolved { driver.coordinateView = resolved }
+        let child = presentedController?.viewIfLoaded
+        driver.diagChildView = (child === driver.coordinateView) ? nil : child
+    }
+
     /// Our driver just began: who else is already driving? The
     /// delegate allows simultaneous recognition on purpose (refusing
     /// it would let a bystander cancel the edge swipe), so a system
@@ -246,6 +295,10 @@ final class HomeNativeZoomMirror {
     /// calls this.
     func presentationSettled(in window: UIWindow?) {
         edgeInteractionEnabled = true
+        // The parent chain is certainly complete now, whatever it
+        // was at viewWillAppear: the coordinate view is re-resolved
+        // to the presented hosting view before any finger can land.
+        applyCoordinateView()
         guard let window, !strips.isEmpty else { return }
         suppressZoomEdgePans(in: window)
         attempt(in: window)
@@ -352,6 +405,7 @@ final class HomeNativeZoomMirror {
             // system gesture can claim this touch while a snapshot is
             // being taken); the picture now, of the screen exactly as
             // the finger found it, then the pinch scan.
+            self.applyCoordinateView()
             self.onEdgeTouchBegan?()
             guard !self.isInstalledFlag else { return }
             self.attempt(in: window)
@@ -396,7 +450,7 @@ final class HomeNativeZoomMirror {
             // sane (s 0.960 -> 0.58, t horizontal, centroid fixed) and
             // the picture still ran to the corner, so the divergence
             // is in what the system reads, not in these numbers.
-            driver?.coordinateView = presentedController.view
+            applyCoordinateView()
         }
         if installedWindow === window, isInstalledFlag { return true }
         // `installedWindow` is the window this mirror is working in, set
@@ -409,12 +463,14 @@ final class HomeNativeZoomMirror {
         // may take down; a guest cover's mirror lives and dies with its
         // snapshot controller, strips included.
         if strips.isEmpty { Self.active = self }
-        self.presentedController = presentedController
+        // Never let a controllerless ask wipe the one already known:
+        // the coordinate view and every ancestor scan hang off it.
+        if let presentedController { self.presentedController = presentedController }
         if !strips.isEmpty { ensureWindowDriver(in: window) }
         // The driver may have been made just now, after the
         // coordinate view above was offered to nobody.
-        if let presentedController = self.presentedController {
-            driver?.coordinateView = presentedController.view
+        if self.presentedController != nil {
+            applyCoordinateView()
         }
 
         // 系统左缘 pan 可能比捏合驱动晚装上，也可能被系统重新启用，
@@ -502,7 +558,12 @@ final class HomeNativeZoomMirror {
         // presented view's coordinate space for translation, the system
         // pinch the delegate must never run alongside, and its targets
         // for the one last changed update on release.
-        driver?.coordinateView = presentedController?.view ?? window
+        applyCoordinateView()
+        if driver?.coordinateView == nil { driver?.coordinateView = window }
+        LCNavLog("[LCNav] coordinate view=%@ presentedChild=%@ guest=%@",
+              driver?.coordinateView.map { NSStringFromClass(type(of: $0)) } ?? "nil",
+              presentedController.map { NSStringFromClass(type(of: $0)) } ?? "nil",
+              strips.isEmpty ? "no" : "yes")
         driver?.systemPinch = source
         driver?.systemTargets = pairs.map { (target: $0.target, action: $0.action) }
         nativePinch = source
@@ -1009,18 +1070,36 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// measuring. Frames and getter callers, both capped.
     private var diagFrames: [String] = []
     private var diagGetters: [(kind: String, view: String, near: UInt, far: UInt)] = []
+    /// The presented child the guest used to convert through
+    /// (nil for Settings, where it is the coordinate view itself):
+    /// frame log only, never an input.
+    weak var diagChildView: UIView?
 
     @inline(never)
-    private func diagRecordGetter(_ kind: String, view: UIView?) {
-        guard hasBegun, diagGetters.count < 8 else { return }
+    private func diagRecordGetter(_ kind: String, view: UIView?, result: CGPoint? = nil) {
+        guard hasBegun, diagGetters.count < 12 else { return }
         // Return addresses only, resolved at flush: `callStackSymbols`
         // symbolicates the whole stack here, mid-gesture. Two frames
         // up is the getter's caller on one path and the getter itself
         // on the other (`translation` passes through `translation(in:)`),
         // so both are kept and the log can tell.
         let stack = Thread.callStackReturnAddresses
+        // Class alone could not tell the presented hosting view
+        // from a descendant of it, nor a transformed layer from an
+        // untouched one: frame, own transform and the value really
+        // handed back go in, so the log holds the system's reading
+        // itself, not a recomputation of it.
+        let described = view.map { v in
+            String(format: "%@ f=(%.0f,%.0f,%.0f,%.0f) tr=(a%.3f b%.3f c%.3f d%.3f tx%.0f ty%.0f) win=%@",
+                   NSStringFromClass(type(of: v)),
+                   v.frame.origin.x, v.frame.origin.y, v.frame.width, v.frame.height,
+                   v.transform.a, v.transform.b, v.transform.c, v.transform.d,
+                   v.transform.tx, v.transform.ty,
+                   v.window == nil ? "nil" : "yes")
+        } ?? "nil"
+        let value = result.map { String(format: " -> (%.1f,%.1f)", $0.x, $0.y) } ?? ""
         diagGetters.append((kind,
-                            view.map { NSStringFromClass(type(of: $0)) } ?? "nil",
+                            described + value,
                             stack.count > 2 ? stack[2].uintValue : 0,
                             stack.count > 3 ? stack[3].uintValue : 0))
     }
@@ -1319,17 +1398,39 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // that used to diverge, not just on our own numbers.
             // Converted inline: `translation(in:)` would record a
             // diagnostic getter call of our own making.
-            let converted: CGPoint = {
-                guard let coordinateView, coordinateView !== window else { return currentTranslation }
-                let origin = window.convert(CGPoint.zero, to: coordinateView)
-                let moved = window.convert(currentTranslation, to: coordinateView)
+            func vector(through view: UIView?) -> CGPoint {
+                guard let view, view !== window else { return currentTranslation }
+                let origin = window.convert(CGPoint.zero, to: view)
+                let moved = window.convert(currentTranslation, to: view)
                 return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
-            }()
+            }
+            let converted = vector(through: coordinateView)
+            // tk: the same vector through the presented child the
+            // guest converted through until now. tc == tk every
+            // frame would clear the coordinate view outright and
+            // send the next round elsewhere; a gap between them is
+            // the divergence itself, measured. cvtr/chtr are each
+            // view's own transform scale, so the log also says
+            // which layer the system is really transforming.
+            let childConverted = vector(through: diagChildView)
+            // pf: the presented view's frame in the window as this
+            // frame is handed over (the previous frame's result) --
+            // the picture's real place, against the inputs above it.
+            // Inputs sane and pf in the corner names the system's
+            // side; pf tracking the inputs clears it.
+            let presentedFrame = coordinateView.map { $0.convert($0.bounds, to: window) } ?? .zero
             diagFrames.append(String(
-                format: "f%d st=%d s=%.3f t=(%.1f,%.1f) tc=(%.1f,%.1f) c=(%.0f,%.0f) v=%.2f travel=%.0f x=%.0f y=%.0f",
+                format: "f%d st=%d s=%.3f t=(%.1f,%.1f) tc=(%.1f,%.1f) tk=(%.1f,%.1f) cvtr=(%.3f,%.3f,%.0f,%.0f) chtr=(%.3f,%.3f,%.0f,%.0f) pf=(%.0f,%.0f,%.0f,%.0f) c=(%.0f,%.0f) v=%.2f travel=%.0f x=%.0f y=%.0f",
                 diagFrames.count, state.rawValue, currentScale,
                 currentTranslation.x, currentTranslation.y,
                 converted.x, converted.y,
+                childConverted.x, childConverted.y,
+                coordinateView?.transform.a ?? 1, coordinateView?.transform.d ?? 1,
+                coordinateView?.transform.tx ?? 0, coordinateView?.transform.ty ?? 0,
+                diagChildView?.transform.a ?? 1, diagChildView?.transform.d ?? 1,
+                diagChildView?.transform.tx ?? 0, diagChildView?.transform.ty ?? 0,
+                presentedFrame.origin.x, presentedFrame.origin.y,
+                presentedFrame.width, presentedFrame.height,
                 reportedPoint.x, reportedPoint.y, currentVelocity,
                 travel, point.x, point.y))
         }
@@ -1446,24 +1547,29 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     // `_UITransformGestureRecognizer` 的 handlePinch: 会读取 translation / rotation
     // 等组合手势属性；补上这些 selector，避免 unrecognized selector 崩溃。
     @objc var translation: CGPoint {
-        get { translation(in: coordinateView) }
+        get { translation(in: coordinateView, source: "translation(bare)") }
         set { currentTranslation = newValue }
     }
 
     @objc func translationInView(_ view: UIView?) -> CGPoint {
-        translation(in: view)
+        translation(in: view, source: "translationInView:")
     }
 
     /// Reports the translation in the requested view's coordinate space. The
     /// SwiftUI-hosted Settings/Sources view is vertically flipped, so returning
     /// the window-space y directly made the zoomed screen move opposite the
     /// finger vertically while horizontal movement stayed correct.
-    private func translation(in view: UIView?) -> CGPoint {
-        diagRecordGetter("translation", view: view)
-        guard let window, let view, view !== window else { return currentTranslation }
-        let origin = window.convert(CGPoint.zero, to: view)
-        let moved = window.convert(currentTranslation, to: view)
-        return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
+    private func translation(in view: UIView?, source: String) -> CGPoint {
+        let result: CGPoint
+        if let window, let view, view !== window {
+            let origin = window.convert(CGPoint.zero, to: view)
+            let moved = window.convert(currentTranslation, to: view)
+            result = CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
+        } else {
+            result = currentTranslation
+        }
+        diagRecordGetter(source, view: view, result: result)
+        return result
     }
 
     @objc func setTranslation(_ translation: CGPoint, in view: UIView?) {
@@ -1482,7 +1588,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // direction theory -- one more left-only divergence from the
         // working path, in the one getter whose sign the interaction
         // could extrapolate from.
-        CGPoint(x: currentVelocity * 300, y: 0)
+        let result = CGPoint(x: currentVelocity * 300, y: 0)
+        diagRecordGetter("velocityInView:", view: view, result: result)
+        return result
     }
 
     override var velocity: CGFloat {
@@ -1497,17 +1605,35 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // 和 3.8.88 一样：只要收到过触摸，结束时也持续返回最后的手指位置。
         // 松手后系统收尾动画仍会读取这个位置来决定图标落点，结束后清掉
         // 就会退回 super（0,0 左上角），让缩回图标的动画变得很别扭。
-        diagRecordGetter("locationOfTouch", view: view)
-        guard hasLocation, let window else { return super.location(ofTouch: touchIndex, in: view) }
-        guard let view, view !== window else { return reportedPoint }
-        return window.convert(reportedPoint, to: view)
+        guard hasLocation, let window else {
+            let fallback = super.location(ofTouch: touchIndex, in: view)
+            diagRecordGetter("locationOfTouch(super)", view: view, result: fallback)
+            return fallback
+        }
+        let result: CGPoint
+        if let view, view !== window {
+            result = window.convert(reportedPoint, to: view)
+        } else {
+            result = reportedPoint
+        }
+        diagRecordGetter("locationOfTouch", view: view, result: result)
+        return result
     }
 
     override func location(in view: UIView?) -> CGPoint {
-        diagRecordGetter("location", view: view)
-        guard hasLocation, let window else { return super.location(in: view) }
-        guard let view, view !== window else { return reportedPoint }
-        return window.convert(reportedPoint, to: view)
+        guard hasLocation, let window else {
+            let fallback = super.location(in: view)
+            diagRecordGetter("location(super)", view: view, result: fallback)
+            return fallback
+        }
+        let result: CGPoint
+        if let view, view !== window {
+            result = window.convert(reportedPoint, to: view)
+        } else {
+            result = reportedPoint
+        }
+        diagRecordGetter("location", view: view, result: result)
+        return result
     }
 }
 

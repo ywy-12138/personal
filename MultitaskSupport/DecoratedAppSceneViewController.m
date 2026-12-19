@@ -604,15 +604,18 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // iOS 26 the capsule is a thin material blur, as zContainer
     // falls back.
     LCTrafficLightsView *lightsView = [[LCTrafficLightsView alloc] initWithFrame:CGRectMake(0, 0, 41, 22)];
-    // The faintest tint: fully clear views do not claim
-    // touches over the guest scene in this window stack (the
-    // drag strip carries the same tint), and the glass below
-    // takes no touches itself, so without it only the dots'
-    // own pixels were reliably the capsule's and near misses
-    // fell through to the app, which then shrank the controls
-    // instead. Not clipped to the capsule's shape, so the
-    // glass keeps whatever shadow it casts past its frame.
-    lightsView.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
+    // Fully clear. 1% white showed as a faint rectangle's
+    // corners past the capsule over a dark guest (the edge
+    // strips' 0.4% already read as a pale band on device).
+    // UIKit hit testing never looks at backgroundColor -- it
+    // skips only hidden, interaction-off and alpha < 0.01
+    // views -- and this view's own pointInside/hitTest claim
+    // its slop by geometry, so near misses stay the capsule's
+    // with view alpha 1. Not opaque, and not clipped to the
+    // capsule's shape, so the glass keeps whatever shadow it
+    // casts past its frame.
+    lightsView.backgroundColor = UIColor.clearColor;
+    lightsView.opaque = NO;
     self.lightsView = lightsView;
     UIVisualEffect *lightsEffect;
     if (@available(iOS 26.0, *)) {
@@ -948,10 +951,14 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // its slot by layoutTrafficLightsAnimated:.
 - (UIButton *)trafficLightButtonWithColor:(UIColor *)color action:(SEL)action {
     UIButton *button = [LCTrafficLightButton buttonWithType:UIButtonTypeCustom];
-    // Load-bearing tint, as on the capsule itself: the button's
-    // whole hit frame must claim its touches over the guest,
-    // not just the dot drawn in its middle.
-    button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
+    // Clear, as the capsule itself: hit testing reads view
+    // alpha (1 here), never the background colour, and the
+    // capsule routes expanded touches to the nearest button
+    // by geometry, so the whole hit frame still claims its
+    // touches, not just the dot drawn in its middle. The old
+    // 1% white only lightened the glass in button-sized patches.
+    button.backgroundColor = UIColor.clearColor;
+    button.opaque = NO;
     UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 6, 6)];
     dot.backgroundColor = color;
     dot.layer.cornerRadius = 3;
@@ -1680,13 +1687,21 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // it — the guest is told to keep this strip clear, so its own
     // top UI sits below it — and takes the touches that drag the
     // window, which a gesture on the window itself never sees
-    // because scene touches go straight to the guest. The faintest
-    // tint, not fully clear: fully clear views do not claim touches
-    // in this window stack (see the tap-outside scrim). Touches
-    // below the strip are the app's, untouched. Full screen the
-    // strip hides and the app has its whole top edge.
+    // because scene touches go straight to the guest. Fully
+    // clear: 1% white over a 44-point full-width strip reads as
+    // a pale band with a sharp lower edge over a dark guest
+    // (the edge strips' 0.4% already did on device). UIKit hit
+    // testing never looks at backgroundColor -- it skips only
+    // hidden, interaction-off and alpha < 0.01 views -- so with
+    // view alpha 1 this strip above the scene view still claims
+    // its touches first; whether the scene's event-deferring
+    // path adds a colour test of its own is undocumented and
+    // needs the same device check as the clear edge strips.
+    // Touches below the strip are the app's, untouched. Full
+    // screen the strip hides and the app has its whole top edge.
     UIView *topStrip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, LCWindowTopStripHeight)];
-    topStrip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
+    topStrip.backgroundColor = UIColor.clearColor;
+    topStrip.opaque = NO;
     topStrip.hidden = _isMaximized;
     UIPanGestureRecognizer *moveGesture = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveWindow:)];
     moveGesture.minimumNumberOfTouches = 1;
