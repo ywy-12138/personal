@@ -21,6 +21,10 @@ API_AVAILABLE(ios(16.0))
 /// Whether the system's zoom presentation is up for this window (the snapshot
 /// picture standing in for the live guest while the system animates).
 @property(nonatomic, readonly) BOOL isZoomPresented;
+/// Termination was asked for, or the process once ran and no longer does:
+/// a window no tap should ever bring back. A fresh window whose pid has
+/// not been assigned yet is not dead.
+@property(nonatomic, readonly) BOOL lc_isDead;
 /// Opens a full-screen window through the system's zoom transition, growing
 /// out of `rect`: a snapshot of the window is presented by iOS itself, and the
 /// live window is shown the moment that entrance finishes.
@@ -42,6 +46,9 @@ API_AVAILABLE(ios(16.0))
 /// whole screen meanwhile, the partner goes back to its half.
 - (void)prepareToReturnToStage;
 - (void)minimizeWindow;
+/// Brings the window back out of its multitask dock icon, the way it went
+/// in (zc's flyer animation).
+- (void)restoreFromDock;
 - (void)minimizeWindowPiP;
 - (void)unminimizeWindowPiP;
 - (void)updateVerticalConstraints;

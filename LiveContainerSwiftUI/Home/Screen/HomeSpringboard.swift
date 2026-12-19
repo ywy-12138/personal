@@ -82,6 +82,8 @@ struct HomeSpringboard: View {
 
             HomeLiftedIcon(metrics: metrics)
 
+            HomeFolderFormationOverlay(metrics: metrics)
+
             if let zoom = model.launchZoom {
                 HomeLaunchZoomView(zoom: zoom, metrics: metrics)
                     .id(zoom.id)
@@ -128,6 +130,70 @@ struct HomeSpringboard: View {
         model.metrics = metrics
         if !SharedModel.isPhone {
             model.padMetrics = metrics
+        }
+    }
+}
+
+
+/// Draws the icons that shrink from full size into the first places of a
+/// newly forming folder, while the drop that forms it is finishing.
+struct HomeFolderFormationOverlay: View {
+    let metrics: HomeMetrics
+
+    @Environment(HomeScreenModel.self) private var model
+    @Environment(\.prefersDarkAppIcons) private var darkModeIcon
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(model.folderFormationGhosts) { ghost in
+                HomeFolderFormationGhostView(ghost: ghost, metrics: metrics,
+                                             app: app(for: ghost.item), darkModeIcon: darkModeIcon)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func app(for item: HomeItem) -> LCAppModel? {
+        guard case .app(let key) = item else { return nil }
+        return model.apps[key]
+    }
+}
+
+private struct HomeFolderFormationGhostView: View {
+    let ghost: HomeFolderFormationGhost
+    let metrics: HomeMetrics
+    let app: LCAppModel?
+    let darkModeIcon: Bool
+
+    @State private var settled = false
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            // The glass folder the drop opened around the target icon
+            // shrinks onto the tile the finished folder takes, so the folder
+            // that appears is this one, settled — instead of the glass
+            // vanishing and a new folder appearing in its place.
+            if ghost.showsGlass {
+                Color.clear
+                    .frame(width: metrics.iconSize, height: metrics.iconSize)
+                    .homeFolderGlass(cornerRadius: metrics.iconCornerRadius)
+                    .scaleEffect(settled ? ghost.glassEndScale : ghost.glassStartScale)
+                    // Stays on the tile the folder takes: only its size
+                    // shrinks, so the folder never slides about while it forms.
+                    .position(ghost.startCenter)
+            }
+            HomeIconContent(item: ghost.item, app: app, metrics: metrics, showsLabel: false, darkModeIcon: darkModeIcon)
+                .frame(width: metrics.iconSize, height: metrics.iconSize)
+                .scaleEffect(settled ? ghost.endScale : ghost.startScale)
+                .position(settled ? ghost.endCenter : ghost.startCenter)
+                .shadow(color: .black.opacity(settled ? 0 : 0.16), radius: 10, y: 5)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear {
+            withAnimation(HomeDesign.drop) {
+                settled = true
+            }
         }
     }
 }

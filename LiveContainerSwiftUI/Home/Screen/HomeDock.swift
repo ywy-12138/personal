@@ -66,8 +66,16 @@ struct HomeDock: View {
             .accessibilityHidden(true)
 
             ForEach(model.dockPlacements) { placement in
+                let center = phoneCenter(of: placement.slot, contents: contents)
                 cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics)
-                    .position(phoneCenter(of: placement.slot, contents: contents))
+                    // Place with an offset, not `.position`: `.position` gives
+                    // the cell a screen-sized layout frame, so UIKit anchored
+                    // its context-menu preview near the middle of the display
+                    // instead of over the dock slot. Align the top of the
+                    // cell's icon (not the whole label-tall cell) with the
+                    // dock slot.
+                    .offset(x: center.x - iconMetrics.cellWidth / 2,
+                            y: center.y - iconMetrics.iconSize / 2)
             }
         }
     }
@@ -126,7 +134,9 @@ struct HomeDock: View {
                 ForEach(model.dockPlacements) { placement in
                     cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics, contentScale: contentScale)
                         .padDockReflowing { icon in
-                            icon.position(place(at: placement.slot.dockIndex, in: dock))
+                            let center = place(at: placement.slot.dockIndex, in: dock)
+                            icon.offset(x: center.x - iconMetrics.cellWidth / 2,
+                                        y: center.y - iconMetrics.iconSize / 2)
                         }
                 }
             }
@@ -136,7 +146,9 @@ struct HomeDock: View {
                     cell(item, isLifted: false, metrics: iconMetrics, contentScale: contentScale, isRecent: true)
                         .transition(.scale(scale: HomeDesign.padDockRecentHiddenScale).combined(with: .opacity))
                         .padDockReflowing { icon in
-                            icon.position(place(at: index, in: dock))
+                            let center = place(at: index, in: dock)
+                            icon.offset(x: center.x - iconMetrics.cellWidth / 2,
+                                        y: center.y - iconMetrics.iconSize / 2)
                         }
                 }
             }

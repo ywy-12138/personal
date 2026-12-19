@@ -68,13 +68,37 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     @objc static let shared = LCZoomCoverState()
 
     struct Cover: Identifiable {
-        /// The desktop item id (`HomeItem.id`) of the real icon.
-        let id: String
+        /// Unique per presentation, never the icon's id: the same app
+        /// reopened while its unanimated dismissal was still settling
+        /// handed `fullScreenCover(item:)` an item with the id it was
+        /// already dismissing, which SwiftUI may treat as the same item
+        /// and simply not present again — a red-dot close, then an icon
+        /// that does nothing.
+        let id = UUID()
+        /// The desktop item id (`HomeItem.id`) of the real icon, what the
+        /// zoom transition names as its source.
+        let sourceID: String
         let controller: LCZoomSnapshotViewController
     }
-    @Published var cover: Cover?
-    /// The controller most recently up, for onDismiss (which carries no item).
-    private(set) weak var lastController: LCZoomSnapshotViewController?
+    @Published var cover: Cover? {
+        didSet {
+            // Whoever leaves queues for onDismiss, in leaving order —
+            // code clearing the item and SwiftUI clearing it for the
+            // system's own dismissal both pass through here.
+            if let old = oldValue, cover?.controller !== old.controller,
+               !awaitingDismiss.contains(where: { $0 === old.controller }) {
+                awaitingDismiss.append(old.controller)
+            }
+        }
+    }
+    /// Controllers whose cover has left and whose onDismiss has not been
+    /// claimed yet. onDismiss carries no item, and "the controller most
+    /// recently up" named the wrong one whenever a dismissal reported
+    /// late: red dot, a quick tap putting a new cover up, then the old
+    /// cover's onDismiss arriving and tearing the new window down as if
+    /// the user had swiped it home. A queue can only ever claim a
+    /// controller that actually left, oldest first.
+    private var awaitingDismiss: [LCZoomSnapshotViewController] = []
     /// Which desktop icon each bundle id was last tapped from, noted by the
     /// Home Screen at tap time (only when that icon is actually on screen).
     /// The window — created layers below, or brought forward, or maximised
@@ -110,13 +134,20 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     @objc(presentController:sourceID:animated:)
     func present(_ controller: LCZoomSnapshotViewController, sourceID: String, animated: Bool) -> Bool {
         guard cover == nil else { return false }
-        lastController = controller
+        // An unanimated removal may never call onDismiss at all; its
+        // controller was settled by the fallback in `dismissZoom`, and
+        // leaving it at the head of the queue would let it swallow the
+        // next cover's onDismiss. Settled entries go when a new cover
+        // rises — if that missing onDismiss does land late after all,
+        // the new cover is still up and not in the queue, so the claim
+        // finds nothing and touches nothing.
+        awaitingDismiss.removeAll { $0.dismissalReported }
         if animated {
-            cover = Cover(id: sourceID, controller: controller)
+            cover = Cover(sourceID: sourceID, controller: controller)
         } else {
             var transaction = Transaction()
             transaction.disablesAnimations = true
-            withTransaction(transaction) { cover = Cover(id: sourceID, controller: controller) }
+            withTransaction(transaction) { cover = Cover(sourceID: sourceID, controller: controller) }
         }
         return true
     }
@@ -134,11 +165,12 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         }
         return true
     }
-    /// SwiftUI's `onDismiss`: the cover is fully gone.
-    func coverDidDismiss(_ controller: LCZoomSnapshotViewController) {
-        if cover?.controller === controller { cover = nil }
-        if lastController === controller { lastController = nil }
-        controller.coverDidDismiss()
+    /// SwiftUI's `onDismiss`: a cover is fully gone. Claimed from the
+    /// queue of controllers that left, oldest first — never the cover
+    /// currently up, which a late report used to tear down.
+    func handleCoverOnDismiss() {
+        guard !awaitingDismiss.isEmpty else { return }
+        awaitingDismiss.removeFirst().coverDidDismiss()
     }
 }
 
@@ -163,6 +195,10 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// A code dismissal's completion, run by the cover's onDismiss.
     private var pendingDismissCompletion: (() -> Void)?
 
+    /// This controller's one dismissal report has run (the cover's
+    /// onDismiss, or the unanimated fallback when none came). The cover
+    /// state drops settled controllers from its onDismiss queue.
+    private(set) var dismissalReported = false
     private let mirror = HomeNativeZoomMirror()
     private var isDismissing = false
     /// A close gesture ran and its outcome is not settled yet: the live window
@@ -176,6 +212,10 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// the strip carrying the gesture is in it, and hiding it would cancel the
     /// touch mid-swipe).
     @objc var onInteractionBegan: (() -> Void)?
+    /// A finger landed on an edge strip, swipe or not: capture the close
+    /// picture now, so a swipe's first moved frame does not pay for a
+    /// synchronous remote-scene snapshot.
+    @objc var onInteractionTouchBegan: (() -> Void)?
     /// That gesture ended without closing: the window must show itself again.
     @objc var onInteractionCancelled: (() -> Void)?
     /// The presentation is gone by the user's hand: the app is back home.
@@ -205,6 +245,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         mirror.onEdgeInteractionEnded = { [weak self] progress, velocity in
             self?.interactionEnded(progress: progress, velocity: velocity)
         }
+        mirror.onEdgeTouchBegan = { [weak self] in self?.onInteractionTouchBegan?() }
     }
 
     required init?(coder: NSCoder) {
@@ -267,6 +308,12 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// begins, which is the only time it is ever seen.
     @objc func setSnapshotHidden(_ hidden: Bool) {
         snapshot?.isHidden = hidden
+    }
+
+    /// The strips' tint off while the system scales this cover, back on
+    /// with the live window (see the mirror).
+    @objc func setEdgeSensorTintVisible(_ visible: Bool) {
+        mirror.setStripTintVisible(visible)
     }
 
     /// The two edge sensors (left, right), for the window to place inside its
@@ -461,6 +508,7 @@ final class LCZoomSnapshotViewController: UIViewController {
             // already took it down): nothing to wait for.
             let done = pendingDismissCompletion
             pendingDismissCompletion = nil
+            dismissalReported = true
             done?()
         } else if !animated {
             // An unanimated cover removal may not call onDismiss at all;
@@ -468,6 +516,7 @@ final class LCZoomSnapshotViewController: UIViewController {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let done = self.pendingDismissCompletion else { return }
                 self.pendingDismissCompletion = nil
+                self.dismissalReported = true
                 done()
             }
         }
@@ -476,6 +525,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// The SwiftUI cover is fully gone, whichever way it went. Exactly one
     /// report runs: a code dismissal's completion, or the user's hand.
     func coverDidDismiss() {
+        dismissalReported = true
         interactionUnsettled = false
         settlePoll?.cancel()
         settlePoll = nil

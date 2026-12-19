@@ -68,6 +68,17 @@ static const CGFloat LCLightsExpandedSlopRight = 22;
 static const CGFloat LCLightsExpandedSlopBottom = 18;
 static const CGSize LCLightsButtonHitSize = {32, 44};
 static const CGFloat LCWindowCornerRadius = 28;
+// Tucking a floating window into the screen edge (zc2.0 side pull): past
+// half the window out of the safe area, or flung sideways, it tucks away
+// leaving a sliver with a glass handle; a tap or pull brings it back.
+static const CGFloat LCStashTabWidth = 30.0;
+static const CGFloat LCStashFlingVelocity = 1100.0;
+static const CGFloat LCStashOffscreenShare = 0.5;
+static const CGFloat LCStashReturnMargin = 6.0;
+// Going into / coming out of the multitask dock: the window's picture
+// travels to/from its icon in the dock (zc's flyer animation).
+static const NSTimeInterval LCDockAnimationDuration = 0.45;
+static const CGFloat LCDockFadeShare = 0.35;
 // The gap between the two halves of a split screen, where the
 // divider pill sits. Kept narrow; the divider's touch area reaches
 // into the windows around the pill instead.
@@ -254,6 +265,10 @@ static CGFloat LCSplitRatio = 0.5;
 @property(nonatomic) UITapGestureRecognizer *lightsTapGesture;
 @property(nonatomic) NSArray<UIButton *> *trafficButtons;
 @property(nonatomic) NSArray<UIView *> *trafficDots;
+/// The iPad-style glyphs inside the enlarged red/yellow/green buttons
+/// (xmark / minus / diagonal expand arrows). Hidden while the capsule is
+/// closed, they show only when the controls are expanded.
+@property(nonatomic) NSArray<UIImageView *> *trafficGlyphs;
 @property(nonatomic) BOOL lightsExpanded;
 /// Counts timed collapses/hides, so only the latest one's timer
 /// acts; any interaction with the controls cancels the pending one
@@ -280,6 +295,15 @@ static CGFloat LCSplitRatio = 0.5;
 @property(nonatomic) NSInteger splitPickerSlot;
 @property(nonatomic) bool isAppTerminationRequested;
 @property(nonatomic) BOOL isMinimizing;
+/// Tucked into the left or right screen edge, showing only a sliver with a
+/// glass handle; a tap or pull brings it back out.
+@property(nonatomic, readwrite) BOOL isStashed;
+/// Whether a tucked-away window is tucked into the left side.
+@property(nonatomic) BOOL stashesLeft;
+/// The handle over the sliver left on screen while stashed.
+@property(nonatomic) UIVisualEffectView *stashTab;
+/// The picture of the window while it flies into the multitask dock.
+@property(nonatomic, weak) UIView *dockFlyer;
 /// The system zoom presentation standing in for this window: a snapshot
 /// picture the system grows out of the icon and shrinks back into.
 @property(nonatomic, strong) LCZoomSnapshotViewController *zoomSnapshotVC;
@@ -295,6 +319,10 @@ static CGFloat LCSplitRatio = 0.5;
 /// The one cached picture of the scene: retaken before every close, grown back
 /// out of the icon on a reopen. Nil until the guest has shown a frame.
 @property(nonatomic, strong) UIView *lastZoomSnapshotView;
+/// When the picture above was captured at an edge touch-down, so the
+/// swipe that follows can use it instead of capturing again on its
+/// first moved frame. 0 when no touch-down capture is standing.
+@property(nonatomic) NSTimeInterval zoomSnapshotCapturedAt;
 /// Whether this window's share is in the manager's zoom count, so it is added
 /// and removed exactly once however the presentation ends.
 @property(nonatomic) BOOL zoomCountedInManager;
@@ -393,6 +421,9 @@ static CGFloat LCSplitRatio = 0.5;
 /// coordinates, so each move applies its own delta.
 @property(nonatomic) CGPoint lastResizeLocation;
 - (UIButton *)trafficLightButtonWithColor:(UIColor *)color action:(SEL)action;
+- (void)trafficLightButtonTapped:(UIButton *)sender;
+- (void)bounceTrafficLightAtIndex:(NSInteger)index;
+- (void)performTrafficLightActionAtIndex:(NSInteger)index;
 - (void)layoutTrafficLightsAnimated:(BOOL)animated;
 - (void)setLightsExpanded:(BOOL)expanded animated:(BOOL)animated;
 - (void)updateLightsVisibility;
@@ -418,6 +449,8 @@ static CGFloat LCSplitRatio = 0.5;
 - (void)lc_removeZoomEdgeStrips;
 - (void)lc_restoreLiveParts;
 - (void)lc_beginZoomInteraction;
+- (void)lc_prepareZoomInteraction;
+- (void)lc_finishCloseWindow;
 - (void)lc_resumeLiveAfterZoomCancel;
 - (DecoratedAppSceneViewController *)lc_otherZoomPresentedWindow;
 - (void)lc_hideSiblingsForZoom;
@@ -467,6 +500,19 @@ static CGFloat LCSplitRatio = 0.5;
 - (UIEdgeInsets)updateMaximizedSafeAreaWithSettings:(UIMutableApplicationSceneSettings *)settings;
 - (void)updateMaximizedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings;
 - (void)updateWindowedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings;
+- (UIView *)pictureOfWindow;
+- (void)hideInDock;
+- (void)restoreFromDock;
+- (CGFloat)scaleIntoRect:(CGRect)rect;
+- (CGRect)stashArea;
+- (NSInteger)stashSideForVelocity:(CGPoint)velocity flung:(BOOL)flung;
+- (CGRect)stashedFrameIntoLeftSide:(BOOL)left fromFrame:(CGRect)frame;
+- (CGRect)frameOutOfStash:(CGRect)frame;
+- (void)stashIntoLeftSide:(BOOL)left;
+- (void)unstashAnimated:(BOOL)animated;
+- (void)leaveStashForDrag;
+- (void)stashTabTapped;
+- (void)showStashTab;
 + (DecoratedAppSceneViewController *)windowInSnapSlot:(NSInteger)slot hostView:(UIView *)hostView excluding:(DecoratedAppSceneViewController *)excluded;
 + (CGFloat)clampedSplitRatio:(CGFloat)ratio length:(CGFloat)length;
 @end
@@ -586,9 +632,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     NSArray<NSString *> *lightLabels = @[@"Close", @"Minimize", @"Full Screen"];
     NSMutableArray<UIButton *> *trafficButtons = [NSMutableArray array];
     NSMutableArray<UIView *> *trafficDots = [NSMutableArray array];
+    NSMutableArray<UIImageView *> *trafficGlyphs = [NSMutableArray array];
+    NSArray<NSString *> *glyphSymbols = @[@"xmark", @"minus", @"arrow.up.left.and.arrow.down.right"];
     for (NSInteger index = 0; index < 3; index++) {
-        SEL action = index == 0 ? @selector(closeWindow) : index == 1 ? @selector(minimizeWindow) : @selector(maximizeWindow);
-        UIButton *button = [self trafficLightButtonWithColor:mutedColors[index] action:action];
+        UIButton *button = [self trafficLightButtonWithColor:mutedColors[index] action:@selector(trafficLightButtonTapped:)];
+        button.tag = index;
         if (index == 2) {
             // Green: the wider right slop, so a finger
             // overshooting the capsule's right end still
@@ -599,12 +647,27 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // Closed, the capsule as a whole takes the tap that opens
         // it; the buttons only take taps open.
         button.userInteractionEnabled = NO;
+        // iPadOS-style glyph inside the dot: shown only in the
+        // enlarged 18pt controls. Added after the dot so the
+        // dot stays button.subviews.firstObject.
+        UIImage *symbol = [UIImage systemImageNamed:glyphSymbols[index]
+                                 withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:8.5
+                                                                                                     weight:UIImageSymbolWeightBold]];
+        UIImageView *glyph = [[UIImageView alloc] initWithImage:symbol];
+        glyph.contentMode = UIViewContentModeScaleAspectFit;
+        glyph.tintColor = [UIColor colorWithWhite:0 alpha:0.78];
+        glyph.userInteractionEnabled = NO;
+        glyph.alpha = 0;
+        glyph.hidden = YES;
+        [button addSubview:glyph];
         [lightsView addSubview:button];
         [trafficButtons addObject:button];
         [trafficDots addObject:button.subviews.firstObject];
+        [trafficGlyphs addObject:glyph];
     }
     self.trafficButtons = trafficButtons;
     self.trafficDots = trafficDots;
+    self.trafficGlyphs = trafficGlyphs;
     lightsView.buttons = trafficButtons;
     lightsView.accessibilityLabel = @"Window Controls";
     UITapGestureRecognizer *lightsTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(lightsCapsuleTapped)];
@@ -888,6 +951,64 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     return button;
 }
 
+// A tap on an expanded control gives that colour's dot (and the glyph
+// inside it) an iPad-style rubbery pop before the action runs, so red
+// closing or yellow minimizing still shows the press.
+- (void)trafficLightButtonTapped:(UIButton *)sender {
+    NSInteger index = sender.tag;
+    if (index < 0 || index >= (NSInteger)self.trafficButtons.count) {
+        index = [self.trafficButtons indexOfObject:sender];
+    }
+    if (index == NSNotFound) return;
+    if (!self.lightsExpanded) return;
+    // The control acts on the tap itself: the pop is a flourish on the dot,
+    // not a wait before the window closes or minimizes. The action runs on
+    // the next turn of the run loop only so the pop has a frame to start in.
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        [self bounceTrafficLightAtIndex:index];
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf performTrafficLightActionAtIndex:index];
+    });
+}
+
+- (void)bounceTrafficLightAtIndex:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)self.trafficDots.count) return;
+    UIView *dot = self.trafficDots[index];
+    CAKeyframeAnimation *pop = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    // Swell quickly, overshoot smaller than rest, rebound past rest,
+    // then settle: the q弹 feel of iPadOS's window controls.
+    pop.values = @[@1.0, @1.34, @0.90, @1.08, @1.0];
+    pop.keyTimes = @[@0.0, @0.26, @0.50, @0.74, @1.0];
+    pop.duration = 0.42;
+    pop.timingFunctions = @[
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]
+    ];
+    [dot.layer removeAnimationForKey:@"lcTrafficPop"];
+    [dot.layer addAnimation:[pop copy] forKey:@"lcTrafficPop"];
+    if (index < (NSInteger)self.trafficGlyphs.count) {
+        UIImageView *glyph = self.trafficGlyphs[index];
+        if (!glyph.hidden) {
+            [glyph.layer removeAnimationForKey:@"lcTrafficPop"];
+            [glyph.layer addAnimation:[pop copy] forKey:@"lcTrafficPop"];
+        }
+    }
+}
+
+- (void)performTrafficLightActionAtIndex:(NSInteger)index {
+    if (index == 0) {
+        [self closeWindow];
+    } else if (index == 1) {
+        [self minimizeWindow];
+    } else if (index == 2) {
+        [self maximizeWindow];
+    }
+}
+
 // Places the capsule and lays its dots out for the closed or open
 // state, with zContainer's phone metrics: open 80x32 at (12, 10);
 // closed 41x22 at (21, 15) — zContainer's iPad closed x, a little
@@ -1028,6 +1149,20 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             }
             dot.backgroundColor = colors[index];
             dot.layer.cornerRadius = dotSide / 2;
+            if (index < (NSInteger)self.trafficGlyphs.count) {
+                UIImageView *glyph = self.trafficGlyphs[index];
+                if (expanded) {
+                    CGFloat glyphSide = 9.5;
+                    glyph.hidden = NO;
+                    glyph.alpha = 0.78;
+                    glyph.frame = CGRectMake(CGRectGetMidX(dot.frame) - glyphSide / 2,
+                                             CGRectGetMidY(dot.frame) - glyphSide / 2,
+                                             glyphSide, glyphSide);
+                } else {
+                    glyph.alpha = 0;
+                    glyph.hidden = YES;
+                }
+            }
         }
     };
     if (!animated || UIAccessibilityIsReduceMotionEnabled()) {
@@ -1071,6 +1206,19 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// space; full screen there is no strip and the capsule alone
 /// floats over the app's top-left, below the time.
 - (void)updateLightsVisibility {
+    if (self.isStashed) {
+        // Tucked into a side: the handle covers the sliver the controls
+        // would sit on; they come back with the window.
+        if (self.topStripView) {
+            self.topStripView.hidden = YES;
+        }
+        self.lightsView.hidden = YES;
+        self.resizeHandle.alpha = 0;
+        if (self.stashTab && self.stashTab.superview == self.view) {
+            [self.view bringSubviewToFront:self.stashTab];
+        }
+        return;
+    }
     if (self.topStripView) {
         self.topStripView.hidden = self.isMaximized;
         [self.view bringSubviewToFront:self.topStripView];
@@ -2206,6 +2354,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }];
         return;
     }
+    if (self.isStashed) {
+        [self unstashAnimated:NO];
+    }
     [self dismissLights];
     [self hideSnapPreview];
     [self dismissSplitPicker];
@@ -2279,6 +2430,16 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 - (BOOL)isZoomPresented {
     return self.zoomSnapshotVC != nil;
+}
+
+- (BOOL)lc_isDead {
+    // Asked to terminate (the red dot, SIGTERM still in flight), or a
+    // process that once had a pid and is gone — whose exit report can be
+    // lost for good when the scene's delegate was cleared on the way out
+    // of the window, leaving this window in the dock's list to be
+    // "brought back" by every later tap instead of a fresh launch.
+    return _isAppTerminationRequested
+        || (self.appSceneVC.pid > 0 && !self.appSceneVC.isAppRunning);
 }
 
 - (void)setZoomIconRect:(CGRect)zoomIconRect {
@@ -2476,6 +2637,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // The live scene is what shows now; the full-screen picture under it
     // leaves the render tree until a close capture shows it again.
     [self.zoomSnapshotVC setSnapshotHidden:YES];
+    // The strips' faint tint back with the live window (clear while the
+    // system scaled the cover). Every return passes here — spring-back,
+    // entrance, cleanup — and a nil controller simply has no strips.
+    [self.zoomSnapshotVC setEdgeSensorTintVisible:YES];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     [self updateLightsVisibility];
     if (self.zoomEdgeStrips.count == 2) {
@@ -2559,6 +2724,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // A close gesture started: the picture is retaken now, of exactly what is
     // on screen, and only then does the live scene step aside for it.
     vc.onInteractionBegan = ^{ [weakSelf lc_beginZoomInteraction]; };
+    vc.onInteractionTouchBegan = ^{ [weakSelf lc_prepareZoomInteraction]; };
     vc.onInteractionCancelled = ^{ [weakSelf lc_resumeLiveAfterZoomCancel]; };
     __weak LCZoomSnapshotViewController *weakVC = vc;
     vc.onDismissed = ^{
@@ -2672,15 +2838,42 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.zoomHiddenSiblings = nil;
 }
 
-/// A close gesture has the finger: fresh picture first, then the scene and the
+/// A finger landed on an edge strip: take the close picture now, hide
+/// nothing. A tap that never becomes a swipe has cost one capture and
+/// changed nothing on screen; a swipe's first moved frame no longer
+/// waits on a synchronous remote-scene snapshot before the system gets
+/// its began.
+- (void)lc_prepareZoomInteraction {
+    if (!self.zoomSnapshotVC || self.zoomInteractionInFlight) return;
+    UIView *before = self.lastZoomSnapshotView;
+    UIView *captured = [self lc_captureZoomSnapshot];
+    // Only a picture really taken now is stamped: a failed capture hands
+    // the last one back, and stamping that would pass a stale screen off
+    // as this instant's.
+    self.zoomSnapshotCapturedAt = (captured && captured != before)
+        ? CFAbsoluteTimeGetCurrent() : 0;
+}
+
+/// A close gesture has the finger: the picture first, then the scene and the
 /// controls step aside. The window itself stays visible and clear — the strip
 /// carrying the gesture is inside it, and hiding the window would cancel the
 /// touch the system is being driven by.
 - (void)lc_beginZoomInteraction {
     if (!self.zoomSnapshotVC) return;
     self.zoomInteractionInFlight = YES;
+    // The touch-down picture when it is this touch's (the screen exactly
+    // as the finger found it), a fresh capture otherwise.
+    BOOL fresh = self.zoomSnapshotCapturedAt > 0
+        && CFAbsoluteTimeGetCurrent() - self.zoomSnapshotCapturedAt < 0.6
+        && self.lastZoomSnapshotView;
+    self.zoomSnapshotCapturedAt = 0;
     // updateSnapshot also shows the picture again, hidden while live.
-    [self.zoomSnapshotVC updateSnapshot:[self lc_captureZoomSnapshot]];
+    [self.zoomSnapshotVC updateSnapshot:fresh ? self.lastZoomSnapshotView
+                                               : [self lc_captureZoomSnapshot]];
+    // The strips stay in the container carrying the touch — hiding one
+    // would cancel it — but their tint goes clear, so no band scales
+    // along with the cover. Colour only; the touch is untouched.
+    [self.zoomSnapshotVC setEdgeSensorTintVisible:NO];
     [self lc_hideSiblingsForZoom];
     self.appSceneVC.view.hidden = YES;
     self.lightsView.hidden = YES;
@@ -2840,11 +3033,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [[MultitaskDockManager shared] ensureWindowHostingViewOnStage];
     [self refreshSplitDivider];
     [[MultitaskDockManager shared] updateStatusBarFix];
-    // The dock never changed state while the presentation was up, so a
-    // tap-outside scrim or backdrop from before it can still be standing
-    // over the desktop this window just came back to — the first tap
-    // home would be eaten collapsing a dock nobody expanded.
-    [[MultitaskDockManager shared] lc_syncTapOutsideScrim];
+    // No tap-outside scrim to re-sync here: the zc dock never raises one
+    // (the window's own scrim is dropped with the window above).
 }
 
 /// A window that has just become full screen by some path other than opening —
@@ -2860,10 +3050,33 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 - (void)closeWindow {
     // The app is leaving: take its zoom presentation down at once, never
-    // animating a picture of something that is about to stop existing.
+    // animating a picture of something that is about to stop existing —
+    // and only then terminate. Terminating in the same breath raced the
+    // presentation's asynchronous cleanup: the window was still out of
+    // its window with the scene's delegate cleared, so a guest that died
+    // quickly reported its exit to nobody, stayed in the dock's list,
+    // and every later tap brought the corpse back instead of launching.
+    // The unanimated completion is guaranteed (onDismiss, or its
+    // fallback), with the window back on stage and the delegate restored.
     if (self.zoomSnapshotVC) {
-        [self lc_closeFullScreenWithZoomAnimated:NO completion:nil];
+        __weak typeof(self) weakSelf = self;
+        [self lc_closeFullScreenWithZoomAnimated:NO completion:^{
+            [weakSelf lc_finishCloseWindow];
+        }];
+        return;
     }
+    [self lc_finishCloseWindow];
+}
+
+- (void)lc_finishCloseWindow {
+    // Once: a second close landing while the first termination is in
+    // flight must not promote partners or terminate twice.
+    if (_isAppTerminationRequested) return;
+    if (self.stashTab) {
+        [self.stashTab removeFromSuperview];
+        self.stashTab = nil;
+    }
+    self.isStashed = NO;
     [self cancelLightsAutoDismiss];
     [self hideSnapPreview];
     [self dismissSplitPicker];
@@ -2896,69 +3109,142 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         return;
     }
     self.isOpeningIntoSplitSlot = NO;
-    // Minimizing one half: the other takes the whole screen
-    // until this window comes back to its half.
+    // Minimizing one half: the other takes the whole screen until this
+    // window comes back to its half.
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
-    self.isMinimizing = YES;
-    // The window shrinks back into the floating dock — its frame
-    // flies to the dock's square and its corners close to an
-    // icon's, fading only near the end — mirroring the entrance.
-    // Afterwards frame and corners are restored and only the
-    // hidden state remains, for the entrance animation to take
-    // over from. With no dock up, it shrinks in place.
-    CGRect target = [[MultitaskDockManager shared] dockHomeRect];
-    if (CGRectIsEmpty(target) || !self.view.window) {
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-            self.view.alpha = 0;
-            self.view.transform = CGAffineTransformMakeScale(0.1, 0.1);
-        } completion:^(BOOL finished) {
-            self.isMinimizing = NO;
-            if (!finished) return;
-            self.view.hidden = YES;
-            // A window that leaves the stage drops its tap-outside
-            // scrim with it — a hidden window must never carry one
-            // back in when it returns.
-            [self setTapOutsideScrimVisible:NO];
-            self.view.transform = CGAffineTransformIdentity;
-            [self.view.superview sendSubviewToBack:self.view];
-            [self refreshSplitDivider];
-            [[MultitaskDockManager shared] updateStatusBarFix];
-        }];
+    // zc's minimize: a picture of the window goes into the dock in its
+    // place, and the window itself hides at once, untouched — nothing that
+    // moves or resizes the window meanwhile can throw the animation off, and
+    // the app isn't scaled on the way.
+    [self.view.layer removeAllAnimations];
+    self.view.transform = CGAffineTransformIdentity;
+    self.view.alpha = 1;
+    UIView *hostView = self.view.superview;
+    UIView *flyer = hostView ? [self pictureOfWindow] : nil;
+    if (flyer) {
+        // Over the other windows, under the dock it goes into.
+        [hostView addSubview:flyer];
+    }
+    [self hideInDock];
+    if (!flyer) return;
+    self.dockFlyer = flyer;
+
+    void (^landed)(BOOL) = ^(BOOL finished) {
+        [flyer removeFromSuperview];
+    };
+    CGRect icon = [MultitaskDockManager.shared iconFrameForAppUUID:self.dataUUID in:hostView];
+    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    if (CGRectIsNull(icon) || reduceMotion) {
+        // With no dock showing, or with Reduce Motion on, it fades away
+        // where it is.
+        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+            flyer.alpha = 0;
+            if (!reduceMotion) {
+                flyer.transform = CGAffineTransformMakeScale(0.85, 0.85);
+            }
+        } completion:landed];
         return;
     }
-    CGRect origFrame = self.view.frame;
-    CGFloat origCornerRadius = self.view.layer.cornerRadius;
-    CGRect targetInSuperview = [self.view.superview convertRect:target fromView:self.view.window];
-    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
-        self.view.frame = targetInSuperview;
-        self.view.layer.cornerRadius = targetInSuperview.size.height * 0.22;
-        // The scene's layers follow the host's radius down
-        // to the icon's, so its corners do not poke past
-        // the shrinking window; the radii the guest itself
-        // was told stay the window state's.
-        self.appSceneVC.view.layer.cornerRadius = targetInSuperview.size.height * 0.22;
-        self.appSceneVC.contentView.layer.cornerRadius = targetInSuperview.size.height * 0.22;
+    // Into its app's icon, as a Mac window goes into the Dock: it shrinks
+    // as it sets off, follows into the icon, and fades there.
+    CGFloat scale = [self scaleIntoRect:icon];
+    [UIView animateWithDuration:LCDockAnimationDuration delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        flyer.center = CGPointMake(CGRectGetMidX(icon), CGRectGetMidY(icon));
+    } completion:landed];
+    [UIView animateWithDuration:LCDockAnimationDuration delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        flyer.transform = CGAffineTransformMakeScale(scale, scale);
     } completion:nil];
-    [UIView animateWithDuration:0.12 delay:0.18 options:UIViewAnimationOptionCurveEaseIn animations:^{
+    [UIView animateWithDuration:LCDockAnimationDuration * LCDockFadeShare delay:LCDockAnimationDuration * (1 - LCDockFadeShare) options:UIViewAnimationOptionCurveEaseIn animations:^{
+        flyer.alpha = 0;
+    } completion:nil];
+}
+
+/// A picture of the window where it is, with its corners and shadow, to go
+/// into the dock in its place. Nil when there's nothing to picture.
+- (UIView *)pictureOfWindow {
+    if (CGRectIsEmpty(self.view.bounds)) return nil;
+    UIView *picture = [self.view snapshotViewAfterScreenUpdates:NO];
+    if (!picture) return nil;
+    UIView *flyer = [[UIView alloc] initWithFrame:self.view.frame];
+    flyer.userInteractionEnabled = NO;
+    picture.frame = flyer.bounds;
+    [flyer addSubview:picture];
+    // The picture stops at the window's edges, so its shadow goes around it.
+    CALayer *windowLayer = self.view.layer;
+    flyer.layer.shadowColor = windowLayer.shadowColor;
+    flyer.layer.shadowOpacity = windowLayer.shadowOpacity;
+    flyer.layer.shadowRadius = windowLayer.shadowRadius;
+    flyer.layer.shadowOffset = windowLayer.shadowOffset;
+    flyer.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:flyer.bounds cornerRadius:windowLayer.cornerRadius].CGPath;
+    return flyer;
+}
+
+/// Hides the window as it goes into the dock, and sends it behind the
+/// others, so the dock brings it back in front.
+- (void)hideInDock {
+    self.isMinimizing = NO;
+    self.view.hidden = YES;
+    // A window that leaves the stage drops its tap-outside scrim with it —
+    // a hidden window must never carry one back in when it returns.
+    [self setTapOutsideScrimVisible:NO];
+    [self.view.superview sendSubviewToBack:self.view];
+    // A tucked-away window comes back out while it's hidden, so it shows on
+    // screen when the multitask dock brings it back.
+    if (self.isStashed) {
+        [self unstashAnimated:NO];
+    }
+    [self refreshSplitDivider];
+    [[MultitaskDockManager shared] updateStatusBarFix];
+}
+
+- (void)restoreFromDock {
+    // A window brought back before its picture reached the dock comes
+    // straight back out.
+    [self.dockFlyer removeFromSuperview];
+    [self.view.layer removeAllAnimations];
+    self.view.transform = CGAffineTransformIdentity;
+    UIView *hostView = self.view.superview;
+    CGRect icon = hostView ? [MultitaskDockManager.shared iconFrameForAppUUID:self.dataUUID in:hostView] : CGRectNull;
+    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    UIViewAnimationOptions options = UIViewAnimationOptionAllowUserInteraction;
+    if (CGRectIsNull(icon) || reduceMotion) {
+        // With no dock showing, or with Reduce Motion on, it fades in where
+        // it is.
         self.view.alpha = 0;
-    } completion:^(BOOL finished) {
-        // Restored unconditionally: this can run synchronously
-        // from a removeAllAnimations as the window comes back to
-        // the front (finished=NO), and the entrance animation
-        // reads view.frame right after.
-        self.isMinimizing = NO;
-        self.view.hidden = YES;
-        [self setTapOutsideScrimVisible:NO];
-        self.view.frame = origFrame;
-        self.view.layer.cornerRadius = origCornerRadius;
-        self.appSceneVC.view.layer.cornerRadius = origCornerRadius;
-        self.appSceneVC.contentView.layer.cornerRadius = origCornerRadius;
-        self.view.layer.masksToBounds = YES;
+        if (!reduceMotion) {
+            self.view.transform = CGAffineTransformMakeScale(0.85, 0.85);
+        }
+        self.view.hidden = NO;
+        [UIView animateWithDuration:0.25 delay:0 options:options | UIViewAnimationOptionCurveEaseOut animations:^{
+            self.view.alpha = 1;
+            self.view.transform = CGAffineTransformIdentity;
+        } completion:nil];
+        return;
+    }
+    // Out of its app's icon, the way it went in: it leaves the icon small
+    // and grows as it gets back to where it was. Its size stays as it is, so
+    // the app isn't resized on the way.
+    CGPoint center = self.view.center;
+    self.view.center = CGPointMake(CGRectGetMidX(icon), CGRectGetMidY(icon));
+    CGFloat scale = [self scaleIntoRect:icon];
+    self.view.transform = CGAffineTransformMakeScale(scale, scale);
+    self.view.alpha = 0;
+    self.view.hidden = NO;
+    [UIView animateWithDuration:LCDockAnimationDuration delay:0 options:options | UIViewAnimationOptionCurveEaseInOut animations:^{
+        self.view.center = center;
+    } completion:nil];
+    [UIView animateWithDuration:LCDockAnimationDuration delay:0 options:options | UIViewAnimationOptionCurveEaseIn animations:^{
         self.view.transform = CGAffineTransformIdentity;
-        [self.view.superview sendSubviewToBack:self.view];
-        [self refreshSplitDivider];
-        [[MultitaskDockManager shared] updateStatusBarFix];
-    }];
+    } completion:nil];
+    [UIView animateWithDuration:LCDockAnimationDuration * LCDockFadeShare delay:0 options:options | UIViewAnimationOptionCurveEaseOut animations:^{
+        self.view.alpha = 1;
+    } completion:nil];
+}
+
+/// How much to shrink the window for it to fit in `rect`.
+- (CGFloat)scaleIntoRect:(CGRect)rect {
+    CGSize size = self.view.bounds.size;
+    return MIN(rect.size.width, rect.size.height) / MAX(MAX(size.width, size.height), 1);
 }
 
 - (void)minimizeWindowPiP {
@@ -3063,6 +3349,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [[MultitaskDockManager shared] updateStatusBarFix];
         }];
     } else {
+        if (self.isStashed) {
+            [self unstashAnimated:NO];
+        }
         if (self.snapSlot == 0) {
             // Where 小窗 returns to from full screen.
             self.frameBeforeSnap = self.view.frame;
@@ -3129,6 +3418,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self clearSplitLinkageMarkersForPartnerUUID:self.dataUUID];
         MultitaskDockManager *dock = [MultitaskDockManager shared];
         [dock removeRunningApp:self.dataUUID];
+        if (self.stashTab) {
+            [self.stashTab removeFromSuperview];
+            self.stashTab = nil;
+        }
+        self.isStashed = NO;
+        self.dockFlyer = nil;
 
         [self cancelLightsAutoDismiss];
         [self dismissSplitPicker];
@@ -3255,6 +3550,174 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [[MultitaskDockManager shared] toggleDockCollapse];
 }
 
+#pragma mark - Tucking away (zc2.0 side pull)
+
+/// The screen's safe area, in the view the windows are in.
+- (CGRect)lc_screenSafeArea {
+    UIView *hostView = self.view.superview;
+    CGRect bounds = hostView ? hostView.bounds : self.view.window.bounds;
+    if (CGRectIsEmpty(bounds)) {
+        bounds = UIScreen.mainScreen.bounds;
+    }
+    return UIEdgeInsetsInsetRect(bounds, self.view.window.safeAreaInsets);
+}
+
+/// The part of the screen a window tucks against: its safe area.
+- (CGRect)stashArea {
+    return [self lc_screenSafeArea];
+}
+
+/// Which side to tuck the window into as it's let go: the side it's flung
+/// toward, or the one it's past half way. -1 for the left, 1 for the right,
+/// 0 for neither.
+- (NSInteger)stashSideForVelocity:(CGPoint)velocity flung:(BOOL)flung {
+    if (flung) {
+        return velocity.x < 0 ? -1 : 1;
+    }
+    CGRect area = [self stashArea];
+    CGRect frame = self.view.frame;
+    if (frame.size.width <= 0) {
+        return 0;
+    }
+    if ((CGRectGetMinX(area) - CGRectGetMinX(frame)) / frame.size.width >= LCStashOffscreenShare) {
+        return -1;
+    }
+    if ((CGRectGetMaxX(frame) - CGRectGetMaxX(area)) / frame.size.width >= LCStashOffscreenShare) {
+        return 1;
+    }
+    return 0;
+}
+
+/// Where a window tucked into a side sits: past it, all but the handle, at
+/// the same height.
+- (CGRect)stashedFrameIntoLeftSide:(BOOL)left fromFrame:(CGRect)frame {
+    CGRect area = [self stashArea];
+    frame.origin.x = left ? CGRectGetMinX(area) - frame.size.width + LCStashTabWidth : CGRectGetMaxX(area) - LCStashTabWidth;
+    frame.origin.y = MAX(CGRectGetMinY(area), MIN(frame.origin.y, CGRectGetMaxY(area) - frame.size.height));
+    return frame;
+}
+
+/// Where a window brought back out of a side sits: fully on screen, against
+/// that side, at the same height.
+- (CGRect)frameOutOfStash:(CGRect)frame {
+    CGRect area = [self stashArea];
+    if (frame.size.width >= area.size.width - LCStashReturnMargin * 2) {
+        frame.origin.x = CGRectGetMinX(area);
+    } else {
+        frame.origin.x = self.stashesLeft ? CGRectGetMinX(area) + LCStashReturnMargin : CGRectGetMaxX(area) - frame.size.width - LCStashReturnMargin;
+    }
+    frame.origin.y = MAX(CGRectGetMinY(area), MIN(frame.origin.y, CGRectGetMaxY(area) - frame.size.height));
+    return frame;
+}
+
+/// Tucks the window into a side, as iPadOS tucks away a Stage Manager window.
+- (void)stashIntoLeftSide:(BOOL)left {
+    self.isStashed = YES;
+    self.stashesLeft = left;
+    [self showStashTab];
+    CGRect frame = [self stashedFrameIntoLeftSide:left fromFrame:self.view.frame];
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        self.view.frame = frame;
+        self.stashTab.alpha = 1;
+        self.resizeHandle.alpha = 0;
+        [self updateLightsVisibility];
+    } completion:nil];
+}
+
+- (void)unstashAnimated:(BOOL)animated {
+    if (!self.isStashed) {
+        return;
+    }
+    self.isStashed = NO;
+    CGRect frame = [self frameOutOfStash:self.view.frame];
+    UIView *tab = self.stashTab;
+    void (^changes)(void) = ^{
+        self.view.frame = frame;
+        tab.alpha = 0;
+        self.resizeHandle.alpha = self.isMaximized ? 0 : 1;
+        [self updateLightsVisibility];
+    };
+    void (^completion)(BOOL) = ^(BOOL finished) {
+        if (!self.isStashed) {
+            [tab removeFromSuperview];
+        }
+    };
+    if (animated) {
+        [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:changes completion:completion];
+    } else {
+        changes();
+        completion(YES);
+    }
+    [self updateOriginalFrame];
+    [self layoutTrafficLightsAnimated:NO];
+}
+
+/// A drag on the handle pulls the window out wherever the finger takes it.
+- (void)leaveStashForDrag {
+    self.isStashed = NO;
+    UIView *tab = self.stashTab;
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        tab.alpha = 0;
+        self.resizeHandle.alpha = 1;
+        [self updateLightsVisibility];
+    } completion:^(BOOL finished) {
+        if (!self.isStashed) {
+            [tab removeFromSuperview];
+        }
+    }];
+}
+
+- (void)stashTabTapped {
+    [self unstashAnimated:YES];
+}
+
+/// The handle over the sliver of a tucked-away window left on screen: glass,
+/// with a chevron pointing back onto the screen.
+- (void)showStashTab {
+    if (!self.stashTab) {
+        UIVisualEffectView *tab = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
+        tab.clipsToBounds = YES;
+        tab.layer.cornerRadius = LCWindowCornerRadius;
+        tab.layer.cornerCurve = kCACornerCurveContinuous;
+        tab.alpha = 0;
+
+        UIImageView *chevron = [[UIImageView alloc] init];
+        chevron.translatesAutoresizingMaskIntoConstraints = NO;
+        chevron.tintColor = [UIColor colorWithWhite:1.0 alpha:0.9];
+        chevron.tag = 1;
+        [tab.contentView addSubview:chevron];
+        [NSLayoutConstraint activateConstraints:@[
+            [chevron.centerXAnchor constraintEqualToAnchor:tab.contentView.centerXAnchor],
+            [chevron.centerYAnchor constraintEqualToAnchor:tab.contentView.centerYAnchor],
+        ]];
+
+        [tab addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(stashTabTapped)]];
+        UIPanGestureRecognizer *pull = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveWindow:)];
+        pull.maximumNumberOfTouches = 1;
+        [tab addGestureRecognizer:pull];
+
+        tab.isAccessibilityElement = YES;
+        tab.accessibilityTraits = UIAccessibilityTraitButton;
+        self.stashTab = tab;
+    }
+    UIVisualEffectView *tab = self.stashTab;
+    BOOL left = self.stashesLeft;
+    CGRect bounds = self.view.bounds;
+    // Over the part left on screen, rounded on that side as the window is.
+    tab.frame = left ? CGRectMake(bounds.size.width - LCStashTabWidth, 0, LCStashTabWidth, bounds.size.height) : CGRectMake(0, 0, LCStashTabWidth, bounds.size.height);
+    tab.autoresizingMask = UIViewAutoresizingFlexibleHeight | (left ? UIViewAutoresizingFlexibleLeftMargin : UIViewAutoresizingFlexibleRightMargin);
+    tab.layer.maskedCorners = left ? (kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner) : (kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner);
+    UIImageView *chevron = (UIImageView *)[tab.contentView viewWithTag:1];
+    UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightSemibold];
+    chevron.image = [[UIImage systemImageNamed:left ? @"chevron.compact.right" : @"chevron.compact.left"] imageWithConfiguration:configuration];
+    tab.accessibilityLabel = @"Show Window";
+    if (tab.superview != self.view) {
+        [self.view addSubview:tab];
+    }
+    [self.view bringSubviewToFront:tab];
+}
+
 #pragma mark - Drag and resize
 
 // The window drags by the transparent strip along its top edge
@@ -3284,6 +3747,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // drag is about to drive.
         if (self.view.layer.animationKeys.count) {
             [self.view.layer removeAllAnimations];
+        }
+        if (self.isStashed) {
+            // Pulling a tucked-away window out: it comes fully on screen
+            // under the finger, and the handle goes away.
+            self.view.frame = [self frameOutOfStash:self.view.frame];
+            [self leaveStashForDrag];
         }
         [self dismissLights];
         [self dismissSplitPicker];
@@ -3380,12 +3849,14 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.dragLastFingerLocation = finger;
         // Judged while the preview is still up, so the
         // exit hysteresis applies to letting go too.
+        CGPoint velocity = [sender velocityInView:self.view.superview];
         NSInteger slot = [self snapSlotForFingerLocation:finger];
+        BOOL isFlungSideways = fabs(velocity.x) > LCStashFlingVelocity && fabs(velocity.x) > fabs(velocity.y) * 1.5;
         [self hideSnapPreview];
         self.isDraggingFloatingWindow = NO;
         [self lc_bakeDragTranslation];
         [(ResizeHandleView *)self.resizeHandle setLuminanceSamplingSuspended:NO];
-        if (slot != 0) {
+        if (slot != 0 && !isFlungSideways) {
             // frameBeforeSnap must stay the floating frame from
             // before this drag reached the edge.
             CGRect floatingFrame = self.frameBeforeSnap;
@@ -3399,7 +3870,14 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                 self.frameBeforeSnap = floatingFrame;
             }
         } else {
-            [self lc_settleFloatingWindowAfterDrag];
+            // Flung to a side, or mostly past it: tuck into the edge like
+            // zc2.0. Otherwise it settles wholly back on screen.
+            NSInteger side = [self stashSideForVelocity:velocity flung:isFlungSideways];
+            if (side != 0) {
+                [self stashIntoLeftSide:side < 0];
+            } else {
+                [self lc_settleFloatingWindowAfterDrag];
+            }
         }
         self.dragOriginSlot = 0;
         self.dragSnapSlot = -1;
@@ -3696,6 +4174,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         return;
     }
     [self applyWindowedInsetsToSettings:settings];
+    if (self.isStashed) {
+        // A tucked-away window stays tucked into its side through rotation
+        // and settings syncs.
+        CGRect stashed = [self stashedFrameIntoLeftSide:self.stashesLeft fromFrame:self.view.frame];
+        [UIView animateWithDuration:0.3 animations:^{
+            self.view.frame = stashed;
+        }];
+        return;
+    }
     // Back where it floated, by travel ratio, wholly on
     // screen — no out-of-bounds allowance: a window the
     // settings sync places is never parked off the edge.
@@ -3711,7 +4198,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 - (void)updateOriginalFrame {
     // A maximized or snapped window keeps where it last floated.
-    if (_isMaximized || self.snapSlot != 0) return;
+    if (_isMaximized || self.snapSlot != 0 || self.isStashed) return;
     if (!self.view.superview || CGRectIsEmpty(self.view.superview.bounds)) return;
     // Clamped first, then stored as travel ratios, so the
     // remembered frame is always one that fits on screen.

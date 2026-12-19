@@ -73,6 +73,7 @@ struct HomeIconCell: View {
 
     private var icon: some View {
         let isMergeTarget = !isRecent && model.drag?.mergeTarget == item
+        let isFormingGhost = model.folderFormationGhosts.contains { $0.item == item }
 
         return Button(action: open) {
             HomeIconContent(
@@ -114,9 +115,14 @@ struct HomeIconCell: View {
             }
         }
         .buttonStyle(HomeIconButtonStyle())
+        // Give dock icons the same top-aligned cell bounds as page icons:
+        // the context menu lifts the whole cell snapshot, so the empty space
+        // where a label would sit keeps the icon itself in its dock slot
+        // instead of being pushed upward above the finger.
+        .frame(width: metrics.cellWidth, height: metrics.cellHeight, alignment: .top)
         .accessibilityLabel(title)
         .homeIconMoveActions(for: item, isEnabled: !isRecent)
-        .contentShape(.contextMenuPreview, HomeIconPreviewShape(iconSize: metrics.iconSize, cornerRadius: metrics.iconCornerRadius))
+        .contentShape(.contextMenuPreview, previewShape)
         // Keep the same views attached in and out of edit mode. Switching
         // between `content.contextMenu { ... }` and plain `content` made
         // SwiftUI rebuild the whole icon when edit mode began, which recreated
@@ -126,6 +132,8 @@ struct HomeIconCell: View {
         .contextMenu {
             if !model.isEditing || model.isMenuDragging {
                 HomeIconMenu(item: item, app: app, isRecent: isRecent)
+                    .environment(model)
+                    .environment(\.prefersDarkAppIcons, darkModeIcon)
             }
         }
         // Lets the icon be dragged out of its menu, which starts edit mode.
@@ -167,16 +175,17 @@ struct HomeIconCell: View {
         .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted, seed: jiggleSeed, anchor: iconAnchor)
         // An open folder's icon hides, but its desktop name stays put; the
         // folder's tile only hides its own artwork in HomeFolderIcon.
-        .opacity(isLifted ? 0 : 1)
+        .opacity(isLifted || isFormingGhost ? 0 : 1)
         // HomeLiftedIcon's copy takes the icon's place in the same spot and
         // look, and an open folder's view zooms out of its icon and back into
         // it, so the icon hides and comes back at once, with no fade.
         .animation(nil, value: isLifted)
+        .animation(nil, value: isFormingGhost)
         .animation(nil, value: isOpenFolder)
         .onDisappear {
             if isHeld { model.iconReleased(item) }
         }
-        .accessibilityHidden(isLifted)
+        .accessibilityHidden(isLifted || isFormingGhost)
     }
 
     /// The icon's name, which VoiceOver reads even in the dock, where it
@@ -198,12 +207,21 @@ struct HomeIconCell: View {
     /// The icon's center in this view, which it grows and shrinks and
     /// jiggles around.
     private var iconAnchor: UnitPoint {
-        showsLabel ? UnitPoint(x: 0.5, y: metrics.iconSize / 2 / metrics.cellHeight) : .center
+        UnitPoint(x: 0.5, y: metrics.iconSize / 2 / metrics.cellHeight)
     }
 
     /// How big the icon shows while a dragged icon hovers over it to go in: a
     /// folder grows to take it, and an app or Settings shrinks into the glass
     /// of the folder the two would make.
+    /// The lifted long-press preview of this icon; the Sources icon enlarges
+    /// its shape to keep its update badge whole.
+    private var previewShape: HomeIconPreviewShape {
+        let badgeCount = item == .sources ? NCSourceUpdateMonitor.shared.badgeCount : 0
+        return HomeIconPreviewShape(iconSize: metrics.iconSize,
+                                    cornerRadius: metrics.iconCornerRadius,
+                                    badgeCount: badgeCount)
+    }
+
     private func mergeScale(_ isMergeTarget: Bool) -> Double {
         guard isMergeTarget else {
             return 1
@@ -225,7 +243,7 @@ struct HomeIconCell: View {
 
     /// Where the icon's left edge is in this view.
     private var iconLeft: Double {
-        showsLabel ? (metrics.cellWidth - metrics.iconSize) / 2 : 0
+        (metrics.cellWidth - metrics.iconSize) / 2
     }
 
     /// A number that stays the same for this icon, so it always jiggles its
@@ -240,7 +258,7 @@ struct HomeIconCell: View {
     /// among the dock's recent apps, which is the source then, so only one
     /// icon at a time is.
     private var zoomSourceNamespace: Namespace.ID? {
-        isRecent == (model.zoomsFromRecent == item) ? zoomNamespace : nil
+        return isRecent == (model.zoomsFromRecent == item) ? zoomNamespace : nil
     }
 
     /// What a finger on an icon does in edit mode: holding it for a moment

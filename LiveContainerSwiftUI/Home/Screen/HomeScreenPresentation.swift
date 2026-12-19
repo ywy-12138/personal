@@ -37,15 +37,14 @@ struct HomeScreenPresentation: ViewModifier {
             // window controller as content. Not a UIKit zoom from a
             // stand-in view — that left the real icon on the desktop.
             .fullScreenCover(item: $guestCover.cover, onDismiss: {
-                // onDismiss carries no item; the state already cleared it,
-                // so the controller that was up is handed over below.
-                if let gone = LCZoomCoverState.shared.lastController {
-                    LCZoomCoverState.shared.coverDidDismiss(gone)
-                }
+                // onDismiss carries no item; the state claims it for the
+                // controller that actually left, oldest first — a late
+                // report can never tear down the cover now up.
+                LCZoomCoverState.shared.handleCoverOnDismiss()
             }) { cover in
                 LCZoomCoverView(controller: cover.controller)
                     .ignoresSafeArea()
-                    .navigationTransition(.zoom(sourceID: cover.id, in: zoomNamespace))
+                    .navigationTransition(.zoom(sourceID: cover.sourceID, in: zoomNamespace))
                     .presentationBackground(.clear)
             }
         } else if SharedModel.isPhone {

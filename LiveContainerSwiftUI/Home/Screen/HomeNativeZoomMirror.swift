@@ -32,6 +32,14 @@ enum LCEdgeSide { case left, right }
 /// proven to follow the finger, so the guest now uses that shape verbatim
 /// and the strips are reduced to touch arbitration.
 final class LCEdgeSensorView: UIView {
+    /// 1/255 of white, one place only: still a non-clear pixel (the
+    /// "a clear view does not claim touches over the guest scene"
+    /// assumption keeps all its margin), a quarter of the 0.01 that
+    /// showed as a pale band down the right edge of a dark app.
+    /// During the close interaction itself the tint goes fully clear
+    /// (see `setStripTintVisible`) — a background-colour change never
+    /// cancels a touch; only hidden / alpha < 0.01 / interaction off do.
+    static var tint: UIColor { UIColor(white: 1, alpha: 0.004) }
     let side: LCEdgeSide
     /// Left only: true unless the guest is confirmed able to go back.
     var shouldClaim: (() -> Bool)?
@@ -46,7 +54,7 @@ final class LCEdgeSensorView: UIView {
         // visible as a pale band down the right edge on device, while the
         // plain tinted top strip claims its touches fine — so one layer,
         // like the top strip, view alpha untouched, not opaque.
-        backgroundColor = UIColor(white: 1, alpha: 0.01)
+        backgroundColor = Self.tint
         alpha = 1
         isOpaque = false
         accessibilityElementsHidden = true
@@ -81,6 +89,7 @@ final class HomeNativeZoomMirror {
     private weak var installedWindow: UIWindow?
     /// The one driver, on the window, guest and Settings alike.
     private var driver: EdgePinchDismissDriver?
+    private weak var nativePinch: UIGestureRecognizer?
     private var strips: [LCEdgeSensorView] = []
     /// A close gesture has begun: whoever put a live view above the presented
     /// picture must step it aside now, or the system's scaling would be
@@ -91,7 +100,47 @@ final class HomeNativeZoomMirror {
     /// swipe that meant to close from one that sprang back — and close it
     /// itself, animated, if no system interaction ever took the gesture.
     var onEdgeInteractionEnded: ((CGFloat, CGFloat) -> Void)?
+    /// A finger just landed on a strip, before any swipe: the owner's
+    /// chance to capture the close picture now, so the synchronous
+    /// snapshot of a remote scene is paid at touch-down instead of on
+    /// the first moved frame the system is waiting on.
+    var onEdgeTouchBegan: (() -> Void)?
+    /// The system's zoom edge pans, once a scan has found them: every
+    /// later suppression (each touch, the timed ones after opening) is
+    /// then just re-disabling these, never another whole-window walk
+    /// with ivar reflection on the main thread mid-gesture. Weak, and
+    /// per mirror — one cover's pans die with its presentation and can
+    /// never stand in for the next cover's.
+    private let cachedZoomPans = NSHashTable<UIGestureRecognizer>.weakObjects()
+
+    /// The strips' tint off while the system scales the cover (they are
+    /// inside it and would scale along as a visible band), back on when
+    /// the live window returns. Colour only — the touch the strip owns
+    /// is untouched.
+    func setStripTintVisible(_ visible: Bool) {
+        for strip in strips { strip.backgroundColor = visible ? LCEdgeSensorView.tint : .clear }
+    }
+
+    /// Guest edge-pan suppression through the cache: a full scan only
+    /// until the pans are known, re-disabling the known ones after that
+    /// (the system may re-enable them; that costs microseconds here).
+    private func suppressZoomEdgePans(in window: UIWindow) {
+        let known = cachedZoomPans.allObjects
+        if !known.isEmpty {
+            for pan in known { pan.isEnabled = false }
+            return
+        }
+        for pan in Self.disableNativeZoomEdgePans(in: window) { cachedZoomPans.add(pan) }
+    }
     private weak var nativeLeftEdgePan: UIGestureRecognizer?
+    /// The mirror installed on a window. The presented screen tears it down as
+    /// it goes away so the single-finger edge driver can never linger on the
+    /// Home Screen and keep driving the old pinch-dismiss interaction.
+    private static weak var active: HomeNativeZoomMirror?
+
+    static func tearDownActive() {
+        active?.remove()
+    }
     private weak var presentedController: UIViewController?
     private var retries: [DispatchWorkItem] = []
     private var leftPanSuppression: [DispatchWorkItem] = []
@@ -170,11 +219,18 @@ final class HomeNativeZoomMirror {
             // interaction the system was ever going to install is in the
             // window now. Timed retries can all miss a late or lazily
             // installed interaction; this cannot.
-            guard let self, !self.isInstalledFlag else { return }
+            guard let self else { return }
+            // The picture first, of the screen exactly as the finger
+            // found it; the scan below is the slow part.
+            self.onEdgeTouchBegan?()
+            guard !self.isInstalledFlag else { return }
             self.attempt(in: window)
             if !self.isInstalledFlag {
                 NSLog("[LCNav] edge touch: no system pinch dismissal found in window; release fallback armed")
             }
+        }
+        gesture.onSuppressEdgePans = { [weak self] window in
+            self?.suppressZoomEdgePans(in: window)
         }
         return gesture
     }
@@ -188,6 +244,10 @@ final class HomeNativeZoomMirror {
         // tear the guest's driver down and remake it.
         if let installedWindow, window !== installedWindow { remove(detachingStrips: false) }
         installedWindow = window
+        // Only a presented screen's mirror is the one `tearDownActive`
+        // may take down; a guest cover's mirror lives and dies with its
+        // snapshot controller, strips included.
+        if strips.isEmpty { Self.active = self }
         self.presentedController = presentedController
         if !strips.isEmpty { ensureWindowDriver(in: window) }
 
@@ -232,7 +292,7 @@ final class HomeNativeZoomMirror {
             // all of them. The original pinch stays enabled — Settings
             // never disables it and works; disabling it here may switch
             // off the very interaction our copied target feeds.
-            Self.disableNativeZoomEdgePans(in: window)
+            suppressZoomEdgePans(in: window)
         }
 
         if strips.isEmpty {
@@ -256,10 +316,19 @@ final class HomeNativeZoomMirror {
             }
             gesture.pinchTargetsInstalled = true
         }
+        // The new base's driver wiring, guest and Settings alike: the
+        // presented view's coordinate space for translation, the system
+        // pinch the delegate must never run alongside, and its targets
+        // for the one last changed update on release.
+        driver?.coordinateView = presentedController?.view ?? window
+        driver?.systemPinch = source
+        driver?.systemTargets = pairs.map { (target: $0.target, action: $0.action) }
+        nativePinch = source
         NSLog("[LCNav] system pinch dismissal installed on window driver (%@), guest=%@",
               NSStringFromClass(type(of: source)), strips.isEmpty ? "no" : "yes")
         installedWindow = window
         isInstalledFlag = true
+        if strips.isEmpty { Self.active = self }
 
     }
 
@@ -268,13 +337,16 @@ final class HomeNativeZoomMirror {
         retries.removeAll()
         leftPanSuppression.forEach { $0.cancel() }
         leftPanSuppression.removeAll()
+        cachedZoomPans.removeAllObjects()
         // The driver always goes, teardown or window change alike: it is
         // on a window and may carry that presentation's pinch targets, so
         // leaving it would let a dead cover's driver claim edges under the
         // next presentation — a Settings cover's, or another guest's. A
         // window change remakes it at the next `install`; the strips are
         // the window's own views and only a teardown takes them.
-        if let driver { driver.view?.removeGestureRecognizer(driver) }
+        driver?.releaseSystemPinchIfNeeded()
+        if let driver { (driver.view ?? installedWindow)?.removeGestureRecognizer(driver) }
+        nativePinch = nil
         driver = nil
         if detachingStrips {
             for strip in strips { strip.removeFromSuperview() }
@@ -289,6 +361,7 @@ final class HomeNativeZoomMirror {
         presentedController = nil
         installedWindow = nil
         isInstalledFlag = false
+        if Self.active === self { Self.active = nil }
     }
 
     var isInstalled: Bool { isInstalledFlag }
@@ -304,20 +377,25 @@ final class HomeNativeZoomMirror {
             }
         }
         var result: [UIGestureRecognizer] = []
+        var seen: Set<ObjectIdentifier> = []
         for root in roots {
-            collect(in: root, into: &result)
+            collect(in: root, into: &result, seen: &seen)
         }
         return result
     }
 
-    private static func collect(in view: UIView, into result: inout [UIGestureRecognizer]) {
+    private static func collect(in view: UIView, into result: inout [UIGestureRecognizer],
+                                seen: inout Set<ObjectIdentifier>) {
         if let recognizers = view.gestureRecognizers {
-            for recognizer in recognizers where !result.contains(where: { $0 === recognizer }) {
+            // A set, not `result.contains`: the desktop under the cover
+            // makes this list long, and the quadratic check was part of
+            // every scan's main-thread stall.
+            for recognizer in recognizers where seen.insert(ObjectIdentifier(recognizer)).inserted {
                 result.append(recognizer)
             }
         }
         for subview in view.subviews {
-            collect(in: subview, into: &result)
+            collect(in: subview, into: &result, seen: &seen)
         }
     }
 
@@ -330,14 +408,12 @@ final class HomeNativeZoomMirror {
     /// a loose match copies a bystander. Tiers keep the loose passes, but
     /// make them look at this cover before anything else.
     private func recognizerTiers(in window: UIWindow) -> [[UIGestureRecognizer]] {
-        var seen: [UIGestureRecognizer] = []
+        var seen: Set<ObjectIdentifier> = []
         func fresh(_ list: [UIGestureRecognizer]) -> [UIGestureRecognizer] {
-            let result = list.filter { recognizer in
+            list.filter { recognizer in
                 !(recognizer is EdgePinchDismissDriver)
-                    && !seen.contains(where: { $0 === recognizer })
+                    && seen.insert(ObjectIdentifier(recognizer)).inserted
             }
-            seen += result
-            return result
         }
         var ancestors: [UIGestureRecognizer] = []
         var view = presentedController?.viewIfLoaded
@@ -347,7 +423,8 @@ final class HomeNativeZoomMirror {
             view = current.superview
         }
         var inWindow: [UIGestureRecognizer] = []
-        Self.collect(in: window, into: &inWindow)
+        var collected: Set<ObjectIdentifier> = []
+        Self.collect(in: window, into: &inWindow, seen: &collected)
         return [fresh(ancestors), fresh(inWindow), fresh(Self.allRecognizers(in: window))]
     }
 
@@ -355,12 +432,18 @@ final class HomeNativeZoomMirror {
     /// target 是 `_UIPinchDismissSubInteraction`、selector 是 `handlePinch:`。
     private func findPinchDismiss(in window: UIWindow) -> UIGestureRecognizer? {
         let tiers = recognizerTiers(in: window)
+        // Memoised for the scan: four passes ask every recognizer its
+        // names, and each answer is ivar reflection — once each is enough.
+        var namesCache: [ObjectIdentifier: (className: String, pairs: [(selector: String, targetClass: String)])] = [:]
         func names(_ recognizer: UIGestureRecognizer) -> (className: String, pairs: [(selector: String, targetClass: String)]) {
-            (NSStringFromClass(type(of: recognizer)).lowercased(),
-             Self.targetPairs(of: recognizer).map {
-                 (NSStringFromSelector($0.action).lowercased(),
-                  NSStringFromClass(type(of: $0.target)).lowercased())
-             })
+            if let cached = namesCache[ObjectIdentifier(recognizer)] { return cached }
+            let found = (NSStringFromClass(type(of: recognizer)).lowercased(),
+                         Self.targetPairs(of: recognizer).map {
+                             (NSStringFromSelector($0.action).lowercased(),
+                              NSStringFromClass(type(of: $0.target)).lowercased())
+                         })
+            namesCache[ObjectIdentifier(recognizer)] = found
+            return found
         }
         // Exact passes first, then the baseline's loose passes restored
         // verbatim — narrowing this to exact-only is one of the changes
@@ -409,7 +492,7 @@ final class HomeNativeZoomMirror {
             }
         }) { return hit }
         if let hit = firstMatch(pass: "baseline-pinch", where: {
-            $0 is UIPinchGestureRecognizer && !Self.targetPairs(of: $0).isEmpty
+            $0 is UIPinchGestureRecognizer && !names($0).pairs.isEmpty
         }) { return hit }
         NSLog("[LCNav] pinch scan: nothing among %d recognizers",
               tiers.reduce(0) { $0 + $1.count })
@@ -422,6 +505,14 @@ final class HomeNativeZoomMirror {
     /// switched the system pan off through a cover.
     private static func findNativeLeftEdgePan(in window: UIWindow) -> UIGestureRecognizer? {
         for recognizer in allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
+            // The zc dock's own window-level edge pans are bare
+            // UIScreenEdgePanGestureRecognizers on the key window, so they
+            // come first in this walk: without this skip the bare rule
+            // below would switch the dock's left swipe off and leave the
+            // system's pan driving Settings alongside our driver.
+            if targetPairs(of: recognizer).contains(where: {
+                NSStringFromClass(type(of: $0.target)).contains("MultitaskDockManager")
+            }) { continue }
             if let edge = recognizer as? UIScreenEdgePanGestureRecognizer,
                edge.edges.contains(.left),
                !targetPairs(of: edge).isEmpty {
@@ -459,15 +550,21 @@ final class HomeNativeZoomMirror {
     /// the one switched off — a left swipe just after opening was the
     /// system pan and our driver driving the same cover at once. No bare
     /// rule here, so no navigation pop, the desktop's included, can match.
-    static func disableNativeZoomEdgePans(in window: UIWindow) {
+    /// Returns every pan it matched, enabled or not, so the caller can
+    /// cache them and never scan for them again.
+    @discardableResult
+    static func disableNativeZoomEdgePans(in window: UIWindow) -> [UIGestureRecognizer] {
+        var matched: [UIGestureRecognizer] = []
         for recognizer in allRecognizers(in: window)
-        where !(recognizer is EdgePinchDismissDriver) && recognizer.isEnabled
-            && isNativeZoomEdgePan(recognizer) {
+        where !(recognizer is EdgePinchDismissDriver) && isNativeZoomEdgePan(recognizer) {
+            matched.append(recognizer)
+            guard recognizer.isEnabled else { continue }
             recognizer.isEnabled = false
             NSLog("[LCNav] disabled system zoom edge pan %@ on %@",
                   NSStringFromClass(type(of: recognizer)),
                   recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil")
         }
+        return matched
     }
 
     private static func isNativeZoomEdgePan(_ recognizer: UIGestureRecognizer) -> Bool {
@@ -490,7 +587,10 @@ final class HomeNativeZoomMirror {
                 if self.strips.isEmpty {
                     Self.disableNativeLeftEdgePans(in: window)
                 } else {
-                    Self.disableNativeZoomEdgePans(in: window)
+                    // Cached once known, so the timed suppressions that
+                    // land inside a swipe just after opening no longer
+                    // walk every window on the main thread mid-gesture.
+                    self.suppressZoomEdgePans(in: window)
                 }
             }
             if let work {
@@ -593,21 +693,61 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// A finger just landed on a strip: the owner's chance for one last,
     /// surest scan for the system's dismissal interaction.
     var onTouchBegan: ((UIWindow) -> Void)?
+    /// Guest: the mirror's cached edge-pan suppression, so a touch never
+    /// pays a whole-window scan for pans already known.
+    var onSuppressEdgePans: ((UIWindow) -> Void)?
     /// The system's pinch targets are on this driver — logged at every
     /// claimed touch and every began, so a device log separates "no
     /// system interaction was ever copied" from "copied, and it did not
     /// follow the finger".
     var pinchTargetsInstalled = false
     weak var driverWindow: UIWindow?
+    /// The system zoom-dismiss recognizer this driver feeds when a single
+    /// finger swipes in from an edge. While our edge swipe owns the gesture
+    /// it is paused, so a second finger landing later (a pinch started from an
+    /// edge) cannot also drive the same interaction and leave an enlarged
+    /// ghost layer.
+    weak var systemPinch: UIGestureRecognizer?
     private var trackedTouch: UITouch?
     private var startPoint: CGPoint = .zero
+    /// Where the finger actually landed. A guest swipe re-bases
+    /// `startPoint` at began (below), so the release — commit line and
+    /// fallback progress alike — is measured from here, exactly the
+    /// travel the hand really made, never the normalised remainder.
+    private var originalStartPoint: CGPoint = .zero
     private var latestPoint: CGPoint = .zero
+    /// The point reported to the native pinch-dismiss interaction while the
+    /// edge swipe is driving it: the far side of the screen from the edge
+    /// being pulled from, so the whole screen shrinks toward the direction
+    /// the finger is travelling (left→right swipe shrinks and drifts right,
+    /// right→left shrinks and drifts left) instead of collapsing around the
+    /// finger/center. Not all the way at the opposite edge: pinning the very
+    /// edge kept that side from shrinking at all, so 0.78 leaves it moving a
+    /// little too while the near side leads.
+    private var reportedPoint: CGPoint = .zero
+    /// Pivot the shrink on the edge the swipe starts from. With a shrink of
+    /// one screen-width the fitted translation then equals the finger travel
+    /// for the entire swipe, keeping the leading edge under the finger and
+    /// the far edge pinned inside the screen, instead of the translation
+    /// saturating a sixth of the way across.
+    private func anchorX(for edge: LCEdgeSide, width: CGFloat) -> CGFloat {
+        edge == .left ? 0 : width
+    }
+    /// View whose flipped coordinate space the native zoom interaction reads
+    /// translation in.
+    weak var coordinateView: UIView?
+    private var hasLocation = false
+    private var startTimestamp: TimeInterval = 0
     private var startEdge: LCEdgeSide?
     private var samples: [(time: TimeInterval, point: CGPoint)] = []
     private var currentScale: CGFloat = 1
     private var currentVelocity: CGFloat = 0
     private var hasBegun = false
     private var currentTranslation: CGPoint = .zero
+    /// The native pinch-dismiss targets, also called directly with one last
+    /// changed update when a short swipe is released so their cached progress
+    /// sees the commit values before the ended event.
+    var systemTargets: [(target: AnyObject, action: Selector)] = []
 
     private var window: UIWindow? {
         (view as? UIWindow) ?? view?.window ?? driverWindow
@@ -616,6 +756,20 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private func clearTracking() {
         trackedTouch = nil
         samples.removeAll()
+    }
+
+    func releaseSystemPinchIfNeeded() {}
+
+    /// 尚未开始驱动系统关闭交互时悄悄放弃跟踪（例如第二根手指落下，这是
+    /// 真正的双指捏合）。绝不能把 state 设成 .cancelled：那会通知系统
+    /// `_UIPinchDismissSubInteraction` 取消并瞬间跳回 1.0，造成画面闪一下。
+    private func abandonBeforeDriving() {
+        clearTracking()
+        startEdge = nil
+        currentScale = 1
+        currentVelocity = 0
+        currentTranslation = .zero
+        if state == .possible { state = .failed }
     }
 
     private func point(of touch: UITouch) -> CGPoint? {
@@ -653,6 +807,29 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             touch = first
         }
         guard let point = point(of: touch) else { return }
+        if !claimsOnlyStrips {
+            // 真正的双指捏合必须交给系统自己的捏合识别器：已经在跟踪一根
+            // 手指时来了第二根，还没开始驱动就悄悄让给系统（已经开始则继续
+            // 跟第一根，绝不能 cancel 让画面跳回）；同时落下多根、或系统捏合
+            // 已在驱动，同样放弃。Guest 不走这里：条带只认领一根手指，场景
+            // 里的触摸根本到不了宿主。
+            if trackedTouch != nil {
+                if !hasBegun { abandonBeforeDriving() }
+                return
+            }
+            if touches.count > 1 || (event.allTouches?.count ?? 0) > 1 {
+                abandonBeforeDriving()
+                return
+            }
+            if let systemPinch, systemPinch.numberOfTouches > 1
+                || systemPinch.state == .began || systemPinch.state == .changed {
+                abandonBeforeDriving()
+                return
+            }
+        }
+        latestPoint = point
+        reportedPoint = point
+        hasLocation = true
         if claimsOnlyStrips {
             // A sensor strip claimed it: its hit test already arbitrated
             // this touch (left unless the guest is confirmed able to go
@@ -665,7 +842,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // so a native pan left on would only be a second driver.
             guard let edge = stripEdge(for: touch) else { return }
             onTouchBegan?(window)
-            HomeNativeZoomMirror.disableNativeZoomEdgePans(in: window)
+            if let onSuppressEdgePans {
+                onSuppressEdgePans(window)
+            } else {
+                HomeNativeZoomMirror.disableNativeZoomEdgePans(in: window)
+            }
             startEdge = edge
         } else {
             let width = window.bounds.width
@@ -690,7 +871,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
               point.x, pinchTargetsInstalled ? "installed" : "MISSING")
         trackedTouch = touch
         startPoint = point
-        latestPoint = point
+        originalStartPoint = point
+        startTimestamp = touch.timestamp
+        let startWidth = max(window.bounds.width, 320)
+        let anchorX = anchorX(for: startEdge ?? .left, width: startWidth)
+        reportedPoint = CGPoint(x: anchorX, y: point.y)
         samples = [(touch.timestamp, point)]
         hasBegun = false
         currentScale = 1
@@ -699,35 +884,145 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let trackedTouch else { return }
-        // The tracked finger, not whichever touch a set happens to yield
-        // first: on the window this driver is offered other host touches
-        // too. A guest swipe only ever moves on its own strip touch.
-        if claimsOnlyStrips, !touches.contains(trackedTouch) { return }
-        let touch = touches.contains(trackedTouch) ? trackedTouch : (touches.first ?? trackedTouch)
-        guard let point = point(of: touch), let window, let edge = startEdge else { return }
+        // 只跟着开始跟踪的那根手指，别的手指移动一律忽略。
+        guard let tracked = touches.first(where: { $0 === trackedTouch }),
+              let window, let edge = startEdge else { return }
+        // Guest: the freshest coalesced sample, so a frame the main
+        // thread delivered late reports where the finger is, not where
+        // it was — the old point first and the real one next frame read
+        // as a stall and a jump. Settings keeps its accepted sample.
+        let touch = claimsOnlyStrips ? (event.coalescedTouches(for: tracked)?.last ?? tracked) : tracked
+        guard let point = point(of: touch) else { return }
         latestPoint = point
         let time = touch.timestamp
+        var dx = point.x - startPoint.x
+        var dy = point.y - startPoint.y
+        let width = max(window.bounds.width, 320)
+        let height = max(window.bounds.height, 320)
+        let anchorX = anchorX(for: edge, width: width)
+        func updateReportedPoint() {
+            if claimsOnlyStrips {
+                // Guest is a purely horizontal drive: the fitted
+                // translation already reports y = 0, and the centroid's
+                // y now stays where the swipe began instead of mirroring
+                // the finger. A left swipe's natural upward drift,
+                // mirrored around an anchor on the very edge, is what
+                // ran the picture off toward the top-left corner; the
+                // guest gives up vertical following (Settings keeps it)
+                // and the screen only ever shrinks toward its icon.
+                reportedPoint = CGPoint(x: anchorX, y: startPoint.y)
+            } else {
+                // The native zoom interaction moves the screen opposite
+                // the pinch centroid vertically in this presentation.
+                // Mirror the finger's vertical offset around where it
+                // started so the screen follows the hand up and down in
+                // the same direction.
+                let mirroredY = min(max(startPoint.y - dy, 0), height)
+                reportedPoint = CGPoint(x: anchorX, y: mirroredY)
+            }
+        }
+        updateReportedPoint()
+
+        let isHorizontal: Bool
+        switch edge {
+        case .right:
+            isHorizontal = dx < -3 && abs(dx) > abs(dy) * 0.8
+        case .left:
+            isHorizontal = dx > 3 && abs(dx) > abs(dy) * 0.8
+        }
+        // The direction gate decides whether a guest swipe starts,
+        // never whether it continues: once begun, a vertical wander or
+        // a retreat toward the edge keeps feeding the system (travel is
+        // directional and floored at zero below) instead of freezing
+        // the state and then jumping when the gate passes again.
+        if !isHorizontal, !(claimsOnlyStrips && hasBegun) {
+            if hasBegun {
+                // Keep following vertical finger motion, and keep the fitted
+                // translation so the screen never leaves the display.
+                currentTranslation = fittedTranslation(dx: dx, dy: dy,
+                                                       scale: currentScale,
+                                                       anchorX: anchorX, anchorY: point.y,
+                                                       width: width, height: height)
+            } else {
+                currentTranslation = CGPoint(x: dx, y: dy)
+            }
+            return
+        }
+
+        if !hasBegun {
+            // 还没开始驱动系统前，如果第二根手指也在场就是双指捏合，安静放弃。
+            if (event.allTouches?.count ?? 0) > 1 {
+                abandonBeforeDriving()
+                return
+            }
+            if let systemPinch, systemPinch.numberOfTouches > 1
+                || systemPinch.state == .began || systemPinch.state == .changed {
+                abandonBeforeDriving()
+                return
+            }
+            // 边缘按住至少 45ms（或已明显横滑）才接管：双指捏合的第二根
+            // 手指几乎总是 20–40ms 内落下的，这样永远不会先启动再被抢走
+            // 造成系统关闭交互跳一下。
+            let travelNow = abs(dx)
+            if time - startTimestamp < 0.045 && travelNow < 16 {
+                currentTranslation = CGPoint(x: dx, y: dy)
+                return
+            }
+            if claimsOnlyStrips {
+                // Began, normalised: re-base on this point, 3 points of
+                // travel kept, so the system's first frame is always
+                // scale ~ 1 and translation ~ 0. Unnormalised, a fast
+                // swipe (or one whose first moved frame waited behind a
+                // scan) began already shrunk a fifth with its centroid
+                // on the edge, and the interaction built its anchor on
+                // that — the picture jumped, up-left on a left swipe.
+                // Compatible with the fitted math as it stands: the
+                // anchor is the edge itself, not the start point, and
+                // the fitted translation clamps dx into the room the
+                // scale leaves, so a 3-point dx simply sits at ~0. What
+                // it costs is the distance already walked — a fast swipe
+                // shrinks that much later — while the release still
+                // measures the whole hand from `originalStartPoint`, so
+                // the commit line and the fallback progress are unmoved.
+                startPoint = CGPoint(x: point.x - (edge == .left ? 3 : -3), y: point.y)
+                dx = point.x - startPoint.x
+                dy = 0
+                samples = []
+                updateReportedPoint()
+            }
+        }
+
         samples.append((time, point))
         samples.removeAll { time - $0.time > 0.1 }
 
-        let dx = point.x - startPoint.x
-        let dy = point.y - startPoint.y
-        currentTranslation = CGPoint(x: dx, y: dy)
-        switch edge {
-        case .right:
-            guard dx < -3, abs(dx) > abs(dy) * 0.8 else { return }
-        case .left:
-            guard dx > 3, abs(dx) > abs(dy) * 0.8 else { return }
-        }
-
-        let travel = abs(dx)
-        let width = max(window.bounds.width, 320)
-        let span = width * 0.48
-        currentScale = max(0.02, 1 - travel / span)
+        // Guest travel is directional and stops at the start: retreating
+        // past it must grow the screen back to full, not (abs) shrink it
+        // further the other way.
+        let travel = claimsOnlyStrips ? max(0, edge == .left ? dx : -dx) : abs(dx)
+        // Constant, modest shrink: the screen follows the finger through the
+        // translation, and the pivot adds a steady fraction of opposite-side
+        // drift for the whole swipe.
+        let shrinkPerWidth: CGFloat = 1.0
+        currentScale = max(0.22, 1 - travel / width * shrinkPerWidth)
+        // The system applies the shrink around the pivot and then adds the
+        // translation. Left unbounded, translation + pivot push the whole
+        // screen off the display halfway through a long swipe, which also
+        // made the release bounce. Fit the translation to the remaining room
+        // so even the smallest style stays wholly on screen, pinned near the
+        // far side, while still following the finger as far as it can.
+        currentTranslation = fittedTranslation(
+            dx: claimsOnlyStrips ? (edge == .left ? travel : -travel) : dx,
+            dy: claimsOnlyStrips ? 0 : dy,
+            scale: currentScale,
+            anchorX: anchorX, anchorY: reportedPoint.y,
+            width: width, height: height)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
-            let speed = abs(last.point.x - first.point.x) / (last.time - first.time)
-            currentVelocity = -(speed / span)
+            // Signed by the swipe direction so pulling back toward the edge
+            // reports opening velocity and can cancel the dismissal.
+            let deltaX = last.point.x - first.point.x
+            let outward = edge == .left ? deltaX : -deltaX
+            let speed = outward / (last.time - first.time)
+            currentVelocity = -(speed / width) * shrinkPerWidth
         }
         if !hasBegun {
             hasBegun = true
@@ -742,33 +1037,94 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
     }
 
+    /// Horizontal translation that keeps the scaled screen inside the display
+    /// with a small margin. Vertical following comes from the mirrored pinch
+    /// centroid, so the translation stays purely horizontal to avoid opposing
+    /// the centroid's vertical motion.
+    private func fittedTranslation(dx: CGFloat, dy: CGFloat, scale: CGFloat,
+                                   anchorX: CGFloat, anchorY: CGFloat,
+                                   width: CGFloat, height: CGFloat) -> CGPoint {
+        let marginX = width * 0.02
+        let minX = marginX - anchorX * (1 - scale)
+        let maxX = (width - anchorX) * (1 - scale) - marginX
+        let x = minX <= maxX ? min(max(dx, minX), maxX) : (minX + maxX) / 2
+        return CGPoint(x: x, y: 0)
+    }
+
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        if claimsOnlyStrips, let trackedTouch, !touches.contains(trackedTouch) { return }
+        // A finger we never tracked (e.g. a second finger during an already
+        // committed edge swipe) lifting must not finish the gesture.
+        guard let touch = touches.first(where: { $0 === trackedTouch }) else { return }
+        if let point = point(of: touch) {
+            latestPoint = point
+        }
         // `hasBegun` alone, never the recognizer's state besides: a state
         // the system had already moved on (failed, reset under the finger)
-        // used to swallow the release whole, leaving the owner with an
-        // unsettled interaction, a hidden live scene and no fallback.
+        // used to swallow the release whole, leaving the guest cover with
+        // an unsettled interaction, a hidden live scene and no fallback.
         if hasBegun {
-            // 右缘单指滑动比左缘更常遇到短距离松手：系统捏合关闭会按
-            // 最终 scale / velocity 决定完成还是回弹。滑过一定距离后给一个
-            // 最低收尾速度，避免拖到一半松手偶尔被判成取消而弹回去。
+            // The guest cover's own measure of the swipe, taken before the
+            // release commit below floors the velocity: progress over the
+            // span its fallback was tuned against, and the hand's real
+            // release velocity.
             var progress: CGFloat = 0
-            if let window {
-                let span = max(window.bounds.width, 320) * 0.48
-                let travel = abs(latestPoint.x - startPoint.x)
-                progress = travel / span
-                if progress >= 0.26 {
-                    let minimumVelocity: CGFloat = progress >= 0.42 ? 4.6 : 3.2
-                    if currentVelocity > -minimumVelocity {
-                        currentVelocity = -minimumVelocity
-                    }
+            let releaseVelocity = currentVelocity
+            // 右缘单指滑动比左缘更常遇到短距离松手：系统捏合关闭的完成判定
+            // 绑在捏合中心点离开起点的位移上（3.8.88.12 能收起就是因为松手把
+            // 中心点移到了手指处，而后续版本把中心点固定在边缘，所以无论怎么
+            // 改 scale / translation 都回弹）。松手时把中心点推进到屏幕中部，
+            // 同时按新支点重算位移，让缩放后的界面仍钉在原来的屏幕范围内——
+            // 视觉位置完全不变，但系统能读到已经越过完成阈值的中心点位移。
+            if let window, let edge = startEdge {
+                let width = max(window.bounds.width, 320)
+                let height = max(window.bounds.height, 320)
+                // Guest: the whole hand, directional, from where the
+                // finger landed — `startPoint` was re-based at began, and
+                // measuring from it would move the commit line and the
+                // fallback progress by however far a fast swipe had
+                // already walked; abs would also commit a swipe that
+                // retreated back past its start.
+                let travel: CGFloat
+                if claimsOnlyStrips {
+                    let walked = latestPoint.x - originalStartPoint.x
+                    travel = max(0, edge == .left ? walked : -walked)
+                } else {
+                    travel = abs(latestPoint.x - startPoint.x)
                 }
+                progress = travel / (width * 0.48)
+                let commitTravel = max(8, width * 0.02)
+                let outward: CGFloat = edge == .left ? 1 : -1
+                let baseAnchorX = anchorX(for: edge, width: width)
+                if travel >= commitTravel {
+                    let releaseAnchorX = baseAnchorX + outward * width * 0.5
+                    currentTranslation = fittedTranslation(
+                        dx: outward * width,
+                        dy: 0,
+                        scale: currentScale,
+                        anchorX: releaseAnchorX,
+                        anchorY: reportedPoint.y,
+                        width: width,
+                        height: height
+                    )
+                    reportedPoint = CGPoint(x: releaseAnchorX, y: reportedPoint.y)
+                    currentVelocity = min(currentVelocity, -8.0)
+                    // Deliver one changed update with the displaced centroid
+                    // while the state is still `.changed`, then end normally.
+                    for pair in systemTargets where state == .began || state == .changed {
+                        (pair.target as? NSObject)?.perform(pair.action, with: self)
+                    }
+                } else {
+                    reportedPoint = CGPoint(x: baseAnchorX, y: reportedPoint.y)
+                }
+            } else {
+                reportedPoint = latestPoint
             }
             if state == .began || state == .changed { state = .ended }
             hasBegun = false
-            onEnded?(progress, currentVelocity)
+            onEnded?(progress, releaseVelocity)
         }
         clearTracking()
+        releaseSystemPinchIfNeeded()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -779,6 +1135,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             onEnded?(0, 0)
         }
         clearTracking()
+        releaseSystemPinchIfNeeded()
     }
 
     override func reset() {
@@ -789,6 +1146,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         currentVelocity = 0
         currentTranslation = .zero
         startEdge = nil
+        releaseSystemPinchIfNeeded()
     }
 
     override var scale: CGFloat {
@@ -799,12 +1157,23 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     // `_UITransformGestureRecognizer` 的 handlePinch: 会读取 translation / rotation
     // 等组合手势属性；补上这些 selector，避免 unrecognized selector 崩溃。
     @objc var translation: CGPoint {
-        get { currentTranslation }
+        get { translation(in: coordinateView) }
         set { currentTranslation = newValue }
     }
 
     @objc func translationInView(_ view: UIView?) -> CGPoint {
-        currentTranslation
+        translation(in: view)
+    }
+
+    /// Reports the translation in the requested view's coordinate space. The
+    /// SwiftUI-hosted Settings/Sources view is vertically flipped, so returning
+    /// the window-space y directly made the zoomed screen move opposite the
+    /// finger vertically while horizontal movement stayed correct.
+    private func translation(in view: UIView?) -> CGPoint {
+        guard let window, let view, view !== window else { return currentTranslation }
+        let origin = window.convert(CGPoint.zero, to: view)
+        let moved = window.convert(currentTranslation, to: view)
+        return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
     }
 
     @objc func setTranslation(_ translation: CGPoint, in view: UIView?) {
@@ -829,23 +1198,37 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func location(ofTouch touchIndex: Int, in view: UIView?) -> CGPoint {
-        guard let window else { return super.location(ofTouch: touchIndex, in: view) }
-        guard let view, view !== window else { return latestPoint }
-        return window.convert(latestPoint, to: view)
+        // 和 3.8.88 一样：只要收到过触摸，结束时也持续返回最后的手指位置。
+        // 松手后系统收尾动画仍会读取这个位置来决定图标落点，结束后清掉
+        // 就会退回 super（0,0 左上角），让缩回图标的动画变得很别扭。
+        guard hasLocation, let window else { return super.location(ofTouch: touchIndex, in: view) }
+        guard let view, view !== window else { return reportedPoint }
+        return window.convert(reportedPoint, to: view)
     }
 
     override func location(in view: UIView?) -> CGPoint {
-        guard let window else { return super.location(in: view) }
-        guard let view, view !== window else { return latestPoint }
-        return window.convert(latestPoint, to: view)
+        guard hasLocation, let window else { return super.location(in: view) }
+        guard let view, view !== window else { return reportedPoint }
+        return window.convert(reportedPoint, to: view)
     }
 }
 
-/// 允许边缘驱动与滚动/导航等其它识别器同时识别，避免手势途中被抢而取消回弹。
+/// 允许边缘驱动与滚动/导航等其它识别器同时识别，避免手势途中被抢而取消回弹；
+/// 但绝不允许它和系统真正的双指捏合关闭识别器同时驱动同一个 zoom 关闭交互
+/// （两者同时驱动会让缩放互相叠加，出现放大虚影）。边缘单指一旦开始驱动，
+/// 后落下的第二根手指不会再唤醒系统捏合，松手时也不会触发系统取消回弹。
 private final class EdgePinchGestureDelegate: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        true
+        if let driver = gestureRecognizer as? EdgePinchDismissDriver,
+           let systemPinch = driver.systemPinch, systemPinch === otherGestureRecognizer {
+            return false
+        }
+        if let driver = otherGestureRecognizer as? EdgePinchDismissDriver,
+           let systemPinch = driver.systemPinch, systemPinch === gestureRecognizer {
+            return false
+        }
+        return true
     }
 }
 

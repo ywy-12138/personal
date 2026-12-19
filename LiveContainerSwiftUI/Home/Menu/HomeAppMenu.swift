@@ -35,32 +35,41 @@ struct HomeAppMenu: View {
             .pickerStyle(.menu)
         }
 
+        // Arranged like zContainer 2.0's app menu (see the reference
+        // screenshots): opening in a window and as a small window at the top,
+        // then a "More Options" submenu holding the JIT and split-screen opens
+        // with the container, Home Screen and lock choices, beside App
+        // Settings; then Edit Home Screen and Remove App.
         Section {
-            Button("zc.home.openWithJIT".loc, systemImage: "bolt", action: openWithJIT)
-            // A 32-bit app always opens with JIT.
-            Toggle("zc.home.alwaysOpenWithJIT".loc, systemImage: "bolt.badge.automatic", isOn: $app.uiIsJITNeeded)
-                .disabled(app.uiIs32bit)
-            if SharedModel.isPhone {
-                // An iPhone has no windows: an app with multitasking fills the
-                // screen, or a half of the split screen.
-                Button("zc.home.openInSplitScreen".loc, systemImage: "rectangle.split.1x2", action: openInSplitScreen)
-                    .disabled(!model.canOpenInSplitScreen(app))
-                Toggle("zc.home.openWithMultitasking".loc, systemImage: "square.on.square", isOn: $app.opensInWindow)
-            } else {
-                Toggle("zc.home.openInWindow".loc, systemImage: "macwindow", isOn: $app.opensInWindow)
-            }
+            Toggle("zc.home.openInWindow".loc, systemImage: "macwindow", isOn: $app.opensInWindow)
             Button("lc.appBanner.runSmallWindow".loc, systemImage: "macwindow", action: openAsSmallWindow)
                 .disabled(!model.canRunWithMultitasking(app))
-            Button("zc.home.openInNewContainer".loc, systemImage: "plus.square.on.square", action: openInNewContainer)
+        }
+
+        Section {
+            Menu {
+                if SharedModel.isPhone {
+                    // An iPhone has no windows: an app with multitasking fills
+                    // the screen, or a half of the split screen.
+                    Button("zc.home.openInSplitScreen".loc, systemImage: "rectangle.split.1x2", action: openInSplitScreen)
+                        .disabled(!model.canOpenInSplitScreen(app))
+                }
+                Button("zc.home.openWithJIT".loc, systemImage: "bolt", action: openWithJIT)
+                // A 32-bit app always opens with JIT.
+                Toggle("zc.home.alwaysOpenWithJIT".loc, systemImage: "bolt.badge.automatic", isOn: $app.uiIsJITNeeded)
+                    .disabled(app.uiIs32bit)
+                Divider()
+                Button("zc.home.openInNewContainer".loc, systemImage: "plus.square.on.square", action: openInNewContainer)
+                Button("lc.appBanner.addToHomeScreen".loc, systemImage: "plus.app", action: addToHomeScreen)
+                Divider()
+                HomeLockMenu(app: app)
+            } label: {
+                Label("zc.home.moreOptions".loc, systemImage: "slider.horizontal.3")
+            }
             Button("zc.home.appSettings".loc, systemImage: "gearshape", action: showSettings)
         }
 
         Section {
-            Button("lc.appBanner.addToHomeScreen".loc, systemImage: "plus.app", action: addToHomeScreen)
-        }
-
-        Section {
-            HomeLockMenu(app: app)
             if showsEditHomeScreen {
                 Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
             }
