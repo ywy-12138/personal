@@ -149,7 +149,7 @@ final class HomeNativeZoomMirror {
     /// the driver never dwells at all, which is what `holdSupported`
     /// carries into it: the driver's own `onHold` closure is always
     /// installed, so its presence says nothing.
-    var onEdgeInteractionHeld: (() -> Bool)? {
+    var onEdgeInteractionHeld: ((CGFloat) -> Bool)? {
         didSet { driver?.holdSupported = onEdgeInteractionHeld != nil }
     }
     /// Which cover this is, for the drive log: guest, settings,
@@ -460,7 +460,7 @@ final class HomeNativeZoomMirror {
             }
         }
         gesture.onTouchAbandoned = { [weak self] in self?.onEdgeTouchAbandoned?() }
-        gesture.onHold = { [weak self] in self?.onEdgeInteractionHeld?() ?? false }
+        gesture.onHold = { [weak self] scale in self?.onEdgeInteractionHeld?(scale) ?? false }
         gesture.holdSupported = onEdgeInteractionHeld != nil
         gesture.onSuppressEdgePans = { [weak self] window in
             self?.suppressZoomEdgePansAtTouch(in: window)
@@ -1086,7 +1086,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// The swipe held still well in (see the mirror's
     /// `onEdgeInteractionHeld`): true when the switcher took the
     /// screen, and this driver is cancelled under it.
-    var onHold: (() -> Bool)?
+    var onHold: ((CGFloat) -> Bool)?
     /// Somebody really answers that hold. Separate from `onHold`,
     /// which the mirror always installs: without this an app's
     /// settings would dwell, be refused, and log a switcher that
@@ -1219,7 +1219,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     var systemTargets: [(target: AnyObject, action: Selector)] = []
 
     /// A committed release the hand did not carry far enough, being
-    /// driven the rest of the way (see `startReleaseCompletion`).
+    /// driven the rest of the way.
     /// While one stands, this recognizer is still mid-gesture as far
     /// as the system is concerned: the tracked touch is kept, new
     /// touches are turned away, and `reset` leaves the values alone.
@@ -1333,19 +1333,27 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             if dwellAnchor != nil { cancelDwell() }
             return
         }
-        let armingTravel = min(max(width * 0.18, 64), 120)
-        // 14% on a phone; never above the arming line itself, which
-        // the clamp makes it in landscape (14% of 874 is past the
-        // 120 cap), where the hysteresis would invert and a pause
-        // at the line arm and disarm by trembling after all.
-        if travel < min(width * 0.14, armingTravel - 12) {
+        // 40 points, not 18% of the width (72 on a 402 phone,
+        // measured from wherever inside the 34-point edge the
+        // finger landed — the haul that made Settings/Sources
+        // above all hard to pause in, since their edge is the
+        // whole 34 points and a finger landing deep in it had
+        // that much further to go). The swipe's own mathematics
+        // are untouched: travel, scale, commit line and
+        // velocities are exactly the accepted ones; only where a
+        // pause may be read moved in. 24 disarms, so a finger
+        // resting near the line does not arm and disarm by
+        // trembling. `width` no longer enters into it.
+        _ = width
+        let armingTravel: CGFloat = 40
+        if travel < 24 {
             cancelDwell(reason: "pulled back inside the line")
             return
         }
         if let anchor = dwellAnchor {
             let dx = point.x - anchor.x
             let dy = point.y - anchor.y
-            guard (dx * dx + dy * dy).squareRoot() > 12 else { return }
+            guard (dx * dx + dy * dy).squareRoot() > 16 else { return }
             // Out of the radius: a hand still travelling re-anchors
             // where it is, one that has drifted back under the
             // arming line (but not yet inside the disarming one)
@@ -1402,7 +1410,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         LCNavLog("[LCNav] %@ hold fired edge=%@ travel=%.0f scale=%.3f",
                  diagnosticLabel, startEdge == .left ? "left" : "right",
                  travel, currentScale)
-        guard onHold?() == true else {
+        guard onHold?(currentScale) == true else {
             holdConsumed = false
             holdDeclinedThisTouch = true
             LCNavLog("[LCNav] %@ hold declined; driver unlocked, swipe goes on", diagnosticLabel)
@@ -1950,136 +1958,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         releaseSystemPinchIfNeeded()
     }
 
-    /// A committed swipe the hand let go of early, carried the rest
-    /// of the way by driving the interaction exactly as the finger
-    /// was driving it — the same edge centroid, the same
-    /// scale-per-travel, the same fitted translation, one changed
-    /// per display frame — and only then ended.
-    ///
-    /// Forging the ended values is what every earlier round tried,
-    /// and on device none of it closed a short swipe: a velocity of
-    /// -8 (three times any real hand), the centroid jumped to
-    /// mid-screen with the translation refitted around it, a scale
-    /// forced to 0.55, each handed over in one last changed before
-    /// ending. What did close, every time, was a finger that kept
-    /// going past the middle of the screen — travel past about half
-    /// the width, which under this driver's mapping is a scale past
-    /// about 0.5 and a fitted translation to match. The interaction
-    /// judges where it was actually driven to, in the events it
-    /// received while changing, and a single jumped frame at the
-    /// end is evidently not that. So this invents no commit state
-    /// at all: it replays the one swipe already proven to close,
-    /// from wherever the hand stopped, at a hand's speed, and lets
-    /// the system take the picture into the icon from a state a
-    /// finger could really have left it in. No teleport either,
-    /// which a forced scale could never avoid: the screen simply
-    /// goes on shrinking for a few frames instead of springing back.
-    ///
-    /// The target is 0.62 of the width — a scale of 0.38, a fitted
-    /// translation of about 0.60 widths — comfortably past the
-    /// middle the hand had to cross, and no deeper: the rest of the
-    /// shrink, and the flight to the icon, stay the system's own
-    /// animation rather than this driver's imitation of it.
-    private func startReleaseCompletion(edge: LCEdgeSide, travel: CGFloat, dy: CGFloat,
-                                        width: CGFloat, height: CGFloat,
-                                        progress: CGFloat, releaseVelocity: CGFloat) {
-        let targetTravel = width * 0.62
-        let needed = max(targetTravel - travel, 1)
-        // A hand's speed, the hand's own where it had one: the
-        // release velocity read back into points a second, floored
-        // so a swipe dragged out slowly and let go from a standstill
-        // still leaves promptly, capped so a hard flick is carried
-        // at a flick's pace and not fired off the screen.
-        let releaseSpeed = max(0, -releaseVelocity * width)
-        let speed = min(max(releaseSpeed, 1250), 2200)
-        let duration = min(max(TimeInterval(needed / speed), 0.07), 0.24)
-        // Changed from here on, even if the swipe's only moved event
-        // was its began: the interaction is handed changes, and the
-        // state it reads them under should say so.
-        if state == .began { state = .changed }
-        releaseCompletion = ReleaseCompletion(
-            edge: edge, width: width, height: height,
-            startTravel: travel, targetTravel: targetTravel, dy: dy,
-            startedAt: CACurrentMediaTime(), duration: duration,
-            progress: progress, releaseVelocity: releaseVelocity)
-        LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f decision=drive-home target=%.0f duration=%.3f",
-                 diagnosticLabel, edge == .left ? "left" : "right",
-                 travel, currentScale, releaseVelocity, targetTravel, duration)
-        let link = CADisplayLink(target: self, selector: #selector(releaseCompletionTick))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        link.add(to: .main, forMode: .common)
-        releaseDisplayLink = link
-    }
-
-    @objc private func releaseCompletionTick() {
-        guard let completion = releaseCompletion else {
-            releaseDisplayLink?.invalidate()
-            releaseDisplayLink = nil
-            return
-        }
-        // The system moved this recognizer on under the drive (failed,
-        // or ended by something else): there is no interaction left
-        // to feed, so settle and report the committed release now,
-        // which is what arms the guest cover's own fallback.
-        guard state == .began || state == .changed else {
-            LCNavLog("[LCNav] %@ release drive cut short: recognizer state=%d",
-                     diagnosticLabel, state.rawValue)
-            finishReleaseCompletion()
-            return
-        }
-        let t = min(max(CGFloat((CACurrentMediaTime() - completion.startedAt)
-                                / completion.duration), 0), 1)
-        // Gathering pace gently — seven tenths of the average speed
-        // at the start, thirteen at the end — so a screen let go from
-        // a standstill does not lurch, and one handed to the system
-        // is still travelling when it gets there rather than parked
-        // at the threshold for it to judge.
-        let eased = t * (0.7 + 0.3 * t)
-        let travel = completion.startTravel
-            + (completion.targetTravel - completion.startTravel) * eased
-        let outward: CGFloat = completion.edge == .left ? 1 : -1
-        currentScale = max(0.22, 1 - travel / completion.width)
-        currentTranslation = fittedTranslation(
-            dx: outward * travel, dy: completion.dy, scale: currentScale,
-            anchorX: anchorX(for: completion.edge, width: completion.width),
-            anchorY: startPoint.y,
-            width: completion.width, height: completion.height)
-        // The velocity this drive is really moving at, the curve's
-        // own derivative in the pinch's units — around -3 to -4 by
-        // the end of an ordinary one, a brisk flick and nothing
-        // like the -8 that used to be claimed out of nowhere, and
-        // capped there however hard the hand flicked, so the system
-        // never inherits a spring it has to spend flying.
-        let speed = (completion.targetTravel - completion.startTravel)
-            * (0.7 + 0.6 * t) / CGFloat(completion.duration)
-        currentVelocity = max(-speed / completion.width, -5)
-        // Straight to the system's handler, and only there: no touch
-        // event stands behind these frames for UIKit to dispatch
-        // from, and setting the state as well could hand the same
-        // frame over twice, the second copy a change of nothing in
-        // no time at all.
-        for pair in systemTargets {
-            (pair.target as? NSObject)?.perform(pair.action, with: self)
-        }
-        if t >= 1 { finishReleaseCompletion() }
-    }
-
-    /// The drive is where a closing finger would have left it: end
-    /// the gesture for real, and settle everything `touchesEnded`
-    /// left standing, in its own order.
-    private func finishReleaseCompletion() {
-        guard let completion = releaseCompletion else { return }
-        releaseCompletion = nil
-        releaseDisplayLink?.invalidate()
-        releaseDisplayLink = nil
-        currentVelocity = min(currentVelocity, -2.5)
-        if state == .began || state == .changed { state = .ended }
-        hasBegun = false
-        onEnded?(completion.progress, completion.releaseVelocity)
-        diagFlush("ended")
-        clearTracking()
-    }
-
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         // The tracked finger already lifted and its release is being
         // driven home; a bystander touch cancelling now does not get
@@ -2228,7 +2106,7 @@ struct HomeNativeZoomHost: UIViewRepresentable {
     /// The edge pause that opens the cards, for a screen that has
     /// a card to open them from (Settings/Sources on a phone);
     /// nil leaves the driver never dwelling, as before.
-    var onHold: (() -> Bool)? = nil
+    var onHold: ((CGFloat) -> Bool)? = nil
     /// Who was presented and in which window, each time the host
     /// attaches: the card session's way to the view it pictures
     /// and the coordinator it waits on, neither of which SwiftUI
@@ -2301,7 +2179,7 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         /// Kept in step with the representable's, and handed to
         /// the mirror at once: the driver may already stand, and
         /// its `holdSupported` follows this through the mirror.
-        var onHold: (() -> Bool)? {
+        var onHold: ((CGFloat) -> Bool)? {
             didSet { mirror.onEdgeInteractionHeld = onHold }
         }
         var onInstall: ((UIViewController?, UIWindow) -> Void)?

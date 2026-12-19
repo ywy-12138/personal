@@ -102,6 +102,11 @@ API_AVAILABLE(ios(17.0))
 /// could push a second update into a scene mid-transaction. Only
 /// the door that brings the depth back to zero reasserts.
 @property(nonatomic) NSInteger doorDepth;
+/// The didBecomeActive reassert's own two-step write is in flight:
+/// the inactive step (foreground, real deactivation reasons) must
+/// reach the guest as a real diff, not be forced straight back to
+/// background by the very hold it serves.
+@property(nonatomic) BOOL bypassingHold;
 @end
 
 @implementation LCSceneHoldState
@@ -267,7 +272,7 @@ static void LCSceneApplyHold(FBScene *scene, UIMutableApplicationSceneSettings *
             state.lastBackgroundDeactivationReasons = deactivation;
             state.hasBackgroundDeactivation = YES;
         }
-        if(!state.holdActive) return;
+        if(!state.holdActive || state.bypassingHold) return;
         if(!state.holdForeground && !state.holdHasDeactivation && deactivation != 0) {
             state.holdDeactivationReasons = deactivation;
             state.holdHasDeactivation = YES;
@@ -380,7 +385,7 @@ static void LCSceneReassertHold(FBScene *scene, NSString *via) {
         // Mid-update (an inner door, a completion run inside one):
         // the settings may not be committed yet, and the outermost
         // door reasserts on its way out.
-        if(!state.holdActive || state.reasserting || state.doorDepth > 0) return;
+        if(!state.holdActive || state.reasserting || state.bypassingHold || state.doorDepth > 0) return;
         holdForeground = state.holdForeground;
         hasDeactivation = state.holdHasDeactivation;
         deactivation = state.holdDeactivationReasons;
@@ -567,6 +572,126 @@ NSUInteger LCSceneHoldDeactivated(FBScene *scene) {
     return generation;
 }
 
+#pragma mark - Background holds across LiveContainer's own return
+
+/// The watchdog only watches three seconds after a hold opens, and
+/// nothing used to ask again when LiveContainer itself came back to
+/// the front: the hosting controller's foreground propagation (and
+/// the guest's own app-level activation notice, which no FBScene
+/// door ever sees) could set a held guest playing again while the
+/// local settings still read background, whole and agreeing — audio
+/// at home with every log line showing the hold standing. So every
+/// background-held scene is weakly registered here, and on
+/// didBecomeActive each one is reasserted with a REAL diff, the one
+/// thing a guest cannot argue with: local foreground already YES is
+/// pushed straight to background; local NO with real nonzero
+/// deactivation reasons takes two steps, inactive (foreground with
+/// those reasons, never active) then background, because a write
+/// of the values already standing is no diff at all and reaches
+/// nobody. Asked at +0.1s (after the system's own return work),
+/// again at +0.5 and +1.5 for a hosting propagation that lands
+/// late, every ask generation-guarded so a window reopened in
+/// between — its hold cleared, generation moved — is never touched.
+/// Small and split windows carry no background hold and are never
+/// registered, so nothing here can pause a window on stage.
+static NSHashTable<FBScene *> *LCBackgroundHeldScenes(void) {
+    static NSHashTable<FBScene *> *scenes;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ scenes = [NSHashTable weakObjectsHashTable]; });
+    return scenes;
+}
+
+static void LCSceneReassertBackgroundOnReturn(FBScene *scene, NSUInteger generation, NSTimeInterval at) {
+    LCSceneHoldState *state = LCSceneHoldStateForScene(scene, NO);
+    if(!scene || !state) return;
+    BOOL hasDeactivation;
+    NSUInteger deactivation;
+    @synchronized(state) {
+        if(!state.holdActive || state.holdForeground || state.generation != generation) return;
+        hasDeactivation = state.holdHasDeactivation;
+        deactivation = state.holdDeactivationReasons;
+    }
+    id settings = [scene settings];
+    if(![settings respondsToSelector:@selector(isForeground)]) return;
+    BOOL foreground = [settings isForeground];
+    NSUInteger currentDeactivation = [settings respondsToSelector:@selector(deactivationReasons)]
+        ? [settings deactivationReasons] : 0;
+    NSUInteger reasons = (hasDeactivation && deactivation != 0) ? deactivation : currentDeactivation;
+    if(foreground) {
+        // The local scene really was flipped: one direct diff home.
+        LCNavLogF(@"[LCNav] scene hold return +%.1fs scene=%p localForeground=1 deactivationReasons=%lu generation=%lu action=direct-background",
+                  at, scene, (unsigned long)currentDeactivation, (unsigned long)generation);
+        LCScenePushSettings(scene, NO, hasDeactivation, deactivation);
+        return;
+    }
+    if(reasons == 0) {
+        // No real reasons ever observed: an inactive step would
+        // need an invented bit, which this file never writes. The
+        // held values are pushed (a no-op where they already
+        // stand) and the log says plainly why no diff was made.
+        LCNavLogF(@"[LCNav] scene hold return +%.1fs scene=%p localForeground=0 deactivationReasons=0 generation=%lu action=none-no-real-reasons",
+                  at, scene, (unsigned long)generation);
+        LCScenePushSettings(scene, NO, hasDeactivation, deactivation);
+        return;
+    }
+    // Local background, guest possibly woken by a door no hook
+    // sees: inactive, then background, back to back. The bypass
+    // flag keeps the hold itself from eating the first step (and
+    // the door-exit reassert from answering it); it is cleared
+    // before the second, so the background write is the hold's own.
+    LCNavLogF(@"[LCNav] scene hold return +%.1fs scene=%p localForeground=0 deactivationReasons=%lu generation=%lu action=two-step-inactive-background",
+              at, scene, (unsigned long)reasons, (unsigned long)generation);
+    @synchronized(state) {
+        if(!state.holdActive || state.holdForeground || state.generation != generation) return;
+        state.bypassingHold = YES;
+    }
+    LCScenePushSettings(scene, YES, YES, reasons);
+    @synchronized(state) { state.bypassingHold = NO; }
+    @synchronized(state) {
+        if(!state.holdActive || state.holdForeground || state.generation != generation) return;
+    }
+    LCScenePushSettings(scene, NO, YES, reasons);
+}
+
+static void LCSceneRegisterBackgroundHeld(FBScene *scene) {
+    NSHashTable<FBScene *> *scenes = LCBackgroundHeldScenes();
+    @synchronized(scenes) { [scenes addObject:scene]; }
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                          object:nil
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(NSNotification *note) {
+            NSHashTable<FBScene *> *held = LCBackgroundHeldScenes();
+            NSArray<FBScene *> *snapshot;
+            @synchronized(held) { snapshot = held.allObjects; }
+            for(FBScene *heldScene in snapshot) {
+                LCSceneHoldState *state = LCSceneHoldStateForScene(heldScene, NO);
+                if(!state) continue;
+                NSUInteger generation;
+                @synchronized(state) {
+                    if(!state.holdActive || state.holdForeground) continue;
+                    generation = state.generation;
+                }
+                for(NSNumber *delay in @[@0.1, @0.5, @1.5]) {
+                    NSTimeInterval at = delay.doubleValue;
+                    __weak FBScene *weakScene = heldScene;
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(at * NSEC_PER_SEC)),
+                                   dispatch_get_main_queue(), ^{
+                        LCSceneReassertBackgroundOnReturn(weakScene, generation, at);
+                    });
+                }
+            }
+        }];
+    });
+}
+
+BOOL LCSceneIsBackgroundHeld(FBScene *scene) {
+    LCSceneHoldState *state = LCSceneHoldStateForScene(scene, NO);
+    if(!state) return NO;
+    @synchronized(state) { return state.holdActive && !state.holdForeground; }
+}
+
 void LCSceneHoldBackground(FBScene *scene) {
     if(!scene) return;
     LCSceneHoldState *state = LCSceneHoldStateForScene(scene, YES);
@@ -588,6 +713,7 @@ void LCSceneHoldBackground(FBScene *scene) {
           scene, NSStringFromClass([scene class]), current ? [current isForeground] : -1,
           (unsigned long)deactivation, source, (unsigned long)generation);
     LCScenePushSettings(scene, NO, hasDeactivation, deactivation);
+    LCSceneRegisterBackgroundHeld(scene);
     LCSceneScheduleHoldWatchdog(scene, generation);
 }
 

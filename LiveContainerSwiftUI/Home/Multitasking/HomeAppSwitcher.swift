@@ -261,6 +261,137 @@ enum HomeAppSwitcher {
         return shown
     }
 
+    /// The cards from inside a built-in (Settings/Sources), the
+    /// guest door's twin: that built-in named in front, the frozen
+    /// screen under the blur, touches shielded until
+    /// `enableInteraction`, and the front card starting exactly
+    /// where the hand held the shrunken screen (`sourceRect`) so
+    /// it travels continuously into its place instead of taking
+    /// the desktop's in-from-the-left entrance over a screen the
+    /// hand was already holding. False, nothing put up, when the
+    /// cards are already up or the id has no card.
+    static func show(frontBuiltInID id: String, frozenBackdrop: UIView?,
+                     sourceRect: CGRect?) -> Bool {
+        guard window == nil else { return false }
+        var entries = runningEntries()
+        guard let index = entries.firstIndex(where: { $0.builtInID == id }) else {
+            LCNavLog("[LCNav] switcher refused: built-in %@ has no card (%d running)", id, entries.count)
+            return false
+        }
+        let entry = entries.remove(at: index)
+        entries.append(entry)
+        let shown = present(entries: entries, frozenBackdrop: frozenBackdrop,
+                            locksInteraction: true, sourceRect: sourceRect)
+        LCNavLog("[LCNav] switcher built-in hold show: cards=%d shown=%@ shielded=yes",
+                 entries.count, shown ? "yes" : "no")
+        return shown
+    }
+
+    /// Where a view really stands in its window this instant, read
+    /// off the presentation layers — the transition container the
+    /// system scales included — for a card to start from the
+    /// shrunken picture the hand is holding. Full 3D, on purpose:
+    /// the system's zoom may carry perspective (a non-affine
+    /// transform) or a parent's `sublayerTransform`, and refusing
+    /// either used to fall back to the model, which reads as the
+    /// full screen — the card then popped to full size before
+    /// shrinking, the sudden jump reported on device. Corners
+    /// through every layer on the way up (anchor, transform, the
+    /// parent's sublayer transform about its anchor, position),
+    /// perspective divided out, and the bounding box of what
+    /// shows. Nil only for a view in no window or a degenerate
+    /// projection.
+    static func presentationRect(of view: UIView, in window: UIWindow) -> CGRect? {
+        func apply(_ m: CATransform3D, to point: CGPoint) -> CGPoint? {
+            // Row-vector convention, as Core Animation defines it:
+            // [x y 0 1] * m, then the perspective divide.
+            let x = point.x * m.m11 + point.y * m.m21 + m.m41
+            let y = point.x * m.m12 + point.y * m.m22 + m.m42
+            let w = point.x * m.m14 + point.y * m.m24 + m.m44
+            guard w.isFinite, abs(w) > 0.0001 else { return nil }
+            return CGPoint(x: x / w, y: y / w)
+        }
+        let start = (view.layer.presentation() ?? view.layer).bounds
+        var corners = [
+            CGPoint(x: start.minX, y: start.minY),
+            CGPoint(x: start.maxX, y: start.minY),
+            CGPoint(x: start.minX, y: start.maxY),
+            CGPoint(x: start.maxX, y: start.maxY),
+        ]
+        var current: UIView? = view
+        while let standing = current, standing !== window {
+            guard let superview = standing.superview else { return nil }
+            let layer = standing.layer.presentation() ?? standing.layer
+            let parent = superview.layer.presentation() ?? superview.layer
+            let anchor = CGPoint(
+                x: layer.bounds.origin.x + layer.anchorPoint.x * layer.bounds.width,
+                y: layer.bounds.origin.y + layer.anchorPoint.y * layer.bounds.height)
+            // The parent's sublayer transform acts about the
+            // parent's anchor point, in the parent's coordinates.
+            let parentAnchor = CGPoint(
+                x: parent.bounds.origin.x + parent.anchorPoint.x * parent.bounds.width,
+                y: parent.bounds.origin.y + parent.anchorPoint.y * parent.bounds.height)
+            var moved: [CGPoint] = []
+            for point in corners {
+                guard let local = apply(layer.transform,
+                                        to: CGPoint(x: point.x - anchor.x,
+                                                    y: point.y - anchor.y))
+                else { return nil }
+                var inParent = CGPoint(x: layer.position.x + local.x,
+                                       y: layer.position.y + local.y)
+                if !CATransform3DIsIdentity(parent.sublayerTransform) {
+                    guard let turned = apply(parent.sublayerTransform,
+                                             to: CGPoint(x: inParent.x - parentAnchor.x,
+                                                         y: inParent.y - parentAnchor.y))
+                    else { return nil }
+                    inParent = CGPoint(x: parentAnchor.x + turned.x,
+                                       y: parentAnchor.y + turned.y)
+                }
+                moved.append(inParent)
+            }
+            corners = moved
+            current = superview
+        }
+        guard current === window, let first = corners.first,
+              corners.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return nil }
+        var rect = CGRect(origin: first, size: .zero)
+        for corner in corners.dropFirst() {
+            rect = rect.union(CGRect(origin: corner, size: .zero))
+        }
+        return rect
+    }
+
+    /// The source rect a front card may start from, judged
+    /// loosely on purpose: a hand that swiped deep holds a
+    /// picture well under a third of the width (the driver
+    /// shrinks to 0.22), and rejecting that as implausible fell
+    /// back to the full-screen model — the sudden pop. The
+    /// presentation rect, where one stands, is the truth and is
+    /// taken whole down to a sliver; only with no presentation
+    /// rect at all does the model stand in, and then never at
+    /// full size while the driver says the hand had shrunk it:
+    /// the model rect scaled about its centre to the driver's
+    /// own scale is at least the size the hand was holding.
+    static func holdSourceRect(of view: UIView, in window: UIWindow,
+                               driverScale: CGFloat) -> (rect: CGRect?, origin: String) {
+        func usable(_ rect: CGRect) -> Bool {
+            rect.width >= 24 && rect.height >= 24
+                && rect.width <= window.bounds.width * 1.10
+                && rect.height <= window.bounds.height * 1.10
+                && rect.intersects(window.bounds)
+        }
+        if let presented = presentationRect(of: view, in: window), usable(presented) {
+            return (presented, "presentation")
+        }
+        let model = view.convert(view.bounds, to: window)
+        guard usable(model) else { return (nil, "none") }
+        let scale = min(max(driverScale, 0.15), 1)
+        guard scale < 0.97 else { return (model, "model") }
+        let size = CGSize(width: model.width * scale, height: model.height * scale)
+        return (CGRect(x: model.midX - size.width / 2, y: model.midY - size.height / 2,
+                       width: size.width, height: size.height), "model-at-driver-scale")
+    }
+
     /// The cover under the cards is gone and the stage is as a tap
     /// expects it: the shield comes off. A switcher already down, or
     /// never shielded, makes this nothing.
@@ -396,6 +527,11 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
 
         var decorated: DecoratedAppSceneViewController? {
             if case .guest(_, let decorated) = kind { return decorated }
+            return nil
+        }
+
+        var builtInID: String? {
+            if case .builtIn(let builtIn) = kind { return builtIn.id }
             return nil
         }
     }
@@ -728,10 +864,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             self.dimView.alpha = 1
         }
         for (index, card) in cards.enumerated() {
-            UIView.animate(withDuration: index == 0 ? 0.52 : 0.58,
+            UIView.animate(withDuration: index == 0 ? 0.60 : 0.58,
                            delay: Double(min(index, 6)) * 0.03,
-                           usingSpringWithDamping: 0.88, initialSpringVelocity: 0,
-                           options: [.allowUserInteraction]) {
+                           usingSpringWithDamping: 0.90, initialSpringVelocity: 0,
+                           options: [.allowUserInteraction, .beginFromCurrentState]) {
                 card.setShadowAlpha(1)
                 self.applyStack(to: card, index: index)
             }
@@ -1296,8 +1432,8 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
 }
 
 /// The desktop's door: a window-level screen-edge pan on EACH
-/// edge, answering only to a pause — well in (18% of the width,
-/// clamped 64...120) and still inside 12 points for 0.25 seconds,
+/// edge, answering only to a pause — a little way in (16 points) and still inside 12 points
+/// for 0.25 seconds,
 /// either hand. A quick swipe from either edge opens nothing
 /// here, and it is not stolen either: these pans recognise
 /// alongside the pages' own pan rather than instead of it, so the
@@ -1512,8 +1648,15 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             let translation = gesture.translation(in: window)
             let travel = gesture.edges.contains(.left) ? translation.x : -translation.x
             let point = gesture.location(in: window)
-            let armingTravel = min(max(window.bounds.width * 0.18, 64), 120)
-            if travel < armingTravel - 12 || abs(translation.y) > 120 {
+            // A little way in is enough (the user asked for a
+            // short pull and a pause, not a haul well across):
+            // 16 points arms, 8 disarms. A fast page swipe is
+            // never stolen — it either keeps travelling (every
+            // 12 points re-anchors and re-times the dwell) or
+            // lifts well inside the 0.25 seconds, which cancels
+            // it whole; only a hand that actually stopped fires.
+            let armingTravel: CGFloat = 16
+            if travel < 8 || abs(translation.y) > 120 {
                 cancelDwell()
                 return
             }

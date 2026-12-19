@@ -4697,6 +4697,17 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 }
 
 - (void)appSceneVC:(AppSceneViewController*)vc didUpdateFromSettings:(UIMutableApplicationSceneSettings *)baseSettings transitionContext:(id)newContext lifecycleActionType:(uint32_t)actionType {
+    // A background-held guest is not poked at all: this update
+    // writes foreground=YES with its frame, and answering a
+    // settings diff that arrived while the window is home — the
+    // hosting controller's return propagation above all — is one
+    // of the doors that set a held app playing again. The hold
+    // alone, not mere hiddenness: willActivate and the zoom cover
+    // legitimately run this with the live view hidden, and small
+    // or split windows carry no background hold, so nothing on
+    // stage changes. A reopen clears the hold before it shows the
+    // window, and the frame syncs then.
+    if (LCSceneIsBackgroundHeld(vc.presenter.scene)) return;
     [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
         settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
         settings.interfaceOrientation = baseSettings.interfaceOrientation;

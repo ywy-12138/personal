@@ -363,6 +363,8 @@ NSUInteger LCSceneHoldForeground(FBScene *scene);
 /// nonzero reasons were ever observed and the caller must fall back.
 NSUInteger LCSceneHoldDeactivated(FBScene *scene);
 void LCSceneHoldBackground(FBScene *scene);
+/// Whether a background hold stands on this scene right now.
+BOOL LCSceneIsBackgroundHeld(FBScene *scene);
 BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);
 BOOL LCSceneClearHold(FBScene *scene);
 /// One background write with no hold behind it, for a foreground hold

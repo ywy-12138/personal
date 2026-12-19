@@ -311,7 +311,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
         mirror.onEdgeTouchBegan = { [weak self] in self?.edgeTouchBegan() }
         mirror.onEdgeTouchAbandoned = { [weak self] in self?.edgeTouchAbandoned() }
-        mirror.onEdgeInteractionHeld = { [weak self] in self?.edgeInteractionHeld() ?? false }
+        mirror.onEdgeInteractionHeld = { [weak self] scale in self?.edgeInteractionHeld(driverScale: scale) ?? false }
     }
 
     required init?(coder: NSCoder) {
@@ -366,7 +366,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// springing back, so neither can be lent to a card. A copy of
     /// a snapshot view, taken in its own bounds — where the system
     /// has scaled this cover to does not enter into it.
-    private func edgeInteractionHeld() -> Bool {
+    private func edgeInteractionHeld(driverScale: CGFloat) -> Bool {
         guard !switcherTeardownPending, interactionUnsettled, didPresent else {
             LCNavLog("[LCNav] guest hold refused: pending=%@ unsettled=%@ presented=%@",
                      switcherTeardownPending ? "yes" : "no",
@@ -407,29 +407,26 @@ final class LCZoomSnapshotViewController: UIViewController {
         // can promise is the system's corner radius or shadow at
         // that scale, which are the switcher's to match.
         var sourceRect: CGRect? = nil
-        if let window = viewIfLoaded?.window, let host = coverAncestor.viewIfLoaded {
-            func plausible(_ rect: CGRect) -> Bool {
-                rect.width >= window.bounds.width * 0.30
-                    && rect.width <= window.bounds.width * 1.05
-                    && rect.height >= window.bounds.height * 0.30
-                    && rect.height <= window.bounds.height * 1.05
-                    && rect.intersects(window.bounds)
+        if let window = viewIfLoaded?.window {
+            // The picture itself where it stands in the window —
+            // its ancestors carry whatever the system scaled —
+            // else the cover. Judged loosely and never fallen
+            // back to the full-screen model (see
+            // `HomeAppSwitcher.holdSourceRect`): a deep swipe's
+            // small picture, or a perspective transform the old
+            // affine-only walk refused, used to read as the full
+            // screen, and the card popped big before shrinking.
+            let host = (snapshot?.window === window ? snapshot : nil)
+                ?? coverAncestor.viewIfLoaded
+            if let host {
+                let held = HomeAppSwitcher.holdSourceRect(of: host, in: window,
+                                                          driverScale: driverScale)
+                sourceRect = held.rect
+                let shown = held.rect ?? .zero
+                LCNavLog("[LCNav] guest hold source rect=%.0f,%.0f %.0fx%.0f window=%.0fx%.0f driverScale=%.3f from=%@",
+                         shown.origin.x, shown.origin.y, shown.width, shown.height,
+                         window.bounds.width, window.bounds.height, driverScale, held.origin)
             }
-            let presented = presentationRect(of: host, in: window)
-            let model = host.convert(host.bounds, to: window)
-            var origin = "none"
-            if let presented, plausible(presented) {
-                sourceRect = presented
-                origin = "presentation"
-            } else if plausible(model) {
-                sourceRect = model
-                origin = "model"
-            }
-            let shown = sourceRect ?? model
-            LCNavLog("[LCNav] guest hold source rect=%.0f,%.0f %.0fx%.0f model=%.0f,%.0f %.0fx%.0f window=%.0fx%.0f from=%@",
-                     shown.origin.x, shown.origin.y, shown.width, shown.height,
-                     model.origin.x, model.origin.y, model.width, model.height,
-                     window.bounds.width, window.bounds.height, origin)
         }
         // The guard before the cards, not after: putting a window
         // up can report appearances, and none of them may settle
@@ -448,55 +445,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         pollForSwitcherSettle(decorated: decorated,
                               deadline: Date().addingTimeInterval(0.9))
         return true
-    }
-
-    /// A view's rect in its window as the presentation layers have
-    /// it: each layer on the way up contributes the bounds,
-    /// anchor, transform and position the render server last
-    /// committed, the transition container the system scales
-    /// included, where `convert` reads only the model. Corners,
-    /// not a rect, so a transform that turns anything still lands
-    /// as the bounding box of what shows. Nil rather than a guess
-    /// for a transform this walk cannot carry whole — perspective
-    /// (not affine), or a parent's sublayer transform, whose
-    /// anchor arithmetic is the system's — and the caller falls
-    /// back to the model.
-    private func presentationRect(of view: UIView, in window: UIWindow) -> CGRect? {
-        let start = (view.layer.presentation() ?? view.layer).bounds
-        var corners = [
-            CGPoint(x: start.minX, y: start.minY),
-            CGPoint(x: start.maxX, y: start.minY),
-            CGPoint(x: start.minX, y: start.maxY),
-            CGPoint(x: start.maxX, y: start.maxY),
-        ]
-        var current: UIView? = view
-        while let standing = current, standing !== window {
-            guard let superview = standing.superview else { return nil }
-            let layer = standing.layer.presentation() ?? standing.layer
-            let parent = superview.layer.presentation() ?? superview.layer
-            guard CATransform3DIsAffine(layer.transform),
-                  CATransform3DIsIdentity(parent.sublayerTransform) else { return nil }
-            let affine = CATransform3DGetAffineTransform(layer.transform)
-            // The anchor in the layer's own bounds, bounds origin
-            // included: a scrolled or offset layer anchors where
-            // it shows, not where its bounds would start at zero.
-            let anchor = CGPoint(
-                x: layer.bounds.origin.x + layer.anchorPoint.x * layer.bounds.width,
-                y: layer.bounds.origin.y + layer.anchorPoint.y * layer.bounds.height)
-            corners = corners.map { point in
-                let local = CGPoint(x: point.x - anchor.x,
-                                    y: point.y - anchor.y).applying(affine)
-                return CGPoint(x: layer.position.x + local.x,
-                               y: layer.position.y + local.y)
-            }
-            current = superview
-        }
-        guard current === window, let first = corners.first else { return nil }
-        var rect = CGRect(origin: first, size: .zero)
-        for corner in corners.dropFirst() {
-            rect = rect.union(CGRect(origin: corner, size: .zero))
-        }
-        return rect
     }
 
     /// The cancelled dismissal settling under the cards, asked

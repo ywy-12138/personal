@@ -116,9 +116,9 @@ struct HomePresentedScreenView: View {
 
     /// The edge pause, when this screen has a card; nil is what
     /// leaves the driver never dwelling.
-    private var holdHandler: (() -> Bool)? {
+    private var holdHandler: ((CGFloat) -> Bool)? {
         guard let cardSession else { return nil }
-        return { cardSession.hold() }
+        return { scale in cardSession.hold(driverScale: scale) }
     }
 
     private var installHandler: ((UIViewController?, UIWindow) -> Void)? {
@@ -197,8 +197,6 @@ final class HomeBuiltInCardSession {
     /// under them. Never cleared on the way through — this session
     /// dies with its screen — only when the switcher refuses.
     private var switcherPending = false
-    private var frozenWindow: UIWindow?
-    private var shieldWindow: UIWindow?
 
     init?(screen: HomePresentedScreen) {
         guard SharedModel.isPhone else { return nil }
@@ -276,7 +274,7 @@ final class HomeBuiltInCardSession {
     /// coordinator never clears keeps no card rather than a timer
     /// for its whole life, and its edges simply never pause.
     private func scheduleSettledCapture(attempt: Int) {
-        let delay: TimeInterval = attempt == 0 ? 0.75 : 0.25
+        let delay: TimeInterval = attempt == 0 ? 0.40 : 0.12
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, !self.isGone, !self.isSettled, !self.switcherPending
             else { return }
@@ -291,7 +289,7 @@ final class HomeBuiltInCardSession {
                          self.id, picture != nil ? "yes" : "MISSING", attempt)
                 return
             }
-            if attempt < 16 { self.scheduleSettledCapture(attempt: attempt + 1) }
+            if attempt < 48 { self.scheduleSettledCapture(attempt: attempt + 1) }
         }
     }
 
@@ -307,10 +305,9 @@ final class HomeBuiltInCardSession {
     /// driver at rest under them. A refusal takes both windows
     /// back down and the swipe goes on under the same finger,
     /// exactly the accepted one.
-    func hold() -> Bool {
+    func hold(driverScale: CGFloat) -> Bool {
         guard isSettled, !switcherPending, !isGone, !HomeAppSwitcher.isShown,
-              let controller, let window = controller.viewIfLoaded?.window ?? hostWindow,
-              let scene = window.windowScene else {
+              let controller, let window = controller.viewIfLoaded?.window ?? hostWindow else {
             LCNavLog("[LCNav] built-in hold refused id=%@ settled=%@ pending=%@ gone=%@ shown=%@",
                      id, isSettled ? "yes" : "no", switcherPending ? "yes" : "no",
                      isGone ? "yes" : "no", HomeAppSwitcher.isShown ? "yes" : "no")
@@ -321,54 +318,33 @@ final class HomeBuiltInCardSession {
         // already noted rather than blanking it.
         if let picture = capture() { noteCard(picture: picture) }
         let frozen = window.snapshotView(afterScreenUpdates: false)
-        switcherPending = true
-        if let frozen {
-            let standing = makeWindow(scene: scene, level: 0.5)
-            frozen.frame = window.bounds
-            frozen.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            frozen.isUserInteractionEnabled = false
-            standing.rootViewController?.view.addSubview(frozen)
-            frozenWindow = standing
+        // Where the hand holds the shrunken screen, presentation
+        // layers first and never the full-screen model, so the
+        // front card starts there and travels into its place —
+        // the guest's entrance, not the desktop's in-from-the-left
+        // one over a screen already held, which read as the pause
+        // not answering the hand at all.
+        var sourceRect: CGRect? = nil
+        if let host = controller.viewIfLoaded, host.window === window {
+            let held = HomeAppSwitcher.holdSourceRect(of: host, in: window,
+                                                      driverScale: driverScale)
+            sourceRect = held.rect
+            let shown = held.rect ?? .zero
+            LCNavLog("[LCNav] built-in hold source rect=%.0f,%.0f %.0fx%.0f driverScale=%.3f from=%@",
+                     shown.origin.x, shown.origin.y, shown.width, shown.height,
+                     driverScale, held.origin)
         }
-        // Over the cards' own level, clear and whole: a disabled
-        // window would hand its touches down, this swallows them.
-        // The finger that paused was routed long before and simply
-        // has to lift, as in a guest.
-        shieldWindow = makeWindow(scene: scene, level: 2)
-        guard HomeAppSwitcher.show() else {
+        switcherPending = true
+        guard HomeAppSwitcher.show(frontBuiltInID: id, frozenBackdrop: frozen,
+                                   sourceRect: sourceRect) else {
             switcherPending = false
-            takeDown(&shieldWindow)
-            takeDown(&frozenWindow)
             LCNavLog("[LCNav] built-in hold refused id=%@: switcher would not show", id)
             return false
         }
         LCNavLog("[LCNav] built-in hold id=%@: cards up frozen=%@; waiting for the spring-back",
-                 id, frozenWindow != nil ? "yes" : "no")
+                 id, frozen != nil ? "yes" : "no")
         pollForSettle(deadline: Date().addingTimeInterval(0.9))
-        watchSwitcherGone()
         return true
-    }
-
-    /// The cards' own status bar, so a window standing over or
-    /// under them for a second does not restyle it twice.
-    private final class StandingController: UIViewController {
-        override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
-    }
-
-    private func makeWindow(scene: UIWindowScene, level: CGFloat) -> UIWindow {
-        let window = UIWindow(windowScene: scene)
-        window.windowLevel = UIWindow.Level(
-            rawValue: UIWindow.Level.normal.rawValue + level)
-        window.backgroundColor = .clear
-        window.rootViewController = StandingController()
-        window.isHidden = false
-        return window
-    }
-
-    private func takeDown(_ window: inout UIWindow?) {
-        window?.isHidden = true
-        window?.rootViewController = nil
-        window = nil
     }
 
     /// The cancelled dismissal settling under the cards, the
@@ -409,27 +385,11 @@ final class HomeBuiltInCardSession {
             if gone || Date() >= deadline {
                 LCNavLog("[LCNav] built-in hold teardown id=%@ coverGone=%@; cards live",
                          self.id, gone ? "yes" : "no")
-                self.takeDown(&self.shieldWindow)
+                HomeAppSwitcher.enableInteraction()
             } else {
                 self.pollForCoverGone(deadline: deadline)
             }
         }
     }
 
-    /// The frozen screen stands under the cards for exactly their
-    /// life: the switcher clears its window as its dismissal
-    /// starts, so this takes the frozen picture down under the
-    /// fade and the desktop — or the app a card opened — is what
-    /// the fade reveals. Asked at the guest poll's cadence, so a
-    /// switcher put up again cannot inherit a stale backdrop.
-    private func watchSwitcherGone() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            if HomeAppSwitcher.isShown {
-                self.watchSwitcherGone()
-            } else {
-                self.takeDown(&self.frozenWindow)
-                self.takeDown(&self.shieldWindow)
-            }
-        }
-    }
 }
