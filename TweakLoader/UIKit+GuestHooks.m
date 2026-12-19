@@ -49,6 +49,19 @@ static void LCPostWindowTouched(void) {
 // the edge does nothing in the app either. SwiftUI NavigationStack/TabView do
 // show up, as the navigation/tab controllers they are built on.
 
+
+/// [LCNav] lines into the host's Documents/LCNav.log (this process holds a
+/// bookmark for that one file), through LCSharedUtils looked up by name:
+/// TweakLoader links none of it. NSLog alone when the class is absent.
+static void LCGuestNavLog(NSString *line) {
+    Class sharedUtils = NSClassFromString(@"LCSharedUtils");
+    if([sharedUtils respondsToSelector:@selector(appendNavLogLine:)]) {
+        [sharedUtils appendNavLogLine:line];
+    } else {
+        NSLog(@"%@", line);
+    }
+}
+
 static const char *LCGuestNavStateName(void) {
     static char name[256];
     static dispatch_once_t once;
@@ -219,8 +232,8 @@ static void LCPublishGuestNavState(BOOL force) {
         lastState = state;
         notify_set_state(token, state);
         notify_post(LCGuestNavStateName());
-        NSLog(@"[LCNav] guest publish state=%llu (0 unknown, 1 root, 2 can-go-back) force=%d name=%s",
-              state, force, LCGuestNavStateName());
+        LCGuestNavLog([NSString stringWithFormat:@"[LCNav] guest publish state=%llu (0 unknown, 1 root, 2 can-go-back) force=%d name=%s",
+                       state, force, LCGuestNavStateName()]);
     }
 }
 

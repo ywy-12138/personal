@@ -30,4 +30,16 @@
 + (NSString *)hostAppUrlScheme;
 + (NSArray<NSString*>*)lcUnorderedUrlSchemes;
 + (NSArray<NSString*>*)lcUrlSchemes;
+// Gesture/scene diagnostic log, Documents/LCNav.log under LC_HOME_PATH:
+// one file the host and every guest append to (the guest gets a bookmark
+// for this file alone), so a device test can be read back from Settings
+// instead of needing a console nobody has attached.
++ (NSString *)navLogPath;
+// NSLog as before, plus one timestamped (millisecond), pid-stamped line
+// appended with a single O_APPEND write, so host and guest lines never
+// interleave mid-line.
++ (void)appendNavLogLine:(NSString *)line NS_SWIFT_NAME(appendNavLogLine(_:));
 @end
+
+// NSLog-shaped entry to appendNavLogLine: for the host's Objective-C.
+void LCNavLogF(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);

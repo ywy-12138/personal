@@ -7,6 +7,7 @@
 #import "VirtualWindowsHostView.h"
 #import "../LiveContainer/Localization.h"
 #import "utils.h"
+#import "LCSharedUtils.h"
 #include <notify.h>
 
 // The strip along the top of a window that drags it, as in
@@ -2530,7 +2531,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (!self.hasLastGuestNavState || state != self.lastGuestNavState) {
         self.hasLastGuestNavState = YES;
         self.lastGuestNavState = state;
-        NSLog(@"[LCNav] state=%llu (0 unknown, 1 root, 2 can-go-back) uuid=%@", state, self.dataUUID);
+        LCNavLogF(@"[LCNav] state=%llu (0 unknown, 1 root, 2 can-go-back) uuid=%@", state, self.dataUUID);
     }
     return state != LC_GUEST_NAV_STATE_CAN_GO_BACK;
 }
@@ -2646,7 +2647,17 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// The live window's own parts back on: scene, background, controls. The
 /// window's hidden state is the caller's to decide.
 - (void)lc_restoreLiveParts {
-    self.appSceneVC.view.hidden = NO;
+    [self lc_restoreLivePartsKeepingSceneHidden:NO];
+}
+
+/// `keepingSceneHidden` for a trip home: everything is put back as it
+/// was except the one thing that must not happen — the scene showing
+/// again, even for the turn before the window is hidden. A visible
+/// scene back in a window is exactly what earns a foreground diff,
+/// and cleanup used to stage the window, unhide the scene here, and
+/// only then hide the window.
+- (void)lc_restoreLivePartsKeepingSceneHidden:(BOOL)keepingSceneHidden {
+    if (!keepingSceneHidden) self.appSceneVC.view.hidden = NO;
     // The live scene is what shows now; the full-screen picture under it
     // leaves the render tree until a close capture shows it again.
     [self.zoomSnapshotVC setSnapshotHidden:YES];
@@ -2690,7 +2701,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_beginSceneForegroundHold {
     self.zoomForegroundHoldGeneration = LCSceneHoldForeground(self.appSceneVC.presenter.scene);
     if (self.zoomForegroundHoldGeneration == 0) {
-        NSLog(@"[LCNav] scene foreground hold: no scene yet bundleId=%@", self.appSceneVC.bundleId);
+        LCNavLogF(@"[LCNav] scene foreground hold: no scene yet bundleId=%@", self.appSceneVC.bundleId);
     }
 }
 
@@ -2725,6 +2736,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // Never under a cover up or on its way: the hold standing then
     // is the swap's own foreground one.
     if (self.zoomSnapshotVC || self.zoomPresenting) return;
+    // A trip home leaves the scene itself hidden (cleanup no longer
+    // unhides it on the way), and not every way back passes
+    // lc_restoreLiveParts — a refused zoom, Reduce Motion, the dock
+    // all merely unhide the window. Coming back is the one place they
+    // share, and the window is still hidden here, so no appearance is
+    // provoked early and the open's capture still takes the last
+    // picture. No cover up (the guard above) means no close gesture
+    // is holding the scene aside either.
+    self.appSceneVC.view.hidden = NO;
     if (LCSceneClearHold(self.appSceneVC.presenter.scene)) {
         [self.appSceneVC lc_pinSceneForeground];
     }
@@ -2832,7 +2852,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // cover by them from viewWillAppear on, and its gate is shut until
     // the cover settles.
     BOOL liveSwap = !animated && !self.view.hidden;
-    NSLog(@"[LCNav] zoom open animated=%@ liveSwap=%@", animated ? @"yes" : @"no", liveSwap ? @"yes" : @"no");
+    LCNavLogF(@"[LCNav] zoom open animated=%@ liveSwap=%@", animated ? @"yes" : @"no", liveSwap ? @"yes" : @"no");
     // Before anything that can earn a background diff — hiding,
     // adopting into a controller in no window yet, the cover taking
     // the stage out of the window, the adoption at the finish — and
@@ -2868,7 +2888,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             LCZoomSnapshotViewController *presented = weakVC;
             if (!strongSelf || !presented || strongSelf.zoomSnapshotVC != presented || !strongSelf.zoomPresenting) return;
             if (!presented.view.window) return;
-            NSLog(@"[LCNav] live swap finish insurance fired");
+            LCNavLogF(@"[LCNav] live swap finish insurance fired");
             [strongSelf lc_finishZoomPresentation:presented];
         });
     }
@@ -3060,7 +3080,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // the guest is answered in the same turn: this window is full screen
     // and in front, and its video does not pause for changing parents.
     [self.appSceneVC lc_pinSceneForeground];
-    NSLog(@"[LCNav] zoom swap adopted into cover, coverInWindow=%@", vc.view.window ? @"yes" : @"no");
+    LCNavLogF(@"[LCNav] zoom swap adopted into cover, coverInWindow=%@", vc.view.window ? @"yes" : @"no");
 }
 
 /// The presentation is gone: this window goes back to the Home Screen
@@ -3155,7 +3175,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         };
         UIView *host = [MultitaskDockManager shared].windowHostingView;
         BOOL hostInWindow = host.window != nil;
-        NSLog(@"[LCNav] zoom swap down hostInWindow=%@ viewHidden=%@",
+        LCNavLogF(@"[LCNav] zoom swap down hostInWindow=%@ viewHidden=%@",
               hostInWindow ? @"yes" : @"no", self.view.hidden ? @"yes" : @"no");
         if (hostInWindow) {
             // The stage never left the window: the live window moves
@@ -3213,7 +3233,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// wedged behind a stage that does not return.
 - (void)lc_settleZoomSwapShield:(UIView *)shield host:(UIView *)host attemptsLeft:(NSInteger)attemptsLeft completion:(void (^)(void))completion {
     if (host.window || attemptsLeft <= 0) {
-        NSLog(@"[LCNav] zoom swap settled hostInWindow=%@ attemptsLeft=%ld",
+        LCNavLogF(@"[LCNav] zoom swap settled hostInWindow=%@ attemptsLeft=%ld",
               host.window ? @"yes" : @"no", (long)attemptsLeft);
         [shield removeFromSuperview];
         [self.appSceneVC lc_pinSceneForeground];
@@ -3260,6 +3280,13 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // window into the dock (hideInDock) does not, and keeps
         // playing exactly as it always has.
         LCSceneHoldBackground(self.appSceneVC.presenter.scene);
+        // Hidden before the stage, window and scene alike: re-parenting
+        // a visible window into the host is an appearance, and the
+        // foreground diff it earns should never be provoked in the
+        // first place, hold or no hold. The restore below keeps the
+        // scene hidden too; a reopen unhides both on its own path.
+        self.view.hidden = YES;
+        self.appSceneVC.view.hidden = YES;
     }
     // Back on the stage first: everything below (hidden, sent to back, the
     // caller's small window or half) is stage placement, and the snapshot
@@ -3277,7 +3304,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         MultitaskDockManager *dock = [MultitaskDockManager shared];
         dock.zoomPresentationCount = MAX(0, dock.zoomPresentationCount - 1);
     }
-    [self lc_restoreLiveParts];
+    [self lc_restoreLivePartsKeepingSceneHidden:goesHome];
     self.view.alpha = 1;
     self.view.transform = CGAffineTransformIdentity;
     if (goesHome) {
@@ -3385,6 +3412,17 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (flyer) {
         // Over the other windows, under the dock it goes into.
         [hostView addSubview:flyer];
+    }
+    // Full screen with no cover up (the zoom never landed, or was
+    // refused): the yellow dot still goes home, so it still gets the
+    // background hold the cover path takes in cleanup — this branch
+    // used to hide the window and leave the guest foreground active,
+    // video playing on at the Home Screen. After the picture, so the
+    // flyer is of the screen as it was; a small or split window into
+    // the dock keeps playing exactly as it always has, and a reopen
+    // clears the hold (restoreFromDock, the open path).
+    if (self.isMaximized) {
+        LCSceneHoldBackground(self.appSceneVC.presenter.scene);
     }
     [self hideInDock];
     if (!flyer) return;

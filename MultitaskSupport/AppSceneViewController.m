@@ -102,6 +102,19 @@
     }
     
     NSURL *docURL = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
+    // The diagnostic log, unconditionally and this one file alone: the
+    // guest's [LCNav] lines belong in the same LCNav.log as the host's,
+    // whatever the private-data sharing setting says about the rest of
+    // Documents. Created here so the bookmark always names a real file;
+    // clearing it truncates in place, so the bookmark never goes stale.
+    NSString *navLogPath = [LCSharedUtils navLogPath];
+    if(![NSFileManager.defaultManager fileExistsAtPath:navLogPath]) {
+        [NSFileManager.defaultManager createFileAtPath:navLogPath contents:nil attributes:nil];
+    }
+    NSData *navLogBookmark = [[NSURL fileURLWithPath:navLogPath] bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
+    if(navLogBookmark) {
+        [bookmarks addObject:navLogBookmark];
+    }
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"LCSharePrivateDataWithLiveProcess"]) {
         NSData* bookmarkData = [docURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
         [bookmarks addObject:bookmarkData];
@@ -522,7 +535,7 @@
         settings.foreground = YES;
         settings.deactivationReasons = 0;
     }];
-    NSLog(@"[LCNav] scene pinned foreground bundleId=%@", self.bundleId);
+    LCNavLogF(@"[LCNav] scene pinned foreground bundleId=%@", self.bundleId);
 }
 
 - (void)viewDidMoveToWindow:(UIWindow *)newWindow shouldAppearOrDisappear:(BOOL)appear {

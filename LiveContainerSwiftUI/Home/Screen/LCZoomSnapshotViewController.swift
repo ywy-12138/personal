@@ -118,13 +118,13 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         if let relativeBundlePath, !relativeBundlePath.isEmpty {
             sourceByBundleId[relativeBundlePath] = sourceID
         }
-        NSLog("[LCNav] noteSource id=%@ bundleId=%@ relativeBundlePath=%@",
+        LCNavLog("[LCNav] noteSource id=%@ bundleId=%@ relativeBundlePath=%@",
               sourceID, bundleId, relativeBundlePath ?? "nil")
     }
     @objc func sourceID(forBundleId bundleId: String?) -> String? {
         guard let bundleId else { return nil }
         let found = sourceByBundleId[bundleId]
-        NSLog("[LCNav] sourceID lookup key=%@ -> %@", bundleId, found ?? "MISS")
+        LCNavLog("[LCNav] sourceID lookup key=%@ -> %@", bundleId, found ?? "MISS")
         return found
     }
     @objc var isCoverUp: Bool { cover != nil }
@@ -341,6 +341,16 @@ final class LCZoomSnapshotViewController: UIViewController {
         if interactionUnsettled, view.window != nil {
             settleInteraction(closed: false)
         }
+        // Install before the window is told the entrance landed:
+        // `onPresented` adopts the live window into this cover and can
+        // settle the presentation from inside itself, and a mirror
+        // asked to settle before it was ever installed in this window
+        // — viewWillAppear having found no window yet — scanned no
+        // ancestors, suppressed nothing, and left the edges to
+        // whatever a timer later happened to find.
+        if let window = view.window {
+            mirror.install(in: window, presentedController: self)
+        }
         if !didPresent {
             didPresent = true
             onPresented?()
@@ -349,9 +359,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         // the pan cache is settled on a scan of the finished
         // presentation, and the pinch scan asks now rather than on a
         // timer that could land mid-swipe.
-        if let window = view.window {
-            mirror.install(in: window, presentedController: self)
-        }
         mirror.presentationSettled(in: view.window)
     }
 
@@ -361,6 +368,13 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// here — the caller is that report's own work.
     @objc func notePresentationSettled() {
         didPresent = true
+        // Install first, for the same reason viewDidAppear does: this
+        // report exists for the cover whose appearance never landed,
+        // which is exactly the one whose mirror may never have been
+        // installed in a window at all.
+        if let window = viewIfLoaded?.window {
+            mirror.install(in: window, presentedController: self)
+        }
         mirror.presentationSettled(in: viewIfLoaded?.window)
     }
 
@@ -419,7 +433,7 @@ final class LCZoomSnapshotViewController: UIViewController {
                 // zoom back into the real icon: not follow-finger, but the
                 // same animated close, never a dead edge. `onDismissed`
                 // stays armed, so teardown runs as the user's hand, once.
-                NSLog("[LCNav] edge swipe had no system interaction; closing the cover animated (progress %.2f)", progress)
+                LCNavLog("[LCNav] edge swipe had no system interaction; closing the cover animated (progress %.2f)", progress)
                 self.interactionUnsettled = false
                 self.settlePoll?.cancel()
                 self.settlePoll = nil
@@ -453,7 +467,7 @@ final class LCZoomSnapshotViewController: UIViewController {
                 // cover animated whatever the coordinator claims. Gating
                 // this on coordinator absence left dead edges when a
                 // stale coordinator existed.
-                NSLog("[LCNav] unconditional fallback: closing cover animated")
+                LCNavLog("[LCNav] unconditional fallback: closing cover animated")
                 self.interactionUnsettled = false
                 self.settlePoll?.cancel()
                 self.settlePoll = nil

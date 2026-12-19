@@ -4,6 +4,12 @@
 #import "UIKitPrivate.h"
 #import "utils.h"
 @import MachO;
+#include <fcntl.h>
+#include <stdarg.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
 
 extern NSUserDefaults *lcUserDefaults;
 extern NSString *lcAppUrlScheme;
@@ -671,4 +677,44 @@ static NSString * const LCZeusGroupBase = @"group.app.reiko.zeus";
 
     return result;
 }
+
++ (NSString *)navLogPath {
+    const char *home = getenv("LC_HOME_PATH");
+    NSString *base = (home && home[0]) ? @(home) : NSHomeDirectory();
+    return [[base stringByAppendingPathComponent:@"Documents"]
+            stringByAppendingPathComponent:@"LCNav.log"];
+}
+
++ (void)appendNavLogLine:(NSString *)line {
+    if(!line) return;
+    NSLog(@"%@", line);
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    struct tm tm;
+    localtime_r(&tv.tv_sec, &tm);
+    char stamp[32];
+    strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
+    NSString *full = [NSString stringWithFormat:@"%s.%03d pid=%d %@\n",
+                      stamp, (int)(tv.tv_usec / 1000), (int)getpid(), line];
+    NSData *data = [full dataUsingEncoding:NSUTF8StringEncoding];
+    NSString *path = [self navLogPath];
+    int fd = open(path.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT, 0644);
+    if(fd < 0) {
+        // Documents may not exist yet on a first launch; make it and retry once.
+        mkdir(path.stringByDeletingLastPathComponent.fileSystemRepresentation, 0755);
+        fd = open(path.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT, 0644);
+    }
+    if(fd < 0) return;
+    // One write under O_APPEND: host and guest lines land whole or not at all.
+    (void)write(fd, data.bytes, data.length);
+    close(fd);
+}
 @end
+
+void LCNavLogF(NSString *format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    [LCSharedUtils appendNavLogLine:line];
+}

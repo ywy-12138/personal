@@ -152,7 +152,7 @@ final class HomeNativeZoomMirror {
             for pan in known { pan.isEnabled = false }
             return
         }
-        for pan in Self.disableNativeZoomEdgePans(in: window) { cachedZoomPans.add(pan) }
+        for pan in disableNativeZoomEdgePans() { cachedZoomPans.add(pan) }
         // Whatever the cache already held stays off too, matched this
         // time or not.
         for pan in known { pan.isEnabled = false }
@@ -200,7 +200,7 @@ final class HomeNativeZoomMirror {
                 + " enabled=\(recognizer.isEnabled) state=\(recognizer.state.rawValue)"
                 + " targets=\(targets.isEmpty ? "none" : targets)]"
         }
-        NSLog("[LCNav] recognizers %@ (%d): %@", label, entries.count, entries.joined(separator: " | "))
+        LCNavLog("[LCNav] recognizers %@ (%d): %@", label, entries.count, entries.joined(separator: " | "))
     }
 
     private func ancestorRecognizers() -> [UIGestureRecognizer] {
@@ -219,15 +219,15 @@ final class HomeNativeZoomMirror {
 
     /// Our driver just began: who else is already driving? The
     /// delegate allows simultaneous recognition on purpose (refusing
-    /// it would let a bystander cancel the edge swipe), and our driver
-    /// waits 45ms before it begins, so a system dismissal gesture left
-    /// enabled has a head start — this line names it if one took it.
+    /// it would let a bystander cancel the edge swipe), so a system
+    /// dismissal gesture left enabled can still take the same touch —
+    /// this line names it if one did.
     private func logRecognizersDrivingAlongside() {
         guard !strips.isEmpty else { return }
         let others = ancestorRecognizers().filter {
             !($0 is EdgePinchDismissDriver) && ($0.state == .began || $0.state == .changed)
         }
-        NSLog("[LCNav] driver began, others driving: %@",
+        LCNavLog("[LCNav] driver began, others driving: %@",
               others.isEmpty ? "none" : others.map {
                   "\(NSStringFromClass(type(of: $0))) state=\($0.state.rawValue)"
               }.joined(separator: " | "))
@@ -353,7 +353,7 @@ final class HomeNativeZoomMirror {
             guard !self.isInstalledFlag else { return }
             self.attempt(in: window)
             if !self.isInstalledFlag {
-                NSLog("[LCNav] edge touch: no system pinch dismissal found in window; release fallback armed")
+                LCNavLog("[LCNav] edge touch: no system pinch dismissal found in window; release fallback armed")
             }
         }
         gesture.onSuppressEdgePans = { [weak self] window in
@@ -364,6 +364,19 @@ final class HomeNativeZoomMirror {
 
     @discardableResult
     func install(in window: UIWindow, presentedController: UIViewController?) -> Bool {
+        // Who is presented, and whose coordinates the driver reports in,
+        // before any early return: the first install can land with no
+        // controller (or a cover not yet in its hierarchy) and still
+        // find the pinch, and every later ask — viewDidAppear above all
+        // — then returned here with `presentedController` still nil.
+        // Ancestor scans walked nothing, the system's own dismissal
+        // pans were never suppressed, and translation stayed in window
+        // coordinates: the left edge dead or crooked for that cover's
+        // whole life, with no log line saying why.
+        if let presentedController {
+            self.presentedController = presentedController
+            driver?.coordinateView = presentedController.view
+        }
         if installedWindow === window, isInstalledFlag { return true }
         // `installedWindow` is the window this mirror is working in, set
         // below whether or not the pinch has been found: asking again in
@@ -467,7 +480,7 @@ final class HomeNativeZoomMirror {
         driver?.systemPinch = source
         driver?.systemTargets = pairs.map { (target: $0.target, action: $0.action) }
         nativePinch = source
-        NSLog("[LCNav] system pinch dismissal installed on window driver (%@), guest=%@",
+        LCNavLog("[LCNav] system pinch dismissal installed on window driver (%@), guest=%@",
               NSStringFromClass(type(of: source)), strips.isEmpty ? "no" : "yes")
         installedWindow = window
         isInstalledFlag = true
@@ -626,7 +639,7 @@ final class HomeNativeZoomMirror {
             for index in 0...2 {
                 for recognizer in tier(index) where matches(recognizer) {
                     let found = names(recognizer)
-                    NSLog("[LCNav] pinch scan hit pass=%@ tier=%d class=%@ targets=%@ view=%@ enabled=%@",
+                    LCNavLog("[LCNav] pinch scan hit pass=%@ tier=%d class=%@ targets=%@ view=%@ enabled=%@",
                           pass, index, NSStringFromClass(type(of: recognizer)),
                           found.pairs.map { "\($0.targetClass).\($0.selector)" }.joined(separator: ","),
                           recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil",
@@ -664,7 +677,7 @@ final class HomeNativeZoomMirror {
         if let hit = firstMatch(pass: "baseline-pinch", where: {
             $0 is UIPinchGestureRecognizer && !names($0).pairs.isEmpty
         }) { return hit }
-        NSLog("[LCNav] pinch scan: nothing among %d recognizers",
+        LCNavLog("[LCNav] pinch scan: nothing among %d recognizers",
               (0...2).reduce(0) { $0 + tier($1).count })
         return nil
     }
@@ -732,39 +745,65 @@ final class HomeNativeZoomMirror {
     /// rule here, so no navigation pop, the desktop's included, can match.
     /// Returns every pan it matched, enabled or not, so the caller can
     /// cache them and never scan for them again.
+    /// Ancestor chain only — the presented view up to the window, where
+    /// the system hangs this cover's dismissal. The old walk crossed
+    /// every window and the whole desktop under the cover, so the
+    /// widened rules below could never be trusted: somebody else's
+    /// sheet swipe, or the desktop navigation's own pop, was one
+    /// private name away. In the chain there is no desktop pop (it
+    /// lives on the navigation view, a sibling under the cover, never
+    /// an ancestor) and no other window's anything, so a target that
+    /// names a dismissal and not the pinch is this cover's, whatever
+    /// this system calls it. Every full scan logs its whole matched
+    /// list, already-disabled included: "nothing was disabled" and
+    /// "it was already off" used to read exactly alike in a log.
     @discardableResult
-    static func disableNativeZoomEdgePans(in window: UIWindow) -> [UIGestureRecognizer] {
-        var matched: [UIGestureRecognizer] = []
-        for recognizer in allRecognizers(in: window)
-        where !(recognizer is EdgePinchDismissDriver) && isNativeZoomDismissPan(recognizer, in: window) {
-            matched.append(recognizer)
-            guard recognizer.isEnabled else { continue }
-            recognizer.isEnabled = false
-            NSLog("[LCNav] disabled system zoom edge pan %@ on %@",
-                  NSStringFromClass(type(of: recognizer)),
-                  recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil")
+    private func disableNativeZoomEdgePans() -> [UIGestureRecognizer] {
+        let ancestors = ancestorRecognizers()
+        let matched = ancestors.filter {
+            !($0 is EdgePinchDismissDriver) && Self.isNativeZoomDismissPan($0)
         }
+        let entries = matched.map { recognizer in
+            let targets = Self.targetPairs(of: recognizer)
+                .map { "\(NSStringFromClass(type(of: $0.target))).\(NSStringFromSelector($0.action))" }
+                .joined(separator: ",")
+            return "\(NSStringFromClass(type(of: recognizer)))"
+                + "[on=\(recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil")"
+                + " wasEnabled=\(recognizer.isEnabled)"
+                + " targets=\(targets.isEmpty ? "none" : targets)]"
+        }
+        LCNavLog("[LCNav] zoom pan full scan ancestors=%d matched=%d: %@",
+                 ancestors.count, matched.count,
+                 entries.isEmpty ? "none" : entries.joined(separator: " | "))
+        for recognizer in matched { recognizer.isEnabled = false }
         return matched
     }
 
-    private static func isNativeZoomDismissPan(_ recognizer: UIGestureRecognizer, in window: UIWindow) -> Bool {
+    private static func isNativeZoomDismissPan(_ recognizer: UIGestureRecognizer) -> Bool {
         let className = NSStringFromClass(type(of: recognizer)).lowercased()
-        if className.contains("parallaxtransition") {
+        if className.contains("parallaxtransition")
+            || className.contains("contentswipedismiss") || className.contains("swipedown") {
             return true
         }
-        // The content-swipe names are broader than the parallax pan's,
-        // and this walk crosses every window: a swipe-down in some
-        // other window is somebody else's sheet, not this cover's
-        // dismissal. The widened match only counts in the cover's own
-        // window, where the dismissal interaction lives.
-        let inThisWindow = recognizer.view === window || recognizer.view?.window === window
-        if inThisWindow, className.contains("contentswipedismiss") || className.contains("swipedown") {
-            return true
+        // The pinch is never touched, by shape or by name: it is the
+        // interaction our driver feeds, and disabling it may switch
+        // the very dismissal off.
+        if recognizer is UIPinchGestureRecognizer
+            || className.contains("pinch") || className.contains("transformgesture") {
+            return false
         }
         return targetPairs(of: recognizer).contains {
             let target = NSStringFromClass(type(of: $0.target)).lowercased()
-            if target.contains("edgepandismiss") { return true }
-            return inThisWindow && (target.contains("swipedismiss") || target.contains("contentpan"))
+            if target.contains("edgepandismiss") || target.contains("swipedismiss")
+                || target.contains("contentpan") {
+                return true
+            }
+            // Fallback, safe only because the caller walks the ancestor
+            // chain alone: any other dismissal target this system
+            // hangs over the cover, the pinch's excepted. A renamed
+            // private interaction is then still suppressed instead of
+            // driving the cover alongside our driver.
+            return target.contains("dismiss") && !target.contains("pinch")
         }
     }
 
@@ -939,6 +978,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private var currentScale: CGFloat = 1
     private var currentVelocity: CGFloat = 0
     private var hasBegun = false
+    /// Guest: the identity began is out, the first changed has not
+    /// landed yet (see the absorption in `touchesMoved`).
+    private var awaitingFirstChanged = false
     private var currentTranslation: CGPoint = .zero
     /// The native pinch-dismiss targets, also called directly with one last
     /// changed update when a short swipe is released so their cached progress
@@ -1041,11 +1083,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // are slow, and a system dismissal gesture still enabled
             // through them has that much longer to claim this touch
             // before our driver, 45ms behind on purpose, ever begins.
-            if let onSuppressEdgePans {
-                onSuppressEdgePans(window)
-            } else {
-                HomeNativeZoomMirror.disableNativeZoomEdgePans(in: window)
-            }
+            // Always the mirror's: suppression walks this cover's
+            // ancestor chain only, which only the mirror knows.
+            onSuppressEdgePans?(window)
             onTouchBegan?(window)
             startEdge = edge
         } else {
@@ -1066,7 +1106,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // the driver actually took, whether the window driver was offered
         // the strip's touch at all, and whether the system's targets are
         // on it by then.
-        NSLog("[LCNav] driver touchesBegan edge=%@ guest=%@ x=%.0f pinchTargets=%@",
+        LCNavLog("[LCNav] driver touchesBegan edge=%@ guest=%@ x=%.0f pinchTargets=%@",
               startEdge == .left ? "left" : "right", claimsOnlyStrips ? "yes" : "no",
               point.x, pinchTargetsInstalled ? "installed" : "MISSING")
         trackedTouch = touch
@@ -1078,6 +1118,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         reportedPoint = CGPoint(x: anchorX, y: point.y)
         samples = [(touch.timestamp, point)]
         hasBegun = false
+        awaitingFirstChanged = false
         currentScale = 1
         currentVelocity = 0
         currentTranslation = .zero
@@ -1097,6 +1138,24 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let time = touch.timestamp
         var dx = point.x - startPoint.x
         var dy = point.y - startPoint.y
+        if claimsOnlyStrips, hasBegun, awaitingFirstChanged {
+            // The first changed absorbs whatever the finger walked
+            // while the began was being delivered (snapshot, scans, a
+            // late frame): past 18 points the start shifts with the
+            // finger so this frame reports exactly 18, and the samples
+            // go, so no velocity is invented from the gap either. The
+            // identity began alone still let a fast swipe's second
+            // frame jump straight to a fifth shrunk, anchor and all.
+            // Later frames are the finger in full; the release still
+            // measures the whole hand from `originalStartPoint`.
+            awaitingFirstChanged = false
+            let walked = edge == .left ? dx : -dx
+            if walked > 18 {
+                startPoint.x += edge == .left ? walked - 18 : -(walked - 18)
+                dx = point.x - startPoint.x
+                samples = []
+            }
+        }
         let width = max(window.bounds.width, 320)
         let height = max(window.bounds.height, 320)
         let anchorX = anchorX(for: edge, width: width)
@@ -1164,7 +1223,13 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // 手指几乎总是 20–40ms 内落下的，这样永远不会先启动再被抢走
             // 造成系统关闭交互跳一下。
             let travelNow = abs(dx)
-            if time - startTimestamp < 0.045 && travelNow < 16 {
+            // Guest: no 45ms gate. It exists so a real two-finger pinch's
+            // second finger can land first — over a strip there is no
+            // such pinch (the strip claims one finger, scene touches
+            // never reach the host), and the wait only gave any system
+            // dismissal gesture left enabled a head start on the touch,
+            // then began ours mid-swipe. Settings keeps it verbatim.
+            if !claimsOnlyStrips, time - startTimestamp < 0.045 && travelNow < 16 {
                 currentTranslation = CGPoint(x: dx, y: dy)
                 return
             }
@@ -1226,7 +1291,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         if !hasBegun {
             hasBegun = true
-            NSLog("[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f",
+            LCNavLog("[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f",
                   edge == .left ? "left" : "right",
                   pinchTargetsInstalled ? "installed" : "MISSING",
                   state.rawValue, currentScale)
@@ -1243,6 +1308,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 currentScale = 1
                 currentTranslation = .zero
                 currentVelocity = 0
+                awaitingFirstChanged = true
             }
             if state == .possible { state = .began }
         } else if state == .began || state == .changed {
@@ -1355,6 +1421,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         super.reset()
         clearTracking()
         hasBegun = false
+        awaitingFirstChanged = false
         currentScale = 1
         currentVelocity = 0
         currentTranslation = .zero
