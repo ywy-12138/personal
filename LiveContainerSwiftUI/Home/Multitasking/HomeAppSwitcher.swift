@@ -1718,10 +1718,35 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         weak var model: HomeScreenModel?
-        private var edgePans: [UIScreenEdgePanGestureRecognizer] = []
+        /// Our own pan, not `UIScreenEdgePanGestureRecognizer`.
+        /// The system edge pan was why the desktop still turned
+        /// under an edge hand *sometimes*: it only recognises
+        /// inside its own (narrower, private) rim and on its own
+        /// direction terms, so a finger landing in the outer part
+        /// of our 24 points, or travelling with enough vertical
+        /// in it, failed it — and a paging pan required to fail
+        /// by a recognizer that just failed is free to page. A
+        /// plain pan gated by `shouldReceive` to the 24 points
+        /// begins on any real movement from that rim, any
+        /// direction, fast or slow, and never fails a drag it
+        /// received; a tap still never begins it, so edge icons
+        /// keep their taps, and a still long press begins before
+        /// it, so edit mode keeps its door.
+        final class EdgePan: UIPanGestureRecognizer {
+            var isLeft = false
+        }
+        private var edgePans: [EdgePan] = []
+        /// Pans already told to wait for the edges, weak: the
+        /// paging scroll view's above all. Explicit
+        /// `require(toFail:)`, not the delegate question alone —
+        /// whether UIKit asks `shouldBeRequiredToFailBy` about a
+        /// scroll view's own pan, and when, is its business; a
+        /// requirement standing on the recognizer is not.
+        private let boundPans = NSHashTable<UIGestureRecognizer>.weakObjects()
+        private var lastBindAt: TimeInterval = 0
         /// The one edge this hand came in from. A second hand on
         /// the other edge mid-pause is nobody's gesture here.
-        private weak var activePan: UIScreenEdgePanGestureRecognizer?
+        private weak var activePan: EdgePan?
         /// The pans recognised alongside this hand — the pages'
         /// above all — remembered so the cards rising can cancel
         /// them rather than leave a desktop still turning under
@@ -1742,17 +1767,56 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         private var holdArmed = false
 
         func install(on window: UIWindow) {
-            if let pan = edgePans.first, pan.view === window { return }
+            if let pan = edgePans.first, pan.view === window {
+                // The desktop under the window changes shape
+                // (pages rebuilt, the quick bar raised): pans that
+                // arrived since the last walk get their requirement
+                // here, at most once a second, never per update.
+                if CFAbsoluteTimeGetCurrent() - lastBindAt > 1 {
+                    bindRequirements(in: window)
+                }
+                return
+            }
             remove()
-            for edges in [UIRectEdge.left, UIRectEdge.right] {
-                let pan = UIScreenEdgePanGestureRecognizer(target: self,
-                                                           action: #selector(edgePanned(_:)))
-                pan.edges = edges
+            for isLeft in [true, false] {
+                let pan = EdgePan(target: self, action: #selector(edgePanned(_:)))
+                pan.isLeft = isLeft
                 pan.maximumNumberOfTouches = 1
                 pan.delegate = self
                 window.addGestureRecognizer(pan)
                 edgePans.append(pan)
             }
+            bindRequirements(in: window)
+        }
+
+        /// Every other pan in the window waits for both edges to
+        /// fail — the paging scroll view's first, the quick bar's
+        /// edge swipe and SwiftUI's drags with it. Harmless away
+        /// from the rim: an edge pan that never received the touch
+        /// (`shouldReceive` below) has failed it by construction,
+        /// so ordinary paging, pull-to-search and icon drags wait
+        /// on nothing. At the rim of the plain desktop the edge
+        /// pan begins on any movement and the rest fail whole, so
+        /// the desktop cannot move a point under that hand —
+        /// quick swipe, pause and pull-back alike. What that
+        /// costs, plainly: a drag begun in the outer 24 points of
+        /// the plain desktop is this door's, pull-to-search from
+        /// the rim and an icon dragged straight off it included
+        /// (a long press first still enters edit mode, where this
+        /// door is gated off and dragging is untouched).
+        private func bindRequirements(in window: UIWindow) {
+            lastBindAt = CFAbsoluteTimeGetCurrent()
+            func walk(_ view: UIView) {
+                for recognizer in view.gestureRecognizers ?? []
+                where recognizer is UIPanGestureRecognizer
+                    && !edgePans.contains(where: { $0 === recognizer })
+                    && !boundPans.contains(recognizer) {
+                    boundPans.add(recognizer)
+                    for pan in edgePans { recognizer.require(toFail: pan) }
+                }
+                for subview in view.subviews { walk(subview) }
+            }
+            walk(window)
         }
 
         func remove() {
@@ -1761,6 +1825,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 pan.view?.removeGestureRecognizer(pan)
             }
             edgePans = []
+            boundPans.removeAllObjects()
             activePan = nil
             alongside = []
         }
@@ -1791,12 +1856,16 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             // reach, so a finger that plainly meant a page or an
             // icon near the edge is never even watched. Ineligible
             // at the edge, whatever stands there keeps it whole.
-            guard let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer,
+            guard let pan = gestureRecognizer as? EdgePan,
                   let view = pan.view else { return false }
             let x = touch.location(in: view).x
-            let atEdge = pan.edges.contains(.left) ? x <= 24 : x >= view.bounds.width - 24
-            guard atEdge else { return false }
-            return isEligible
+            let atEdge = pan.isLeft ? x <= 24 : x >= view.bounds.width - 24
+            guard atEdge, isEligible else { return false }
+            // Last chance before this touch is arbitrated: a pan
+            // rebuilt since the throttled walk (the pages above
+            // all) gets its requirement now, on an edge touch only.
+            if let window = view as? UIWindow { bindRequirements(in: window) }
+            return true
         }
 
         /// Never alongside anything. A touch this door received
@@ -1827,7 +1896,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 && !edgePans.contains(where: { $0 === otherGestureRecognizer })
         }
 
-        @objc private func edgePanned(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        @objc private func edgePanned(_ gesture: EdgePan) {
             guard let window = gesture.view else { return }
             switch gesture.state {
             case .began:
@@ -1857,7 +1926,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 if armed, isEligible, HomeAppSwitcher.hasRunningCards {
                     let shown = HomeAppSwitcher.show()
                     LCNavLog("[LCNav] switcher desktop hold released edge=%@ shown=%@",
-                             gesture.edges.contains(.left) ? "left" : "right",
+                             gesture.isLeft ? "left" : "right",
                              shown ? "yes" : "no")
                 }
             case .cancelled, .failed:
@@ -1882,10 +1951,10 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         /// that a page being turned, however slowly it is let go,
         /// is not one, short enough that the cards answer the hand
         /// that meant them without being waited for.
-        private func updateDwell(_ gesture: UIScreenEdgePanGestureRecognizer, in window: UIView) {
+        private func updateDwell(_ gesture: EdgePan, in window: UIView) {
             guard !firedThisTouch else { return }
             let translation = gesture.translation(in: window)
-            let travel = gesture.edges.contains(.left) ? translation.x : -translation.x
+            let travel = gesture.isLeft ? translation.x : -translation.x
             let point = gesture.location(in: window)
             // A little way in is enough (the user asked for a
             // short pull and a pause, not a haul well across):
@@ -1965,7 +2034,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             holdArmed = true
             HomeAppSwitcher.pauseArmedHaptic()
             LCNavLog("[LCNav] switcher desktop hold armed edge=%@",
-                     edgePan.edges.contains(.left) ? "left" : "right")
+                     edgePan.isLeft ? "left" : "right")
         }
 
         private func cancelDwell() {

@@ -1313,6 +1313,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// at the pause itself, picture growing and stack spreading
     /// under a finger still down, is what the device refused.)
     private var holdArmed = false
+    /// The scale the hand last held while armed, kept apart from
+    /// `currentScale`: UIKit may move this recognizer's state on
+    /// (ended, failed, reset under the finger) and `reset` puts
+    /// `currentScale` back to 1, but the cards must still start
+    /// from the picture the hand was actually holding.
+    private var armedScale: CGFloat = 1
 
     /// Never the entrance (`acceptsWindowEdges` is the mirror's
     /// `entranceInProgress`, mirrored in), and only while somebody
@@ -1348,9 +1354,17 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // now; only pulling back inside the disarming line
             // takes the pause back. No new dwell while armed, so
             // no second tap in the hand for one pause.
-            if travel < 24 {
+            // 10, not 24: only a hand plainly back on the rim it
+            // came from takes the pause back. 24 was inside the
+            // drift of a hand that paused just past the 40-point
+            // arming line and then settled or rolled on its way
+            // off the glass, so a pause the hand felt could be
+            // disarmed by the lift itself.
+            if travel < 10 {
                 holdArmed = false
-                LCNavLog("[LCNav] %@ hold disarmed: pulled back inside the line", diagnosticLabel)
+                LCNavLog("[LCNav] %@ hold disarmed: pulled back to the rim travel=%.0f", diagnosticLabel, travel)
+            } else {
+                armedScale = currentScale
             }
             return
         }
@@ -1423,6 +1437,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let travel = startEdge == .right
             ? startPoint.x - latestPoint.x : latestPoint.x - startPoint.x
         holdArmed = true
+        armedScale = currentScale
         HomeAppSwitcher.pauseArmedHaptic()
         LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f; picture still the finger's",
                  diagnosticLabel, startEdge == .left ? "left" : "right",
@@ -1443,11 +1458,29 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// flinging a dismissal. False when the switcher refuses:
     /// the release then runs whole as the ordinary one, commit
     /// line and all, so a refusal costs the hand nothing.
-    private func commitHoldOnRelease() -> Bool {
-        guard hasBegun, holdEnabled, !holdConsumed,
-              state == .began || state == .changed else { return false }
+    private func commitHoldOnRelease(source: String) -> Bool {
+        // Our own armed flag alone, never the recognizer's state
+        // or `hasBegun` besides. That gate was the bug the device
+        // reported (pause felt in the hand, release straight back
+        // to full screen): by the time `touchesEnded` runs, UIKit
+        // has already moved a continuous recognizer whose last
+        // touch ended on from began/changed — the ordinary release
+        // below says the same of a state "the system had already
+        // moved on (failed, reset under the finger)" — so the
+        // armed commit refused itself, fell through to the
+        // ordinary release, and a paused hand (well inside the
+        // commit line, no velocity) is exactly a spring-back.
+        // Eligibility was decided where the touch landed and
+        // again when the pause armed; nothing at release may
+        // re-ask it. The state is logged, so one device log proves
+        // which shape the release arrived in.
+        guard holdArmed, !holdConsumed, onHold != nil else { return false }
+        holdArmed = false
+        LCNavLog("[LCNav] %@ hold commit source=%@ state=%d begun=%@ armedScale=%.3f",
+                 diagnosticLabel, source, state.rawValue,
+                 hasBegun ? "yes" : "no", armedScale)
         holdConsumed = true
-        guard onHold?(currentScale) == true else {
+        guard onHold?(armedScale) == true else {
             holdConsumed = false
             LCNavLog("[LCNav] %@ hold declined at release; ordinary release runs", diagnosticLabel)
             return false
@@ -1899,12 +1932,22 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             return
         }
         if holdArmed {
-            holdArmed = false
-            // Before the release point is read into anything: the
-            // cards start from the last frame the hand actually
-            // held. A refusal falls through to the ordinary
-            // release below, whole.
-            if commitHoldOnRelease() {
+            // The release point read for one question only — did
+            // the hand plainly pull back to the rim in a final
+            // frame no moved event carried — never into the
+            // geometry: the cards start from the last frame the
+            // hand actually held. Anything else, a still lift or
+            // a slight drift either way, is the cards. A refusal
+            // falls through to the ordinary release below, whole.
+            if let edge = startEdge, let point = point(of: touch) {
+                let travel = edge == .left ? point.x - startPoint.x : startPoint.x - point.x
+                if travel < 10 {
+                    holdArmed = false
+                    LCNavLog("[LCNav] %@ hold cancelled at release: back on the rim travel=%.0f",
+                             diagnosticLabel, travel)
+                }
+            }
+            if commitHoldOnRelease(source: "ended") {
                 hasBegun = false
                 diagFlush("hold-release")
                 clearTracking()
@@ -2017,7 +2060,17 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         if releaseCompletion != nil { return }
         if claimsOnlyStrips, let trackedTouch, !touches.contains(trackedTouch) { return }
         cancelDwell(reason: "touch cancelled")
-        holdArmed = false
+        // A cancelled touch is a lifted one for an armed pause:
+        // the system taking the finger (its own interaction
+        // settling, a recognizer above cancelling) must not be
+        // one more door the cards are swallowed through. Only a
+        // refusal falls through to the ordinary cancelled below.
+        if commitHoldOnRelease(source: "cancelled") {
+            hasBegun = false
+            clearTracking()
+            releaseSystemPinchIfNeeded()
+            return
+        }
         if holdConsumed {
             hasBegun = false
             clearTracking()
@@ -2046,7 +2099,23 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         if releaseCompletion != nil { return }
         super.reset()
         cancelDwell()
-        holdArmed = false
+        // An armed pause stands through the reset, and is
+        // committed a runloop later if no ended/cancelled ever
+        // came for it: reset is UIKit tidying a terminal
+        // recognizer, and clearing the flag here was a second way
+        // a felt pause could vanish before any release path read
+        // it. The ordinary paths clear it in the commit itself,
+        // so this breath then finds nothing; a new touch clears
+        // it where it lands. A refusal here still settles the
+        // owner, whom no release ever told.
+        if holdArmed {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.holdArmed else { return }
+                if !self.commitHoldOnRelease(source: "reset-fallback") {
+                    self.onEnded?(0, 0)
+                }
+            }
+        }
         // `holdConsumed` stands through the reset UIKit runs after
         // the hold's own cancelled: this driver dies with its cover
         // under the cards, and must not come back eligible first.

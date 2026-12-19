@@ -367,7 +367,14 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// a snapshot view, taken in its own bounds — where the system
     /// has scaled this cover to does not enter into it.
     private func edgeInteractionHeld(driverScale: CGFloat) -> Bool {
-        guard !switcherTeardownPending, interactionUnsettled, didPresent else {
+        // Not `interactionUnsettled` besides: the driver's armed
+        // flag is the pause's own record, and a settle that landed
+        // between the pause and the lift (an appearance report, a
+        // poll) must not refuse cards the hand was already
+        // promised by the tap it felt. A cover presented and not
+        // already being torn down is enough; the poll below owns
+        // it from here either way.
+        guard !switcherTeardownPending, didPresent else {
             LCNavLog("[LCNav] guest hold refused: pending=%@ unsettled=%@ presented=%@",
                      switcherTeardownPending ? "yes" : "no",
                      interactionUnsettled ? "yes" : "no", didPresent ? "yes" : "no")
