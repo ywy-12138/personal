@@ -111,6 +111,61 @@ enum HomeAppSwitcher {
     /// ordinary icon zoom, for a card with no picture to grow.
     static var builtInOpener: ((String, Bool) -> Void)?
 
+    /// Built-ins actually on the glass right now, said by their
+    /// screens appearing and disappearing. A card grown to the
+    /// full screen keeps its still until its screen is in here:
+    /// a fixed 0.38-second wait used to take the still away
+    /// whether SwiftUI had presented anything or not, and a
+    /// presentation dropped or delayed (a cover still settling
+    /// under the cards above all) left the desktop.
+    static var builtInOnScreen: Set<String> = []
+
+    // MARK: The glass, frozen at a pause's release
+
+    private static var freezeWindow: UIWindow?
+    private static var freezePicture: UIView?
+
+    /// The window as the hand left it, stood opaque over the app
+    /// and flushed to the glass at once, before any card is
+    /// built. The system's spring-back starts in the render
+    /// server the instant the finger lifts; without this it
+    /// showed whole while the main thread built the switcher —
+    /// the picture growing nearly full-screen, then the card
+    /// shrinking it back, the jitter reported on device. Under
+    /// the switcher's own level, never interactive, and gone
+    /// the moment the cards stand or the pause is refused.
+    static func freezeGlass(in window: UIWindow) {
+        guard freezeWindow == nil, let scene = window.windowScene,
+              let picture = window.snapshotView(afterScreenUpdates: false) else { return }
+        let freeze = UIWindow(windowScene: scene)
+        freeze.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 0.5)
+        freeze.frame = scene.coordinateSpace.bounds
+        freeze.isUserInteractionEnabled = false
+        picture.frame = freeze.bounds
+        freeze.addSubview(picture)
+        freezeWindow = freeze
+        freezePicture = picture
+        freeze.isHidden = false
+        CATransaction.flush()
+    }
+
+    /// That same frozen picture, to stand under the cards' blur:
+    /// the instant the hand left, not a spring-back already
+    /// running. Moving it out of the freeze window commits
+    /// nothing until the switcher's own flush, so the glass
+    /// never shows the gap.
+    static func takeGlassFreezePicture() -> UIView? {
+        let picture = freezePicture
+        freezePicture = nil
+        return picture
+    }
+
+    static func dropGlassFreeze() {
+        freezeWindow?.isHidden = true
+        freezeWindow = nil
+        freezePicture = nil
+    }
+
     /// Records a built-in as the most recent built-in card —
     /// called when Settings/Sources is left, with a picture of it
     /// as it stood where one can be had. Noting an id again moves
@@ -157,6 +212,37 @@ enum HomeAppSwitcher {
         }
     }
 
+    /// Nothing behind the desktop: the same folder-light blur
+    /// flashed once with the two taps, as iOS answers, and gone.
+    /// Its own window, never interactive, the desktop unmoved
+    /// under it and no card anywhere; 0.14s in, 0.18s out.
+    static func flashBlur(in window: UIWindow) {
+        guard let scene = window.windowScene else { return }
+        let flash = UIWindow(windowScene: scene)
+        flash.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 0.5)
+        flash.frame = scene.coordinateSpace.bounds
+        flash.isUserInteractionEnabled = false
+        let effect = UIVisualEffectView(effect: nil)
+        effect.frame = flash.bounds
+        effect.isUserInteractionEnabled = false
+        let dim = UIView(frame: flash.bounds)
+        dim.backgroundColor = UIColor.black.withAlphaComponent(0.06)
+        dim.alpha = 0
+        dim.isUserInteractionEnabled = false
+        flash.addSubview(effect)
+        flash.addSubview(dim)
+        flash.isHidden = false
+        UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut]) {
+            effect.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+            dim.alpha = 1
+        } completion: { _ in
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseIn]) {
+                effect.effect = nil
+                dim.alpha = 0
+            } completion: { _ in flash.isHidden = true }
+        }
+    }
+
     /// A card for every running window, then the built-ins. The
     /// order, said plainly: guests in launch order (nothing here
     /// records which guest was last used), built-ins after them in
@@ -197,7 +283,35 @@ enum HomeAppSwitcher {
     /// desktop itself. False with nothing put up when the cards
     /// are already up or nothing is running.
     @discardableResult
-    static func show() -> Bool {
+    static func show() -> Bool { showDesktop(peek: false) }
+
+    /// The desktop drag's peek: the same cards, stood off the
+    /// left edge in a window that takes no touches, to be drawn
+    /// a little way in under the finger (`updatePeek`) and only
+    /// committed — blur, centre, touches — if the hand pauses
+    /// and lets go armed. The desktop itself never moves.
+    @discardableResult
+    static func showPeek() -> Bool {
+        !UIAccessibility.isReduceMotionEnabled && showDesktop(peek: true)
+    }
+
+    static func updatePeek(travel: CGFloat) { controller?.updatePeek(travel: travel) }
+
+    @discardableResult
+    static func commitPeek() -> Bool {
+        guard let window, let controller, controller.isPeeking else { return false }
+        controller.isPeeking = false
+        window.isUserInteractionEnabled = true
+        controller.beginEntrance()
+        return true
+    }
+
+    static func cancelPeek() {
+        guard let controller, controller.isPeeking else { return }
+        controller.retreatPeek { HomeAppSwitcher.dismiss(animated: false) }
+    }
+
+    private static func showDesktop(peek: Bool) -> Bool {
         guard window == nil else { return false }
         var entries = runningEntries()
         guard !entries.isEmpty else { return false }
@@ -222,9 +336,11 @@ enum HomeAppSwitcher {
             entries.append(entry)
         }
         let shown = present(entries: entries, frozenBackdrop: nil,
-                            locksInteraction: false, sourceRect: nil)
-        LCNavLog("[LCNav] switcher desktop show: cards=%d shown=%@",
-                 entries.count, shown ? "yes" : "no")
+                            locksInteraction: false, sourceRect: nil, peek: peek)
+        if !peek {
+            LCNavLog("[LCNav] switcher desktop show: cards=%d shown=%@",
+                     entries.count, shown ? "yes" : "no")
+        }
         return shown
     }
 
@@ -407,7 +523,7 @@ enum HomeAppSwitcher {
 
     private static func present(entries: [HomeAppSwitcherViewController.Entry],
                                 frozenBackdrop: UIView?, locksInteraction: Bool,
-                                sourceRect: CGRect?) -> Bool {
+                                sourceRect: CGRect?, peek: Bool = false) -> Bool {
         guard window == nil, !entries.isEmpty,
               let scene = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
@@ -439,6 +555,8 @@ enum HomeAppSwitcher {
         // but that first frame, so there is no frame to flash: not
         // cards at their settled places, not a card at no size, not
         // a backdrop a layout pass behind.
+        controller.isPeeking = peek
+        window.isUserInteractionEnabled = !peek
         controller.view.frame = window.bounds
         controller.prepareEntrance()
         window.isHidden = false
@@ -450,9 +568,11 @@ enum HomeAppSwitcher {
         // along, which against a frozen screen reads as a jump.
         // Guarded by identity: a switcher taken down (or replaced)
         // in between must not be animated by a stale breath.
-        DispatchQueue.main.async { [weak controller] in
-            guard let controller, self.controller === controller else { return }
-            controller.beginEntrance()
+        if !peek {
+            DispatchQueue.main.async { [weak controller] in
+                guard let controller, self.controller === controller else { return }
+                controller.beginEntrance()
+            }
         }
         // No haptic here: the pause already tapped once, in the hand.
         return true
@@ -613,6 +733,39 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// A card is growing into its app: no second tap, drag or
     /// ground tap may answer meanwhile.
     private var isOpeningCard = false
+    /// Stood off the left edge under a desktop drag, not yet the
+    /// switcher: no blur, no touches, the desktop unmoved.
+    var isPeeking = false
+
+    /// The stack drawn in under the finger: the front card's
+    /// edge follows at three quarters of the travel past the
+    /// first few points, never more than 92 points of it
+    /// showing, the cards behind keeping their off-edge order.
+    /// Let go armed and `beginEntrance` carries it from exactly
+    /// here to the centre; let go any other way and it retreats.
+    func updatePeek(travel: CGFloat) {
+        guard isPeeking, !entranceBegun else { return }
+        let visible = min(max(travel - 6, 0) * 0.75, 92)
+        applyPeek(shift: 40 + visible)
+        dimView.alpha = visible / 92
+    }
+
+    private func applyPeek(shift: CGFloat) {
+        for (index, card) in cards.enumerated() {
+            card.transform = CGAffineTransform(scaleX: card.stackScale, y: card.stackScale)
+                .concatenating(CGAffineTransform(
+                    translationX: offLeftOffset(for: card, index: index) + shift, y: 0))
+        }
+    }
+
+    func retreatPeek(then: @escaping () -> Void) {
+        isPeeking = false
+        UIView.animate(withDuration: 0.24, delay: 0,
+                       options: [.curveEaseIn, .beginFromCurrentState]) {
+            self.applyPeek(shift: 0)
+            self.dimView.alpha = 0
+        } completion: { _ in then() }
+    }
 
     init(entries: [Entry], frozenBackdrop: UIView?, locksInteraction: Bool,
          sourceRect: CGRect?) {
@@ -658,7 +811,13 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         backdropView.isUserInteractionEnabled = false
         view.addSubview(backdropView)
         dimView.frame = view.bounds
-        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.10)
+        // An open folder's backdrop, a touch lighter: the folder
+        // is a sigma-9 gaussian of the desktop under black 0.10
+        // (HomeDesign.folderBackdropBlurRadius / folderDim), its
+        // glass ultra-thin. A live effect view cannot be given a
+        // sigma, so this takes the folder glass's own ultra-thin
+        // material — never the dark one it had — under 0.06.
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.06)
         dimView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         dimView.isUserInteractionEnabled = false
         dimView.alpha = 0
@@ -889,7 +1048,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     func beginEntrance() {
         guard entrancePrepared, !entranceBegun else { return }
         entranceBegun = true
-        let blur = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        let blur = UIBlurEffect(style: .systemUltraThinMaterial)
         if UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: 0.18) {
                 self.backdropView.effect = blur
@@ -902,9 +1061,13 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             self.dimView.alpha = 1
         }
         for (index, card) in cards.enumerated() {
-            UIView.animate(withDuration: index == 0 ? 0.60 : 0.58,
+            // Damping 1.0, one segment: from where the hand held
+            // it straight to its card, monotone, no overshoot to
+            // settle back from. 0.90 overshot a little on its
+            // own, on top of the spring-back the freeze now hides.
+            UIView.animate(withDuration: index == 0 ? 0.52 : 0.50,
                            delay: Double(min(index, 6)) * 0.03,
-                           usingSpringWithDamping: 0.90, initialSpringVelocity: 0,
+                           usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
                            options: [.allowUserInteraction, .beginFromCurrentState]) {
                 card.setShadowAlpha(1)
                 self.applyStack(to: card, index: index)
@@ -1090,7 +1253,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             // icon. No picture (or Reduce Motion) keeps the
             // ordinary icon zoom whole.
             if grow(card, then: { HomeAppSwitcher.builtInOpener?(id, true) },
-                    settled: nil) {
+                    settled: { HomeAppSwitcher.builtInOnScreen.contains(id) }) {
                 return
             }
             HomeAppSwitcher.dismiss(animated: false) {
@@ -1174,7 +1337,14 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         overlay.addSubview(copy)
         let scale = start.width / view.bounds.width
         overlay.layer.cornerCurve = .continuous
-        overlay.layer.cornerRadius = min(max(start.width * (42 / 281), 16), 48) / max(scale, 0.1)
+        // The card's own radius, kept on the glass the whole
+        // way up: in layer units it starts divided by the scale
+        // and is animated back to itself as the scale reaches 1,
+        // so what shows never squares off and never jumps to the
+        // screen's radius. At the full screen the hardware's own
+        // corners take over when the real app replaces the still.
+        let cardRadius = min(max(start.width * (42 / 281), 16), 48)
+        overlay.layer.cornerRadius = cardRadius / max(scale, 0.1)
         overlay.transform = CGAffineTransform(scaleX: scale, y: start.height / view.bounds.height)
             .concatenating(CGAffineTransform(translationX: start.midX - view.bounds.midX,
                                              y: start.midY - view.bounds.midY))
@@ -1185,43 +1355,64 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
 
         let corners = CABasicAnimation(keyPath: "cornerRadius")
         corners.fromValue = overlay.layer.cornerRadius
-        corners.toValue = 0
+        corners.toValue = cardRadius
         corners.duration = 0.42
         corners.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        overlay.layer.cornerRadius = 0
+        overlay.layer.cornerRadius = cardRadius
         overlay.layer.add(corners, forKey: "lcCardCorners")
         UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut]) {
             for other in self.cards where other !== card { other.alpha = 0 }
             self.dimView.alpha = 0
         }
         UIView.animate(withDuration: 0.46, delay: 0,
-                       usingSpringWithDamping: 0.92, initialSpringVelocity: 0,
+                       usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
                        options: [.beginFromCurrentState]) {
             overlay.transform = .identity
         } completion: { [weak self] _ in
             guard let self else { return }
-            // The picture is the screen. Lent pictures back, the
-            // real thing up unanimated underneath, and this
-            // window only goes once it stands.
-            self.tearDown()
+            // The picture is the screen, and the cards stand
+            // whole behind it until the real thing is proven up.
+            // Tearing them down first and dropping the still at a
+            // deadline was the failure on device: a presentation
+            // SwiftUI delayed or dropped (a cover still settling
+            // under the cards, a fixed 0.38s for a built-in)
+            // left nothing but the desktop. Now the open is
+            // retried twice, the still goes only once the real
+            // window or screen is on the glass (plus a beat for
+            // its first frame), and a real failure puts the
+            // switcher back exactly as it stood.
             openReal()
-            let deadline = Date().addingTimeInterval(settled == nil ? 0.38 : 0.9)
+            let began = Date()
+            var retries = 0
             func poll() {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    if let settled, settled() {
-                        LCNavLog("[LCNav] switcher card growth: real window up, still goes")
-                        HomeAppSwitcher.dismiss(animated: false)
-                    } else if Date() >= deadline {
-                        LCNavLog("[LCNav] switcher card growth: deadline, still goes")
-                        HomeAppSwitcher.dismiss(animated: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+                    guard let self, self.isOpeningCard else { return }
+                    let elapsed = Date().timeIntervalSince(began)
+                    if settled?() == true {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                            LCNavLog("[LCNav] switcher card growth: real window up, still goes")
+                            HomeAppSwitcher.dismiss(animated: false)
+                        }
+                    } else if (elapsed > 0.45 && retries < 1) || (elapsed > 1.0 && retries < 2) {
+                        retries += 1
+                        LCNavLog("[LCNav] switcher card growth: not up yet, retry %d", retries)
+                        openReal()
+                        poll()
+                    } else if elapsed > 1.7 {
+                        LCNavLog("[LCNav] switcher card growth: open failed, cards restored")
+                        overlay.removeFromSuperview()
+                        card.isHidden = false
+                        self.isOpeningCard = false
+                        self.touchShield.isHidden = !self.isInteractionLocked
+                        UIView.animate(withDuration: 0.2) {
+                            for other in self.cards { other.alpha = 1 }
+                            self.dimView.alpha = 1
+                        }
                     } else {
                         poll()
                     }
                 }
             }
-            // A beat before the first ask: a window already
-            // showing plain must have its cover over it first, or
-            // the still would go on the frame before the swap.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { poll() }
         }
         return true
@@ -1548,7 +1739,7 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         let icon = Self.headerHeight - 1
-        iconView.frame = CGRect(x: 12, y: (Self.headerHeight - icon) / 2, width: icon, height: icon)
+        iconView.frame = CGRect(x: 21, y: (Self.headerHeight - icon) / 2, width: icon, height: icon)
         nameLabel.frame = CGRect(x: iconView.frame.maxX + 9, y: 0,
                                  width: max(bounds.width - iconView.frame.maxX - 11, 0),
                                  height: Self.headerHeight)
@@ -1765,6 +1956,12 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         /// armed. Pulled back to the rim first, the pause is
         /// taken back.
         private var holdArmed = false
+        /// This drag's peek: cards exist (asked once, at the
+        /// drag's start), and they stand off the left edge
+        /// following the finger. `isEligible` lets this door's
+        /// own peek through, nobody else's switcher.
+        private var peekHasCards = false
+        private var peekUp = false
 
         func install(on window: UIWindow) {
             if let pan = edgePans.first, pan.view === window {
@@ -1836,7 +2033,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         /// cards nor taps. Whether a card can stand is deliberately
         /// no part of it — see the door's head.
         private var isEligible: Bool {
-            guard let model, SharedModel.isPhone, !HomeAppSwitcher.isShown,
+            guard let model, SharedModel.isPhone, !HomeAppSwitcher.isShown || peekUp,
                   !MultitaskDockManager.shared.isZoomPresented,
                   LCZoomCoverState.shared.cover == nil,
                   !model.isEditing, !model.isSearching, model.searchPresence == 0,
@@ -1904,11 +2101,15 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 activePan = gesture
                 firedThisTouch = false
                 holdArmed = false
+                peekUp = false
+                peekHasCards = HomeAppSwitcher.hasRunningCards
                 cancelDwell()
                 updateDwell(gesture, in: window)
+                updatePeek(gesture, in: window)
             case .changed:
                 guard activePan === gesture else { return }
                 updateDwell(gesture, in: window)
+                updatePeek(gesture, in: window)
             case .ended:
                 guard activePan === gesture else { return }
                 cancelDwell()
@@ -1923,7 +2124,18 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 // travels in from the left as it always has from
                 // the desktop, and nothing spreads under a finger
                 // still down.
-                if armed, isEligible, HomeAppSwitcher.hasRunningCards {
+                if armed, peekUp {
+                    // The cards the finger was already holding a
+                    // little way in, carried from there to the
+                    // centre — no second entrance.
+                    peekUp = false
+                    let shown = HomeAppSwitcher.commitPeek()
+                    LCNavLog("[LCNav] switcher desktop peek committed edge=%@ shown=%@",
+                             gesture.isLeft ? "left" : "right", shown ? "yes" : "no")
+                } else if peekUp {
+                    peekUp = false
+                    HomeAppSwitcher.cancelPeek()
+                } else if armed, isEligible, HomeAppSwitcher.hasRunningCards {
                     let shown = HomeAppSwitcher.show()
                     LCNavLog("[LCNav] switcher desktop hold released edge=%@ shown=%@",
                              gesture.isLeft ? "left" : "right",
@@ -1932,6 +2144,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             case .cancelled, .failed:
                 guard activePan === gesture else { return }
                 cancelDwell()
+                if peekUp { peekUp = false; HomeAppSwitcher.cancelPeek() }
                 holdArmed = false
                 firedThisTouch = false
                 activePan = nil
@@ -1939,6 +2152,23 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             default:
                 break
             }
+        }
+
+        /// Cards behind the desktop, drawn a little way in from
+        /// the left under this finger — either edge, the stack
+        /// always lives on the left — capped well short of the
+        /// centre, the desktop itself unmoved. Nothing behind,
+        /// nothing peeks; the pause's two taps still say so.
+        private func updatePeek(_ gesture: EdgePan, in window: UIView) {
+            guard peekHasCards else { return }
+            let translation = gesture.translation(in: window)
+            let travel = gesture.isLeft ? translation.x : -translation.x
+            if !peekUp {
+                guard travel > 6, abs(translation.y) <= 120, isEligible else { return }
+                peekUp = HomeAppSwitcher.showPeek()
+                guard peekUp else { return }
+            }
+            HomeAppSwitcher.updatePeek(travel: travel)
         }
 
         /// The pause's numbers, read off this finger whichever edge
@@ -2002,7 +2232,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             }
             dwellWork = work
             if let work {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.17, execute: work)
             }
         }
 
@@ -2025,6 +2255,9 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             guard HomeAppSwitcher.hasRunningCards else {
                 LCNavLog("[LCNav] switcher desktop hold: no cards, two taps")
                 HomeAppSwitcher.nothingBehindHaptic()
+                if let window = edgePan.view as? UIWindow {
+                    HomeAppSwitcher.flashBlur(in: window)
+                }
                 return
             }
             // Cards can stand, but not yet: one light tap says the

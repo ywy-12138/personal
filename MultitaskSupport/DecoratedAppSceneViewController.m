@@ -397,6 +397,15 @@ static CGFloat LCSplitRatio = 0.5;
 /// The one cached picture of the scene: retaken before every close, grown back
 /// out of the icon on a reopen. Nil until the guest has shown a frame.
 @property(nonatomic, strong) UIView *lastZoomSnapshotView;
+/// The app switcher's own copy of that picture, cloned at the same
+/// instant and never installed anywhere: the zoom's copy lives in
+/// its cover, is resized with it (the cover's layout sets its frame
+/// whole, a torn-down cover can leave it at no size), and lending
+/// that to a card is what left the cards behind the front one on
+/// their icon placeholder on device, twice. This one keeps the
+/// bounds it was captured at, in no hierarchy, keyed by being this
+/// window's own — no registry key to mismatch.
+@property(nonatomic, strong) UIView *lc_switcherPictureView;
 /// When the picture above was captured at an edge touch-down, so the
 /// swipe that follows can use it instead of capturing again on its
 /// first moved frame. 0 when no touch-down capture is standing.
@@ -2796,6 +2805,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         return self.lastZoomSnapshotView;
     }
     self.lastZoomSnapshotView = snapshot;
+    // The switcher's clone, of the scene itself at this same
+    // instant (a snapshot of a snapshot view can come back empty),
+    // never put in any hierarchy. Only a usable one replaces the
+    // last, so a failed clone cannot blank a card that had one.
+    UIView *clone = [scene snapshotViewAfterScreenUpdates:NO];
+    if (clone.bounds.size.width >= 8 && clone.bounds.size.height >= 8) {
+        clone.autoresizingMask = UIViewAutoresizingNone;
+        self.lc_switcherPictureView = clone;
+    }
     return snapshot;
 }
 
@@ -2820,10 +2838,16 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         && scene.bounds.size.width >= 8 && scene.bounds.size.height >= 8) {
         UIView *snapshot = [scene snapshotViewAfterScreenUpdates:NO];
         if (snapshot.bounds.size.width >= 8 && snapshot.bounds.size.height >= 8) {
+            snapshot.autoresizingMask = UIViewAutoresizingNone;
+            self.lc_switcherPictureView = snapshot;
             return snapshot;
         }
         // Nothing fresh worth showing: the last picture below, if it
         // can be lent, beats an empty card.
+    }
+    UIView *own = self.lc_switcherPictureView;
+    if (own && own.bounds.size.width >= 8 && own.bounds.size.height >= 8 && !own.window) {
+        return own;
     }
     UIView *cached = self.lastZoomSnapshotView;
     if (cached && cached.bounds.size.width >= 8 && cached.bounds.size.height >= 8) {

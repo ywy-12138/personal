@@ -68,7 +68,9 @@ struct HomePresentedScreenView: View {
         .tint(AppAccent.color)
         .background {
             HomeNativeZoomHost(enabled: true, diagnosticLabel: diagnosticLabel,
-                               onHold: holdHandler, onInstall: installHandler)
+                               onHold: holdHandler,
+                               onHoldArmedMoved: holdMovedHandler,
+                               onInstall: installHandler)
                 .frame(width: 0, height: 0)
         }
         .onAppear {
@@ -119,6 +121,11 @@ struct HomePresentedScreenView: View {
     private var holdHandler: ((CGFloat) -> Bool)? {
         guard let cardSession else { return nil }
         return { scale in cardSession.hold(driverScale: scale) }
+    }
+
+    private var holdMovedHandler: ((CGFloat) -> Void)? {
+        guard let cardSession else { return nil }
+        return { scale in cardSession.noteHeldRect(driverScale: scale) }
     }
 
     private var installHandler: ((UIViewController?, UIWindow) -> Void)? {
@@ -223,6 +230,13 @@ final class HomeBuiltInCardSession {
 
     func screenDidAppear() {
         isGone = false
+        // A session SwiftUI kept across presentations must not
+        // carry a finished teardown into the next one: a stuck
+        // `switcherPending` refused every later pause whole,
+        // and the release sprang back to full screen.
+        switcherPending = false
+        lastHeldRect = nil
+        HomeAppSwitcher.builtInOnScreen.insert(id)
         scheduleSettledCapture(attempt: 0)
     }
 
@@ -232,6 +246,7 @@ final class HomeBuiltInCardSession {
         // this session through its polls, so nothing here takes
         // the frozen screen or the shield down early.
         isGone = true
+        HomeAppSwitcher.builtInOnScreen.remove(id)
     }
 
     // MARK: The card's picture
@@ -305,8 +320,28 @@ final class HomeBuiltInCardSession {
     /// driver at rest under them. A refusal takes both windows
     /// back down and the swipe goes on under the same finger,
     /// exactly the accepted one.
+    /// The hand's last held geometry, as the guest's: the card
+    /// starts here, never from a spring-back already running.
+    private var lastHeldRect: CGRect?
+
+    func noteHeldRect(driverScale: CGFloat) {
+        guard let controller, let window = controller.viewIfLoaded?.window ?? hostWindow,
+              let host = controller.viewIfLoaded, host.window === window else { return }
+        if let rect = HomeAppSwitcher.holdSourceRect(of: host, in: window,
+                                                     driverScale: driverScale).rect {
+            lastHeldRect = rect
+        }
+    }
+
     func hold(driverScale: CGFloat) -> Bool {
-        guard isSettled, !switcherPending, !isGone, !HomeAppSwitcher.isShown,
+        // Not `isSettled` besides: its bounded poll can run out
+        // (a coordinator that never clears, a controller named
+        // late), and then every pause this screen ever offered
+        // was refused and the release sprang back — Settings
+        // hard to pause in, where a guest was not. The picture
+        // is captured and the card noted right here either way,
+        // so a screen standing in a window is enough.
+        guard !switcherPending, !isGone, !HomeAppSwitcher.isShown,
               let controller, let window = controller.viewIfLoaded?.window ?? hostWindow else {
             LCNavLog("[LCNav] built-in hold refused id=%@ settled=%@ pending=%@ gone=%@ shown=%@",
                      id, isSettled ? "yes" : "no", switcherPending ? "yes" : "no",
@@ -317,15 +352,17 @@ final class HomeBuiltInCardSession {
         // covers it. A draw that came back nothing keeps the card
         // already noted rather than blanking it.
         if let picture = capture() { noteCard(picture: picture) }
-        let frozen = window.snapshotView(afterScreenUpdates: false)
+        let frozen = HomeAppSwitcher.takeGlassFreezePicture()
+            ?? window.snapshotView(afterScreenUpdates: false)
         // Where the hand holds the shrunken screen, presentation
         // layers first and never the full-screen model, so the
         // front card starts there and travels into its place —
         // the guest's entrance, not the desktop's in-from-the-left
         // one over a screen already held, which read as the pause
         // not answering the hand at all.
-        var sourceRect: CGRect? = nil
-        if let host = controller.viewIfLoaded, host.window === window {
+        var sourceRect: CGRect? = lastHeldRect
+        lastHeldRect = nil
+        if sourceRect == nil, let host = controller.viewIfLoaded, host.window === window {
             let held = HomeAppSwitcher.holdSourceRect(of: host, in: window,
                                                       driverScale: driverScale)
             sourceRect = held.rect

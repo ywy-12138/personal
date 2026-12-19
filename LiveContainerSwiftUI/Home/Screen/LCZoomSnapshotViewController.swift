@@ -312,6 +312,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         mirror.onEdgeTouchBegan = { [weak self] in self?.edgeTouchBegan() }
         mirror.onEdgeTouchAbandoned = { [weak self] in self?.edgeTouchAbandoned() }
         mirror.onEdgeInteractionHeld = { [weak self] scale in self?.edgeInteractionHeld(driverScale: scale) ?? false }
+        mirror.onEdgeHoldArmedMoved = { [weak self] scale in self?.noteHeldRect(driverScale: scale) }
     }
 
     required init?(coder: NSCoder) {
@@ -366,6 +367,24 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// springing back, so neither can be lent to a card. A copy of
     /// a snapshot view, taken in its own bounds — where the system
     /// has scaled this cover to does not enter into it.
+    /// Where the picture stood under the finger on the last
+    /// moved frame of an armed pause. The card starts here and
+    /// nowhere else: at release the presentation layers are
+    /// already springing back, and starting from them was the
+    /// enlarge-then-shrink jitter on device.
+    private var lastHeldRect: CGRect?
+
+    private func noteHeldRect(driverScale: CGFloat) {
+        guard let window = viewIfLoaded?.window else { return }
+        let host = (snapshot?.window === window ? snapshot : nil)
+            ?? coverAncestor.viewIfLoaded
+        guard let host else { return }
+        if let rect = HomeAppSwitcher.holdSourceRect(of: host, in: window,
+                                                     driverScale: driverScale).rect {
+            lastHeldRect = rect
+        }
+    }
+
     private func edgeInteractionHeld(driverScale: CGFloat) -> Bool {
         // Not `interactionUnsettled` besides: the driver's armed
         // flag is the pause's own record, and a settle that landed
@@ -394,7 +413,8 @@ final class LCZoomSnapshotViewController: UIViewController {
         // This instant whole, cover mid-swipe and desktop around
         // it: static under the cards' blur, so the spring-back and
         // the teardown under them move nothing anybody can see.
-        let frozen = viewIfLoaded?.window?.snapshotView(afterScreenUpdates: false)
+        let frozen = HomeAppSwitcher.takeGlassFreezePicture()
+            ?? viewIfLoaded?.window?.snapshotView(afterScreenUpdates: false)
         // Where the picture stands at this pause, read off the
         // presentation layers first — what the render server is
         // actually showing this instant, the transition container
@@ -413,8 +433,9 @@ final class LCZoomSnapshotViewController: UIViewController {
         // is the same instant, so the two agree — what neither
         // can promise is the system's corner radius or shadow at
         // that scale, which are the switcher's to match.
-        var sourceRect: CGRect? = nil
-        if let window = viewIfLoaded?.window {
+        var sourceRect: CGRect? = lastHeldRect
+        lastHeldRect = nil
+        if sourceRect == nil, let window = viewIfLoaded?.window {
             // The picture itself where it stands in the window —
             // its ancestors carry whatever the system scaled —
             // else the cover. Judged loosely and never fallen
