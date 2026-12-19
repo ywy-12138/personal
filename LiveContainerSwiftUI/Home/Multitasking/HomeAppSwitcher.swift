@@ -89,7 +89,7 @@ enum HomeAppSwitcher {
         // small or split window. The rest keep launch order to its
         // left, which read from the front window leftwards is most
         // recently launched first, as iOS lays them.
-        let hosted: [UIView] = MultitaskDockManager.shared.windowHostingView.subviews.reversed()
+        let hosted: [UIView] = Array(MultitaskDockManager.shared.windowHostingView.subviews.reversed())
         var front: DecoratedAppSceneViewController? = nil
         for subview in hosted where !subview.isHidden && subview.alpha >= 0.1 {
             guard let decorated = subview._viewDelegate() as? DecoratedAppSceneViewController
