@@ -55,6 +55,22 @@ final class HomeWallpaperLayer {
     /// own numbers keeps that to the system's share alone.
     private let desktopBlurView = UIVisualEffectView(effect: nil)
     private let desktopBlurDim = UIView()
+    /// The system's own dimming, handed over instead of dropped.
+    /// While a cover stands over the desktop the system dims the
+    /// presenting desktop under it, and the live blur samples
+    /// that dimming; the unanimated teardown under the cards
+    /// takes the cover and its dimming away in one frame, so the
+    /// ground jumped a step lighter all at once — the flash seen
+    /// on device, deep then suddenly light (frames of
+    /// 2026-12-20: the ground brightening about a tenth in a
+    /// single frame at the teardown, nothing of ours moving).
+    /// This layer takes that share over at the very moment the
+    /// cover goes — black at about the depth the system was
+    /// holding — and lets it go over a smooth fade, so the
+    /// ground travels from deep to light instead of stepping.
+    /// At rest it is clear and costs nothing.
+    private let desktopBlurReleaseDim = UIView()
+    private var dimmingReleaseWatch: Task<Void, Never>?
     private var desktopBlurWanted = false
     /// The cards are up: the layer stands pinned at the front of
     /// the main window (their window is over it), where a cover
@@ -115,6 +131,12 @@ final class HomeWallpaperLayer {
         desktopBlurDim.isUserInteractionEnabled = false
         desktopBlurDim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         desktopBlurView.contentView.addSubview(desktopBlurDim)
+
+        desktopBlurReleaseDim.backgroundColor = .black
+        desktopBlurReleaseDim.alpha = 0
+        desktopBlurReleaseDim.isUserInteractionEnabled = false
+        desktopBlurReleaseDim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        desktopBlurView.contentView.addSubview(desktopBlurReleaseDim)
 
         flipHost.backgroundColor = .clear
         flipHost.isUserInteractionEnabled = false
@@ -304,6 +326,7 @@ final class HomeWallpaperLayer {
             desktopBlurView.frame = window.bounds
         }
         desktopBlurDim.frame = desktopBlurView.bounds
+        desktopBlurReleaseDim.frame = desktopBlurView.bounds
     }
 
     private var desktopBlurPlacement: Task<Void, Never>?
@@ -340,6 +363,8 @@ final class HomeWallpaperLayer {
             placeDesktopBlur()
             followDesktopBlurPlacement()
             guard !already, desktopBlurView.superview != nil else { return }
+            desktopBlurReleaseDim.layer.removeAllAnimations()
+            desktopBlurReleaseDim.alpha = 0
             if duration <= 0 {
                 desktopBlurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
                 desktopBlurDim.alpha = 1
@@ -357,6 +382,8 @@ final class HomeWallpaperLayer {
         desktopBlurPinned = false
         desktopBlurGeneration += 1
         desktopBlurPlacement?.cancel()
+        dimmingReleaseWatch?.cancel()
+        dimmingReleaseWatch = nil
         guard desktopBlurView.superview != nil else { return }
         // Asked down where it is already going down (the cover's
         // state after the driver's own close): the fade in flight
@@ -366,6 +393,8 @@ final class HomeWallpaperLayer {
             desktopBlurView.layer.removeAllAnimations()
             desktopBlurView.effect = nil
             desktopBlurDim.alpha = 0
+            desktopBlurReleaseDim.layer.removeAllAnimations()
+            desktopBlurReleaseDim.alpha = 0
             desktopBlurView.removeFromSuperview()
             return
         }
@@ -373,6 +402,7 @@ final class HomeWallpaperLayer {
                        options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
             self.desktopBlurView.effect = nil
             self.desktopBlurDim.alpha = 0
+            self.desktopBlurReleaseDim.alpha = 0
         } completion: { _ in
             if !self.desktopBlurWanted { self.desktopBlurView.removeFromSuperview() }
         }
@@ -388,12 +418,71 @@ final class HomeWallpaperLayer {
         desktopBlurPinned = true
         setDesktopBlur(true, duration: duration)
         placeDesktopBlur()
+        watchDimmingRelease()
+    }
+
+    /// Watches for the cover the cards rose over to leave its
+    /// window, which is the frame the system gives its dimming
+    /// of the desktop back. No cover standing — the desktop's
+    /// own edge, a peek — is no system dimming either, and
+    /// nothing is watched or darkened. The check runs every
+    /// few milliseconds for at most a couple of seconds (the
+    /// spring-back, the settle polls and the unanimated
+    /// teardown all live inside that), on the main actor, so
+    /// the handover lands in the teardown's own frame or the
+    /// one after it, never a poll's beat later. The blur going
+    /// down cancels it whole.
+    private func watchDimmingRelease() {
+        dimmingReleaseWatch?.cancel()
+        dimmingReleaseWatch = nil
+        guard let root = window?.rootViewController,
+              let cover = root.presentedViewController else { return }
+        dimmingReleaseWatch = Task { @MainActor in
+            let deadline = CACurrentMediaTime() + 2.5
+            while CACurrentMediaTime() < deadline {
+                guard !Task.isCancelled, desktopBlurWanted, desktopBlurPinned else { return }
+                if cover.viewIfLoaded?.window == nil
+                    || root.presentedViewController !== cover {
+                    finishDimmingRelease()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(4))
+            }
+            dimmingReleaseWatch = nil
+        }
+    }
+
+    /// The handover itself: the share the system was holding
+    /// stood back up in our own layer in the same breath, then
+    /// let go over one smooth ease-in-out, deep to light with
+    /// no step in it. About a tenth of black is what the device
+    /// frames showed the ground gaining in the teardown's
+    /// frame; the material and the standing 0.04 never move,
+    /// so the ground the cards end on is exactly the light one
+    /// it always ended on, only reached by travelling.
+    private func finishDimmingRelease() {
+        dimmingReleaseWatch?.cancel()
+        dimmingReleaseWatch = nil
+        guard desktopBlurWanted, desktopBlurPinned,
+              desktopBlurView.superview != nil else { return }
+        desktopBlurReleaseDim.layer.removeAllAnimations()
+        desktopBlurReleaseDim.alpha = 0.12
+        UIView.animate(withDuration: 0.45, delay: 0,
+                       options: [.curveEaseInOut, .allowUserInteraction]) {
+            self.desktopBlurReleaseDim.alpha = 0
+        }
     }
 
     /// A cover gone under the cards, the root given back to the
     /// window wherever the system put it: the same layer put
-    /// back over it, nothing else touched.
-    func reassertDesktopBlur() { placeDesktopBlur() }
+    /// back over it. Where the teardown's own completion beats
+    /// the watch to saying so (a guest's does; a built-in's
+    /// poll is the slower of the two), the dimming handover
+    /// runs from here instead — once, whichever door is first.
+    func reassertDesktopBlur() {
+        placeDesktopBlur()
+        if dimmingReleaseWatch != nil { finishDimmingRelease() }
+    }
 
     /// Nothing behind the desktop: the same layer flashed once
     /// with the two taps and gone — no window of its own, no
