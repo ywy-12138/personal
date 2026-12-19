@@ -96,9 +96,11 @@ struct HomeSearchView: View {
                 sections(columns: HomeDesign.searchPanelColumns)
                     // Inside the scroll view, so it scrolls from the margins too.
                     .padding(.horizontal, HomeDesign.searchMargin)
-                    // A tap beside the results closes search, as on iOS.
+                    // A tap beside the results closes search, as on iOS,
+                    // and so does a swipe up on the empty glass under
+                    // them, above the field.
                     .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .top)
-                    .background(closesOnTap)
+                    .background(closesOnTapOrSwipeUp)
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
@@ -194,6 +196,32 @@ struct HomeSearchView: View {
             .contentShape(.rect)
             .onTapGesture(perform: model.closeSearch)
             .accessibilityHidden(true)
+    }
+
+    /// The phone's empty glass: tapped, or swiped up, search
+    /// closes, as Spotlight's does — the stretch under the icons
+    /// and above the field above all, where a hand that pulled
+    /// search down pushes it back. The background alone carries
+    /// it, so an icon's tap and the field are never in its way,
+    /// and simultaneous with the scroll view, whose own pan
+    /// keeps the results: only a plainly upward hand on empty
+    /// glass (56 points up, more up than across) closes, the
+    /// instant it is plain, and a scroll through tall results
+    /// starts on the results themselves, not here. A downward
+    /// hand is the keyboard's interactive dismissal, untouched.
+    private var closesOnTapOrSwipeUp: some View {
+        closesOnTap
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12)
+                    .onChanged { value in
+                        let travel = value.translation
+                        guard model.isSearching,
+                              travel.height < -56,
+                              -travel.height > abs(travel.width)
+                        else { return }
+                        model.closeSearch()
+                    }
+            )
     }
 
     /// iPhone's field, 3 points above the keyboard or the bottom of the safe

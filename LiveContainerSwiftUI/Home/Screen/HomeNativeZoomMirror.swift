@@ -10,6 +10,92 @@ import Darwin
 
 enum LCEdgeSide { case left, right }
 
+/// Going home to a page the icon is not on — opened from the
+/// second page, home, the first page turned to, the app raised
+/// again from the cards, then an edge swipe home. The system
+/// zoom knows one landing, the icon, so it flew the picture
+/// back across to the other page. iOS does no such thing: with
+/// the icon nowhere on the glass, the screen shrinks to the
+/// middle of the glass, a third of the way down, and fades out
+/// as it goes. That last stretch is drawn here, and only it:
+/// the finger is followed by the system exactly as before, and
+/// this is asked at the release, once the hand has plainly
+/// committed home — a spring-back and an armed pause never
+/// reach it. One still picture, one 0.42-second transform and
+/// fade, nothing kept after: no resident memory, no standing
+/// cost, nothing in the package.
+enum HomeCrossPageClose {
+    /// Whether an icon, by its desktop item id, stands on the
+    /// page showing (the dock counts, it is always showing).
+    /// Nil — a folder's icon, an id no page holds, no desktop
+    /// registered — keeps the system zoom whole: a landing
+    /// nobody can swear to is the system's to make. Set by the
+    /// desktop, which owns the layout and the page.
+    static var iconIsOnShowingPage: ((String) -> Bool?)?
+
+    /// Plainly not on the glass, the only answer that takes the
+    /// close away from the system.
+    static func isCrossPage(_ sourceID: String?) -> Bool {
+        guard let sourceID, !sourceID.isEmpty,
+              !UIAccessibility.isReduceMotionEnabled else { return false }
+        return iconIsOnShowingPage?(sourceID) == false
+    }
+
+    /// The picture, stood exactly where the hand left it (the
+    /// driver's own geometry, as the cards start), shrunk to
+    /// the horizontal middle a third of the way down and faded
+    /// out on the way. Stood on the window itself, over the
+    /// hidden cover and the desktop under it, taking no touches
+    /// and gone whole at the end; the cover's own teardown runs
+    /// underneath on its own clock, as it does under the cards.
+    static func animate(picture: UIView, from rect: CGRect, in window: UIWindow) {
+        let bounds = window.bounds
+        guard bounds.width > 8, bounds.height > 8,
+              rect.width > 8, rect.height > 8 else { return }
+        // The full screen scaled onto where the hand held it,
+        // the switcher card's own construction: one transform
+        // to animate, the picture at its natural size inside.
+        let overlay = UIView(frame: bounds)
+        overlay.clipsToBounds = true
+        overlay.isUserInteractionEnabled = false
+        overlay.backgroundColor = UIColor(white: 0.13, alpha: 1)
+        picture.frame = overlay.bounds
+        picture.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.addSubview(picture)
+        let scale = rect.width / bounds.width
+        overlay.layer.cornerCurve = .continuous
+        overlay.layer.cornerRadius =
+            min(max(rect.width * (42 / 281), 16), 48) / max(scale, 0.1)
+        overlay.transform = CGAffineTransform(scaleX: scale,
+                                              y: rect.height / bounds.height)
+            .concatenating(CGAffineTransform(translationX: rect.midX - bounds.midX,
+                                             y: rect.midY - bounds.midY))
+        window.addSubview(overlay)
+        // Icon-sized, centred, a third down — never grown past
+        // where the hand left it, a fast flick let go nearly
+        // whole included.
+        let endScale = min(scale, 92 / bounds.width)
+        let endCentre = CGPoint(x: bounds.midX, y: bounds.height / 3)
+        UIView.animate(withDuration: 0.42, delay: 0,
+                       usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState]) {
+            overlay.transform = CGAffineTransform(scaleX: endScale, y: endScale)
+                .concatenating(CGAffineTransform(
+                    translationX: endCentre.x - bounds.midX,
+                    y: endCentre.y - bounds.midY))
+        }
+        // The fade a beat behind the shrink, so the picture is
+        // seen to travel before it goes, and whole by the time
+        // the shrink lands.
+        UIView.animate(withDuration: 0.30, delay: 0.10,
+                       options: [.curveEaseIn]) {
+            overlay.alpha = 0
+        } completion: { _ in
+            overlay.removeFromSuperview()
+        }
+    }
+}
+
 /// A narrow sensor strip sitting *inside* a guest window's container, above
 /// the guest scene — the one spot proven to receive touches over a remote
 /// scene (the drag strip and the tap-outside scrim live there too). A gesture
@@ -163,6 +249,16 @@ final class HomeNativeZoomMirror {
     /// enlarge-then-shrink jitter. The last moved frame's rect
     /// is the hand's, and only it may start the card.
     var onEdgeHoldArmedMoved: ((CGFloat, CGRect?) -> Void)?
+    /// The hand committed home and the icon is plainly not on
+    /// the page showing: the owner's chance to close the cover
+    /// itself, from the geometry the hand left the picture at,
+    /// instead of the system flying it to another page's icon
+    /// (see `HomeCrossPageClose`). True cancels this driver at
+    /// rest exactly as an accepted pause does — the owner has
+    /// hidden the cover and stood its picture in the same
+    /// transaction, and no ended is reported for that finger.
+    /// False, or nil, is the ordinary system close whole.
+    var onEdgeCrossPageClose: ((CGRect?) -> Bool)?
     /// Which cover this is, for the drive log: guest, settings,
     /// sources or appSettings, so one device log never has to guess.
     var diagnosticLabel = "settings" {
@@ -473,6 +569,7 @@ final class HomeNativeZoomMirror {
         gesture.onTouchAbandoned = { [weak self] in self?.onEdgeTouchAbandoned?() }
         gesture.onHold = { [weak self] scale in self?.onEdgeInteractionHeld?(scale) ?? false }
         gesture.onHoldArmedMoved = { [weak self] scale, rect in self?.onEdgeHoldArmedMoved?(scale, rect) }
+        gesture.onCrossPageClose = { [weak self] rect in self?.onEdgeCrossPageClose?(rect) ?? false }
         gesture.holdSupported = onEdgeInteractionHeld != nil
         gesture.onSuppressEdgePans = { [weak self] window in
             self?.suppressZoomEdgePansAtTouch(in: window)
@@ -1100,6 +1197,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// screen, and this driver is cancelled under it.
     var onHold: ((CGFloat) -> Bool)?
     var onHoldArmedMoved: ((CGFloat, CGRect?) -> Void)?
+    /// The release committed home, offered to the owner first
+    /// with the held geometry (see the mirror's
+    /// `onEdgeCrossPageClose`): true only when the icon is not
+    /// on the page showing and the owner took the close whole.
+    var onCrossPageClose: ((CGRect?) -> Bool)?
     /// Somebody really answers that hold. Separate from `onHold`,
     /// which the mirror always installs: without this an app's
     /// settings would dwell, be refused, and log a switcher that
@@ -1382,7 +1484,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // disarmed by the lift itself.
             if travel < 10 {
                 holdArmed = false
-                HomeWallpaperLayer.shared.restoreDesktopBlurForCover()
+                HomeWallpaperLayer.restoreDesktopBlurForCover()
                 LCNavLog("[LCNav] %@ hold disarmed: pulled back to the rim travel=%.0f", diagnosticLabel, travel)
             } else {
                 armedScale = currentScale
@@ -1503,7 +1605,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // where the zoom-blur setting put it there, in which
         // case this changes nothing). Taken back whole if the
         // pause is — rim, refusal or a close.
-        HomeWallpaperLayer.shared.setDesktopBlur(true, duration: 0.22)
+        HomeWallpaperLayer.setDesktopBlur(true, duration: 0.22)
         LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f; picture still the finger's",
                  diagnosticLabel, startEdge == .left ? "left" : "right",
                  travel, currentScale)
@@ -1558,7 +1660,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // so it cannot show behind them either.
         guard onHold?(armedScale) == true else {
             holdConsumed = false
-            HomeWallpaperLayer.shared.restoreDesktopBlurForCover()
+            HomeWallpaperLayer.restoreDesktopBlurForCover()
             LCNavLog("[LCNav] %@ hold declined at release; ordinary release runs", diagnosticLabel)
             return false
         }
@@ -2020,7 +2122,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 let travel = edge == .left ? point.x - startPoint.x : startPoint.x - point.x
                 if travel < 10 {
                     holdArmed = false
-                    HomeWallpaperLayer.shared.restoreDesktopBlurForCover()
+                    HomeWallpaperLayer.restoreDesktopBlurForCover()
                     LCNavLog("[LCNav] %@ hold cancelled at release: back on the rim travel=%.0f",
                              diagnosticLabel, travel)
                 }
@@ -2047,6 +2149,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // release velocity.
             var progress: CGFloat = 0
             var releaseVelocity = currentVelocity
+            var crossPageTook = false
             if let window, let edge = startEdge {
                 let width = max(window.bounds.width, 320)
                 let height = max(window.bounds.height, 320)
@@ -2107,13 +2210,28 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     // on the dismissal's own clock, so the icon
                     // lands on the sharp desktop. A spring-back
                     // leaves it standing, as the cover does.
-                    HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.45)
-                    onCommitted?()
-                    currentVelocity = min(currentVelocity, -2.5)
-                    LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f tv=(%.0f,%.0f) decision=close-now",
-                             diagnosticLabel, edge == .left ? "left" : "right",
-                             travel, currentScale, currentVelocity,
-                             currentTranslationVelocity.x, currentTranslationVelocity.y)
+                    HomeWallpaperLayer.setDesktopBlur(false, duration: 0.45)
+                    // Home, but perhaps not to an icon on this
+                    // glass: the owner is asked once, with the
+                    // geometry the hand just left the picture at,
+                    // and only a plain cross-page answer takes
+                    // the close from the system. Everything else
+                    // — the icon here, in the dock, in a folder,
+                    // nobody sure — falls through to the accepted
+                    // close below, mathematics untouched.
+                    crossPageTook = onCrossPageClose?(heldRect()) == true
+                    if crossPageTook {
+                        LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f decision=cross-page-shrink-fade",
+                                 diagnosticLabel, edge == .left ? "left" : "right",
+                                 travel, currentScale)
+                    } else {
+                        onCommitted?()
+                        currentVelocity = min(currentVelocity, -2.5)
+                        LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f tv=(%.0f,%.0f) decision=close-now",
+                                 diagnosticLabel, edge == .left ? "left" : "right",
+                                 travel, currentScale, currentVelocity,
+                                 currentTranslationVelocity.x, currentTranslationVelocity.y)
+                    }
                 } else {
                     progress = 0
                     LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f decision=spring-back",
@@ -2122,6 +2240,23 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 }
             } else {
                 reportedPoint = latestPoint
+            }
+            if crossPageTook {
+                // As an accepted pause: the owner's picture
+                // committed to the render server first, then
+                // this driver cancelled at rest, so the system
+                // springs the hidden cover back unseen rather
+                // than flying it to another page, and no ended
+                // is reported for a finger the owner now owns.
+                CATransaction.flush()
+                currentVelocity = 0
+                currentTranslationVelocity = .zero
+                if state == .began || state == .changed { state = .cancelled }
+                hasBegun = false
+                diagFlush("cross-page")
+                clearTracking()
+                releaseSystemPinchIfNeeded()
+                return
             }
             if state == .began || state == .changed { state = .ended }
             hasBegun = false
@@ -2314,6 +2449,7 @@ struct HomeNativeZoomHost: UIViewRepresentable {
     /// nil leaves the driver never dwelling, as before.
     var onHold: ((CGFloat) -> Bool)? = nil
     var onHoldArmedMoved: ((CGFloat, CGRect?) -> Void)? = nil
+    var onCrossPageClose: ((CGRect?) -> Bool)? = nil
     /// Who was presented and in which window, each time the host
     /// attaches: the card session's way to the view it pictures
     /// and the coordinator it waits on, neither of which SwiftUI
@@ -2329,6 +2465,7 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         context.coordinator.mirror.diagnosticLabel = diagnosticLabel
         context.coordinator.onHold = onHold
         context.coordinator.mirror.onEdgeHoldArmedMoved = onHoldArmedMoved
+        context.coordinator.mirror.onEdgeCrossPageClose = onCrossPageClose
         context.coordinator.onInstall = onInstall
         context.coordinator.hostView = view
         return view
@@ -2338,6 +2475,7 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         context.coordinator.enabled = enabled
         context.coordinator.onHold = onHold
         context.coordinator.mirror.onEdgeHoldArmedMoved = onHoldArmedMoved
+        context.coordinator.mirror.onEdgeCrossPageClose = onCrossPageClose
         context.coordinator.onInstall = onInstall
         context.coordinator.hostView = view
         view.attachIfNeeded()

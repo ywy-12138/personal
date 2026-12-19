@@ -131,6 +131,12 @@ struct HomeSpringboard: View {
     /// a tap that did nothing.
     private func registerBuiltInCardOpener() {
         let model = model
+        // The cross-page close's question, answered by the one
+        // owner of the layout and the page showing. Asked at an
+        // edge release, on the main thread by construction.
+        HomeCrossPageClose.iconIsOnShowingPage = { [weak model] id in
+            MainActor.assumeIsolated { model?.iconIsOnShowingPage(id) }
+        }
         HomeAppSwitcher.builtInOpener = { [weak model] id, unanimated in
             Task { @MainActor in
                 guard let model else { return }

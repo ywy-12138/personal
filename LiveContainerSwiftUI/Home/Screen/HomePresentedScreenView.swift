@@ -70,6 +70,7 @@ struct HomePresentedScreenView: View {
             HomeNativeZoomHost(enabled: true, diagnosticLabel: diagnosticLabel,
                                onHold: holdHandler,
                                onHoldArmedMoved: holdMovedHandler,
+                               onCrossPageClose: crossPageHandler,
                                onInstall: installHandler)
                 .frame(width: 0, height: 0)
         }
@@ -126,6 +127,14 @@ struct HomePresentedScreenView: View {
     private var holdMovedHandler: ((CGFloat, CGRect?) -> Void)? {
         guard let cardSession else { return nil }
         return { _, rect in cardSession.noteHeldRect(rect) }
+    }
+
+    /// The cross-page close, for a screen with a session to
+    /// picture and take itself down; an app's settings has
+    /// neither and keeps the system zoom whole.
+    private var crossPageHandler: ((CGRect?) -> Bool)? {
+        guard let cardSession else { return nil }
+        return { rect in cardSession.crossPageClose(from: rect) }
     }
 
     private var installHandler: ((UIViewController?, UIWindow) -> Void)? {
@@ -385,6 +394,34 @@ final class HomeBuiltInCardSession {
         // cover: the spring-back runs on a hidden view.
         controller.viewIfLoaded?.isHidden = true
         LCNavLog("[LCNav] built-in hold id=%@: cards up, cover hidden; waiting for the spring-back", id)
+        pollForSettle(deadline: Date().addingTimeInterval(0.9))
+        return true
+    }
+
+    /// Home to a page this screen's icon is not on, the guest's
+    /// close in this cover's terms: the screen pictured as the
+    /// hand left it (and noted for its card in the same breath),
+    /// shrunk to the middle of the glass a third down and faded
+    /// (`HomeCrossPageClose`), the cover hidden in the same
+    /// transaction and taken down by the pause's own settle poll
+    /// underneath. False, nothing touched, when the icon is here
+    /// or nobody can swear it is not, or with no picture: the
+    /// system close then runs exactly as accepted.
+    func crossPageClose(from rect: CGRect?) -> Bool {
+        guard !switcherPending, !isGone, !HomeAppSwitcher.isShown,
+              let rect, rect.width > 8, rect.height > 8,
+              let controller,
+              let window = controller.viewIfLoaded?.window ?? hostWindow,
+              HomeCrossPageClose.isCrossPage(id),
+              let image = capture()
+        else { return false }
+        noteCard(picture: image)
+        switcherPending = true
+        controller.viewIfLoaded?.isHidden = true
+        let picture = UIImageView(image: image)
+        picture.contentMode = .scaleToFill
+        HomeCrossPageClose.animate(picture: picture, from: rect, in: window)
+        LCNavLog("[LCNav] built-in cross-page close id=%@: picture shrinking to the middle, cover hidden", id)
         pollForSettle(deadline: Date().addingTimeInterval(0.9))
         return true
     }

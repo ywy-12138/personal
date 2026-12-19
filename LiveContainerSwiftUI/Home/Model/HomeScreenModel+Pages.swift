@@ -45,6 +45,27 @@ extension HomeScreenModel {
         }
     }
 
+    /// Whether an icon, by its item id, stands on the page
+    /// showing — the cross-page close's one question (see
+    /// `HomeCrossPageClose`). The dock and its recents count:
+    /// they show on every page. Nil for an icon in a folder
+    /// (open or not, its zoom source is the folder's business,
+    /// not a page's), an id no page holds, or text that names
+    /// no item: only a plain false — on another page, whole —
+    /// takes a close away from the system zoom.
+    func iconIsOnShowingPage(_ id: String) -> Bool? {
+        guard let item = HomeItem(id: id) else { return nil }
+        if layout.dock.contains(item) || dockRecents.contains(item) {
+            return true
+        }
+        if layout.folders.values.contains(where: { $0.items.contains(item) }) {
+            return nil
+        }
+        guard let holding = layout.pages.firstIndex(where: { $0.contains(item) })
+        else { return nil }
+        return holding == (page ?? 0)
+    }
+
     // MARK: Page dots
 
     /// Shows the page dots while the pages move, and "Search" again shortly

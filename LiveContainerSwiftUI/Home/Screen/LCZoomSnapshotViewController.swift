@@ -313,6 +313,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         mirror.onEdgeTouchAbandoned = { [weak self] in self?.edgeTouchAbandoned() }
         mirror.onEdgeInteractionHeld = { [weak self] scale in self?.edgeInteractionHeld(driverScale: scale) ?? false }
         mirror.onEdgeHoldArmedMoved = { [weak self] _, rect in self?.noteHeldRect(rect) }
+        mirror.onEdgeCrossPageClose = { [weak self] rect in self?.crossPageClose(from: rect) ?? false }
     }
 
     required init?(coder: NSCoder) {
@@ -475,6 +476,41 @@ final class LCZoomSnapshotViewController: UIViewController {
         coverAncestor.viewIfLoaded?.isHidden = true
         LCNavLog("[LCNav] guest hold: cards up, picture=%@ cover hidden; waiting for the spring-back to settle",
                  cardPicture != nil ? "copied" : "MISSING")
+        pollForSwitcherSettle(decorated: decorated,
+                              deadline: Date().addingTimeInterval(0.9))
+        return true
+    }
+
+    /// Home to a page this app's icon is not on: the picture
+    /// shrinks to the middle of the glass, a third down, and
+    /// fades (`HomeCrossPageClose`), never flown across to the
+    /// other page. The pause's order whole — the still stood
+    /// where the hand left it and the cover hidden in the same
+    /// transaction, the driver then cancelled at rest by its
+    /// caller, the same settle poll taking the window home
+    /// unanimated underneath (its `enableInteraction` is a
+    /// no-op with no cards standing). False, nothing touched,
+    /// whenever the icon is here or nobody can swear it is not,
+    /// mid-entrance, or with no picture to shrink: the system
+    /// close then runs exactly as accepted.
+    private func crossPageClose(from rect: CGRect?) -> Bool {
+        guard !switcherTeardownPending, didPresent,
+              let rect, rect.width > 8, rect.height > 8,
+              let window = viewIfLoaded?.window,
+              LCZoomCoverState.shared.cover?.controller === self,
+              HomeCrossPageClose.isCrossPage(LCZoomCoverState.shared.cover?.sourceID),
+              let picture = snapshot?.snapshotView(afterScreenUpdates: false),
+              picture.bounds.width >= 8, picture.bounds.height >= 8,
+              let decorated = children.compactMap({ $0 as? DecoratedAppSceneViewController }).first
+                ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow()
+        else { return false }
+        interactionCommittedToClose = true
+        switcherTeardownPending = true
+        settlePoll?.cancel()
+        settlePoll = nil
+        coverAncestor.viewIfLoaded?.isHidden = true
+        HomeCrossPageClose.animate(picture: picture, from: rect, in: window)
+        LCNavLog("[LCNav] guest cross-page close: picture shrinking to the middle, cover hidden")
         pollForSwitcherSettle(decorated: decorated,
                               deadline: Date().addingTimeInterval(0.9))
         return true

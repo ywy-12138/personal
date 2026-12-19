@@ -341,6 +341,34 @@ final class HomeWallpaperLayer {
         setDesktopBlur(Self.zoomBlurEnabled, duration: 0.24)
     }
 
+    /// The same doors, for callers the compiler cannot prove are
+    /// on the main actor — the switcher's plain enum above all,
+    /// whose direct reach for this @MainActor layer's `shared`
+    /// is what run #48 failed to compile on. Every one of them
+    /// runs on the main thread by construction (a gesture, a
+    /// view controller, the desktop's edge), so the isolation
+    /// is assumed, never hopped: a blur that arrived a runloop
+    /// later would miss the haptic it belongs to.
+    nonisolated static func captureDesktopBlur() {
+        MainActor.assumeIsolated { shared.captureDesktopBlur() }
+    }
+
+    nonisolated static func switcherBackdropImage() -> UIImage? {
+        MainActor.assumeIsolated { shared.switcherBackdropImage() }
+    }
+
+    nonisolated static var desktopBlurIsShown: Bool {
+        MainActor.assumeIsolated { shared.desktopBlurIsShown }
+    }
+
+    nonisolated static func setDesktopBlur(_ shown: Bool, duration: TimeInterval) {
+        MainActor.assumeIsolated { shared.setDesktopBlur(shown, duration: duration) }
+    }
+
+    nonisolated static func restoreDesktopBlurForCover() {
+        MainActor.assumeIsolated { shared.restoreDesktopBlurForCover() }
+    }
+
     /// Follows the screen's zoom transition, or a trailing-edge swipe that is
     /// pulling a screen back into its icon.
     func setScreenZoom(progress: CGFloat, animated: Bool, duration: TimeInterval = 0.42) {

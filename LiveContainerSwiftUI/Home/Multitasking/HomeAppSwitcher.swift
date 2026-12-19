@@ -261,7 +261,7 @@ enum HomeAppSwitcher {
     }
 
     static func cancelPeek() {
-        HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.24)
+        HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
         guard let controller, controller.isPeeking else { return }
         controller.retreatPeek { HomeAppSwitcher.dismiss(animated: false) }
     }
@@ -490,7 +490,7 @@ enum HomeAppSwitcher {
         // all; from inside a cover the one taken as it opened
         // stands, the desktop under a transition being nobody's
         // to picture.
-        if sourceRect == nil { HomeWallpaperLayer.shared.captureDesktopBlur() }
+        if sourceRect == nil { HomeWallpaperLayer.captureDesktopBlur() }
         let controller = HomeAppSwitcherViewController(entries: entries,
                                                        frozenBackdrop: frozenBackdrop,
                                                        locksInteraction: locksInteraction,
@@ -784,7 +784,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         backdropView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backdropView.isUserInteractionEnabled = false
         view.addSubview(backdropView)
-        backdropImageView.image = HomeWallpaperLayer.shared.switcherBackdropImage()
+        backdropImageView.image = HomeWallpaperLayer.switcherBackdropImage()
         backdropImageView.contentMode = .scaleToFill
         backdropImageView.frame = view.bounds
         backdropImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -794,7 +794,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // window's first frame, so nothing the system does to the
         // desktop underneath can show. From a peek still being
         // drawn in it fades with the entrance instead.
-        backdropImageView.alpha = HomeWallpaperLayer.shared.desktopBlurIsShown ? 1 : 0
+        backdropImageView.alpha = HomeWallpaperLayer.desktopBlurIsShown ? 1 : 0
         view.addSubview(backdropImageView)
         dimView.frame = view.bounds
         // An open folder's backdrop, a touch lighter: the folder
@@ -1044,10 +1044,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // picture over whole, then the desktop's own copy goes,
         // so one blurred desktop stands and the exit's fade
         // reveals the sharp one, never a second blur under it.
-        if HomeWallpaperLayer.shared.desktopBlurIsShown, backdropImageView.image != nil {
+        if HomeWallpaperLayer.desktopBlurIsShown, backdropImageView.image != nil {
             backdropImageView.alpha = 1
         }
-        HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0)
+        HomeWallpaperLayer.setDesktopBlur(false, duration: 0)
         let blur = UIBlurEffect(style: .systemUltraThinMaterial)
         let ground = {
             if self.backdropImageView.image != nil {
@@ -2184,7 +2184,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                     // centre — no second entrance.
                     peekUp = false
                     let shown = HomeAppSwitcher.commitPeek()
-                    if !shown { HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.24) }
+                    if !shown { HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24) }
                     LCNavLog("[LCNav] switcher desktop peek committed edge=%@ shown=%@",
                              gesture.isLeft ? "left" : "right", shown ? "yes" : "no")
                 } else if peekUp {
@@ -2192,18 +2192,18 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                     HomeAppSwitcher.cancelPeek()
                 } else if armed, isEligible, HomeAppSwitcher.hasRunningCards {
                     let shown = HomeAppSwitcher.show()
-                    if !shown { HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.24) }
+                    if !shown { HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24) }
                     LCNavLog("[LCNav] switcher desktop hold released edge=%@ shown=%@",
                              gesture.isLeft ? "left" : "right",
                              shown ? "yes" : "no")
                 } else {
-                    HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.24)
+                    HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
                 }
             case .cancelled, .failed:
                 guard activePan === gesture else { return }
                 cancelDwell()
                 if peekUp { peekUp = false; HomeAppSwitcher.cancelPeek() }
-                HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.24)
+                HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
                 holdArmed = false
                 firedThisTouch = false
                 activePan = nil
@@ -2214,19 +2214,23 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         }
 
         /// Cards behind the desktop, drawn a little way in from
-        /// the left under this finger — either edge, the stack
-        /// always lives on the left — capped well short of the
-        /// centre, the desktop itself unmoved. Nothing behind,
-        /// nothing peeks; the pause's two taps still say so.
+        /// the left — either edge, the stack always lives on the
+        /// left — capped well short of the centre, the desktop
+        /// itself unmoved. Only once the pause has tapped in the
+        /// hand, never from the drag's first points: a peek that
+        /// rose with any edge pull showed the cards long before
+        /// the pause meant them, quick swipes included. The
+        /// haptic is where they first show (`fireHold` stands
+        /// them and draws them in); from there the finger carries
+        /// them exactly as far as it always could, the same
+        /// share of the travel under the same cap, and letting
+        /// go armed carries them on to the centre. Nothing
+        /// behind, nothing peeks; the pause's two taps still
+        /// say so.
         private func updatePeek(_ gesture: EdgePan, in window: UIView) {
-            guard peekHasCards else { return }
+            guard peekHasCards, holdArmed, peekUp else { return }
             let translation = gesture.translation(in: window)
             let travel = gesture.isLeft ? translation.x : -translation.x
-            if !peekUp {
-                guard travel > 6, abs(translation.y) <= 120, isEligible else { return }
-                peekUp = HomeAppSwitcher.showPeek()
-                guard peekUp else { return }
-            }
             HomeAppSwitcher.updatePeek(travel: travel)
         }
 
@@ -2260,7 +2264,11 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 // takes the pause back.
                 if travel < 8 || abs(translation.y) > 120 {
                     holdArmed = false
-                    HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.24)
+                    // The pause taken back takes its cards back
+                    // with it: they showed for the haptic, and
+                    // nothing armed is left for them to show for.
+                    if peekUp { peekUp = false; HomeAppSwitcher.cancelPeek() }
+                    HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
                     LCNavLog("[LCNav] switcher desktop hold disarmed")
                 }
                 return
@@ -2326,9 +2334,30 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             firedThisTouch = false
             holdArmed = true
             HomeAppSwitcher.pauseArmedHaptic()
+            // The cards' first showing is this haptic: stood off
+            // the left edge whole, then drawn in the little way
+            // this hand's travel has always shown — the same
+            // share under the same cap, only the moment moved,
+            // from the drag's first points to the pause itself.
+            // Before the blur, so the desktop pictured for their
+            // ground is still the sharp one and the blur then
+            // fades in under them rather than standing whole.
+            // A refusal (Reduce Motion above all) leaves the
+            // release to raise them plain, as it always has.
+            if peekHasCards, !peekUp, let window = edgePan.view {
+                peekUp = HomeAppSwitcher.showPeek()
+                if peekUp {
+                    let translation = edgePan.translation(in: window)
+                    let travel = edgePan.isLeft ? translation.x : -translation.x
+                    UIView.animate(withDuration: 0.22, delay: 0,
+                                   options: [.curveEaseOut, .beginFromCurrentState]) {
+                        HomeAppSwitcher.updatePeek(travel: travel)
+                    }
+                }
+            }
             // Blurred from the haptic, as in an app; the peek's
             // cards stand in their own window over it.
-            HomeWallpaperLayer.shared.setDesktopBlur(true, duration: 0.22)
+            HomeWallpaperLayer.setDesktopBlur(true, duration: 0.22)
             LCNavLog("[LCNav] switcher desktop hold armed edge=%@",
                      edgePan.isLeft ? "left" : "right")
         }
