@@ -120,52 +120,6 @@ enum HomeAppSwitcher {
     /// under the cards above all) left the desktop.
     static var builtInOnScreen: Set<String> = []
 
-    // MARK: The glass, frozen at a pause's release
-
-    private static var freezeWindow: UIWindow?
-    private static var freezePicture: UIView?
-
-    /// The window as the hand left it, stood opaque over the app
-    /// and flushed to the glass at once, before any card is
-    /// built. The system's spring-back starts in the render
-    /// server the instant the finger lifts; without this it
-    /// showed whole while the main thread built the switcher —
-    /// the picture growing nearly full-screen, then the card
-    /// shrinking it back, the jitter reported on device. Under
-    /// the switcher's own level, never interactive, and gone
-    /// the moment the cards stand or the pause is refused.
-    static func freezeGlass(in window: UIWindow) {
-        guard freezeWindow == nil, let scene = window.windowScene,
-              let picture = window.snapshotView(afterScreenUpdates: false) else { return }
-        let freeze = UIWindow(windowScene: scene)
-        freeze.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 0.5)
-        freeze.frame = scene.coordinateSpace.bounds
-        freeze.isUserInteractionEnabled = false
-        picture.frame = freeze.bounds
-        freeze.addSubview(picture)
-        freezeWindow = freeze
-        freezePicture = picture
-        freeze.isHidden = false
-        CATransaction.flush()
-    }
-
-    /// That same frozen picture, to stand under the cards' blur:
-    /// the instant the hand left, not a spring-back already
-    /// running. Moving it out of the freeze window commits
-    /// nothing until the switcher's own flush, so the glass
-    /// never shows the gap.
-    static func takeGlassFreezePicture() -> UIView? {
-        let picture = freezePicture
-        freezePicture = nil
-        return picture
-    }
-
-    static func dropGlassFreeze() {
-        freezeWindow?.isHidden = true
-        freezeWindow = nil
-        freezePicture = nil
-    }
-
     /// Records a built-in as the most recent built-in card —
     /// called when Settings/Sources is left, with a picture of it
     /// as it stood where one can be had. Noting an id again moves
@@ -226,7 +180,7 @@ enum HomeAppSwitcher {
         effect.frame = flash.bounds
         effect.isUserInteractionEnabled = false
         let dim = UIView(frame: flash.bounds)
-        dim.backgroundColor = UIColor.black.withAlphaComponent(0.06)
+        dim.backgroundColor = UIColor.black.withAlphaComponent(0.02)
         dim.alpha = 0
         dim.isUserInteractionEnabled = false
         flash.addSubview(effect)
@@ -601,9 +555,14 @@ enum HomeAppSwitcher {
             then?()
         }
         if animated && !UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
-                controller.view.alpha = 0
-                controller.settleTransform(0.97)
+            // Out the way the stack came in: the whole stack
+            // slides off the left edge and the blur and dim go
+            // with it on the same clock — never a fade in place.
+            // A card tapped and a card swiped up keep their own
+            // exits; this is the ground tapped (and the last
+            // card gone, where only the blur is left to leave).
+            UIView.animate(withDuration: 0.38, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
+                controller.leaveLeft()
             } completion: { _ in
                 teardown()
             }
@@ -817,7 +776,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // glass ultra-thin. A live effect view cannot be given a
         // sigma, so this takes the folder glass's own ultra-thin
         // material — never the dark one it had — under 0.06.
-        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.06)
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.02)
         dimView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         dimView.isUserInteractionEnabled = false
         dimView.alpha = 0
@@ -1082,6 +1041,20 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// ground tapped with the entrance still running is carried
     /// from where the cards are, never snapped to identity to
     /// leave from there.
+    /// The ground tapped: the stack whole off the left edge —
+    /// a screen and a margin, so a stack dragged right leaves
+    /// wholly too — with the blur's effect and the dim taken
+    /// down in the same animation, the desktop coming back
+    /// sharp as the cards go. The stack view alone moves, so
+    /// every card keeps its place in the stack on the way out.
+    func leaveLeft() {
+        stackView.transform = CGAffineTransform(
+            translationX: -(view.bounds.width * 1.2 + 60), y: 0)
+        backdropView.effect = nil
+        dimView.alpha = 0
+        frozenBackdrop?.alpha = 0
+    }
+
     func settleTransform(_ scale: CGFloat) {
         stackView.transform = scale == 1 ? .identity : CGAffineTransform(scaleX: scale, y: scale)
     }
@@ -2232,7 +2205,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             }
             dwellWork = work
             if let work {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.17, execute: work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
             }
         }
 

@@ -162,7 +162,7 @@ final class HomeNativeZoomMirror {
     /// from that sprung geometry and shrank again: the
     /// enlarge-then-shrink jitter. The last moved frame's rect
     /// is the hand's, and only it may start the card.
-    var onEdgeHoldArmedMoved: ((CGFloat) -> Void)?
+    var onEdgeHoldArmedMoved: ((CGFloat, CGRect?) -> Void)?
     /// Which cover this is, for the drive log: guest, settings,
     /// sources or appSettings, so one device log never has to guess.
     var diagnosticLabel = "settings" {
@@ -472,7 +472,7 @@ final class HomeNativeZoomMirror {
         }
         gesture.onTouchAbandoned = { [weak self] in self?.onEdgeTouchAbandoned?() }
         gesture.onHold = { [weak self] scale in self?.onEdgeInteractionHeld?(scale) ?? false }
-        gesture.onHoldArmedMoved = { [weak self] scale in self?.onEdgeHoldArmedMoved?(scale) }
+        gesture.onHoldArmedMoved = { [weak self] scale, rect in self?.onEdgeHoldArmedMoved?(scale, rect) }
         gesture.holdSupported = onEdgeInteractionHeld != nil
         gesture.onSuppressEdgePans = { [weak self] window in
             self?.suppressZoomEdgePansAtTouch(in: window)
@@ -1099,7 +1099,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// `onEdgeInteractionHeld`): true when the switcher took the
     /// screen, and this driver is cancelled under it.
     var onHold: ((CGFloat) -> Bool)?
-    var onHoldArmedMoved: ((CGFloat) -> Void)?
+    var onHoldArmedMoved: ((CGFloat, CGRect?) -> Void)?
     /// Somebody really answers that hold. Separate from `onHold`,
     /// which the mirror always installs: without this an app's
     /// settings would dwell, be refused, and log a switcher that
@@ -1298,7 +1298,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// the timer, which cancels it whole.
     /// The desktop's own edge, in HomeAppSwitcher, keeps its own
     /// copy of the number and must be moved with this one.
-    private static let dwellDuration: TimeInterval = 0.17
+    private static let dwellDuration: TimeInterval = 0.14
     private var dwellWork: DispatchWorkItem?
     private var dwellGeneration = 0
     private var dwellAnchor: CGPoint?
@@ -1385,7 +1385,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 LCNavLog("[LCNav] %@ hold disarmed: pulled back to the rim travel=%.0f", diagnosticLabel, travel)
             } else {
                 armedScale = currentScale
-                onHoldArmedMoved?(currentScale)
+                onHoldArmedMoved?(currentScale, heldRect())
             }
             return
         }
@@ -1442,6 +1442,31 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
     }
 
+    /// Where the picture stands on the glass this instant, from
+    /// this driver's own inputs and nothing else: the system
+    /// applies the shrink about the fixed pivot and then adds the
+    /// fitted translation, whole (checked against device frames
+    /// 2026-12-20: a left pause held at scale 0.652 stood at
+    /// x=100pt, a right one at 0.70 at x=35pt — both this
+    /// formula to the point). The presentation layers were asked
+    /// before and answered the full screen — the zoom's transform
+    /// does not stand in this hierarchy's presentation — so the
+    /// front card started full-size and shrank: the
+    /// enlarge-then-shrink jitter, with a model snapshot of the
+    /// window flashing full-screen for one frame ahead of it.
+    /// Neither is consulted any more.
+    private func heldRect() -> CGRect? {
+        guard let window, let edge = startEdge else { return nil }
+        let width = window.bounds.width
+        let height = window.bounds.height
+        guard width > 8, height > 8 else { return nil }
+        let scale = currentScale
+        return CGRect(x: anchorX(for: edge, width: width) * (1 - scale)
+                          + currentTranslation.x,
+                      y: startPoint.y * (1 - scale) + currentTranslation.y,
+                      width: width * scale, height: height * scale)
+    }
+
     /// The hand stopped, well in, for long enough. Nothing on
     /// the glass answers — no cards, no growth, no spread under
     /// a finger still down — only one light tap in the hand says
@@ -1469,7 +1494,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             ? startPoint.x - latestPoint.x : latestPoint.x - startPoint.x
         holdArmed = true
         armedScale = currentScale
-        onHoldArmedMoved?(currentScale)
+        onHoldArmedMoved?(currentScale, heldRect())
         HomeAppSwitcher.pauseArmedHaptic()
         LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f; picture still the finger's",
                  diagnosticLabel, startEdge == .left ? "left" : "right",
@@ -1508,23 +1533,22 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // which shape the release arrived in.
         guard holdArmed, !holdConsumed, onHold != nil else { return false }
         holdArmed = false
-        if let window { HomeAppSwitcher.freezeGlass(in: window) }
         LCNavLog("[LCNav] %@ hold commit source=%@ state=%d begun=%@ armedScale=%.3f",
                  diagnosticLabel, source, state.rawValue,
                  hasBegun ? "yes" : "no", armedScale)
         holdConsumed = true
-        // The glass frozen FIRST, before any log, snapshot copy
-        // or card is built: the system starts its spring-back the
-        // instant the finger lifts, in the render server, and
-        // everything the switcher needs (window snapshot, cards,
-        // log file writes) used to run on the main thread while
-        // that spring-back showed — four frames of the picture
-        // growing nearly full-screen, then the card shrinking it
-        // back. One snapshot of the window as the hand left it,
-        // flushed to the glass at once, and the spring-back runs
-        // unseen under it however long the cards take.
+        // No frozen glass, no snapshot of the window: that
+        // snapshot was the model tree — the app full-screen,
+        // whatever the hand was holding — and on device it was
+        // itself the one-frame jump to full size (frames of
+        // 2026-12-20: held at 0.65, one frame at 0.99, then the
+        // card shrinking from 0.94). The system interaction is
+        // in this process and hears nothing until the cancelled
+        // below, after the cards stand and are flushed, so its
+        // spring-back cannot run ahead of them; the owner hides
+        // the cover in the same transaction the cards appear in,
+        // so it cannot show behind them either.
         guard onHold?(armedScale) == true else {
-            HomeAppSwitcher.dropGlassFreeze()
             holdConsumed = false
             LCNavLog("[LCNav] %@ hold declined at release; ordinary release runs", diagnosticLabel)
             return false
@@ -1537,7 +1561,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // order is the one-frame flash this whole dance exists
         // to not show.
         CATransaction.flush()
-        HomeAppSwitcher.dropGlassFreeze()
         currentVelocity = 0
         currentTranslationVelocity = .zero
         if state == .began || state == .changed { state = .cancelled }
@@ -2275,7 +2298,7 @@ struct HomeNativeZoomHost: UIViewRepresentable {
     /// a card to open them from (Settings/Sources on a phone);
     /// nil leaves the driver never dwelling, as before.
     var onHold: ((CGFloat) -> Bool)? = nil
-    var onHoldArmedMoved: ((CGFloat) -> Void)? = nil
+    var onHoldArmedMoved: ((CGFloat, CGRect?) -> Void)? = nil
     /// Who was presented and in which window, each time the host
     /// attaches: the card session's way to the view it pictures
     /// and the coordinator it waits on, neither of which SwiftUI

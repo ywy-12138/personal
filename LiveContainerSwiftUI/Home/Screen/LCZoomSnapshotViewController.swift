@@ -312,7 +312,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         mirror.onEdgeTouchBegan = { [weak self] in self?.edgeTouchBegan() }
         mirror.onEdgeTouchAbandoned = { [weak self] in self?.edgeTouchAbandoned() }
         mirror.onEdgeInteractionHeld = { [weak self] scale in self?.edgeInteractionHeld(driverScale: scale) ?? false }
-        mirror.onEdgeHoldArmedMoved = { [weak self] scale in self?.noteHeldRect(driverScale: scale) }
+        mirror.onEdgeHoldArmedMoved = { [weak self] _, rect in self?.noteHeldRect(rect) }
     }
 
     required init?(coder: NSCoder) {
@@ -374,15 +374,13 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// enlarge-then-shrink jitter on device.
     private var lastHeldRect: CGRect?
 
-    private func noteHeldRect(driverScale: CGFloat) {
-        guard let window = viewIfLoaded?.window else { return }
-        let host = (snapshot?.window === window ? snapshot : nil)
-            ?? coverAncestor.viewIfLoaded
-        guard let host else { return }
-        if let rect = HomeAppSwitcher.holdSourceRect(of: host, in: window,
-                                                     driverScale: driverScale).rect {
-            lastHeldRect = rect
-        }
+    private func noteHeldRect(_ rect: CGRect?) {
+        // The driver's own geometry, whole: pivot, scale and
+        // fitted translation are what the system was handed, and
+        // device frames put the picture exactly there. The
+        // presentation layers answered the full screen and the
+        // card shrank from full size — never asked again.
+        if let rect, rect.width > 8, rect.height > 8 { lastHeldRect = rect }
     }
 
     private func edgeInteractionHeld(driverScale: CGFloat) -> Bool {
@@ -413,8 +411,11 @@ final class LCZoomSnapshotViewController: UIViewController {
         // This instant whole, cover mid-swipe and desktop around
         // it: static under the cards' blur, so the spring-back and
         // the teardown under them move nothing anybody can see.
-        let frozen = HomeAppSwitcher.takeGlassFreezePicture()
-            ?? viewIfLoaded?.window?.snapshotView(afterScreenUpdates: false)
+        // No frozen backdrop: a window snapshot is the model
+        // tree, the app full-screen, and it flashed exactly that
+        // on device. The live desktop stands under the blur, and
+        // the cover is hidden below in the cards' own transaction.
+        let frozen: UIView? = nil
         // Where the picture stands at this pause, read off the
         // presentation layers first — what the render server is
         // actually showing this instant, the transition container
@@ -435,27 +436,24 @@ final class LCZoomSnapshotViewController: UIViewController {
         // that scale, which are the switcher's to match.
         var sourceRect: CGRect? = lastHeldRect
         lastHeldRect = nil
+        var rectOrigin = "driver-math"
         if sourceRect == nil, let window = viewIfLoaded?.window {
-            // The picture itself where it stands in the window —
-            // its ancestors carry whatever the system scaled —
-            // else the cover. Judged loosely and never fallen
-            // back to the full-screen model (see
-            // `HomeAppSwitcher.holdSourceRect`): a deep swipe's
-            // small picture, or a perspective transform the old
-            // affine-only walk refused, used to read as the full
-            // screen, and the card popped big before shrinking.
-            let host = (snapshot?.window === window ? snapshot : nil)
-                ?? coverAncestor.viewIfLoaded
-            if let host {
-                let held = HomeAppSwitcher.holdSourceRect(of: host, in: window,
-                                                          driverScale: driverScale)
-                sourceRect = held.rect
-                let shown = held.rect ?? .zero
-                LCNavLog("[LCNav] guest hold source rect=%.0f,%.0f %.0fx%.0f window=%.0fx%.0f driverScale=%.3f from=%@",
-                         shown.origin.x, shown.origin.y, shown.width, shown.height,
-                         window.bounds.width, window.bounds.height, driverScale, held.origin)
-            }
+            // No armed frame recorded (a pause committed through
+            // a reset with no moved frame after it): the driver's
+            // scale about the centre is at least the size the hand
+            // held — never the full-screen model.
+            rectOrigin = "driver-scale-centred"
+            let scale = min(max(driverScale, 0.15), 1)
+            let size = CGSize(width: window.bounds.width * scale,
+                              height: window.bounds.height * scale)
+            sourceRect = CGRect(x: window.bounds.midX - size.width / 2,
+                                y: window.bounds.midY - size.height / 2,
+                                width: size.width, height: size.height)
         }
+        let shownRect = sourceRect ?? .zero
+        LCNavLog("[LCNav] guest hold source rect=%.0f,%.0f %.0fx%.0f driverScale=%.3f from=%@",
+                 shownRect.origin.x, shownRect.origin.y, shownRect.width,
+                 shownRect.height, driverScale, rectOrigin)
         // The guard before the cards, not after: putting a window
         // up can report appearances, and none of them may settle
         // this gesture while the switcher is rising.
@@ -468,8 +466,15 @@ final class LCZoomSnapshotViewController: UIViewController {
             LCNavLog("[LCNav] guest hold refused: switcher would not show")
             return false
         }
-        LCNavLog("[LCNav] guest hold: cards up, picture=%@ frozen=%@; waiting for the spring-back to settle",
-                 cardPicture != nil ? "copied" : "MISSING", frozen != nil ? "yes" : "no")
+        // The cover hidden in the same transaction the cards
+        // appeared in — the front card stands exactly over the
+        // held picture, so nothing moves on the glass — and the
+        // system's spring-back, whenever the cancelled reaches
+        // it, runs on a hidden view under the cards. The poll
+        // below tears it down whole either way.
+        coverAncestor.viewIfLoaded?.isHidden = true
+        LCNavLog("[LCNav] guest hold: cards up, picture=%@ cover hidden; waiting for the spring-back to settle",
+                 cardPicture != nil ? "copied" : "MISSING")
         pollForSwitcherSettle(decorated: decorated,
                               deadline: Date().addingTimeInterval(0.9))
         return true

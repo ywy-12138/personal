@@ -123,9 +123,9 @@ struct HomePresentedScreenView: View {
         return { scale in cardSession.hold(driverScale: scale) }
     }
 
-    private var holdMovedHandler: ((CGFloat) -> Void)? {
+    private var holdMovedHandler: ((CGFloat, CGRect?) -> Void)? {
         guard let cardSession else { return nil }
-        return { scale in cardSession.noteHeldRect(driverScale: scale) }
+        return { _, rect in cardSession.noteHeldRect(rect) }
     }
 
     private var installHandler: ((UIViewController?, UIWindow) -> Void)? {
@@ -324,13 +324,10 @@ final class HomeBuiltInCardSession {
     /// starts here, never from a spring-back already running.
     private var lastHeldRect: CGRect?
 
-    func noteHeldRect(driverScale: CGFloat) {
-        guard let controller, let window = controller.viewIfLoaded?.window ?? hostWindow,
-              let host = controller.viewIfLoaded, host.window === window else { return }
-        if let rect = HomeAppSwitcher.holdSourceRect(of: host, in: window,
-                                                     driverScale: driverScale).rect {
-            lastHeldRect = rect
-        }
+    func noteHeldRect(_ rect: CGRect?) {
+        // The driver's own geometry, as the guest's: the
+        // presentation layers answered the full screen.
+        if let rect, rect.width > 8, rect.height > 8 { lastHeldRect = rect }
     }
 
     func hold(driverScale: CGFloat) -> Bool {
@@ -352,8 +349,9 @@ final class HomeBuiltInCardSession {
         // covers it. A draw that came back nothing keeps the card
         // already noted rather than blanking it.
         if let picture = capture() { noteCard(picture: picture) }
-        let frozen = HomeAppSwitcher.takeGlassFreezePicture()
-            ?? window.snapshotView(afterScreenUpdates: false)
+        // No frozen backdrop, the guest's reason: a window
+        // snapshot is the model tree at full screen.
+        let frozen: UIView? = nil
         // Where the hand holds the shrunken screen, presentation
         // layers first and never the full-screen model, so the
         // front card starts there and travels into its place —
@@ -362,15 +360,20 @@ final class HomeBuiltInCardSession {
         // not answering the hand at all.
         var sourceRect: CGRect? = lastHeldRect
         lastHeldRect = nil
-        if sourceRect == nil, let host = controller.viewIfLoaded, host.window === window {
-            let held = HomeAppSwitcher.holdSourceRect(of: host, in: window,
-                                                      driverScale: driverScale)
-            sourceRect = held.rect
-            let shown = held.rect ?? .zero
-            LCNavLog("[LCNav] built-in hold source rect=%.0f,%.0f %.0fx%.0f driverScale=%.3f from=%@",
-                     shown.origin.x, shown.origin.y, shown.width, shown.height,
-                     driverScale, held.origin)
+        var rectOrigin = "driver-math"
+        if sourceRect == nil {
+            rectOrigin = "driver-scale-centred"
+            let scale = min(max(driverScale, 0.15), 1)
+            let size = CGSize(width: window.bounds.width * scale,
+                              height: window.bounds.height * scale)
+            sourceRect = CGRect(x: window.bounds.midX - size.width / 2,
+                                y: window.bounds.midY - size.height / 2,
+                                width: size.width, height: size.height)
         }
+        let shownRect = sourceRect ?? .zero
+        LCNavLog("[LCNav] built-in hold source rect=%.0f,%.0f %.0fx%.0f driverScale=%.3f from=%@",
+                 shownRect.origin.x, shownRect.origin.y, shownRect.width,
+                 shownRect.height, driverScale, rectOrigin)
         switcherPending = true
         guard HomeAppSwitcher.show(frontBuiltInID: id, frozenBackdrop: frozen,
                                    sourceRect: sourceRect) else {
@@ -378,8 +381,10 @@ final class HomeBuiltInCardSession {
             LCNavLog("[LCNav] built-in hold refused id=%@: switcher would not show", id)
             return false
         }
-        LCNavLog("[LCNav] built-in hold id=%@: cards up frozen=%@; waiting for the spring-back",
-                 id, frozen != nil ? "yes" : "no")
+        // Hidden in the cards' own transaction, as the guest's
+        // cover: the spring-back runs on a hidden view.
+        controller.viewIfLoaded?.isHidden = true
+        LCNavLog("[LCNav] built-in hold id=%@: cards up, cover hidden; waiting for the spring-back", id)
         pollForSettle(deadline: Date().addingTimeInterval(0.9))
         return true
     }
