@@ -305,6 +305,12 @@ static CGFloat LCSplitRatio = 0.5;
 @property(nonatomic) UIVisualEffectView *stashTab;
 /// The picture of the window while it flies into the multitask dock.
 @property(nonatomic, weak) UIView *dockFlyer;
+/// A small window's entrance is running and its icon rect has not
+/// arrived yet (LCUtils sets it on the window it just got back, right
+/// after init). With the quick bar off the entrance is replaced, the
+/// moment the rect lands, by growing out of that icon; with it on, or
+/// with no icon showing, the plain entrance stands.
+@property(nonatomic) BOOL entranceAwaitingIconRect;
 /// The system zoom presentation standing in for this window: a snapshot
 /// picture the system grows out of the icon and shrinks back into.
 @property(nonatomic, strong) LCZoomSnapshotViewController *zoomSnapshotVC;
@@ -361,6 +367,16 @@ static CGFloat LCSplitRatio = 0.5;
 /// ever lift its own hold — never a newer swap's, and never the
 /// background hold a trip home put in its place.
 @property(nonatomic) NSUInteger zoomForegroundHoldGeneration;
+/// The pause standing over a close gesture: a deactivated hold's
+/// generation, or the background fallback when no real deactivation
+/// value was ever observed. Lifted by a spring-back; a dismissal
+/// leaves it for cleanup's background hold to replace.
+@property(nonatomic) NSUInteger zoomPauseHoldGeneration;
+@property(nonatomic) BOOL zoomPauseHoldIsBackground;
+/// The entrance landed under a close gesture that interrupted it:
+/// the finish waits for the gesture to settle instead of showing
+/// the live scene under the finger.
+@property(nonatomic) BOOL zoomFinishPending;
 /// The transparent drag strip over the content's top edge.
 @property(nonatomic) UIView *topStripView;
 /// The half this window was dragged out of, while a drag runs, so
@@ -469,6 +485,8 @@ static CGFloat LCSplitRatio = 0.5;
 - (void)lc_scheduleSceneForegroundHoldReleaseAfter:(NSTimeInterval)delay;
 - (void)lc_scheduleSceneForegroundHoldReleaseGeneration:(NSUInteger)generation after:(NSTimeInterval)delay;
 - (void)lc_clearSceneHoldForReopen;
+- (void)lc_pauseGuestForZoomInteraction;
+- (void)lc_resumeGuestAfterZoomInteraction;
 - (void)showSplitPickerForOtherHalf;
 - (void)dismissSplitPicker;
 - (NSArray<UIMenuElement *> *)windowMenuElements;
@@ -514,6 +532,9 @@ static CGFloat LCSplitRatio = 0.5;
 - (UIView *)pictureOfWindow;
 - (void)hideInDock;
 - (void)restoreFromDock;
+- (CGRect)lc_desktopIconRectInHost:(UIView *)hostView;
+- (CGRect)lc_minimizeTargetRectInHost:(UIView *)hostView;
+- (void)lc_growLiveWindowFromRect:(CGRect)icon;
 - (CGFloat)scaleIntoRect:(CGRect)rect;
 - (CGRect)stashArea;
 - (NSInteger)stashSideForVelocity:(CGPoint)velocity flung:(BOOL)flung;
@@ -731,6 +752,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // A first launch has no icon rect to grow from here — the
     // launch path does not pass one — so it scales up in place.
     if (!defersToSystemZoom && !UIAccessibilityIsReduceMotionEnabled()) {
+        // A floating small window may yet grow out of its icon instead
+        // (see entranceAwaitingIconRect); a half is placed by layout
+        // and a full-screen window without the zoom (Reduce Motion is
+        // already out; an old system, say) keeps this entrance.
+        self.entranceAwaitingIconRect = !_isMaximized && self.snapSlot == 0;
         self.view.alpha = 0;
         self.view.transform = CGAffineTransformMakeScale(0.92, 0.92);
         __weak typeof(self) weakSelf = self;
@@ -743,6 +769,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             // — a window that just opened is visible: never
             // leave it at the entrance's alpha or scale.
             typeof(self) strongSelf = weakSelf;
+            strongSelf.entranceAwaitingIconRect = NO;
             if (!strongSelf || strongSelf.isMinimizing) return;
             if (!strongSelf.view.hidden) {
                 strongSelf.view.alpha = 1;
@@ -2470,7 +2497,25 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (self.pendingZoomOpen) {
         self.pendingZoomOpen = NO;
         [self lc_openFullScreenWithZoomAnimated:YES];
+        return;
     }
+    // A small window just launched, with the quick bar off: it grows
+    // out of the icon just tapped, the way it will shrink back into
+    // it, instead of fading up in the middle. The rect arrives
+    // synchronously right after init (LCUtils), before the plain
+    // entrance has shown a frame worth keeping; no icon on screen
+    // (a URL, a link) or the bar on leaves that entrance alone.
+    if (!self.entranceAwaitingIconRect) return;
+    self.entranceAwaitingIconRect = NO;
+    if ([MultitaskDockManager shared].isQuickBarEnabled
+        || self.isMaximized || self.snapSlot != 0 || self.view.hidden
+        || UIAccessibilityIsReduceMotionEnabled()) return;
+    CGRect icon = [self lc_desktopIconRectInHost:self.view.superview];
+    if (CGRectIsNull(icon)) return;
+    [self.view.layer removeAllAnimations];
+    self.view.transform = CGAffineTransformIdentity;
+    self.view.alpha = 1;
+    [self lc_growLiveWindowFromRect:icon];
 }
 
 - (void)lc_openFullScreenWithZoomFromRect:(CGRect)rect {
@@ -2768,6 +2813,45 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
 }
 
+/// A close gesture has the finger: the guest pauses now, the way iOS
+/// deactivates an app under the home gesture — foreground but
+/// inactive, so video and games pause on resigning active and resume
+/// on becoming active, which a full backgrounding does not promise.
+/// Only when no real deactivation value was ever observed does the
+/// background hold stand in. The picture was captured before this,
+/// so what the system scales is the screen as the finger found it.
+/// This hold also supersedes the opening's foreground hold, whose
+/// release timer then finds its generation gone mid-gesture instead
+/// of lifting anything under the finger.
+- (void)lc_pauseGuestForZoomInteraction {
+    if (self.zoomPauseHoldGeneration || self.zoomPauseHoldIsBackground) return;
+    FBScene *scene = self.appSceneVC.presenter.scene;
+    if (!scene) return;
+    self.zoomPauseHoldGeneration = LCSceneHoldDeactivated(scene);
+    if (!self.zoomPauseHoldGeneration) {
+        LCSceneHoldBackground(scene);
+        self.zoomPauseHoldIsBackground = YES;
+    }
+}
+
+/// The gesture sprang back (or the window is staying by another
+/// path): the pause comes off and the guest is told it is in front
+/// and active in so many words — a merely unhidden scene may earn
+/// no diff of its own, and the pin writes only when the scene really
+/// stands deactivated or in the background.
+- (void)lc_resumeGuestAfterZoomInteraction {
+    FBScene *scene = self.appSceneVC.presenter.scene;
+    if (self.zoomPauseHoldIsBackground) {
+        self.zoomPauseHoldIsBackground = NO;
+        if (LCSceneClearHold(scene)) [self.appSceneVC lc_pinSceneForeground];
+    } else if (self.zoomPauseHoldGeneration) {
+        NSUInteger generation = self.zoomPauseHoldGeneration;
+        self.zoomPauseHoldGeneration = 0;
+        LCSceneReleaseForegroundHold(scene, generation);
+        [self.appSceneVC lc_pinSceneForeground];
+    }
+}
+
 /// Presents a snapshot of this window through the system's zoom transition. The
 /// system does all of the animating — the curve, the spring, the interactive
 /// dismissal — out of and back into the icon, exactly as it does for the
@@ -2942,6 +3026,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // finished the open must not restore the live scene over a close
     // gesture the user has since begun.
     if (!self.zoomPresenting) return;
+    if (self.zoomInteractionInFlight) {
+        // The entrance landed under a swipe that interrupted it (or
+        // a timeout found it up mid-gesture): showing the live scene
+        // now would put a remote layer into the system's dismissal
+        // and restore the window under the finger. The spring-back
+        // runs this finish; a dismissal cleans up instead.
+        self.zoomFinishPending = YES;
+        return;
+    }
     self.zoomPresenting = NO;
     if (self.zoomSnapshotVC != vc) {
         [self lc_restoreSiblingsAfterZoom];
@@ -2971,6 +3064,31 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // The window stands full screen and live; the foreground hold
     // covers the hosting controller's last word on the move, then goes.
     [self lc_scheduleSceneForegroundHoldReleaseAfter:0.5];
+    // Prewarm, a beat on, with no finger anywhere: the remote-scene
+    // snapshot taken and installed hidden at the back, the pan cache
+    // and pinch targets asked for again. The first swipe after
+    // opening used to be the first to pay for all of it — a cold
+    // snapshot path at touch-down, a hierarchy swap inside the began
+    // the system anchors on, scans and logs around it — and it was
+    // the one that ran to the corner; later swipes, everything warm,
+    // behaved. Now the first swipe's path is the later ones' path:
+    // touch-down recaptures and re-installs hidden (the screen as
+    // the finger found it), began only unhides. What cannot be
+    // prewarmed is the system's own first dismissal anchor — a
+    // synthetic pinch would start a real dismissal — so that much
+    // stays the system's. Guarded whole: a gesture, a dismissal or
+    // another cover meanwhile and this does nothing.
+    __weak typeof(self) weakSelf = self;
+    __weak LCZoomSnapshotViewController *weakVC = vc;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        typeof(self) strongSelf = weakSelf;
+        LCZoomSnapshotViewController *cover = weakVC;
+        if (!strongSelf || !cover || strongSelf.zoomSnapshotVC != cover
+            || strongSelf.zoomPresenting || strongSelf.zoomInteractionInFlight
+            || strongSelf.view.hidden) return;
+        [cover prepareSnapshot:[strongSelf lc_captureZoomSnapshot]];
+        [cover prewarmInteraction];
+    });
 }
 
 /// The desktop icon back, but only this window's: another app's
@@ -3010,6 +3128,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// its began.
 - (void)lc_prepareZoomInteraction {
     if (!self.zoomSnapshotVC || self.zoomInteractionInFlight) return;
+    // Mid-entrance the picture on screen is the opening snapshot and
+    // the live window is hidden inside it: there is nothing to
+    // capture, and preparing (hiding) that picture would blank the
+    // cover the finger is about to drive.
+    if (self.zoomPresenting) return;
     UIView *before = self.lastZoomSnapshotView;
     UIView *captured = [self lc_captureZoomSnapshot];
     // Only a picture really taken now is stamped: a failed capture hands
@@ -3017,6 +3140,13 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // as this instant's.
     self.zoomSnapshotCapturedAt = (captured && captured != before)
         ? CFAbsoluteTimeGetCurrent() : 0;
+    // Installed hidden at the back and laid out now, a whole
+    // recognition gate before began: began unhides a picture whose
+    // layer has been through an ordinary commit, instead of swapping
+    // the hierarchy in the event the system anchors on. A tap that
+    // never becomes a swipe leaves it hidden under the live window,
+    // which is where the prewarm left one anyway.
+    if (captured && captured != before) [self.zoomSnapshotVC prepareSnapshot:captured];
 }
 
 /// A close gesture has the finger: the picture first, then the scene and the
@@ -3035,6 +3165,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // updateSnapshot also shows the picture again, hidden while live.
     [self.zoomSnapshotVC updateSnapshot:fresh ? self.lastZoomSnapshotView
                                                : [self lc_captureZoomSnapshot]];
+    // The picture stands; the guest pauses under it (deactivated,
+    // as iOS does under the home gesture). A spring-back resumes it,
+    // a dismissal leaves it paused for cleanup's background hold.
+    [self lc_pauseGuestForZoomInteraction];
     // The strips stay in the container carrying the touch — hiding one
     // would cancel it — but their tint goes clear, so no band scales
     // along with the cover. Colour only; the touch is untouched.
@@ -3049,7 +3183,28 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 - (void)lc_resumeLiveAfterZoomCancel {
     self.zoomInteractionInFlight = NO;
+    // Sprung back: the guest plays again, whichever state the cover
+    // is in below.
+    [self lc_resumeGuestAfterZoomInteraction];
     if (!self.zoomSnapshotVC) return;
+    if (self.zoomFinishPending) {
+        // The entrance landed under this gesture; its deferred
+        // finish is the whole restore — live window, settled report,
+        // prewarm — in the order an uninterrupted opening runs it.
+        self.zoomFinishPending = NO;
+        [self lc_finishZoomPresentation:self.zoomSnapshotVC];
+        return;
+    }
+    if (self.zoomPresenting) {
+        // Sprung back while the entrance is still growing: the
+        // snapshot stays the picture and the live window stays hidden
+        // inside it, exactly as the opening had them. The finish
+        // shows the live scene when the entrance lands; a remote
+        // layer shown mid-zoom is what the snapshot exists to avoid.
+        // The strips' tint back on for that finish to inherit.
+        [self.zoomSnapshotVC setEdgeSensorTintVisible:YES];
+        return;
+    }
     [self lc_restoreSiblingsAfterZoom];
     [self lc_restoreLiveParts];
     self.view.hidden = NO;
@@ -3316,6 +3471,17 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.zoomSourceView = nil;
     self.zoomPresenting = NO;
     self.zoomInteractionInFlight = NO;
+    self.zoomFinishPending = NO;
+    // Going home, cleanup's background hold above already replaced
+    // the gesture's pause — the guest stays paused into the icon.
+    // Staying (a small window, a half), no pause may outlive the
+    // cover it was taken for.
+    if (goesHome) {
+        self.zoomPauseHoldGeneration = 0;
+        self.zoomPauseHoldIsBackground = NO;
+    } else {
+        [self lc_resumeGuestAfterZoomInteraction];
+    }
     [self lc_clearZoomHiddenIconIfOwn];
     if (self.zoomCountedInManager) {
         self.zoomCountedInManager = NO;
@@ -3449,10 +3615,21 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     void (^landed)(BOOL) = ^(BOOL finished) {
         [flyer removeFromSuperview];
     };
-    CGRect icon = [MultitaskDockManager.shared iconFrameForAppUUID:self.dataUUID in:hostView];
+    // Into the quick bar's icon, or — the bar off — into the icon on
+    // the Home Screen it was tapped from. Not the system's .zoom:
+    // that transition maps a whole full-screen cover onto the source
+    // icon, so a small window pictured inside one would land as a
+    // sliver at a proportional offset inside the icon, never as the
+    // icon, and putting the one guest cover up would also take the
+    // full-screen state machine (siblings, edge strips, the scene
+    // background hold a small window must not get) with it. The
+    // picture below is the closest honest thing: the same flyer,
+    // curves and timing as into the bar, aimed at the desktop icon
+    // and fading as it lands on it.
+    CGRect icon = [self lc_minimizeTargetRectInHost:hostView];
     BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
     if (CGRectIsNull(icon) || reduceMotion) {
-        // With no dock showing, or with Reduce Motion on, it fades away
+        // With nowhere showing to go, or with Reduce Motion on, it fades away
         // where it is.
         [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
             flyer.alpha = 0;
@@ -3525,12 +3702,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self.view.layer removeAllAnimations];
     self.view.transform = CGAffineTransformIdentity;
     UIView *hostView = self.view.superview;
-    CGRect icon = hostView ? [MultitaskDockManager.shared iconFrameForAppUUID:self.dataUUID in:hostView] : CGRectNull;
+    CGRect icon = hostView ? [self lc_minimizeTargetRectInHost:hostView] : CGRectNull;
     BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
     UIViewAnimationOptions options = UIViewAnimationOptionAllowUserInteraction;
     if (CGRectIsNull(icon) || reduceMotion) {
-        // With no dock showing, or with Reduce Motion on, it fades in where
-        // it is.
+        // With nowhere showing to come from, or with Reduce Motion on, it
+        // fades in where it is.
         self.view.alpha = 0;
         if (!reduceMotion) {
             self.view.transform = CGAffineTransformMakeScale(0.85, 0.85);
@@ -3542,9 +3719,16 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         } completion:nil];
         return;
     }
-    // Out of its app's icon, the way it went in: it leaves the icon small
-    // and grows as it gets back to where it was. Its size stays as it is, so
-    // the app isn't resized on the way.
+    [self lc_growLiveWindowFromRect:icon];
+}
+
+/// Out of an icon — the quick bar's, or the Home Screen's with the bar
+/// off — the way the window went in: it leaves the icon small and grows
+/// as it gets back to where it was. Its size stays as it is, so the app
+/// isn't resized on the way; only the transform moves, never bounds, so
+/// the guest scene is never re-laid out for an animation.
+- (void)lc_growLiveWindowFromRect:(CGRect)icon {
+    UIViewAnimationOptions options = UIViewAnimationOptionAllowUserInteraction;
     CGPoint center = self.view.center;
     self.view.center = CGPointMake(CGRectGetMidX(icon), CGRectGetMidY(icon));
     CGFloat scale = [self scaleIntoRect:icon];
@@ -3560,6 +3744,49 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [UIView animateWithDuration:LCDockAnimationDuration * LCDockFadeShare delay:0 options:options | UIViewAnimationOptionCurveEaseOut animations:^{
         self.view.alpha = 1;
     } completion:nil];
+}
+
+/// This window's icon on the Home Screen, in the host's coordinates, or
+/// null when there is none to aim at. The rect is the one last handed
+/// over by a tap (launch, or any later icon tap on a small window —
+/// MultitaskDockManager notes it afresh), checked whole the way the
+/// zoom's is, but with no middle-of-the-screen stand-in: a flyer
+/// shrinking into a square in the middle of nowhere reads as a bug,
+/// where fading in place reads as a minimize. What it cannot know is
+/// a desktop changed since that tap — another page, a moved icon, a
+/// rotation the size check below does not catch — so it can aim at
+/// where the icon was; a live lookup would have to come from the Home
+/// Screen model, which this file cannot see.
+- (CGRect)lc_desktopIconRectInHost:(UIView *)hostView {
+    UIWindow *window = hostView.window ?: self.view.window;
+    if (!hostView || !window) return CGRectNull;
+    CGRect bounds = window.bounds;
+    CGRect icon = self.zoomIconRect;
+    BOOL valid = !CGRectIsNull(icon) && !CGRectIsEmpty(icon)
+        && isfinite(icon.origin.x) && isfinite(icon.origin.y)
+        && isfinite(icon.size.width) && isfinite(icon.size.height)
+        && icon.size.width >= 8 && icon.size.height >= 8
+        && icon.size.width <= 200 && icon.size.height <= 200
+        && icon.size.width < bounds.size.width * 0.9
+        && icon.size.height < bounds.size.height * 0.9
+        && icon.size.width / icon.size.height > 0.5
+        && icon.size.width / icon.size.height < 2.0
+        && CGRectIntersectsRect(icon, bounds);
+    if (!valid) return CGRectNull;
+    icon.origin.x = MIN(MAX(icon.origin.x, 0), MAX(0, bounds.size.width - icon.size.width));
+    icon.origin.y = MIN(MAX(icon.origin.y, 0), MAX(0, bounds.size.height - icon.size.height));
+    return [hostView convertRect:icon fromView:window];
+}
+
+/// Where this window minimizes to and comes back from: its icon in the
+/// quick bar while the bar is on (null while the bar is not showing,
+/// exactly as before), its Home Screen icon while the bar is off.
+- (CGRect)lc_minimizeTargetRectInHost:(UIView *)hostView {
+    if (!hostView) return CGRectNull;
+    if ([MultitaskDockManager shared].isQuickBarEnabled) {
+        return [MultitaskDockManager.shared iconFrameForAppUUID:self.dataUUID in:hostView];
+    }
+    return [self lc_desktopIconRectInHost:hostView];
 }
 
 /// How much to shrink the window for it to fit in `rect`.

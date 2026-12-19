@@ -150,6 +150,23 @@ class AppInfoProvider {
 
     @objc public var windowHostingView = VirtualWindowsHostView()
 
+    /// Whether the side quick bar shows at all (Settings > Multitask,
+    /// on unless turned off). Only the bar itself is at stake: `apps`
+    /// is also the registry every icon tap finds its window through,
+    /// so windows are added and removed exactly as before, and a
+    /// window with nowhere in the bar to go shrinks into its Home
+    /// Screen icon instead (DecoratedAppSceneViewController).
+    @objc public var isQuickBarEnabled: Bool {
+        guard let stored = LCUtils.appGroupUserDefault.object(forKey: "LCMultitaskQuickBarEnabled") as? NSNumber else {
+            return true
+        }
+        return stored.boolValue
+    }
+    /// The setting as last applied to the bar, so the defaults
+    /// observer below — which hears every write to the group suite,
+    /// the sliders included — acts only when the switch itself moves.
+    private var appliedQuickBarEnabled: Bool?
+
     /// Whether any app's window is on the stage (old zc
     /// MultitaskDockManager.hasWindows, which the Home Screen reads).
     @objc public static var hasWindows: Bool {
@@ -454,6 +471,18 @@ class AppInfoProvider {
     @objc private func userDefaultsDidChange() {
         DispatchQueue.main.async {
             self.settingsChanged.toggle()
+            let quickBarEnabled = self.isQuickBarEnabled
+            if self.appliedQuickBarEnabled != quickBarEnabled {
+                self.appliedQuickBarEnabled = quickBarEnabled
+                if !quickBarEnabled {
+                    // Down at once, edge swipes with it (hideDock's
+                    // completion); the windows stay registered.
+                    self.hideDock()
+                    self.removeEdgeGestureRecognizers()
+                } else if !self.apps.isEmpty {
+                    self.showDock()
+                }
+            }
             if self.isVisible {
                 self.updateDockFrame()
             }
@@ -628,7 +657,7 @@ class AppInfoProvider {
     }
 
     @objc public func showDock() {
-        guard isDockEnabled() else { return }
+        guard isDockEnabled(), isQuickBarEnabled else { return }
         guard !isVisible, let hostingController = hostingController else { return }
 
         guard let keyWindow = self.keyWindow else { return }
@@ -695,6 +724,12 @@ class AppInfoProvider {
                 self.isVisible = false
                 hostingController.view.transform = .identity
                 self.removeEdgeGestureRecognizers()
+                // Switched back on while this was still fading (the
+                // show then found the bar still "visible" and stood
+                // down): up it goes now. An empty bar stays down.
+                if self.isQuickBarEnabled && !self.apps.isEmpty {
+                    self.showDock()
+                }
             }
         }
     }
@@ -737,6 +772,16 @@ class AppInfoProvider {
                     return false
                 }
                 ensureWindowHostingViewOnStage()
+                // The icon just tapped is where a small or split window
+                // grows out of and, with the quick bar off, shrinks back
+                // into — noted afresh on every tap, so a page scrolled
+                // or an icon moved since launch is not aimed at. A
+                // full-screen window is handed the same rect by its own
+                // zoom path below, untouched.
+                if let decorated, !decorated.isMaximized,
+                   let sourceRect, !sourceRect.isEmpty, !sourceRect.isNull {
+                    decorated.zoomIconRect = sourceRect
+                }
                 // After the dead check: a corpse must not consume the URL
                 // scheme the fresh launch is about to need.
                 passURLSchemeToView(targetView)
@@ -1004,6 +1049,7 @@ class AppInfoProvider {
     /// Kept for the window scrim's tap path: hide the dock to its side, or
     /// bring it back out when it is tucked away.
     @objc public func toggleDockCollapse() {
+        guard isQuickBarEnabled else { return }
         DispatchQueue.main.async {
             if self.isDockHidden {
                 self.showDockFromHidden()
@@ -1026,7 +1072,7 @@ class AppInfoProvider {
         // close driver on its sensor strips, the guest's own pop on the
         // left at level 2+. `zoomPresentationCount` re-runs this when the
         // last presentation comes down.
-        if isDockHidden && isVisible && !isZoomPresented {
+        if isDockHidden && isVisible && !isZoomPresented && isQuickBarEnabled {
             let leftEdgeGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
             leftEdgeGesture.edges = .left
             keyWindow.addGestureRecognizer(leftEdgeGesture)

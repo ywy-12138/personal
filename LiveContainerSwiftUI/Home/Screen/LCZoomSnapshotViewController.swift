@@ -206,6 +206,14 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// back, and exactly one of those must be reported.
     private var interactionUnsettled = false
     private var settlePoll: DispatchWorkItem?
+    /// The standing close gesture began while the entrance was still
+    /// growing. Its `viewDidAppear` is the entrance landing, not a
+    /// spring-back, and must neither settle the gesture as cancelled
+    /// nor show the live window under the finger.
+    private var gestureBeganDuringEntrance = false
+    /// The entrance landed under that gesture; the settled report
+    /// (scans, strips-only edges) waits for the gesture to settle.
+    private var settledReportPending = false
 
     /// A close gesture has begun: capture the scene as it is right now, hand it
     /// to `updateSnapshot`, then hide the live scene (not the whole window —
@@ -232,14 +240,20 @@ final class LCZoomSnapshotViewController: UIViewController {
     @objc init(withSnapshotView snapshotView: UIView?) {
         self.snapshot = snapshotView
         super.init(nibName: nil, bundle: nil)
-        // No edge swipe until the entrance has settled: one caught just
-        // after opening sent the picture off to the top of the screen on
-        // device. `viewDidAppear` (or the window's finish, if that never
-        // lands) turns it on.
-        mirror.edgeInteractionEnabled = false
+        // The edges are live from the presentation's first moment, as
+        // Settings' are: for the entrance alone the driver also takes
+        // a window-edge touch (the strips are hidden with the live
+        // window inside the scaling cover), so the opening can be
+        // swiped back mid-animation. What the entrance used to gate —
+        // trusting the pan cache and the pinch scan's loose passes —
+        // is gated on the settled report itself now, in the mirror.
+        // The picture a mid-entrance swipe drives is the opening
+        // snapshot already on screen; nothing is swapped under it.
+        mirror.entranceInProgress = true
         mirror.onEdgeInteractionBegan = { [weak self] in
             guard let self else { return }
             self.interactionUnsettled = true
+            if !self.didPresent { self.gestureBeganDuringEntrance = true }
             self.onInteractionBegan?()
         }
         mirror.onEdgeInteractionEnded = { [weak self] progress, velocity in
@@ -301,6 +315,35 @@ final class LCZoomSnapshotViewController: UIViewController {
         if isViewLoaded { install(picture) }
     }
 
+    /// A fresh capture put in place *before* it is needed — at
+    /// touch-down, and once at the prewarm after opening — hidden at
+    /// the back under the live window, laid out now. The close
+    /// gesture's began then only unhides it: no view is inserted or
+    /// removed in the event the system anchors its dismissal on, and
+    /// the picture's layer has been through an ordinary commit
+    /// instead of a same-event flush. This was the first swipe's
+    /// remaining structural difference worth the name — every swipe
+    /// swapped the hierarchy inside began, but the first did it with
+    /// a just-adopted window, a just-settled cache and cold caches
+    /// around it; now no swipe does it at all.
+    @objc func prepareSnapshot(_ picture: UIView?) {
+        guard let picture else { return }
+        if picture !== snapshot {
+            snapshot?.removeFromSuperview()
+            snapshot = picture
+            if isViewLoaded { install(picture) }
+        } else if isViewLoaded, picture.superview == nil {
+            install(picture)
+        }
+        picture.isHidden = true
+        if isViewLoaded { view.layoutIfNeeded() }
+    }
+
+    /// The mirror's half of the post-opening prewarm (see there).
+    @objc func prewarmInteraction() {
+        if let window = viewIfLoaded?.window { mirror.prewarm(in: window) }
+    }
+
     /// The live window is back above the picture: the picture goes out of
     /// the render tree instead of sitting full-screen under a running
     /// guest for the presentation's whole life, composited every frame
@@ -337,8 +380,11 @@ final class LCZoomSnapshotViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // Appearing again after a close gesture is the system saying it sprang
-        // back — the surest cancel signal there is.
-        if interactionUnsettled, view.window != nil {
+        // back — the surest cancel signal there is. Unless the gesture
+        // began during the entrance: this appearance is that entrance
+        // landing under the finger, and settling it here would cancel
+        // the very swipe that interrupted the opening.
+        if interactionUnsettled, !gestureBeganDuringEntrance, view.window != nil {
             settleInteraction(closed: false)
         }
         // Install before the window is told the entrance landed:
@@ -348,12 +394,24 @@ final class LCZoomSnapshotViewController: UIViewController {
         // — viewWillAppear having found no window yet — scanned no
         // ancestors, suppressed nothing, and left the edges to
         // whatever a timer later happened to find.
-        if let window = view.window {
+        // Not under a gesture that interrupted the entrance: the
+        // driver is installed by construction (it is driving), and
+        // asking again would reschedule scan timers into the swipe.
+        if let window = view.window, !(interactionUnsettled && gestureBeganDuringEntrance) {
             mirror.install(in: window, presentedController: self)
         }
         if !didPresent {
             didPresent = true
+            // The window defers its finish itself while a gesture is
+            // in flight, so this never shows the live scene under a
+            // finger still driving the picture.
             onPresented?()
+        }
+        if interactionUnsettled, gestureBeganDuringEntrance {
+            // No scans and no strips-only switch mid-gesture; the
+            // settled report runs when the gesture settles.
+            settledReportPending = true
+            return
         }
         // Settled, entrance or spring-back alike: the edges are live,
         // the pan cache is settled on a scan of the finished
@@ -439,6 +497,7 @@ final class LCZoomSnapshotViewController: UIViewController {
                 self.settlePoll = nil
                 if !LCZoomCoverState.shared.dismiss(self, animated: true) {
                     self.onInteractionCancelled?()
+                    self.flushSettledReportIfNeeded()
                 }
                 return
             }
@@ -473,6 +532,7 @@ final class LCZoomSnapshotViewController: UIViewController {
                 self.settlePoll = nil
                 if !LCZoomCoverState.shared.dismiss(self, animated: true) {
                     self.onInteractionCancelled?()
+                    self.flushSettledReportIfNeeded()
                 }
             } else {
                 // The deadline is the deadline, `isBeingDismissed` or not:
@@ -498,9 +558,25 @@ final class LCZoomSnapshotViewController: UIViewController {
     private func settleInteraction(closed: Bool) {
         guard interactionUnsettled else { return }
         interactionUnsettled = false
+        gestureBeganDuringEntrance = false
         settlePoll?.cancel()
         settlePoll = nil
-        if !closed { onInteractionCancelled?() }
+        if !closed {
+            onInteractionCancelled?()
+            flushSettledReportIfNeeded()
+        }
+    }
+
+    /// The entrance landed under a gesture that has now sprung back:
+    /// the settled report it deferred, over the finished hierarchy
+    /// the cancel just restored (the window's deferred finish may
+    /// already have run it through `notePresentationSettled`; running
+    /// it again is a cached scan and a guarded attempt).
+    private func flushSettledReportIfNeeded() {
+        guard settledReportPending else { return }
+        settledReportPending = false
+        gestureBeganDuringEntrance = false
+        mirror.presentationSettled(in: viewIfLoaded?.window)
     }
 
     /// Closes the same way: clearing the SwiftUI cover item shrinks this

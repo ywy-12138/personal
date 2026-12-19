@@ -22393,6 +22393,54 @@
         }
       }
     },
+    "lc.settings.quickBar": {
+      "comment": "Multitask settings toggle for the side quick bar (the dock of running apps).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Bar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷栏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷欄"
+          }
+        }
+      }
+    },
+    "lc.settings.quickBar.footer": {
+      "comment": "Multitask settings footer under the quick bar toggle and its size sliders.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When the quick bar is off, it stays hidden and a minimized window shrinks back into its icon on the Home Screen instead."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭快捷栏后它不会显示，窗口最小化时会缩回桌面上的图标。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉快捷欄後它不會顯示，視窗最小化時會縮回桌面上的圖示。"
+          }
+        }
+      }
+    },
     "lc.settings.dockWidth": {
       "extractionState": "stale",
       "localizations": {

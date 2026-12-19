@@ -16,6 +16,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
+    @AppStorage("LCMultitaskQuickBarEnabled", store: LCUtils.appGroupUserDefault) var quickBarEnabled = true
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 72
     @AppStorage("LCDockEarLength", store: LCUtils.appGroupUserDefault) var dockEarLength: Double = 96
     @AppStorage("LCDockEarWidth", store: LCUtils.appGroupUserDefault) var dockEarWidth: Double = 14
@@ -67,6 +68,9 @@ struct LCMultitaskSettingView: View {
             }
             
             Section {
+                Toggle(isOn: $quickBarEnabled) {
+                    Text("lc.settings.quickBar".loc)
+                }
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text("lc.settings.dockWidth".loc)
@@ -112,6 +116,8 @@ struct LCMultitaskSettingView: View {
                     .tint(.accentColor)
                 }
                 .padding(.vertical, 4)
+            } footer: {
+                Text("lc.settings.quickBar.footer".loc)
             }
         }
         .navigationTitle("lc.appBanner.multitask".loc)

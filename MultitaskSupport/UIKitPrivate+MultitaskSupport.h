@@ -353,6 +353,15 @@ void UIKitFixesInit(void);
 /// updateUISettingsWithBlock: or updateSettings:, which are the
 /// ones the hosting controller writes through.
 NSUInteger LCSceneHoldForeground(FBScene *scene);
+/// Foreground but deactivated (inactive) — what iOS itself does to an
+/// app while the home gesture is in the air: video and games pause on
+/// resigning active, and resume on becoming active again, which a
+/// full backgrounding does not promise (many players stay paused).
+/// Only a deactivation value the system was really seen writing is
+/// ever forced, never an invented bit; returns the generation (the
+/// foreground release lifts it, generation-checked), or 0 when no
+/// nonzero reasons were ever observed and the caller must fall back.
+NSUInteger LCSceneHoldDeactivated(FBScene *scene);
 void LCSceneHoldBackground(FBScene *scene);
 BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);
 BOOL LCSceneClearHold(FBScene *scene);

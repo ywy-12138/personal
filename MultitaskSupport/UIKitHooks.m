@@ -529,6 +529,44 @@ NSUInteger LCSceneHoldForeground(FBScene *scene) {
     return generation;
 }
 
+NSUInteger LCSceneHoldDeactivated(FBScene *scene) {
+    if(!scene) return 0;
+    LCSceneHoldState *state = LCSceneHoldStateForScene(scene, YES);
+    UIMutableApplicationSceneSettings *current = [scene.settings mutableCopy];
+    NSUInteger deactivation = 0;
+    NSString *source = nil;
+    // No real nonzero reasons ever seen: no deactivated hold. An
+    // invented bit could mean occlusion, a call or the lock screen
+    // to the guest, so the caller falls back to the background hold,
+    // which is allowed to force foreground alone.
+    if(!LCSceneBackgroundDeactivation(state, current, &deactivation, &source)
+       || deactivation == 0) {
+        LCNavLogF(@"[LCNav] scene deactivated hold refused: no observed deactivationReasons (%@) scene=%p", source, scene);
+        return 0;
+    }
+    NSUInteger generation;
+    @synchronized(state) {
+        state.holdActive = YES;
+        // Foreground with reasons standing is exactly FBScene's
+        // inactive: the doors already guard it whole — updates are
+        // forced back to these values, a deactivation door under a
+        // foreground hold is swallowed (the guest is deactivated
+        // already), and an activation that slips through is answered
+        // by the door-exit reassert pushing the reasons back.
+        state.holdForeground = YES;
+        state.holdHasDeactivation = YES;
+        state.holdDeactivationReasons = deactivation;
+        state.generation++;
+        if(state.generation == 0) state.generation++;
+        generation = state.generation;
+    }
+    LCNavLogF(@"[LCNav] scene deactivated hold on scene=%p deactivationReasons=%lu (%@) generation=%lu",
+              scene, (unsigned long)deactivation, source, (unsigned long)generation);
+    LCScenePushSettings(scene, YES, YES, deactivation);
+    LCSceneScheduleHoldWatchdog(scene, generation);
+    return generation;
+}
+
 void LCSceneHoldBackground(FBScene *scene) {
     if(!scene) return;
     LCSceneHoldState *state = LCSceneHoldStateForScene(scene, YES);
