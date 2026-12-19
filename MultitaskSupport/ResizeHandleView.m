@@ -98,17 +98,13 @@ static const CGFloat ResizeHandleWindowCornerRadius = 28.0;
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     self.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
-    // Fully clear. 1% white does show: the edge strips' 0.4%
-    // already read as a pale band over a dark guest on device,
-    // so this 38-point square was a pale square in the corner.
-    // UIKit hit testing never looks at backgroundColor -- it
-    // skips only hidden, interaction-off and alpha < 0.01
-    // views -- and LCWindowView's hitTest returns this handle
-    // by geometry besides, so the whole square stays the grab
-    // area with view alpha untouched (1, or 0 while maximized).
-    // Not opaque, so nothing is composited at all.
-    self.backgroundColor = UIColor.clearColor;
-    self.opaque = NO;
+    // The faintest tint, as the window's drag strip carries:
+    // fully clear views do not claim touches over the guest
+    // scene in this window stack, so a clear handle only
+    // grabbed where the arc itself is drawn. The tint makes
+    // the whole square the grab area; at 1% white it does not
+    // show over the guest.
+    self.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
     Class pillClass = ResizeGrabberPillClass();
     if (pillClass) {
         id settings = [NSClassFromString(@"MTLumaDodgePillSettings") sharedInstance];
