@@ -2,18 +2,20 @@
 //  HomeAppSwitcher.swift
 //  LiveContainerSwiftUI
 //
-//  The app switcher, iOS's, reached by one gesture and one edge
-//  only: swipe in from the LEFT edge and pause well in instead of
-//  letting go — inside a full-screen app (the driver's dwell, in
+//  The app switcher, iOS's, reached by one gesture: swipe in
+//  from an edge and pause well in instead of letting go — inside
+//  a full-screen app from the left (the driver's dwell, in
 //  HomeNativeZoomMirror; at level 2+ the left edge stays the
-//  guest's own back, so there is no door there) or on the desktop
-//  itself (`HomeAppSwitcherDesktopEdge` below). The right edge
-//  never opens it: in an app it only ever goes home. Every running
+//  guest's own back, so there is no door there, and in an app the
+//  right edge only ever goes home) or on the desktop itself from
+//  EITHER edge (`HomeAppSwitcherDesktopEdge` below, a 0.25-second
+//  pause). Every running
 //  window stands as a card in iOS's overlapping stack — newest in
 //  front, the rest peeking out behind it to the left — over the
 //  screen blurred dark. Drag sideways through them, swipe a card
 //  up to close its app, tap one to go to it, tap the ground to go
-//  back home. Settings/Sources get no card and no door, and iPad
+//  back home. Settings/Sources stand as built-in cards once
+//  noted (`noteBuiltIn`), and iPad
 //  is untouched (the desktop door is phone-only; the in-app one
 //  is whatever the strips already claimed).
 //
@@ -55,9 +57,14 @@
 //  between the picture under the finger and the card, because
 //  the system, not this, owns the picture's real geometry),
 //  the cards behind slide in from the left, and the blur fades
-//  in over the frozen screen. From the desktop there is no
-//  current full screen, so the front card grows in from just
-//  left of centre and the rest arrive from the left. The finger
+//  in over the frozen screen. No card ever fades in from
+//  nothing: the first frame is stood whole while the window is
+//  still hidden — frozen screen, front card over the paused
+//  picture, the rest wholly off the left edge — shown, and only
+//  then moved, so there is no frame to flash. From the desktop
+//  there is no current full screen, so every card, the front one
+//  first, travels in from off the left edge rather than popping
+//  into being over the icons. The finger
 //  that paused must lift before the cards are its to move, every
 //  card is the screen's shape whatever shape its window is, so a
 //  small or split window's picture stands whole inside its card
@@ -71,19 +78,90 @@ import SwiftUI
 import UIKit
 
 /// Puts the app switcher up and takes it down. One at a time, and
-/// nothing at all while no window is running.
+/// nothing at all while no card — guest or built-in — can stand.
 enum HomeAppSwitcher {
     private static var window: UIWindow?
     private static var controller: HomeAppSwitcherViewController?
 
     static var isShown: Bool { window != nil }
 
-    /// Whether a card could stand at all — the desktop edge asks
-    /// before it claims a touch, so a desktop with nothing running
-    /// keeps its left edge for paging whole.
+    /// Whether a card could stand at all, a running guest window
+    /// or a noted built-in. The desktop edge asks it only once a
+    /// pause has actually happened, never to claim a touch: an
+    /// empty desktop answers the pause with two light taps of the
+    /// Taptic Engine and stays the desktop.
     static var hasRunningCards: Bool { !runningEntries().isEmpty }
 
-    /// A card for every running window. The registry is the multitask
+    // MARK: Built-in cards (Settings, Sources)
+
+    /// Built-ins noted this run, oldest first, memory only: a
+    /// built-in has no window to find again after a relaunch, so
+    /// persisting its card would promise a place that is gone.
+    private static var builtIns: [HomeAppSwitcherBuiltIn] = []
+
+    /// Opens a built-in by the id it was noted under. Set by
+    /// whoever owns Settings/Sources; a built-in card tapped
+    /// takes this switcher down whole first and only then calls
+    /// it, so the screen it raises finds the desktop as its own
+    /// entrance expects it. Nil leaves a tapped card simply
+    /// dismissed to the desktop.
+    static var builtInOpener: ((String) -> Void)?
+
+    /// Records a built-in as the most recent built-in card —
+    /// called when Settings/Sources is left, with a picture of it
+    /// as it stood where one can be had. Noting an id again moves
+    /// it to the front of the built-ins and takes the new title;
+    /// a nil icon or picture keeps the one already noted rather
+    /// than blanking a card that had one. Main thread, like every
+    /// other door here.
+    static func noteBuiltIn(id: String, title: String, icon: UIImage?, picture: UIImage?) {
+        let previous = builtIns.first(where: { $0.id == id })
+        builtIns.removeAll(where: { $0.id == id })
+        builtIns.append(HomeAppSwitcherBuiltIn(id: id, title: title,
+                                               icon: icon ?? previous?.icon,
+                                               picture: picture ?? previous?.picture))
+        LCNavLog("[LCNav] switcher built-in noted: %@ picture=%@ builtIns=%d",
+                 id, (picture ?? previous?.picture) != nil ? "yes" : "no", builtIns.count)
+    }
+
+    /// Drops a built-in's card — its swipe up here, or its owner
+    /// saying the place is gone. An id never noted is nothing.
+    static func forgetBuiltIn(id: String) {
+        builtIns.removeAll(where: { $0.id == id })
+    }
+
+    /// The cards arriving, said by the hand as lightly as the
+    /// Taptic Engine can say it: a light impact at well under
+    /// half strength, never the full tap a button gives.
+    static func cardsArrivedHaptic() {
+        let generator = UIImpactFeedbackGenerator(style: .light)
+        generator.prepare()
+        generator.impactOccurred(intensity: 0.4)
+    }
+
+    /// A pause on a desktop with no card to stand: two of those
+    /// same light taps, a beat apart — heard in the hand as "there
+    /// is nothing behind this", and the desktop stays.
+    static func nothingBehindHaptic() {
+        let generator = UIImpactFeedbackGenerator(style: .light)
+        generator.prepare()
+        generator.impactOccurred(intensity: 0.4)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) {
+            generator.impactOccurred(intensity: 0.4)
+        }
+    }
+
+    /// A card for every running window, then the built-ins. The
+    /// order, said plainly: guests in launch order (nothing here
+    /// records which guest was last used), built-ins after them in
+    /// the order they were last noted — a built-in is noted when
+    /// it is left, so it is recent by construction, where a
+    /// guest's launch may be hours old — and whichever window is
+    /// actually in front is moved last by the door that opens the
+    /// cards. So a guest launched after Settings was left still
+    /// stands behind Settings' card until it is the front window;
+    /// that is the simplification one timestamp per built-in and
+    /// none per guest buys. The registry is the multitask
     /// dock's own list, the one every icon tap finds its window
     /// through, so the switcher can neither show a window the dock
     /// has lost nor miss one it holds; a window whose app is dead, or
@@ -96,15 +174,19 @@ enum HomeAppSwitcher {
         for app in MultitaskDockManager.shared.apps where seen.insert(app.appUUID).inserted {
             guard let decorated = app.view?._viewDelegate() as? DecoratedAppSceneViewController,
                   !decorated.lc_isDead else { continue }
-            entries.append(.init(app: app, decorated: decorated))
+            entries.append(.init(kind: .guest(app: app, decorated: decorated)))
+        }
+        for builtIn in builtIns {
+            entries.append(.init(kind: .builtIn(builtIn)))
         }
         return entries
     }
 
     /// The cards from the desktop, nobody named in front: the
     /// frontmost window showing stands last in the entries (in
-    /// front of the stack), or the last launched with everything
-    /// minimized. No frozen backdrop and no shield — nothing is
+    /// front of the stack); with nothing showing, the last entry
+    /// stands there — the most recently noted built-in where one
+    /// is noted, the last launched guest where none is. No frozen backdrop and no shield — nothing is
     /// being torn down under the cards, and the blur takes the
     /// desktop itself. False with nothing put up when the cards
     /// are already up or nothing is running.
@@ -208,12 +290,34 @@ enum HomeAppSwitcher {
         // that land on it.
         window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
         window.backgroundColor = .clear
+        window.frame = scene.coordinateSpace.bounds
         window.rootViewController = controller
         self.controller = controller
         self.window = window
+        // Laid out whole and stood at the entrance's first frame
+        // while the window is still hidden — frozen picture exactly
+        // over the screen it froze, front card exactly over the
+        // picture the finger paused on, the rest off the left edge —
+        // and only then shown. Nothing visible ever stands anywhere
+        // but that first frame, so there is no frame to flash: not
+        // cards at their settled places, not a card at no size, not
+        // a backdrop a layout pass behind.
+        controller.view.frame = window.bounds
+        controller.prepareEntrance()
         window.isHidden = false
-        controller.appear()
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        controller.view.layoutIfNeeded()
+        // The motion one runloop later, so that first frame is the
+        // one actually committed to the glass before anything moves
+        // off it — a spring started in the same breath as the window
+        // appears can have its first rendered frame already a step
+        // along, which against a frozen screen reads as a jump.
+        // Guarded by identity: a switcher taken down (or replaced)
+        // in between must not be animated by a stale breath.
+        DispatchQueue.main.async { [weak controller] in
+            guard let controller, self.controller === controller else { return }
+            controller.beginEntrance()
+        }
+        cardsArrivedHaptic()
         return true
     }
 
@@ -256,20 +360,44 @@ enum HomeAppSwitcher {
     }
 }
 
+/// One noted built-in: Settings or Sources as a card can know it
+/// — an id its opener answers to, a name, an icon, and a picture
+/// of it as it was left where one was handed over.
+private struct HomeAppSwitcherBuiltIn {
+    let id: String
+    let title: String
+    let icon: UIImage?
+    let picture: UIImage?
+}
+
 /// The switcher itself: the screen blurred dark, and the cards in
 /// iOS's overlapping stack, moved by one hand-drawn pan — no scroll
 /// view, because no scroll offset lays cards over each other on an
 /// exponential curve, and the curve is the whole look.
 private final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizerDelegate {
     struct Entry {
-        let app: DockAppModel
-        let decorated: DecoratedAppSceneViewController
+        /// A running guest window, or a built-in with no window at
+        /// all. One entry either way, so the stack, the drag and
+        /// the swipe up never ask which they hold; only opening and
+        /// closing a card do.
+        enum Kind {
+            case guest(app: DockAppModel, decorated: DecoratedAppSceneViewController)
+            case builtIn(HomeAppSwitcherBuiltIn)
+        }
+
+        let kind: Kind
         /// The front window's picture, handed in by the cover that
         /// was swiped: its scene is hidden and its cached picture is
         /// in the cover's hierarchy, so `lc_switcherSnapshotView`
         /// can lend neither. The card's own, never lent — dropped
-        /// with the card, no geometry to give back.
+        /// with the card, no geometry to give back. Guests only; a
+        /// built-in carries its picture in its record.
         var injectedPicture: UIView? = nil
+
+        var decorated: DecoratedAppSceneViewController? {
+            if case .guest(_, let decorated) = kind { return decorated }
+            return nil
+        }
     }
 
     /// Where the cards stand on this screen: one shape for all of
@@ -496,45 +624,52 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
 
     // MARK: Entrance and exit
 
-    /// In, once the window shows and the stack stands where it
-    /// opens. From inside an app the front card shrinks from the
-    /// picture the finger paused on (or the full screen that
-    /// geometry read as) into its place, its title fading in as it
-    /// lands; from the desktop it grows in from just left of
-    /// centre. The cards behind slide in from the left, a beat
-    /// apart, and the ground blurs and darkens under all of it —
-    /// the effect and the dim, over a frozen picture that never
-    /// moved. Every card's frame is already the settled one; only
-    /// transforms and alphas travel, so the stack underneath the
-    /// entrance is the stack the finger gets.
-    func appear() {
+    /// Stood at the entrance's first frame, and the entrance
+    /// moving: a layout landing between the two (the window sized
+    /// as it is shown) must stand the cards back at that first
+    /// frame, never at their settled places for one visible beat.
+    private var entrancePrepared = false
+    private var entranceBegun = false
+
+    /// The entrance's first frame, stood while the window is
+    /// still hidden (`HomeAppSwitcher.present`). No card fades in
+    /// from nothing — a fade over a frozen screen is the flash
+    /// this entrance is built to not have. From inside an app the
+    /// front card stands whole and opaque exactly over the picture
+    /// the finger paused on, its title and shadow the only things
+    /// withheld (a title at that scale would stand huge, a shadow
+    /// would rim a screen that had none a frame ago), and the
+    /// frozen picture under it is that same screen, unmoved and
+    /// unblurred: the first frame on the glass is the screen as
+    /// the pause left it. Every other card, and every card from
+    /// the desktop — where no app stands full screen to shrink
+    /// from, so nothing may pop into being over the icons either —
+    /// stands wholly off the left edge, further out the further
+    /// back, to travel in as iOS's stack assembles. Every card's
+    /// frame is already the settled one; only transforms travel.
+    func prepareEntrance() {
         view.layoutIfNeeded()
-        let blur = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        frozenBackdrop?.frame = view.bounds
+        entrancePrepared = true
+        standAtEntranceStart()
+    }
+
+    private func standAtEntranceStart() {
         if UIAccessibility.isReduceMotionEnabled {
             layoutStack()
-            UIView.animate(withDuration: 0.18) {
-                self.backdropView.effect = blur
-                self.dimView.alpha = 1
-            }
             return
-        }
-        UIView.animate(withDuration: 0.32, delay: 0, options: [.curveEaseOut]) {
-            self.backdropView.effect = blur
-            self.dimView.alpha = 1
         }
         for (index, card) in cards.enumerated() {
             // Settled first, so the entrance starts from known
-            // numbers and the animation below can simply put the
-            // card back where the stack has it.
+            // numbers and its animation can simply put the card
+            // back where the stack has it.
             applyStack(to: card, index: index)
-            let settledOffset = card.stackOffsetX
+            card.alpha = 1
             if index == 0, let sourceRect, sourceRect.width > 8, card.bounds.width > 8 {
                 // The picture, not the card, is what stood on the
                 // screen: scale so the picture is the source's
                 // width, then translate so the picture's centre is
-                // the source's centre. The title stands above the
-                // picture at that scale, so it starts invisible and
-                // the stack's own header alpha fades it in.
+                // the source's centre.
                 let scale = sourceRect.width / card.bounds.width
                 let pictureCentreFromCardCentre =
                     HomeAppSwitcherCard.headerHeight + HomeAppSwitcherCard.headerGap
@@ -547,26 +682,57 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                         y: sourceRect.midY - card.center.y
                             - scale * pictureCentreFromCardCentre))
                 card.setHeaderAlpha(0)
-                card.alpha = 1
-            } else if index == 0 {
-                // The desktop: no full screen to shrink from, so
-                // the front card grows in from just left of centre.
-                card.transform = CGAffineTransform(scaleX: 0.90, y: 0.90)
-                    .concatenating(CGAffineTransform(translationX: settledOffset - 44, y: 0))
-                card.alpha = 0
+                card.setShadowAlpha(0)
             } else {
-                // Behind: in from the left, further out the further
-                // back, so the stack assembles rather than arriving
-                // as one slab.
-                let out = view.bounds.width * 0.55 + CGFloat(min(index, 6)) * 28
                 card.transform = CGAffineTransform(scaleX: card.stackScale, y: card.stackScale)
-                    .concatenating(CGAffineTransform(translationX: settledOffset - out, y: 0))
-                card.alpha = 0
+                    .concatenating(CGAffineTransform(
+                        translationX: offLeftOffset(for: card, index: index), y: 0))
             }
-            UIView.animate(withDuration: 0.48, delay: Double(min(index, 6)) * 0.035,
+        }
+    }
+
+    /// A translation that puts the card wholly past the left edge,
+    /// shadow and all, further out the further back it stands, so
+    /// the stack arrives in order rather than as one slab. Read
+    /// off the centre and the bounds the layout just set, never a
+    /// fraction of the screen guessed against them: a card a
+    /// sliver on the glass at the first frame is a sliver that
+    /// was not on the frozen screen.
+    private func offLeftOffset(for card: HomeAppSwitcherCard, index: Int) -> CGFloat {
+        let half = card.bounds.width / 2 * max(card.stackScale, 0.5)
+        return -(card.center.x + half + 40) - CGFloat(min(index, 6)) * 36
+    }
+
+    /// The motion, one runloop after the first frame was shown:
+    /// the front card shrinks continuously from the paused picture
+    /// (or travels in from the left, from the desktop) into its
+    /// place, the cards behind come in from the left a beat apart,
+    /// and the ground blurs and darkens under all of it on the
+    /// same clock — the blur's effect animated, never the effect
+    /// view's alpha, over a frozen picture that never moved, so
+    /// the ground is the screen going soft as the cards leave it,
+    /// not a second picture faded over the first.
+    func beginEntrance() {
+        guard entrancePrepared, !entranceBegun else { return }
+        entranceBegun = true
+        let blur = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        if UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.18) {
+                self.backdropView.effect = blur
+                self.dimView.alpha = 1
+            }
+            return
+        }
+        UIView.animate(withDuration: 0.42, delay: 0, options: [.curveEaseOut]) {
+            self.backdropView.effect = blur
+            self.dimView.alpha = 1
+        }
+        for (index, card) in cards.enumerated() {
+            UIView.animate(withDuration: index == 0 ? 0.52 : 0.58,
+                           delay: Double(min(index, 6)) * 0.03,
                            usingSpringWithDamping: 0.88, initialSpringVelocity: 0,
                            options: [.allowUserInteraction]) {
-                card.alpha = 1
+                card.setShadowAlpha(1)
                 self.applyStack(to: card, index: index)
             }
         }
@@ -588,7 +754,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     func tearDown() {
         for card in departing {
             card.releasePicture()
-            card.decorated.closeWindow()
+            card.closeCard()
         }
         departing = []
         for card in cards {
@@ -611,6 +777,14 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         drag = min(max(drag, 0), maxDrag)
         positionCards()
         layoutStack()
+        // A screen that changed shape after the entrance was stood
+        // but before it moved — the window sized as it is shown,
+        // above all — gets that first frame stood again at the new
+        // size, not the settled stack for one visible beat.
+        if entrancePrepared, !entranceBegun {
+            frozenBackdrop?.frame = view.bounds
+            standAtEntranceStart()
+        }
     }
 
     private func makeMetrics() -> Metrics {
@@ -732,7 +906,18 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// nothing back and launches nothing fresh: the desktop is simply
     /// there, its icon the way in, as after any dead window's tap here.
     private func open(_ card: HomeAppSwitcherCard) {
-        let uuid = card.app.appUUID
+        // A built-in has no window to bring forward: the cards
+        // down whole, then its owner's opener raises it the one
+        // way its icon does.
+        if let id = card.builtInID {
+            LCNavLog("[LCNav] switcher built-in card tapped: %@ opener=%@",
+                     id, HomeAppSwitcher.builtInOpener != nil ? "set" : "MISSING")
+            HomeAppSwitcher.dismiss(animated: false) {
+                HomeAppSwitcher.builtInOpener?(id)
+            }
+            return
+        }
+        guard let uuid = card.app?.appUUID else { return }
         HomeAppSwitcher.dismiss(animated: false) {
             _ = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: uuid, from: nil)
         }
@@ -780,7 +965,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             self.departing.remove(at: gone)
             card.releasePicture()
             card.removeFromSuperview()
-            card.decorated.closeWindow()
+            card.closeCard()
             if self.cards.isEmpty {
                 HomeAppSwitcher.dismiss(animated: true)
             }
@@ -794,8 +979,25 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     static let headerHeight: CGFloat = 30
     static let headerGap: CGFloat = 10
 
-    let app: DockAppModel
-    let decorated: DecoratedAppSceneViewController
+    /// A guest card's app and window, both nil on a built-in's;
+    /// a built-in card's id, nil on a guest's. Exactly one side
+    /// stands, set once from the entry's kind.
+    let app: DockAppModel?
+    let decorated: DecoratedAppSceneViewController?
+    let builtInID: String?
+
+    /// This card closed for good: a guest's window through the
+    /// red dot's own close, a built-in simply forgotten — there
+    /// is no window and no process behind Settings' card, only
+    /// the note that it was left, and swiping it away is saying
+    /// the note is done.
+    func closeCard() {
+        if let decorated {
+            decorated.closeWindow()
+        } else if let builtInID {
+            HomeAppSwitcher.forgetBuiltIn(id: builtInID)
+        }
+    }
     var onTap: ((HomeAppSwitcherCard) -> Void)?
     var onSwipeAway: ((HomeAppSwitcherCard) -> Void)?
     /// The swipe up, gated to a mostly vertical finger so the
@@ -824,6 +1026,16 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         nameLabel.alpha = alpha
     }
 
+    /// The shadow alone, withheld while the front card still
+    /// stands as the full screen it shrinks from — that screen
+    /// had no rim a frame ago — and brought in as it leaves the
+    /// glass. The shadow view's own alpha: its black ground
+    /// stands under the picture either way, so nothing but the
+    /// shadow itself comes and goes.
+    func setShadowAlpha(_ alpha: CGFloat) {
+        shadowView.alpha = alpha
+    }
+
     private let iconView = UIImageView()
     private let nameLabel = UILabel()
     private let shadowView = UIView()
@@ -837,19 +1049,37 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
                        opacity: Float, hidden: Bool, autoresizing: UIView.AutoresizingMask, interactive: Bool)?
 
     init(_ entry: HomeAppSwitcherViewController.Entry) {
-        app = entry.app
-        decorated = entry.decorated
+        let title: String
+        switch entry.kind {
+        case .guest(let app, let decorated):
+            self.app = app
+            self.decorated = decorated
+            builtInID = nil
+            title = app.appName
+        case .builtIn(let builtIn):
+            app = nil
+            decorated = nil
+            builtInID = builtIn.id
+            title = builtIn.title
+        }
         super.init(frame: .zero)
         isAccessibilityElement = true
-        accessibilityLabel = app.appName
+        accessibilityLabel = title
         accessibilityTraits = .button
 
         // The icon already drawn for the Home Screen, never one drawn
         // here: the switcher opens under a finger, and a disk search or
-        // a draw per card is a hitch before the first frame. None to
-        // hand leaves the tile the name stands beside.
-        let icon = MultitaskDockManager.shared.cachedIconImage(forAppUUID: app.appUUID, appName: app.appName)
-            ?? app.appInfo?.cachedHomeScreenIconIsDarkIcon(LCAppearance.isDarkIcon)
+        // a draw per card is a hitch before the first frame. A
+        // built-in's is the one it was noted with. None to hand
+        // leaves the tile the name stands beside.
+        let icon: UIImage?
+        switch entry.kind {
+        case .guest(let app, _):
+            icon = MultitaskDockManager.shared.cachedIconImage(forAppUUID: app.appUUID, appName: app.appName)
+                ?? app.appInfo?.cachedHomeScreenIconIsDarkIcon(LCAppearance.isDarkIcon)
+        case .builtIn(let builtIn):
+            icon = builtIn.icon
+        }
         iconView.image = icon
         iconView.backgroundColor = icon == nil ? UIColor.white.withAlphaComponent(0.22) : .clear
         iconView.contentMode = .scaleAspectFill
@@ -857,7 +1087,7 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         iconView.layer.cornerCurve = .continuous
         iconView.clipsToBounds = true
 
-        nameLabel.text = app.appName
+        nameLabel.text = title
         nameLabel.font = .systemFont(ofSize: 16, weight: .semibold)
         nameLabel.textColor = .white
         nameLabel.lineBreakMode = .byTruncatingTail
@@ -895,10 +1125,27 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // its cover and its cached picture stands in that cover's
         // hierarchy, so asking the window would get nothing (or a
         // genie picture of some earlier screen). An injected picture
-        // is this card's own — no `lent`, nothing to give back.
-        let handed = entry.injectedPicture
-        if let picture = handed ?? decorated.lc_switcherSnapshotView() {
-            if handed == nil {
+        // is this card's own — no `lent`, nothing to give back. A
+        // built-in's picture is its own the same way, the image it
+        // was noted with at that image's own size, so the layout
+        // below stands it whole inside the card by transform like
+        // any guest's; no picture noted leaves the standing icon.
+        var own: UIView? = entry.injectedPicture
+        var borrowed: UIView? = nil
+        switch entry.kind {
+        case .guest(_, let decorated):
+            if own == nil { borrowed = decorated.lc_switcherSnapshotView() }
+        case .builtIn(let builtIn):
+            if own == nil, let image = builtIn.picture,
+               image.size.width > 0, image.size.height > 0 {
+                let imageView = UIImageView(image: image)
+                imageView.contentMode = .scaleToFill
+                imageView.clipsToBounds = true
+                own = imageView
+            }
+        }
+        if let picture = own ?? borrowed {
+            if own == nil {
                 lent = (picture.layer.transform, picture.layer.position, picture.bounds,
                         picture.layer.anchorPoint, picture.layer.opacity, picture.isHidden,
                         picture.autoresizingMask, picture.isUserInteractionEnabled)
@@ -1048,21 +1295,39 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     }
 }
 
-/// The desktop's door: a window-level left screen-edge pan that
-/// claims a touch only when the switcher could actually stand —
-/// phone, something running, no edit mode, search, open folder,
-/// presented screen, launch zoom or guest cover — and then only
-/// opens the cards for the in-app gesture's own pause: well in
-/// (18% of the width, clamped 64...120), still inside 12 points
-/// for 0.45 seconds. A quick left-edge swipe opens nothing here,
-/// and the quick bar no longer installs a left-edge swipe of its
-/// own (MultitaskDockView), so the left edge can never answer
-/// twice: it is the switcher's, the bar keeps its ear and the
-/// right edge. What that costs, plainly: with something running,
-/// a swipe from the extreme left edge no longer turns a desktop
-/// page either — the recognizer claimed it — and a small or split
-/// guest scene standing over the left edge takes its touches to
-/// the guest process, where no host window gesture can see them.
+/// The desktop's door: a window-level screen-edge pan on EACH
+/// edge, answering only to a pause — well in (18% of the width,
+/// clamped 64...120) and still inside 12 points for 0.25 seconds,
+/// either hand. A quick swipe from either edge opens nothing
+/// here, and it is not stolen either: these pans recognise
+/// alongside the pages' own pan rather than instead of it, so the
+/// desktop turns under a travelling finger exactly as it always
+/// did, edge or not, and only a hand that actually stopped well
+/// in is ever answered — with the cards where a card can stand,
+/// and where none can, two light taps in the hand and the desktop
+/// left exactly as it stands, the finger still the pages' to
+/// finish with. That is also why nothing here asks whether a card
+/// exists before the pause: an empty desktop has to be able to
+/// say so, and asking early was what used to take its edge away.
+///
+/// What is still gated, at touch-down and again at the pause, is
+/// the desktop being the plain desktop: phone, no edit mode,
+/// search, open folder, presented screen, launch zoom or guest
+/// cover. In any of those the edges belong to what is standing
+/// there, whole.
+///
+/// What this costs, plainly. The quick bar's right-edge swipe
+/// (MultitaskDockView) is required to fail by the right pan here,
+/// so on the plain desktop one hand is never answered twice —
+/// the bar out at 30 points and the cards up at the pause — and
+/// the bar keeps its ear, tapped or pulled, and its edge wherever
+/// this door is gated off. A page dragged well in and paused on
+/// has travelled under the finger, so the cards rise over a
+/// desktop mid-turn; the pages' pan is cancelled as they do, and
+/// a paging desktop let go at no speed settles back to the page
+/// it left, under the blur. And a small or split guest scene
+/// standing over an edge takes its touches to the guest process,
+/// where no host window gesture can see them.
 @MainActor
 struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
     let model: HomeScreenModel
@@ -1106,38 +1371,52 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         weak var model: HomeScreenModel?
-        private var edgePan: UIScreenEdgePanGestureRecognizer?
+        private var edgePans: [UIScreenEdgePanGestureRecognizer] = []
+        /// The one edge this hand came in from. A second hand on
+        /// the other edge mid-pause is nobody's gesture here.
+        private weak var activePan: UIScreenEdgePanGestureRecognizer?
+        /// The pans recognised alongside this hand — the pages'
+        /// above all — remembered so the cards rising can cancel
+        /// them rather than leave a desktop still turning under
+        /// the blur. Cleared with the hand.
+        private var alongside: [UIGestureRecognizer] = []
         private var dwellWork: DispatchWorkItem?
         private var dwellGeneration = 0
         private var dwellAnchor: CGPoint?
-        /// This finger already asked — the cards are up, or refused
-        /// — and is not asked again under the same hand.
+        /// This finger already asked — the cards are up, refused,
+        /// or answered with two taps — and is not asked again
+        /// under the same hand.
         private var firedThisTouch = false
 
         func install(on window: UIWindow) {
-            if let edgePan, edgePan.view === window { return }
+            if let pan = edgePans.first, pan.view === window { return }
             remove()
-            let pan = UIScreenEdgePanGestureRecognizer(target: self,
-                                                       action: #selector(edgePanned(_:)))
-            pan.edges = .left
-            pan.maximumNumberOfTouches = 1
-            pan.delegate = self
-            window.addGestureRecognizer(pan)
-            edgePan = pan
+            for edges in [UIRectEdge.left, UIRectEdge.right] {
+                let pan = UIScreenEdgePanGestureRecognizer(target: self,
+                                                           action: #selector(edgePanned(_:)))
+                pan.edges = edges
+                pan.maximumNumberOfTouches = 1
+                pan.delegate = self
+                window.addGestureRecognizer(pan)
+                edgePans.append(pan)
+            }
         }
 
         func remove() {
             cancelDwell()
-            if let edgePan {
-                edgePan.view?.removeGestureRecognizer(edgePan)
-                self.edgePan = nil
+            for pan in edgePans {
+                pan.view?.removeGestureRecognizer(pan)
             }
+            edgePans = []
+            activePan = nil
+            alongside = []
         }
 
-        /// The whole gate, asked at touch-down and again at the
+        /// The plain desktop, asked at touch-down and again at the
         /// pause: a desktop that changed under the finger (a folder
-        /// opened by the other hand, the last window closed) gets
-        /// no cards.
+        /// opened by the other hand, a search raised) gets neither
+        /// cards nor taps. Whether a card can stand is deliberately
+        /// no part of it — see the door's head.
         private var isEligible: Bool {
             guard let model, SharedModel.isPhone, !HomeAppSwitcher.isShown,
                   !MultitaskDockManager.shared.isZoomPresented,
@@ -1146,50 +1425,95 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                   !model.isFolderShown, model.presentedScreen == nil,
                   model.launchZoom == nil, model.drag == nil
             else { return false }
-            return HomeAppSwitcher.hasRunningCards
+            return true
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldReceive touch: UITouch) -> Bool {
             // A window recognizer is offered every touch, so the
-            // cheap question first: nowhere near the left edge is
+            // cheap question first: nowhere near its own edge is
             // never this recognizer's, and no eligibility — the
             // dock manager above all — is touched for an ordinary
-            // tap. Ineligible at the edge, the pages, the folder,
-            // whatever stands there keeps the left edge whole.
-            guard let view = gestureRecognizer.view,
-                  touch.location(in: view).x <= 30 else { return false }
+            // tap. The strip is narrower than the recognizer's own
+            // reach, so a finger that plainly meant a page or an
+            // icon near the edge is never even watched. Ineligible
+            // at the edge, whatever stands there keeps it whole.
+            guard let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer,
+                  let view = pan.view else { return false }
+            let x = touch.location(in: view).x
+            let atEdge = pan.edges.contains(.left) ? x <= 24 : x >= view.bounds.width - 24
+            guard atEdge else { return false }
             return isEligible
+        }
+
+        /// Alongside the pages, never instead of them: any ordinary
+        /// pan may run with an edge pan here, so a swipe in from
+        /// the glass turns the page under the finger and a quick
+        /// one is simply a page turned, watched and never answered.
+        /// Another screen-edge pan may not — that is the quick
+        /// bar's, and the requirement below is what settles it.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard otherGestureRecognizer is UIPanGestureRecognizer,
+                  !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
+            else { return false }
+            if !alongside.contains(where: { $0 === otherGestureRecognizer }) {
+                alongside.append(otherGestureRecognizer)
+            }
+            return true
+        }
+
+        /// A screen-edge pan that is not this door's — the quick
+        /// bar's right edge — waits for this one to fail, and a
+        /// hand well in from the plain desktop's edge is this
+        /// door's, so it fails. Gated off, this door never receives
+        /// the touch at all and the bar's edge is its own again.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            otherGestureRecognizer is UIScreenEdgePanGestureRecognizer
+                && !edgePans.contains(where: { $0 === otherGestureRecognizer })
         }
 
         @objc private func edgePanned(_ gesture: UIScreenEdgePanGestureRecognizer) {
             guard let window = gesture.view else { return }
             switch gesture.state {
             case .began:
+                guard activePan == nil || activePan === gesture else { return }
+                activePan = gesture
                 firedThisTouch = false
                 cancelDwell()
                 updateDwell(gesture, in: window)
             case .changed:
+                guard activePan === gesture else { return }
                 updateDwell(gesture, in: window)
             case .ended, .cancelled, .failed:
+                guard activePan === gesture else { return }
                 cancelDwell()
                 firedThisTouch = false
+                activePan = nil
+                alongside = []
             default:
                 break
             }
         }
 
-        /// The in-app dwell's numbers, read off this finger: armed
-        /// well in, disarmed pulled back inside the line, re-anchored
-        /// and re-timed whenever the hand leaves a 12-point radius,
-        /// so a slow drag across never fires mid-travel and only a
-        /// hand that actually stopped does.
+        /// The pause's numbers, read off this finger whichever edge
+        /// it came in from: armed well in, disarmed pulled back
+        /// inside the line or wandered far up or down the glass,
+        /// re-anchored and re-timed whenever the hand leaves a
+        /// 12-point radius, so a slow drag across never fires
+        /// mid-travel and only a hand that actually stopped does.
+        /// A quarter of a second stopped is the pause: long enough
+        /// that a page being turned, however slowly it is let go,
+        /// is not one, short enough that the cards answer the hand
+        /// that meant them without being waited for.
         private func updateDwell(_ gesture: UIScreenEdgePanGestureRecognizer, in window: UIView) {
             guard !firedThisTouch else { return }
-            let travel = gesture.translation(in: window).x
+            let translation = gesture.translation(in: window)
+            let travel = gesture.edges.contains(.left) ? translation.x : -translation.x
             let point = gesture.location(in: window)
             let armingTravel = min(max(window.bounds.width * 0.18, 64), 120)
-            if travel < armingTravel - 12 {
+            if travel < armingTravel - 12 || abs(translation.y) > 120 {
                 cancelDwell()
                 return
             }
@@ -1216,7 +1540,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             }
             dwellWork = work
             if let work {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
             }
         }
 
@@ -1224,22 +1548,41 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             dwellWork = nil
             dwellAnchor = nil
             dwellGeneration += 1
-            guard let edgePan, edgePan.state == .began || edgePan.state == .changed,
+            guard let edgePan = activePan,
+                  edgePan.state == .began || edgePan.state == .changed,
                   !firedThisTouch else { return }
             firedThisTouch = true
             guard isEligible else {
                 LCNavLog("[LCNav] switcher desktop hold dropped: no longer eligible")
                 return
             }
+            // The pause happened and there is nothing behind it:
+            // two light taps say so, and nothing else is touched —
+            // not the pages' pan still running under this finger,
+            // not the page it has dragged in. The desktop stays the
+            // desktop, and the hand finishes what it was doing.
+            guard HomeAppSwitcher.hasRunningCards else {
+                LCNavLog("[LCNav] switcher desktop hold: no cards, two taps")
+                HomeAppSwitcher.nothingBehindHaptic()
+                return
+            }
             let shown = HomeAppSwitcher.show()
-            LCNavLog("[LCNav] switcher desktop hold fired shown=%@", shown ? "yes" : "no")
+            LCNavLog("[LCNav] switcher desktop hold fired edge=%@ shown=%@",
+                     edgePan.edges.contains(.left) ? "left" : "right", shown ? "yes" : "no")
             if shown {
                 // The cards own the screen; this finger, still down
-                // on the desktop's window, must not go on panning
-                // anything under them. Toggling cancels the
-                // recognizer whole and leaves it ready for the next
-                // touch; the hand has to lift before the cards
-                // answer, exactly as in an app.
+                // on the desktop's window, must not go on turning a
+                // page under them. Toggling cancels a recognizer
+                // whole and leaves it ready for the next touch — the
+                // pages' pan first, which let go at the no speed a
+                // pause leaves it settles back to its page, then
+                // this door's own. The hand has to lift before the
+                // cards answer, exactly as in an app.
+                for peer in alongside where peer.state == .began || peer.state == .changed {
+                    peer.isEnabled = false
+                    peer.isEnabled = true
+                }
+                alongside = []
                 edgePan.isEnabled = false
                 edgePan.isEnabled = true
             }

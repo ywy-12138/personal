@@ -214,6 +214,31 @@ class AppInfoProvider {
     }
     @objc public var isZoomPresented: Bool { zoomPresentationCount > 0 }
 
+    /// A built-in screen (Settings, Sources, an app's settings) is
+    /// presented over the desktop. Its cover is not a zoom
+    /// presentation by the count above — that is the guest's — so
+    /// the bar's right screen-edge pan used to stay installed on
+    /// the key window under it, answering the same hand the
+    /// screen's own edge driver was driving: the bar out behind
+    /// the cover at 30 points, and now the cards up at a pause
+    /// with the bar already out under them. The screen says so
+    /// while it stands and takes it back as it goes; counted like
+    /// the zoom's, so an overlap cannot restore the edge early.
+    /// The ear is a view, not this recognizer, and stays tappable
+    /// wherever it shows. On the plain desktop the switcher's own
+    /// edge pans settle the same hand by gesture dependency
+    /// (HomeAppSwitcherDesktopEdge); this count is the in-app half,
+    /// where the recognizer is simply not installed.
+    @objc public var presentedScreenCount = 0 {
+        didSet {
+            if presentedScreenCount > 0 {
+                removeEdgeGestureRecognizers()
+            } else if oldValue > 0 {
+                setupEdgeGestureRecognizers()
+            }
+        }
+    }
+
     /// Moving the host takes every guest scene out of a window for an
     /// instant, and a scene controller clears its delegate when that
     /// happens (its retain cycle's way out when a window really closes).
@@ -1089,12 +1114,18 @@ class AppInfoProvider {
         // other gestures (Home edge swipes, system recognizers) must stay.
         removeEdgeGestureRecognizers()
 
-        // Never under a guest's zoom presentation: these are window-level
-        // screen-edge pans, and the guest's edges are spoken for — the
-        // close driver on its sensor strips, the guest's own pop on the
-        // left at level 2+. `zoomPresentationCount` re-runs this when the
-        // last presentation comes down.
-        if isDockHidden && isVisible && !isZoomPresented && isQuickBarEnabled {
+        // Never under a guest's zoom presentation or a built-in
+        // screen: these are window-level screen-edge pans, and the
+        // edges in an app are spoken for — the close driver on its
+        // sensor strips or the screen's own, a pause on either
+        // edge opening the cards, the guest's own pop on the left
+        // at level 2+. Both counts re-run this when the last cover
+        // comes down. In an app the switcher has both edges and
+        // this pan is not installed at all; on the desktop it is,
+        // and the switcher's pans there are required to fail by
+        // nobody — this one waits on them, the ear aside.
+        if isDockHidden && isVisible && !isZoomPresented
+            && presentedScreenCount == 0 && isQuickBarEnabled {
             // No left-edge swipe any more: the left edge is the app
             // switcher's, in an app and on the desktop alike
             // (HomeAppSwitcherDesktopEdge, a window-level pan on

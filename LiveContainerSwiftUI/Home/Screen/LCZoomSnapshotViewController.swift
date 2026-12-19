@@ -388,33 +388,48 @@ final class LCZoomSnapshotViewController: UIViewController {
         // it: static under the cards' blur, so the spring-back and
         // the teardown under them move nothing anybody can see.
         let frozen = viewIfLoaded?.window?.snapshotView(afterScreenUpdates: false)
-        // Where the picture stands at this pause, as the cover
-        // reports it: its bounds converted to the window through
-        // whatever transform the system has on it or its container.
-        // An interactive dismissal usually writes that transform to
-        // the model, and then this is the shrunk picture itself and
-        // the front card shrinks on from exactly there; if the
-        // system held the swipe in the presentation layer alone,
-        // this reads as the full screen and the card shrinks from
-        // full screen — a jump of one frame either way is possible,
-        // the system's geometry not being ours to read for certain.
-        // Anything implausible (a sliver, a rect past the window)
-        // is no geometry at all, and the card takes the desktop's
-        // entrance instead of shrinking from nonsense.
+        // Where the picture stands at this pause, read off the
+        // presentation layers first — what the render server is
+        // actually showing this instant, the transition container
+        // above the cover included — because an interactive
+        // dismissal may hold its transform there alone, where the
+        // model still reads as the full screen and the front card
+        // would shrink from a screen the hand already left. The
+        // model conversion stands behind it for a geometry the
+        // presentation walk will not swear to (a perspective
+        // transform, a sublayer transform), and anything
+        // implausible either way (a sliver, a rect past the
+        // window) is no geometry at all: the card takes the
+        // desktop's entrance instead of shrinking from nonsense.
+        // Said plainly: even the presentation rect is the last
+        // committed frame, and the frozen picture under the cards
+        // is the same instant, so the two agree — what neither
+        // can promise is the system's corner radius or shadow at
+        // that scale, which are the switcher's to match.
         var sourceRect: CGRect? = nil
         if let window = viewIfLoaded?.window, let host = coverAncestor.viewIfLoaded {
-            let rect = host.convert(host.bounds, to: window)
-            if rect.width >= window.bounds.width * 0.30,
-               rect.width <= window.bounds.width * 1.05,
-               rect.height >= window.bounds.height * 0.30,
-               rect.height <= window.bounds.height * 1.05,
-               rect.intersects(window.bounds) {
-                sourceRect = rect
+            func plausible(_ rect: CGRect) -> Bool {
+                rect.width >= window.bounds.width * 0.30
+                    && rect.width <= window.bounds.width * 1.05
+                    && rect.height >= window.bounds.height * 0.30
+                    && rect.height <= window.bounds.height * 1.05
+                    && rect.intersects(window.bounds)
             }
-            LCNavLog("[LCNav] guest hold source rect=%.0f,%.0f %.0fx%.0f window=%.0fx%.0f used=%@",
-                     rect.origin.x, rect.origin.y, rect.width, rect.height,
-                     window.bounds.width, window.bounds.height,
-                     sourceRect != nil ? "yes" : "no")
+            let presented = presentationRect(of: host, in: window)
+            let model = host.convert(host.bounds, to: window)
+            var origin = "none"
+            if let presented, plausible(presented) {
+                sourceRect = presented
+                origin = "presentation"
+            } else if plausible(model) {
+                sourceRect = model
+                origin = "model"
+            }
+            let shown = sourceRect ?? model
+            LCNavLog("[LCNav] guest hold source rect=%.0f,%.0f %.0fx%.0f model=%.0f,%.0f %.0fx%.0f window=%.0fx%.0f from=%@",
+                     shown.origin.x, shown.origin.y, shown.width, shown.height,
+                     model.origin.x, model.origin.y, model.width, model.height,
+                     window.bounds.width, window.bounds.height, origin)
         }
         // The guard before the cards, not after: putting a window
         // up can report appearances, and none of them may settle
@@ -433,6 +448,55 @@ final class LCZoomSnapshotViewController: UIViewController {
         pollForSwitcherSettle(decorated: decorated,
                               deadline: Date().addingTimeInterval(0.9))
         return true
+    }
+
+    /// A view's rect in its window as the presentation layers have
+    /// it: each layer on the way up contributes the bounds,
+    /// anchor, transform and position the render server last
+    /// committed, the transition container the system scales
+    /// included, where `convert` reads only the model. Corners,
+    /// not a rect, so a transform that turns anything still lands
+    /// as the bounding box of what shows. Nil rather than a guess
+    /// for a transform this walk cannot carry whole — perspective
+    /// (not affine), or a parent's sublayer transform, whose
+    /// anchor arithmetic is the system's — and the caller falls
+    /// back to the model.
+    private func presentationRect(of view: UIView, in window: UIWindow) -> CGRect? {
+        let start = (view.layer.presentation() ?? view.layer).bounds
+        var corners = [
+            CGPoint(x: start.minX, y: start.minY),
+            CGPoint(x: start.maxX, y: start.minY),
+            CGPoint(x: start.minX, y: start.maxY),
+            CGPoint(x: start.maxX, y: start.maxY),
+        ]
+        var current: UIView? = view
+        while let standing = current, standing !== window {
+            guard let superview = standing.superview else { return nil }
+            let layer = standing.layer.presentation() ?? standing.layer
+            let parent = superview.layer.presentation() ?? superview.layer
+            guard CATransform3DIsAffine(layer.transform),
+                  CATransform3DIsIdentity(parent.sublayerTransform) else { return nil }
+            let affine = CATransform3DGetAffineTransform(layer.transform)
+            // The anchor in the layer's own bounds, bounds origin
+            // included: a scrolled or offset layer anchors where
+            // it shows, not where its bounds would start at zero.
+            let anchor = CGPoint(
+                x: layer.bounds.origin.x + layer.anchorPoint.x * layer.bounds.width,
+                y: layer.bounds.origin.y + layer.anchorPoint.y * layer.bounds.height)
+            corners = corners.map { point in
+                let local = CGPoint(x: point.x - anchor.x,
+                                    y: point.y - anchor.y).applying(affine)
+                return CGPoint(x: layer.position.x + local.x,
+                               y: layer.position.y + local.y)
+            }
+            current = superview
+        }
+        guard current === window, let first = corners.first else { return nil }
+        var rect = CGRect(origin: first, size: .zero)
+        for corner in corners.dropFirst() {
+            rect = rect.union(CGRect(origin: corner, size: .zero))
+        }
+        return rect
     }
 
     /// The cancelled dismissal settling under the cards, asked

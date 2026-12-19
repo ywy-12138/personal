@@ -110,6 +110,43 @@ struct HomeSpringboard: View {
         .onChange(of: showsDockRecents) {
             model.setShowsDockRecents(showsDockRecents)
         }
+        .onAppear(perform: registerBuiltInCardOpener)
+    }
+
+    /// How a Settings or Sources card opens its screen, handed to
+    /// the switcher every time the desktop stands — which is
+    /// before any edge can pause on it, in an app or on the desktop
+    /// alike, since no cover exists that this desktop did not put
+    /// up. The ordinary icon path whole (`open`), so the screen
+    /// zooms out of its real icon through the same presentation,
+    /// notes itself opened, and cards itself again once it lands;
+    /// no second way in to drift from it. What that costs, plainly:
+    /// a card does not grow into the screen from the card, and an
+    /// icon not on the page showing (or under an open folder)
+    /// leaves the system zoom no source to grow from, which it
+    /// answers with its own fallback rather than the icon's.
+    /// Dropped, and logged, while another cover stands: presenting
+    /// into a presentation is the failure the switcher's shields
+    /// exist to prevent, and a silent second cover is worse than
+    /// a tap that did nothing.
+    private func registerBuiltInCardOpener() {
+        let model = model
+        HomeAppSwitcher.builtInOpener = { [weak model] id in
+            Task { @MainActor in
+                guard let model else { return }
+                guard model.presentedScreen == nil,
+                      LCZoomCoverState.shared.cover == nil else {
+                    LCNavLog("[LCNav] built-in card open dropped id=%@: a cover stands", id)
+                    return
+                }
+                LCNavLog("[LCNav] built-in card open id=%@", id)
+                switch id {
+                case "settings": model.open(.settings)
+                case "sources": model.open(.sources)
+                default: break
+                }
+            }
+        }
     }
 
     /// Whether the wallpaper behind the search pill is bright, where its text

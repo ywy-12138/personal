@@ -133,18 +133,25 @@ final class HomeNativeZoomMirror {
     /// beginning: whatever the owner armed at touch-down — the guest
     /// arms its whole picture swap there now — must be put back.
     var onEdgeTouchAbandoned: (() -> Void)?
-    /// The LEFT edge swipe travelled well in and then held still —
-    /// iOS's pause on the way home, the app switcher's in-app door
-    /// (the right edge never dwells; the desktop has its own left
-    /// edge, in HomeAppSwitcher). Answers
+    /// An edge swipe travelled well in and then held still — iOS's
+    /// pause on the way home, the app switcher's in-app door, on
+    /// EITHER edge now: the left at level 1 only (at level 2+ that
+    /// edge was never claimed here at all — the guest's strip gate
+    /// and Settings' pushed-navigation check both leave it to the
+    /// back swipe), the right at any level, where a pause opens the
+    /// cards and anything else — travelling on, letting go — is the
+    /// accepted swipe home with its mathematics untouched. Answers
     /// whether the switcher really took the screen: true cancels
     /// this driver (the system springs the picture back underneath
     /// the cards, unseen, and no ended is ever reported for that
     /// finger), false unlocks it whole and the swipe goes on exactly
-    /// as it was. Guest only by construction — the driver only ever
-    /// dwells for a strip touch outside the entrance — and nil for
-    /// Settings/Sources besides, so their edges cannot open cards.
-    var onEdgeInteractionHeld: (() -> Bool)?
+    /// as it was. Nil — an app's settings, an iPad screen — means
+    /// the driver never dwells at all, which is what `holdSupported`
+    /// carries into it: the driver's own `onHold` closure is always
+    /// installed, so its presence says nothing.
+    var onEdgeInteractionHeld: (() -> Bool)? {
+        didSet { driver?.holdSupported = onEdgeInteractionHeld != nil }
+    }
     /// Which cover this is, for the drive log: guest, settings,
     /// sources or appSettings, so one device log never has to guess.
     var diagnosticLabel = "settings" {
@@ -454,6 +461,7 @@ final class HomeNativeZoomMirror {
         }
         gesture.onTouchAbandoned = { [weak self] in self?.onEdgeTouchAbandoned?() }
         gesture.onHold = { [weak self] in self?.onEdgeInteractionHeld?() ?? false }
+        gesture.holdSupported = onEdgeInteractionHeld != nil
         gesture.onSuppressEdgePans = { [weak self] window in
             self?.suppressZoomEdgePansAtTouch(in: window)
         }
@@ -1079,6 +1087,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// `onEdgeInteractionHeld`): true when the switcher took the
     /// screen, and this driver is cancelled under it.
     var onHold: (() -> Bool)?
+    /// Somebody really answers that hold. Separate from `onHold`,
+    /// which the mirror always installs: without this an app's
+    /// settings would dwell, be refused, and log a switcher that
+    /// was never offered the screen.
+    var holdSupported = false
     var diagnosticLabel = "settings"
     /// The system's pinch targets are on this driver — logged at every
     /// claimed touch and every began, so a device log separates "no
@@ -1241,7 +1254,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
     // MARK: The hold that opens the app switcher
 
-    /// A pause well into a guest edge swipe, iOS's own: swipe fast
+    /// A pause well into an edge swipe, iOS's own: swipe fast
     /// or let go and the swipe is exactly the accepted one — same
     /// math, same commit line, same velocities, nothing below
     /// touches any of it — but travel in and hold still and the
@@ -1254,17 +1267,27 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// longer pull than a large one), disarmed again inside 14% —
     /// the gap is hysteresis, so a finger resting near the line
     /// does not arm and disarm by trembling. Still means inside 12
-    /// points of where the timer was set for 0.45 seconds: leaving
-    /// that radius re-anchors and re-times it, so a slow deliberate
-    /// drag across never fires mid-travel, however long it takes,
-    /// and only a hand that actually stopped does.
+    /// points of where the timer was set for `dwellDuration`:
+    /// leaving that radius re-anchors and re-times it, so a drag
+    /// travelling at any real speed never fires mid-travel, however
+    /// long it takes, and only a hand that actually stopped does.
+    /// Both edges, guest and built-in screen alike, read this one
+    /// number. It was 0.45 and read as a wait on device; 0.25 is
+    /// iOS's own pause, at the stated cost that a crawl slower
+    /// than the 12-point radius per pause (under about 48 points a
+    /// second) now counts as stopped, where 0.45 let it travel.
+    /// The desktop's own edge, in HomeAppSwitcher, keeps its own
+    /// copy of the number and must be moved with this one.
+    private static let dwellDuration: TimeInterval = 0.25
     private var dwellWork: DispatchWorkItem?
     private var dwellGeneration = 0
     private var dwellAnchor: CGPoint?
-    /// This touch may dwell at all, decided where it landed: a
-    /// strip claimed it, outside the entrance. Decided then and
-    /// not re-read, so a swipe that began mid-entrance cannot
-    /// become eligible when the entrance lands under it.
+    /// This touch may dwell at all, decided where it landed: for
+    /// a guest, a strip claimed it, outside the entrance; for a
+    /// built-in screen, this driver claimed an edge at all (its
+    /// left already refused a pushed page). Decided then and not
+    /// re-read, so a swipe that began mid-entrance cannot become
+    /// eligible when the entrance lands under it.
     private var holdEligibleThisTouch = false
     /// The switcher refused this touch once (no cards to show, no
     /// window to show them for): the swipe is unlocked whole and
@@ -1281,11 +1304,13 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// switcher owns.
     private var holdConsumed = false
 
-    /// Guest strips only, never the entrance (`acceptsWindowEdges`
-    /// is the mirror's `entranceInProgress`, mirrored in), never
-    /// Settings, and only while somebody is listening.
+    /// Never the entrance (`acceptsWindowEdges` is the mirror's
+    /// `entranceInProgress`, mirrored in), and only while somebody
+    /// really answers the hold — a guest cover, or Settings/Sources
+    /// on a phone. Which touches were eligible was decided where
+    /// they landed; nothing here widens that.
     private var holdEnabled: Bool {
-        claimsOnlyStrips && !acceptsWindowEdges && holdEligibleThisTouch
+        holdSupported && !acceptsWindowEdges && holdEligibleThisTouch
             && !holdDeclinedThisTouch && onHold != nil
     }
 
@@ -1345,7 +1370,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         dwellWork = work
         if let work {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.dwellDuration, execute: work)
         }
     }
 
@@ -1383,6 +1408,14 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             LCNavLog("[LCNav] %@ hold declined; driver unlocked, swipe goes on", diagnosticLabel)
             return
         }
+        // The cards committed to the render server before the
+        // system hears the cancelled, not in the same transaction
+        // as it: one transaction carrying both could composite
+        // the spring-back's first frame and the cards' first
+        // frame in either order the server pleases, and that
+        // order is the one-frame flash this whole dance exists
+        // to not show.
+        CATransaction.flush()
         currentVelocity = 0
         currentTranslationVelocity = .zero
         if state == .began || state == .changed { state = .cancelled }
@@ -1576,13 +1609,20 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         currentTranslation = .zero
         cancelDwell()
         holdDeclinedThisTouch = false
-        // The LEFT strip alone: the switcher has one edge, in an
-        // app and on the desktop alike, and the right edge only
-        // ever goes home — a pause there is a swipe held, nothing
-        // more, and letting go or travelling on behaves exactly
-        // as it always has.
-        holdEligibleThisTouch = claimsOnlyStrips && !acceptsWindowEdges
-            && stripEdge(for: touch) == .left
+        // Either edge, and the levels come free from who claimed
+        // this touch. A guest's left strip only claims at level 1
+        // (its gate, and the window hiding it when the guest can
+        // go back), its right strip always claims; Settings'
+        // driver refused a pushed page's left edge above and took
+        // its right at any level. So a left pause at level 2+
+        // cannot reach here — that finger is the back swipe's,
+        // never tracked — and a right pause can, at any level.
+        // The entrance is out whole: a cover still growing has no
+        // settled picture to card, and its window-edge touch is
+        // not a strip's. No haptic anywhere in this driver: the
+        // switcher taps once, when its cards really stand.
+        holdEligibleThisTouch = holdSupported && !acceptsWindowEdges
+            && (!claimsOnlyStrips || stripEdge(for: touch) != nil)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -2185,6 +2225,15 @@ private final class EdgePinchGestureDelegate: NSObject, UIGestureRecognizerDeleg
 struct HomeNativeZoomHost: UIViewRepresentable {
     let enabled: Bool
     var diagnosticLabel = "settings"
+    /// The edge pause that opens the cards, for a screen that has
+    /// a card to open them from (Settings/Sources on a phone);
+    /// nil leaves the driver never dwelling, as before.
+    var onHold: (() -> Bool)? = nil
+    /// Who was presented and in which window, each time the host
+    /// attaches: the card session's way to the view it pictures
+    /// and the coordinator it waits on, neither of which SwiftUI
+    /// hands the screen itself.
+    var onInstall: ((UIViewController?, UIWindow) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -2193,12 +2242,16 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         view.coordinator = context.coordinator
         context.coordinator.enabled = enabled
         context.coordinator.mirror.diagnosticLabel = diagnosticLabel
+        context.coordinator.onHold = onHold
+        context.coordinator.onInstall = onInstall
         context.coordinator.hostView = view
         return view
     }
 
     func updateUIView(_ view: HostView, context: Context) {
         context.coordinator.enabled = enabled
+        context.coordinator.onHold = onHold
+        context.coordinator.onInstall = onInstall
         context.coordinator.hostView = view
         view.attachIfNeeded()
         view.ensureOpaqueBacking()
@@ -2245,10 +2298,18 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         weak var hostView: HostView?
         var enabled = false
         let mirror = HomeNativeZoomMirror()
+        /// Kept in step with the representable's, and handed to
+        /// the mirror at once: the driver may already stand, and
+        /// its `holdSupported` follows this through the mirror.
+        var onHold: (() -> Bool)? {
+            didSet { mirror.onEdgeInteractionHeld = onHold }
+        }
+        var onInstall: ((UIViewController?, UIWindow) -> Void)?
 
         func install(on window: UIWindow, presentedController: UIViewController?) {
             guard enabled else { return }
             _ = mirror.install(in: window, presentedController: presentedController)
+            onInstall?(presentedController, window)
         }
 
         func remove() {
