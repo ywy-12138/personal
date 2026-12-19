@@ -774,7 +774,7 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
 
     /// Only a mostly vertical finger is the card's; a sideways one is
     /// the row's, and failing here is what lets the scroll begin.
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === swipeGesture else { return true }
         let velocity = swipeGesture.velocity(in: self)
         let translation = swipeGesture.translation(in: self)
