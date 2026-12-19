@@ -261,6 +261,7 @@ enum HomeAppSwitcher {
     }
 
     static func cancelPeek() {
+        HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.24)
         guard let controller, controller.isPeeking else { return }
         controller.retreatPeek { HomeAppSwitcher.dismiss(animated: false) }
     }
@@ -485,6 +486,11 @@ enum HomeAppSwitcher {
             ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
         else { return false }
 
+        // From the desktop the picture is taken now, page and
+        // all; from inside a cover the one taken as it opened
+        // stands, the desktop under a transition being nobody's
+        // to picture.
+        if sourceRect == nil { HomeWallpaperLayer.shared.captureDesktopBlur() }
         let controller = HomeAppSwitcherViewController(entries: entries,
                                                        frozenBackdrop: frozenBackdrop,
                                                        locksInteraction: locksInteraction,
@@ -671,6 +677,15 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// at full alpha at once (the frozen picture is the cover), and
     /// the cards travel rather than fade, the front one above all.
     private let backdropView = UIVisualEffectView(effect: nil)
+    /// The still blurred desktop (HomeWallpaperLayer), the ground
+    /// proper: a live effect sampled whatever the system had
+    /// done to the presenting desktop under a cancelled
+    /// dismissal — dimmed, then removed, then given back at the
+    /// teardown — which was the deep-then-light flash from a
+    /// guest and the black one from Settings. The still cannot
+    /// change under the cards. The effect view stands only for
+    /// the no-picture fallback.
+    private let backdropImageView = UIImageView()
     private let dimView = UIView()
     /// Every touch, swallowed, while a cover is being torn down
     /// under the cards. A shield rather than interaction switched
@@ -769,6 +784,18 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         backdropView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backdropView.isUserInteractionEnabled = false
         view.addSubview(backdropView)
+        backdropImageView.image = HomeWallpaperLayer.shared.switcherBackdropImage()
+        backdropImageView.contentMode = .scaleToFill
+        backdropImageView.frame = view.bounds
+        backdropImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdropImageView.isUserInteractionEnabled = false
+        // Already blurred under the hand (the pause put it there
+        // at its haptic): the same picture stands whole from this
+        // window's first frame, so nothing the system does to the
+        // desktop underneath can show. From a peek still being
+        // drawn in it fades with the entrance instead.
+        backdropImageView.alpha = HomeWallpaperLayer.shared.desktopBlurIsShown ? 1 : 0
+        view.addSubview(backdropImageView)
         dimView.frame = view.bounds
         // An open folder's backdrop, a touch lighter: the folder
         // is a sigma-9 gaussian of the desktop under black 0.10
@@ -906,6 +933,11 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         let behind = max(0, CGFloat(index) - drag / Self.dragPerCard)
         card.setHeaderAlpha(max(0, 1 - fromCentre / (Self.dragPerCard / 2)),
                             icon: max(0.35, 1 - 0.30 * behind))
+        // The card itself softens leftwards too, well less than
+        // its icon: 0.88 a card back, 0.76 two, never under 0.72
+        // against the icon's 0.35. Picture and shadow only, so
+        // the icon and name keep exactly the alphas above.
+        card.setBodyAlpha(max(0.72, 1 - 0.12 * behind))
     }
 
     private func layoutStack() {
@@ -1007,18 +1039,30 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     func beginEntrance() {
         guard entrancePrepared, !entranceBegun else { return }
         entranceBegun = true
-        let blur = UIBlurEffect(style: .systemUltraThinMaterial)
-        if UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: 0.18) {
-                self.backdropView.effect = blur
-                self.dimView.alpha = 1
-            }
-            return
+        // The pause's blur may have arrived after this window
+        // stood (a peek, armed under the finger): take the same
+        // picture over whole, then the desktop's own copy goes,
+        // so one blurred desktop stands and the exit's fade
+        // reveals the sharp one, never a second blur under it.
+        if HomeWallpaperLayer.shared.desktopBlurIsShown, backdropImageView.image != nil {
+            backdropImageView.alpha = 1
         }
-        UIView.animate(withDuration: 0.42, delay: 0, options: [.curveEaseOut]) {
-            self.backdropView.effect = blur
+        HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0)
+        let blur = UIBlurEffect(style: .systemUltraThinMaterial)
+        let ground = {
+            if self.backdropImageView.image != nil {
+                self.backdropImageView.alpha = 1
+            } else {
+                self.backdropView.effect = blur
+            }
             self.dimView.alpha = 1
         }
+        if UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.18, animations: ground)
+            return
+        }
+        UIView.animate(withDuration: 0.42, delay: 0, options: [.curveEaseOut],
+                       animations: ground)
         for (index, card) in cards.enumerated() {
             // Damping 1.0, one segment: from where the hand held
             // it straight to its card, monotone, no overshoot to
@@ -1048,9 +1092,30 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// sharp as the cards go. The stack view alone moves, so
     /// every card keeps its place in the stack on the way out.
     func leaveLeft() {
+        // A fixed screen-and-a-margin was the four-card flash:
+        // dragged to the oldest card, the cards gone to the right
+        // stand clamped in one pile a screen out, and sliding
+        // the stack left by a fixed amount carried that pile
+        // back onto the glass — then the teardown cut a card
+        // still half on it. Cards already wholly past the right
+        // edge stay gone, and the travel is read off the
+        // rightmost card actually showing, shadow and all, so
+        // everything seen leaves whole and nothing unseen
+        // returns.
+        var rightmost = view.bounds.width
+        for card in cards {
+            let half = card.bounds.width / 2 * card.stackScale
+            let left = card.center.x + card.stackOffsetX - half
+            if left >= view.bounds.width {
+                card.isHidden = true
+            } else {
+                rightmost = max(rightmost, card.center.x + card.stackOffsetX + half)
+            }
+        }
         stackView.transform = CGAffineTransform(
-            translationX: -(view.bounds.width * 1.2 + 60), y: 0)
+            translationX: -(rightmost + 56), y: 0)
         backdropView.effect = nil
+        backdropImageView.alpha = 0
         dimView.alpha = 0
         frozenBackdrop?.alpha = 0
     }
@@ -1109,7 +1174,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         let picture = CGSize(width: width, height: (width / aspect).rounded())
         let cardHeight = header + picture.height
         return Metrics(pictureSize: picture, cardHeight: cardHeight,
-                       top: max(safe.top + 8, (size.height - cardHeight) / 2))
+                       // A header icon's height above centre, icon,
+                       // name and card together: one frame moves.
+                       top: max(safe.top + 8, (size.height - cardHeight) / 2
+                                - (HomeAppSwitcherCard.headerHeight - 1)))
     }
 
     /// Every card the same centred frame; the stack is transforms.
@@ -1504,8 +1572,21 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// glass. The shadow view's own alpha: its black ground
     /// stands under the picture either way, so nothing but the
     /// shadow itself comes and goes.
+    private var shadowBase: CGFloat = 1
+    private var bodyAlpha: CGFloat = 1
+
     func setShadowAlpha(_ alpha: CGFloat) {
-        shadowView.alpha = alpha
+        shadowBase = alpha
+        shadowView.alpha = alpha * bodyAlpha
+    }
+
+    /// The picture and its shadow softened by the stack, the
+    /// header untouched: the icon's own fade is the stack's
+    /// number exactly, never multiplied by this one.
+    func setBodyAlpha(_ alpha: CGFloat) {
+        bodyAlpha = alpha
+        pictureView.alpha = alpha
+        shadowView.alpha = shadowBase * alpha
     }
 
     /// A copy of this card's picture to grow into the app, or
@@ -2103,6 +2184,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                     // centre — no second entrance.
                     peekUp = false
                     let shown = HomeAppSwitcher.commitPeek()
+                    if !shown { HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.24) }
                     LCNavLog("[LCNav] switcher desktop peek committed edge=%@ shown=%@",
                              gesture.isLeft ? "left" : "right", shown ? "yes" : "no")
                 } else if peekUp {
@@ -2110,14 +2192,18 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                     HomeAppSwitcher.cancelPeek()
                 } else if armed, isEligible, HomeAppSwitcher.hasRunningCards {
                     let shown = HomeAppSwitcher.show()
+                    if !shown { HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.24) }
                     LCNavLog("[LCNav] switcher desktop hold released edge=%@ shown=%@",
                              gesture.isLeft ? "left" : "right",
                              shown ? "yes" : "no")
+                } else {
+                    HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.24)
                 }
             case .cancelled, .failed:
                 guard activePan === gesture else { return }
                 cancelDwell()
                 if peekUp { peekUp = false; HomeAppSwitcher.cancelPeek() }
+                HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.24)
                 holdArmed = false
                 firedThisTouch = false
                 activePan = nil
@@ -2174,6 +2260,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 // takes the pause back.
                 if travel < 8 || abs(translation.y) > 120 {
                     holdArmed = false
+                    HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.24)
                     LCNavLog("[LCNav] switcher desktop hold disarmed")
                 }
                 return
@@ -2205,7 +2292,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             }
             dwellWork = work
             if let work {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
             }
         }
 
@@ -2239,6 +2326,9 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             firedThisTouch = false
             holdArmed = true
             HomeAppSwitcher.pauseArmedHaptic()
+            // Blurred from the haptic, as in an app; the peek's
+            // cards stand in their own window over it.
+            HomeWallpaperLayer.shared.setDesktopBlur(true, duration: 0.22)
             LCNavLog("[LCNav] switcher desktop hold armed edge=%@",
                      edgePan.isLeft ? "left" : "right")
         }

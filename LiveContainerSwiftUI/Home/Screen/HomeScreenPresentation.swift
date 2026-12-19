@@ -47,6 +47,21 @@ struct HomeScreenPresentation: ViewModifier {
                     .navigationTransition(.zoom(sourceID: cover.sourceID, in: zoomNamespace))
                     .presentationBackground(.clear)
             }
+            // A guest's zoom over the same blurred desktop a
+            // built-in screen gets (HomeScreenView): pictured as
+            // the cover opens, in with the zoom where the setting
+            // allows, out as it leaves. Small and split windows
+            // raise no cover and keep the plain desktop.
+            .onChange(of: guestCover.cover?.id) { _, coverID in
+                if coverID != nil {
+                    HomeWallpaperLayer.shared.captureDesktopBlur()
+                    if HomeWallpaperLayer.zoomBlurEnabled {
+                        HomeWallpaperLayer.shared.setDesktopBlur(true, duration: 0.38)
+                    }
+                } else if !HomeAppSwitcher.isShown {
+                    HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.35)
+                }
+            }
         } else if SharedModel.isPhone {
             content.sheet(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
                 HomePresentedScreenView(screen: screen)

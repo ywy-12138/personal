@@ -1298,7 +1298,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// the timer, which cancels it whole.
     /// The desktop's own edge, in HomeAppSwitcher, keeps its own
     /// copy of the number and must be moved with this one.
-    private static let dwellDuration: TimeInterval = 0.14
+    private static let dwellDuration: TimeInterval = 0.12
     private var dwellWork: DispatchWorkItem?
     private var dwellGeneration = 0
     private var dwellAnchor: CGPoint?
@@ -1382,6 +1382,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // disarmed by the lift itself.
             if travel < 10 {
                 holdArmed = false
+                HomeWallpaperLayer.shared.restoreDesktopBlurForCover()
                 LCNavLog("[LCNav] %@ hold disarmed: pulled back to the rim travel=%.0f", diagnosticLabel, travel)
             } else {
                 armedScale = currentScale
@@ -1496,6 +1497,13 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         armedScale = currentScale
         onHoldArmedMoved?(currentScale, heldRect())
         HomeAppSwitcher.pauseArmedHaptic()
+        // The ground blurs from the haptic itself, not from the
+        // release: the same still picture the cards will stand
+        // on, faded in under the held screen (already standing
+        // where the zoom-blur setting put it there, in which
+        // case this changes nothing). Taken back whole if the
+        // pause is — rim, refusal or a close.
+        HomeWallpaperLayer.shared.setDesktopBlur(true, duration: 0.22)
         LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f; picture still the finger's",
                  diagnosticLabel, startEdge == .left ? "left" : "right",
                  travel, currentScale)
@@ -1550,6 +1558,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // so it cannot show behind them either.
         guard onHold?(armedScale) == true else {
             holdConsumed = false
+            HomeWallpaperLayer.shared.restoreDesktopBlurForCover()
             LCNavLog("[LCNav] %@ hold declined at release; ordinary release runs", diagnosticLabel)
             return false
         }
@@ -2011,6 +2020,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 let travel = edge == .left ? point.x - startPoint.x : startPoint.x - point.x
                 if travel < 10 {
                     holdArmed = false
+                    HomeWallpaperLayer.shared.restoreDesktopBlurForCover()
                     LCNavLog("[LCNav] %@ hold cancelled at release: back on the rim travel=%.0f",
                              diagnosticLabel, travel)
                 }
@@ -2093,6 +2103,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     || (travel >= 36 && currentVelocity <= -1.8)
                 if committed {
                     progress = max(progress, 1)
+                    // Home for good: the blurred desktop clears
+                    // on the dismissal's own clock, so the icon
+                    // lands on the sharp desktop. A spring-back
+                    // leaves it standing, as the cover does.
+                    HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.45)
                     onCommitted?()
                     currentVelocity = min(currentVelocity, -2.5)
                     LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f tv=(%.0f,%.0f) decision=close-now",

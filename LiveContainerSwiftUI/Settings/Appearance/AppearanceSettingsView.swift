@@ -25,6 +25,11 @@ struct AppearanceSettingsView: View {
     /// follows.
     @AppStorage(HomeDockRecents.settingKey) private var showsDockRecents = true
 
+    /// The desktop blurred behind a screen zooming out of its
+    /// icon and back home. On until turned off; the app
+    /// switcher's ground is blurred either way.
+    @AppStorage(HomeWallpaperLayer.zoomBlurKey) private var zoomBackdropBlur = true
+
     var body: some View {
         List {
             Section {
@@ -38,6 +43,12 @@ struct AppearanceSettingsView: View {
                 Toggle("zc.settings.appearance.homeButtonInApps".loc, isOn: $showsHomeButtonInApps)
             } footer: {
                 Text("zc.settings.appearance.homeButtonInAppsFooter".loc)
+            }
+
+            Section {
+                Toggle("zc.settings.appearance.zoomBlur".loc, isOn: $zoomBackdropBlur)
+            } footer: {
+                Text("zc.settings.appearance.zoomBlurFooter".loc)
             }
 
             if !SharedModel.isPhone {

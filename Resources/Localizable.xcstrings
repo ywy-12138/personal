@@ -38155,6 +38155,42 @@
         }
       }
     },
+    "zc.settings.appearance.zoomBlur": {
+      "comment": "Settings > Appearance: switch that blurs the Home Screen behind a screen zooming out of its icon and back.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blur Background When Opening Apps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开与返回时模糊背景"
+          }
+        }
+      }
+    },
+    "zc.settings.appearance.zoomBlurFooter": {
+      "comment": "Settings > Appearance: footer under the Blur Background When Opening Apps switch.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blurs the Home Screen behind an app or screen as it opens from its icon and as you swipe back home. The app switcher is blurred either way."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App 或界面从图标打开、以及边缘滑动返回桌面时，背景桌面会模糊。多任务卡片背景不受此开关影响。"
+          }
+        }
+      }
+    },
     "zc.settings.appearance.homeButtonInApps": {
       "comment": "Settings > Appearance: switch that shows the Home button over the apps zContainer opens.",
       "extractionState": "manual",

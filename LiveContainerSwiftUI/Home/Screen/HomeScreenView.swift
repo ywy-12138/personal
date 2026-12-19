@@ -49,6 +49,22 @@ struct HomeScreenView: View {
                 // out of its icon. The wallpaper, under the Home Screen, is
                 // enlarged slightly with that zoom, and comes back with it.
                 HomeWallpaperLayer.shared.setScreenZoom(progress: screenID == nil ? 0 : 1, animated: true)
+                // The blurred desktop under the zoom, Settings,
+                // Sources and an app's settings alike: pictured
+                // as the screen opens (the switcher may want the
+                // same picture later, setting or not), faded in
+                // with the zoom where the setting allows, and out
+                // as the screen goes home. A swipe that springs
+                // back changes no state here, so the blur simply
+                // stands; an edge pause brings its own.
+                if screenID != nil {
+                    HomeWallpaperLayer.shared.captureDesktopBlur()
+                    if HomeWallpaperLayer.zoomBlurEnabled {
+                        HomeWallpaperLayer.shared.setDesktopBlur(true, duration: 0.38)
+                    }
+                } else {
+                    HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.35)
+                }
             }
             .onAppear {
                 HomeWallpaperLayer.shared.setScreenZoom(progress: model.presentedScreen == nil ? 0 : 1, animated: false)
