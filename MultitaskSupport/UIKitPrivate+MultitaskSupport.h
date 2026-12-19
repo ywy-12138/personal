@@ -345,7 +345,13 @@ void UIKitFixesInit(void);
 /// release only lands if that generation is still the standing
 /// foreground hold, so a stale timer can never lift a newer hold or
 /// the background hold that replaced it. The background hold stays
-/// until cleared by a reopen. Clearing returns whether a hold stood.
+/// until cleared by a reopen; clearing takes off a background
+/// hold only (a foreground one is a switch still in flight, on
+/// its own timer) and returns whether one stood. The doors a hold
+/// guards are found on the class at runtime, not listed: the
+/// header list never had activate:, pb_activate:, pb_update:,
+/// updateUISettingsWithBlock: or updateSettings:, which are the
+/// ones the hosting controller writes through.
 NSUInteger LCSceneHoldForeground(FBScene *scene);
 void LCSceneHoldBackground(FBScene *scene);
 BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);

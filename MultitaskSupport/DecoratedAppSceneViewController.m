@@ -465,8 +465,9 @@ static CGFloat LCSplitRatio = 0.5;
 - (void)lc_applyLeftEdgeStripVisibility;
 - (void)lc_finishZoomPresentation:(LCZoomSnapshotViewController *)vc;
 - (void)lc_clearZoomHiddenIconIfOwn;
-- (void)lc_beginSceneForegroundHold;
+- (NSUInteger)lc_beginSceneForegroundHold;
 - (void)lc_scheduleSceneForegroundHoldReleaseAfter:(NSTimeInterval)delay;
+- (void)lc_scheduleSceneForegroundHoldReleaseGeneration:(NSUInteger)generation after:(NSTimeInterval)delay;
 - (void)lc_clearSceneHoldForReopen;
 - (void)showSplitPickerForOtherHalf;
 - (void)dismissSplitPicker;
@@ -2361,6 +2362,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // snapped or maximized, or a default centred small window when
 // there is none.
 - (void)restoreSmallWindow {
+    // The menu's small window is the green dot's shrink by another
+    // name, and stands under the same hold from before the cover
+    // comes down or the frame moves (see maximizeWindow).
+    NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
     if (self.zoomSnapshotVC) {
         __weak typeof(self) weakSelf = self;
         [self lc_dismissZoomAnimated:NO goesHome:NO completion:^{
@@ -2403,6 +2408,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self.view.superview bringSubviewToFront:self.view];
     [self refreshSplitDivider];
     self.isWindowFrameTransitioning = YES;
+    // The resize sync inside the animation, not debounced into it
+    // (see maximizeWindow).
+    self.appSceneVC.shouldSkipDebounceOnce = YES;
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.frame = frame;
         self.view.layer.borderWidth = 1;
@@ -2422,6 +2430,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
+        [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
     }];
 }
 
@@ -2698,11 +2707,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// (UIKitHooks.m), so the guest is simply never told it left.
 /// Geometry still flows, so the resize itself — and any hitch the
 /// guest's own relayout makes of it — is untouched.
-- (void)lc_beginSceneForegroundHold {
+- (NSUInteger)lc_beginSceneForegroundHold {
     self.zoomForegroundHoldGeneration = LCSceneHoldForeground(self.appSceneVC.presenter.scene);
     if (self.zoomForegroundHoldGeneration == 0) {
         LCNavLogF(@"[LCNav] scene foreground hold: no scene yet bundleId=%@", self.appSceneVC.bundleId);
     }
+    return self.zoomForegroundHoldGeneration;
 }
 
 /// The hold lifted a beat after the window stands where it is going,
@@ -2713,7 +2723,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// background diff the hold swallowed is written once, unheld, so
 /// the system's foreground diff on return still lands.
 - (void)lc_scheduleSceneForegroundHoldReleaseAfter:(NSTimeInterval)delay {
-    NSUInteger generation = self.zoomForegroundHoldGeneration;
+    [self lc_scheduleSceneForegroundHoldReleaseGeneration:self.zoomForegroundHoldGeneration after:delay];
+}
+
+/// The same release, for a generation the caller took itself: a
+/// green-dot switch whose cover then opens a newer hold must not
+/// have its timer lift the cover's — this one simply finds its
+/// generation gone and does nothing, and a switch no cover follows
+/// (refused, Reduce Motion, a small window) is still released.
+- (void)lc_scheduleSceneForegroundHoldReleaseGeneration:(NSUInteger)generation after:(NSTimeInterval)delay {
     if (generation == 0) return;
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -3591,6 +3609,19 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // screen (a split window returns to its half, a small one to its
 // frame). The menu's 小窗 always lands on the small window.
 - (void)maximizeWindow {
+    // Held in the foreground from before anything moves, either
+    // way. This switch used to stand under no hold at all: growing,
+    // the first hold opened only in the cover swap after the frame
+    // animation had already landed, so whatever the hosting
+    // controller answered the resize, the corners and the safe-area
+    // change with — a deactivation, a background diff — reached the
+    // guest unanswered and a playing video paused, then resumed on
+    // the swap's pin. Shrinking with no cover up had no hold from
+    // end to end. With a cover up the dismissal and the recursive
+    // call below each open a newer generation over this one, which
+    // is why the releases name theirs. A hidden window is not
+    // woken: whatever is placing it, it is not on stage.
+    NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
     [self cancelLightsAutoDismiss];
     [self hideSnapPreview];
     [self dismissSplitPicker];
@@ -3624,6 +3655,17 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self refreshSplitDivider];
         __weak typeof(self) weakSelf = self;
         self.isWindowFrameTransitioning = YES;
+        // The guest told its new size inside the animation, not 50ms
+        // into it. On the hosting-controller path the settings write
+        // below only sets the content view to the scene's old frame;
+        // the real resize is the layout callback's frame sync, and
+        // debounced it landed a twentieth of a second into a 0.3s
+        // animation as one unanimated jump of the whole guest —
+        // the visible hitch in the middle of every switch. Skipping
+        // the debounce once runs that sync from layoutIfNeeded
+        // inside the animation block, so the guest's frame animates
+        // with the window's.
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.view.frame = newFrame;
             self.view.layer.borderWidth = 1;
@@ -3650,6 +3692,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [self updateLightsVisibility];
             [self refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
+            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
         }];
     } else {
         if (self.isStashed) {
@@ -3661,6 +3704,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [self updateOriginalFrame];
         }
         self.isWindowFrameTransitioning = YES;
+        // As shrinking above: the resize sync inside the animation,
+        // never a debounced jump 50ms into it.
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.isMaximized = YES;
             [self setLightsExpanded:NO animated:NO];
@@ -3698,6 +3744,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             // promoted, a split picker cancelled: the presentation and its
             // edge swipes go up under the settled window, unanimated.
             [self lc_syncZoomPresentationForFullScreen];
+            // A cover that went up opened its own generation and
+            // releases that; this timer then finds nothing of its
+            // own. No cover (refused, no icon, Reduce Motion) and
+            // this is the release.
+            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
         }];
     }
 }

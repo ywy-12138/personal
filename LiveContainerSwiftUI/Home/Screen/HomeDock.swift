@@ -71,10 +71,10 @@ struct HomeDock: View {
                     // Place with an offset, not `.position`: `.position` gives
                     // the cell a screen-sized layout frame, so UIKit anchored
                     // its context-menu preview near the middle of the display
-                    // instead of over the dock slot. Align the top of the
-                    // cell's icon (not the whole label-tall cell) with the
-                    // dock slot.
-                    .offset(x: center.x - iconMetrics.cellWidth / 2,
+                    // instead of over the dock slot. The cell is the bare
+                    // icon (no reserved label height; see HomeIconCell), so
+                    // its bounds are the slot itself.
+                    .offset(x: center.x - iconMetrics.iconSize / 2,
                             y: center.y - iconMetrics.iconSize / 2)
             }
         }
@@ -135,7 +135,7 @@ struct HomeDock: View {
                     cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics, contentScale: contentScale)
                         .padDockReflowing { icon in
                             let center = place(at: placement.slot.dockIndex, in: dock)
-                            icon.offset(x: center.x - iconMetrics.cellWidth / 2,
+                            icon.offset(x: center.x - iconMetrics.iconSize / 2,
                                         y: center.y - iconMetrics.iconSize / 2)
                         }
                 }
@@ -147,7 +147,7 @@ struct HomeDock: View {
                         .transition(.scale(scale: HomeDesign.padDockRecentHiddenScale).combined(with: .opacity))
                         .padDockReflowing { icon in
                             let center = place(at: index, in: dock)
-                            icon.offset(x: center.x - iconMetrics.cellWidth / 2,
+                            icon.offset(x: center.x - iconMetrics.iconSize / 2,
                                         y: center.y - iconMetrics.iconSize / 2)
                         }
                 }

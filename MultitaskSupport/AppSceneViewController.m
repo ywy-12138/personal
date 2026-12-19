@@ -531,6 +531,21 @@
     // No presenter (the guest has exited, or has not landed yet):
     // nothing to pin, and no scene to wake.
     if(!self.presenter.scene) return;
+    // Already foreground and active: nothing to pin, and no diff
+    // sent for it. A window switch calls this at every step of the
+    // swap (adopted, cleaned up, settled), and under the hold the
+    // scene is already standing there at each of them — three
+    // settings updates for nothing, in the turns the guest is
+    // relaying itself out at a new size, read on device as part of
+    // the switch's hitch. A scene really left in the background or
+    // deactivated still gets the write, which is the case this
+    // exists for.
+    id current = [self.presenter.scene settings];
+    if([current respondsToSelector:@selector(isForeground)] && [current isForeground]
+       && (![current respondsToSelector:@selector(deactivationReasons)]
+           || [current deactivationReasons] == 0)) {
+        return;
+    }
     [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
         settings.foreground = YES;
         settings.deactivationReasons = 0;

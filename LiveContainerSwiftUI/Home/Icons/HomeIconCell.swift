@@ -115,11 +115,19 @@ struct HomeIconCell: View {
             }
         }
         .buttonStyle(HomeIconButtonStyle())
-        // Give dock icons the same top-aligned cell bounds as page icons:
-        // the context menu lifts the whole cell snapshot, so the empty space
-        // where a label would sit keeps the icon itself in its dock slot
-        // instead of being pushed upward above the finger.
-        .frame(width: metrics.cellWidth, height: metrics.cellHeight, alignment: .top)
+        // The bounds the context menu lifts are exactly what is drawn: an
+        // icon with its name on a page, the bare icon in the dock, as a
+        // folder's and a widget's menus lift only their tile (their names
+        // are overlays, outside the tile's bounds). Reserving an empty
+        // label's height under a dock icon did the opposite of anchoring
+        // it: the dock icon itself ends just inside the bottom safe area
+        // (2.7 points inside it on a 402x874 screen), but the label-tall
+        // cell reached 16.6 points past it, and the system clamps the
+        // whole lifted preview back inside the safe area, so the icon
+        // visibly jumped up out of its slot when its menu opened.
+        .frame(width: showsLabel ? metrics.cellWidth : metrics.iconSize,
+               height: showsLabel ? metrics.cellHeight : metrics.iconSize,
+               alignment: .top)
         .accessibilityLabel(title)
         .homeIconMoveActions(for: item, isEnabled: !isRecent)
         .contentShape(.contextMenuPreview, previewShape)
@@ -207,7 +215,7 @@ struct HomeIconCell: View {
     /// The icon's center in this view, which it grows and shrinks and
     /// jiggles around.
     private var iconAnchor: UnitPoint {
-        UnitPoint(x: 0.5, y: metrics.iconSize / 2 / metrics.cellHeight)
+        showsLabel ? UnitPoint(x: 0.5, y: metrics.iconSize / 2 / metrics.cellHeight) : .center
     }
 
     /// How big the icon shows while a dragged icon hovers over it to go in: a
@@ -243,7 +251,7 @@ struct HomeIconCell: View {
 
     /// Where the icon's left edge is in this view.
     private var iconLeft: Double {
-        (metrics.cellWidth - metrics.iconSize) / 2
+        showsLabel ? (metrics.cellWidth - metrics.iconSize) / 2 : 0
     }
 
     /// A number that stays the same for this icon, so it always jiggles its
