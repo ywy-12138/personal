@@ -1167,7 +1167,7 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         copy.isAdditive = false
         copy.isCumulative = false
         copy.fillMode = .both
-        copy.removedOnCompletion = true
+        copy.isRemovedOnCompletion = true
         let begin: CFTimeInterval
         if motion.animation.beginTime != 0 {
             begin = motion.layer.convertTime(motion.animation.beginTime, to: nil)
