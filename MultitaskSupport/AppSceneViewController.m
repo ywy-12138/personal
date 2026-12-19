@@ -514,6 +514,17 @@
     }
 }
 
+- (void)lc_pinSceneForeground {
+    // No presenter (the guest has exited, or has not landed yet):
+    // nothing to pin, and no scene to wake.
+    if(!self.presenter.scene) return;
+    [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+        settings.foreground = YES;
+        settings.deactivationReasons = 0;
+    }];
+    NSLog(@"[LCNav] scene pinned foreground bundleId=%@", self.bundleId);
+}
+
 - (void)viewDidMoveToWindow:(UIWindow *)newWindow shouldAppearOrDisappear:(BOOL)appear {
     [super viewDidMoveToWindow:newWindow shouldAppearOrDisappear:appear];
     if(!newWindow) {

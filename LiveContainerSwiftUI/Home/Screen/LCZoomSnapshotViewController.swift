@@ -345,11 +345,14 @@ final class LCZoomSnapshotViewController: UIViewController {
             didPresent = true
             onPresented?()
         }
-        // Settled, entrance or spring-back alike: the edges are live.
-        mirror.edgeInteractionEnabled = true
+        // Settled, entrance or spring-back alike: the edges are live,
+        // the pan cache is settled on a scan of the finished
+        // presentation, and the pinch scan asks now rather than on a
+        // timer that could land mid-swipe.
         if let window = view.window {
             mirror.install(in: window, presentedController: self)
         }
+        mirror.presentationSettled(in: view.window)
     }
 
     /// The window finished the open itself (its timeout found the cover up
@@ -358,7 +361,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// here — the caller is that report's own work.
     @objc func notePresentationSettled() {
         didPresent = true
-        mirror.edgeInteractionEnabled = true
+        mirror.presentationSettled(in: viewIfLoaded?.window)
     }
 
     // MARK: - How a close gesture settled

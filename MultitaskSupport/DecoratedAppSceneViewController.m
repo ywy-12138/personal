@@ -440,6 +440,7 @@ static CGFloat LCSplitRatio = 0.5;
 + (NSArray<DecoratedAppSceneViewController *> *)lc_allWindows;
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion;
 - (void)lc_cleanupZoomGoesHome:(BOOL)goesHome;
+- (void)lc_settleZoomSwapShield:(UIView *)shield host:(UIView *)host attemptsLeft:(NSInteger)attemptsLeft completion:(void (^)(void))completion;
 - (void)lc_syncZoomPresentationForFullScreen;
 - (void)lc_layoutZoomEdgeStrips;
 - (CGRect)lc_validatedZoomIconRectInWindow:(UIWindow *)window;
@@ -2743,18 +2744,54 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [MultitaskDockManager shared].zoomPresentationCount++;
     }
     [self lc_installZoomEdgeStrips];
-    [self lc_hideSiblingsForZoom];
-    self.view.hidden = YES;
-    // The window is adopted by the snapshot controller while nothing of it
-    // shows, not after the entrance: re-parenting a visible guest scene at
-    // the end of the zoom is a flash of whatever was under it.
-    [self lc_adoptIntoZoomPresentation];
+    // A window already full screen and showing (the green dot, a promoted
+    // partner, a cancelled split picker) is not opening — only its cover
+    // is. Hiding it, adopting it into a controller not yet in any window
+    // and waiting for SwiftUI to put that cover up took the guest out of
+    // the window across runloops with its view hidden, and UIKit answered
+    // with a background diff: the screen flashed and a playing video
+    // paused. So the live window stays exactly where and as it is, the
+    // cover (carrying a picture of this instant) goes up over it
+    // unanimated, and lc_finishZoomPresentation adopts it in the same
+    // turn the cover reports itself up. Siblings stay too: a full-screen
+    // cover takes the stage out of the window anyway, a close gesture
+    // hides them itself, and the finish has nothing to restore. The
+    // strips are already in, as they must be — the mirror knows a guest
+    // cover by them from viewWillAppear on, and its gate is shut until
+    // the cover settles.
+    BOOL liveSwap = !animated && !self.view.hidden;
+    NSLog(@"[LCNav] zoom open animated=%@ liveSwap=%@", animated ? @"yes" : @"no", liveSwap ? @"yes" : @"no");
+    if (!liveSwap) {
+        [self lc_hideSiblingsForZoom];
+        self.view.hidden = YES;
+        // The window is adopted by the snapshot controller while nothing of it
+        // shows, not after the entrance: re-parenting a visible guest scene at
+        // the end of the zoom is a flash of whatever was under it.
+        [self lc_adoptIntoZoomPresentation];
+    }
     if (![[LCZoomCoverState shared] presentController:vc sourceID:sourceID animated:animated]) {
         // The cover refused (another landed first): tear this down and
         // simply show the window, never strand it adopted and hidden.
         self.zoomSnapshotVC = nil;
         [self lc_cleanupZoomGoesHome:NO];
         return;
+    }
+    if (liveSwap) {
+        // The live window is waiting under (or, full-screen cover up,
+        // out of the window behind) a still picture, so its finish must
+        // not wait on a three-second timeout if only the appearance
+        // report went missing: half a second on, a cover in the window
+        // still presenting is finished here. lc_finishZoomPresentation
+        // is once-only, so a real report landing first makes this a
+        // no-op, and a cover not in the window is the timeout's below.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            typeof(self) strongSelf = weakSelf;
+            LCZoomSnapshotViewController *presented = weakVC;
+            if (!strongSelf || !presented || strongSelf.zoomSnapshotVC != presented || !strongSelf.zoomPresenting) return;
+            if (!presented.view.window) return;
+            NSLog(@"[LCNav] live swap finish insurance fired");
+            [strongSelf lc_finishZoomPresentation:presented];
+        });
     }
     // A presentation whose completion never lands must not wedge this
     // window: `zoomPresenting` stuck on refuses every later open, which
@@ -2913,6 +2950,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (self.parentViewController == vc) {
         [vc.view bringSubviewToFront:self.view];
         self.appSceneVC.delegate = self;
+        [self.appSceneVC lc_pinSceneForeground];
         return;
     }
     if (self.parentViewController) self.zoomStageParent = self.parentViewController;
@@ -2928,6 +2966,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // of a retain cycle when a window really closes); this window never left
     // the stage, so it goes straight back.
     self.appSceneVC.delegate = self;
+    // And whatever background diff that instant out of the window earned
+    // the guest is answered in the same turn: this window is full screen
+    // and in front, and its video does not pause for changing parents.
+    [self.appSceneVC lc_pinSceneForeground];
+    NSLog(@"[LCNav] zoom swap adopted into cover, coverInWindow=%@", vc.view.window ? @"yes" : @"no");
 }
 
 /// The presentation is gone: this window goes back to the Home Screen
@@ -2979,6 +3022,60 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [vc updateSnapshot:[self lc_captureZoomSnapshot]];
         [self lc_hideSiblingsForZoom];
     }
+    UIWindow *window = vc.view.window ?: self.view.window;
+    if (!animated && !goesHome && window) {
+        // Full screen to a small window, a half or picture in picture:
+        // the app never leaves, so nothing about this may look like
+        // leaving. The old path hid the live window, dismissed the
+        // cover and only cleaned up in a completion a runloop or more
+        // later — the guest out of the window and hidden across that
+        // gap, which UIKit answered with a background diff: a flash, a
+        // hitch, a playing video paused. Here the swap is one turn:
+        // the window is back on the stage, visible, before the cover is
+        // even asked to go, the scene is pinned foreground, and the
+        // caller's completion runs exactly once, from exactly one of
+        // the two branches below (the cover's own dismissal is handed
+        // no completion at all, so its onDismiss and its fallback have
+        // nothing to run twice). Cleanup cannot re-enter this: the
+        // snapshot controller was cleared above, so anything it calls
+        // that asks for a dismissal finds no presentation.
+        UIView *host = [MultitaskDockManager shared].windowHostingView;
+        BOOL hostInWindow = host.window != nil;
+        NSLog(@"[LCNav] zoom swap down hostInWindow=%@ viewHidden=%@",
+              hostInWindow ? @"yes" : @"no", self.view.hidden ? @"yes" : @"no");
+        if (hostInWindow) {
+            // The stage never left the window: the live window moves
+            // onto it in this turn, the now-empty cover is hidden so
+            // SwiftUI taking its time over the removal shows nothing,
+            // and the caller places the window at once.
+            [self lc_cleanupZoomGoesHome:NO];
+            vc.view.hidden = YES;
+            [vc dismissZoomAnimated:NO completion:nil];
+            [self.appSceneVC lc_pinSceneForeground];
+            if (completion) completion();
+            return;
+        }
+        // A full-screen cover took the presenter — stage and all — out
+        // of the window, so the stage only returns when SwiftUI takes
+        // the cover down. A picture of the window as it is this instant
+        // stands in the window for that gap (never a flash of desktop,
+        // never the cover's older picture), the live window is put back
+        // on the stage and pinned foreground in this same turn, and the
+        // shield comes down the moment the stage is in the window again.
+        UIView *shield = self.view.hidden ? nil : [self pictureOfWindow];
+        if (shield) {
+            if (self.view.superview) {
+                shield.frame = [self.view.superview convertRect:self.view.frame toView:window];
+            }
+            shield.userInteractionEnabled = NO;
+            [window addSubview:shield];
+        }
+        [self lc_cleanupZoomGoesHome:NO];
+        [self.appSceneVC lc_pinSceneForeground];
+        [vc dismissZoomAnimated:NO completion:nil];
+        [self lc_settleZoomSwapShield:shield host:host attemptsLeft:20 completion:completion];
+        return;
+    }
     self.view.hidden = YES;
     __weak typeof(self) weakSelf = self;
     [vc dismissZoomAnimated:animated completion:^{
@@ -2986,6 +3083,32 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         if (strongSelf) [strongSelf lc_cleanupZoomGoesHome:goesHome];
         if (completion) completion();
     }];
+}
+
+/// The stage coming back under a dismissed full-screen cover, watched a
+/// frame at a time: the snapshot shield comes down, the scene is pinned
+/// foreground again now that its view is really in the window, and the
+/// caller's completion runs — once, here or at the deadline, never
+/// wedged behind a stage that does not return.
+- (void)lc_settleZoomSwapShield:(UIView *)shield host:(UIView *)host attemptsLeft:(NSInteger)attemptsLeft completion:(void (^)(void))completion {
+    if (host.window || attemptsLeft <= 0) {
+        NSLog(@"[LCNav] zoom swap settled hostInWindow=%@ attemptsLeft=%ld",
+              host.window ? @"yes" : @"no", (long)attemptsLeft);
+        [shield removeFromSuperview];
+        [self.appSceneVC lc_pinSceneForeground];
+        if (completion) completion();
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.016 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) {
+            [shield removeFromSuperview];
+            if (completion) completion();
+            return;
+        }
+        [strongSelf lc_settleZoomSwapShield:shield host:host attemptsLeft:attemptsLeft - 1 completion:completion];
+    });
 }
 
 /// Closes through the system: the picture shrinks into the icon, the same
