@@ -81,111 +81,42 @@ static const CGFloat LCStashReturnMargin = 6.0;
 static const NSTimeInterval LCDockAnimationDuration = 0.45;
 static const CGFloat LCDockFadeShare = 0.35;
 // The quick bar off, a small window goes into its Home Screen icon
-// the macOS way (the genie, 神奇缩放): its picture cut into strips,
-// the edge nearest the icon setting off first and stretching toward
-// it while the far edge still stands wide, the whole sheet funnelling
-// in. One flattened picture of the window, shared by every strip
-// layer through its contentsRect: the first version took one whole
-// snapshot view per strip, and a snapshot view is not a picture but
-// a cloned layer tree — the guest's remote host layer and the
-// traffic lights' live glass backdrop in every one of the 28, each
-// clipped to a band and group-faded, so the render server
-// composited the remote scene and re-blurred the glass 28 times a
-// frame on top of 28 synchronous captures before the first one.
-// That, with the shape sampled only every 18ms and strips that
-// could only scale (a staircase whenever the icon stood off to one
-// side), was the stutter and the un-Mac-like sheet on device. Now
-// the render server gets cropped bands, 28 plain layers showing
-// bands of it, and keyframes denser than a 120Hz frame, each strip
-// the exact trapezoid between its two edges. Snapshot views remain
-// only as the fallback for a flattened picture that comes back
-// without the guest in it, and fewer of them.
-static const NSInteger LCGenieStripCount = 28;
-static const NSInteger LCGenieSnapshotStripCount = 16;
-static const NSTimeInterval LCGenieDuration = 0.70;
-// Samples handed to the layers as keyframes: 61 over 0.70s; the
-// render server interpolates between them at up to 120Hz (the
-// animations ask for that rate explicitly), so the steps between
-// them never land on screen as a change of speed.
-static const NSInteger LCGenieSampleCount = 61;
+// the macOS way (the genie, 神奇缩放) -- as ONE picture, not a sheet
+// of strips. The strip versions stuttered frame by frame on device
+// twice over (48 bands, then fewer in two stages), and the cost was
+// structural, not a parameter: the flattened picture of a remote
+// guest scene can come back without the guest in it, and the
+// fallback then animated two dozen live snapshot trees -- the
+// guest's remote host layer and the traffic lights' glass backdrop
+// cloned per band, each clipped and group-faded, so the render
+// server re-composited the remote scene and re-blurred the glass
+// per band per frame -- on top of a synchronous drawViewHierarchy
+// capture on the main thread before the first frame and well over
+// ten thousand keyframe values (bands x position/transform/opacity
+// x samples, every transform a perspective matrix for the server
+// to decompose) in one transaction. No layout ran per frame and
+// the guest itself was hidden; the sheet alone was the load.
+//
+// So the shape is carried by a single quad instead: the same one
+// snapshot picture the dock flyer already animates smoothly
+// (pictureOfWindow), its leading edge setting off first, stretching
+// to the icon and standing there icon-narrow as the neck while the
+// far edge still stands wide, then the far edge accelerating in --
+// a trapezoid with the genie's stretch, neck and suck, if not its
+// curved funnel. One layer tree, three keyframe animations, a few
+// dozen values, no capture beyond the snapshot the flyer takes:
+// smooth first, Mac-like as far as one quad goes.
+static const NSTimeInterval LCGenieDuration = 0.55;
+// Shape samples handed to the one layer as keyframes. The easings
+// below are smoothsteps, so linear steps between 17 samples over
+// 0.55s change speed by less than a frame can show; denser sampling
+// was the strip versions' habit and buys nothing on one quad.
+static const NSInteger LCGenieSampleCount = 17;
 
 /// Smoothstep, clamped: the genie's one easing, bent per edge below.
 static CGFloat LCGenieSmooth(CGFloat u) {
     u = MIN(MAX(u, 0), 1);
     return u * u * (3 - 2 * u);
-}
-
-/// The edges' travel easing: smoothstep diluted with linear.
-/// Pure smoothstep (worse, bent by powers, as this first shipped)
-/// peaks at half again the average speed inside a window already
-/// shorter than the whole trip, so the far edge crossed tens of
-/// points per displayed frame mid-flight — read on device as
-/// frame-by-frame stutter even with every frame delivered. The
-/// blend keeps soft ends at a peak near 1.35x average. Approach
-/// after the open-source genies (Ciechan/BCGenieEffect, MIT:
-/// slices animated by Core Animation over 0.7s; Harshil Shah's
-/// SpriteKit warp write-up and the macOS Dock's own two phases:
-/// bend the sides into a funnel, then drain through it) — no code
-/// copied, and no private CAMeshTransform, whose degenerate-mesh
-/// hangs and unverified iOS 27 ABI are not worth one draw call.
-static CGFloat LCGenieEase(CGFloat u) {
-    u = MIN(MAX(u, 0), 1);
-    return 0.3 * u + 0.7 * LCGenieSmooth(u);
-}
-
-/// Whether a flattened picture of the window has the guest in it.
-/// drawViewHierarchy is asked for a view whose app is a remote
-/// scene; should that scene ever be left out, what remains is the
-/// window's own system background with the lights at one corner and
-/// the resize arc at the other, so the middle of the picture is one
-/// flat colour. The middle is sampled small and counted against
-/// its own average: any real app screen — text, rows, a photo —
-/// puts far more than a few samples away from flat, and a genuinely
-/// blank app merely takes the snapshot fallback.
-static BOOL LCGeniePictureHasContent(UIImage *picture) {
-    CGImageRef image = picture.CGImage;
-    if (!image) return NO;
-    CGFloat width = CGImageGetWidth(image);
-    CGFloat height = CGImageGetHeight(image);
-    if (width < 8 || height < 8) return NO;
-    const size_t columns = 24;
-    const size_t rows = 24;
-    uint8_t pixels[24 * 24 * 4] = {0};
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = CGBitmapContextCreate(
-        pixels, columns, rows, 8, columns * 4, space,
-        (CGBitmapInfo)(kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big));
-    CGColorSpaceRelease(space);
-    if (!context) return YES;
-    // Clear of the top strip and lights, and of the resize arc.
-    CGImageRef middle = CGImageCreateWithImageInRect(
-        image, CGRectMake(width * 0.12, height * 0.16, width * 0.76, height * 0.68));
-    if (middle) {
-        CGContextDrawImage(context, CGRectMake(0, 0, columns, rows), middle);
-        CGImageRelease(middle);
-    }
-    CGContextRelease(context);
-    double sum[3] = {0, 0, 0};
-    NSInteger opaque = 0;
-    for (size_t i = 0; i < columns * rows; i++) {
-        if (pixels[i * 4 + 3] < 200) continue;
-        opaque++;
-        for (NSInteger channel = 0; channel < 3; channel++) {
-            sum[channel] += pixels[i * 4 + channel];
-        }
-    }
-    if (opaque < (NSInteger)(columns * rows) / 2) return NO;
-    NSInteger away = 0;
-    for (size_t i = 0; i < columns * rows; i++) {
-        if (pixels[i * 4 + 3] < 200) continue;
-        for (NSInteger channel = 0; channel < 3; channel++) {
-            if (fabs(pixels[i * 4 + channel] - sum[channel] / opaque) > 8) {
-                away++;
-                break;
-            }
-        }
-    }
-    return away >= 6;
 }
 // The gap between the two halves of a split screen, where the
 // divider pill sits. Kept narrow; the divider's touch area reaches
@@ -412,25 +343,20 @@ static CGFloat LCSplitRatio = 0.5;
 @property(nonatomic) UIVisualEffectView *stashTab;
 /// The picture of the window while it flies into the multitask dock.
 @property(nonatomic, weak) UIView *dockFlyer;
-/// The strips of the window's picture from the last genie into its
-/// Home Screen icon (the quick bar off), kept so the way back out is
-/// the same sheet poured in reverse. Kept rather than retaken: the
-/// window is hidden by then, and a snapshot of a hidden guest scene
-/// can come back blank (lc_captureZoomSnapshot keeps its last
-/// picture for the same reason). Bands of one flattened picture,
-/// so keeping them costs the one texture. Dropped once the window
-/// is back.
-@property(nonatomic) NSArray<UIView *> *lc_genieStrips;
-/// Whether those strips are horizontal bands (the icon mostly above
-/// or below the window) or vertical ones (mostly beside it).
-@property(nonatomic) BOOL lc_genieHorizontalStrips;
+/// The window's one picture from the last genie into its Home
+/// Screen icon (the quick bar off), kept so the way back out is the
+/// same trip in reverse. Kept rather than retaken: the window is
+/// hidden by then, and a snapshot of a hidden guest scene can come
+/// back blank (lc_captureZoomSnapshot keeps its last picture for
+/// the same reason). Dropped once the window is back.
+@property(nonatomic) UIView *lc_geniePicture;
 /// A genie back out of the icon is in flight: the window itself is
 /// still hidden under it, so a second icon tap must not start the
 /// restore again.
 @property(nonatomic) BOOL lc_genieRestoring;
-/// Which genie restore is the current one, so a completion from one
-/// whose animations were pulled out from under it cannot show or
-/// hide the window for its successor.
+/// Which genie trip is the current one, so the completion of a trip
+/// whose animations were pulled out from under it (a restore landing
+/// mid-minimize, say) cannot take the picture down for its successor.
 @property(nonatomic) NSUInteger lc_genieGeneration;
 /// A small window's entrance is running and its icon rect has not
 /// arrived yet (LCUtils sets it on the window it just got back, right
@@ -662,10 +588,7 @@ static CGFloat LCSplitRatio = 0.5;
 - (CGRect)lc_desktopIconRectInHost:(UIView *)hostView;
 - (CGRect)lc_minimizeTargetRectInHost:(UIView *)hostView;
 - (void)lc_growLiveWindowFromRect:(CGRect)icon;
-- (BOOL)lc_genieStripsAreHorizontalFromRect:(CGRect)windowRect toRect:(CGRect)icon;
-- (NSArray<UIView *> *)lc_captureGenieStripsHorizontal:(BOOL)horizontal;
-- (UIView *)lc_genieContainerWithStrips:(NSArray<UIView *> *)strips inHost:(UIView *)hostView;
-- (void)lc_animateGenieStrips:(NSArray<UIView *> *)strips horizontal:(BOOL)horizontal windowRect:(CGRect)windowRect iconRect:(CGRect)icon reverse:(BOOL)reverse completion:(void (^)(void))completion;
+- (void)lc_animateGeniePicture:(UIView *)picture windowRect:(CGRect)windowRect iconRect:(CGRect)icon reverse:(BOOL)reverse completion:(void (^)(void))completion;
 - (CGFloat)scaleIntoRect:(CGRect)rect;
 - (CGRect)stashArea;
 - (NSInteger)stashSideForVelocity:(CGPoint)velocity flung:(BOOL)flung;
@@ -3730,28 +3653,21 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // keeps zc's flyer into the bar exactly as it was, full screen
     // keeps the system's zoom (or, with no cover up, the flyer it
     // always had), and Reduce Motion and a missing icon keep the
-    // fade in place — so the picture taken here is strips only on
-    // the one path that deforms it.
+    // fade in place.
     CGRect windowRect = self.view.frame;
     BOOL genie = hostView && !self.isMaximized && !reduceMotion
         && !CGRectIsNull(icon)
         && ![MultitaskDockManager shared].isQuickBarEnabled;
-    UIView *flyer = nil;
+    // One snapshot picture either way -- the flyer's own. The genie
+    // deforms that one quad (lc_animateGeniePicture:); it takes no
+    // second capture, and nothing synchronous stands between the
+    // tap and the first frame but the snapshot the flyer always took.
+    UIView *flyer = hostView ? [self pictureOfWindow] : nil;
+    genie = genie && flyer != nil;
     if (genie) {
-        BOOL horizontal = [self lc_genieStripsAreHorizontalFromRect:windowRect toRect:icon];
-        NSArray<UIView *> *strips = [self lc_captureGenieStripsHorizontal:horizontal];
-        if (strips.count) {
-            // Kept for the way back out: hidden, the guest scene
-            // cannot be pictured again (lc_genieStrips).
-            self.lc_genieStrips = strips;
-            self.lc_genieHorizontalStrips = horizontal;
-            flyer = [self lc_genieContainerWithStrips:strips inHost:hostView];
-        } else {
-            genie = NO;
-        }
-    }
-    if (!flyer) {
-        flyer = hostView ? [self pictureOfWindow] : nil;
+        // Kept for the way back out: hidden, the guest scene cannot
+        // be pictured again (lc_geniePicture).
+        self.lc_geniePicture = flyer;
     }
     if (flyer) {
         // Over the other windows, under the dock it goes into.
@@ -3787,18 +3703,17 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // Dock. The window is already hidden and untouched, exactly
         // as under the flyer: no hold, no resize, a video in a small
         // window plays on behind the picture as it always has.
-        UIView *container = flyer;
-        [self lc_animateGenieStrips:self.lc_genieStrips
-                         horizontal:self.lc_genieHorizontalStrips
-                         windowRect:windowRect
-                           iconRect:icon
-                            reverse:NO
-                         completion:^{
-            // Only the container goes: the strips stay for the way
-            // back out. A restore that landed mid-flight has already
-            // taken this container down and reparented them, and
-            // removing it again is nothing.
-            [container removeFromSuperview];
+        [self lc_animateGeniePicture:flyer
+                          windowRect:windowRect
+                            iconRect:icon
+                             reverse:NO
+                          completion:^{
+            // Off the stage only: the picture stays in
+            // lc_geniePicture for the way back out. A restore that
+            // landed mid-flight superseded this trip, and the
+            // generation guard in lc_animateGeniePicture: keeps
+            // this completion from running at all then.
+            [flyer removeFromSuperview];
         }];
         return;
     }
@@ -3849,356 +3764,190 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 #pragma mark - The genie into the Home Screen icon (quick bar off)
 
-/// Horizontal bands when the icon is mostly above or below the
-/// window, vertical ones when it is mostly beside it: the strips
-/// always stack along the trip, so the edge nearest the icon can
-/// lead and the sheet funnels across it. A diagonal trip short of
-/// mostly-sideways keeps the bands a Mac's has.
-- (BOOL)lc_genieStripsAreHorizontalFromRect:(CGRect)windowRect toRect:(CGRect)icon {
-    CGFloat dx = fabs(CGRectGetMidX(icon) - CGRectGetMidX(windowRect));
-    CGFloat dy = fabs(CGRectGetMidY(icon) - CGRectGetMidY(windowRect));
-    return dy >= dx * 0.6;
-}
-
-/// The window flattened to one picture, corners and all, or nil
-/// when the flattening comes back without the guest in it
-/// (LCGeniePictureHasContent). drawViewHierarchy goes through the
-/// same render-server snapshot the snapshot view does, so the
-/// remote scene and the lights' glass are in it as they stood —
-/// but as pixels, once, where a snapshot view keeps both live.
-/// At the screen's own scale, so the first frame is the window
-/// sharp; standard range, so the one texture stays 8-bit.
-- (UIImage *)lc_genieFlattenedPicture {
-    CGRect bounds = self.view.bounds;
-    if (CGRectIsEmpty(bounds)) return nil;
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.opaque = NO;
-    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
-    CGFloat scale = self.view.window.screen.scale;
-    if (scale <= 0) scale = UIScreen.mainScreen.scale;
-    // 2x, not the screen's 3x: the picture is in motion and
-    // shrinking for its whole life, and 3x made every strip sample
-    // a ~1000x1400 texture (with trilinear mipmaps to build on the
-    // first frame) for sharpness no frame stands still to show.
-    format.scale = MIN(scale, 2);
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format];
-    __block BOOL drawn = NO;
-    UIView *view = self.view;
-    UIImage *picture = [renderer imageWithActions:^(UIGraphicsImageRendererContext *rendererContext) {
-        (void)rendererContext;
-        drawn = [view drawViewHierarchyInRect:bounds afterScreenUpdates:NO];
-    }];
-    return drawn && LCGeniePictureHasContent(picture) ? picture : nil;
-}
-
-/// The window's picture cut into strips. Each strip is a plain
-/// view whose layer holds its own band, cropped out of the one
-/// flattened 2x picture as a small image: no subview, no clipping,
-/// no mask, no shadow — the window's corners are pixels in the end
-/// strips already, and it casts no shadow to carry — so a frame of
-/// the genie is 28 small textured quads and nothing renders
-/// offscreen, the fade included, a lone layer's opacity being free
-/// where a clipped tree's was a pass per strip. Linear filtering
-/// only: the bands move and shrink for their whole life, and no
-/// mipmaps are asked for.
+/// The window's one picture between the window's rect and the
+/// icon's, deformed as a single quad -- into the icon, or in
+/// reverse back out of it, the same samples read the other way, so
+/// the way out is the way in undone and neither can drift from the
+/// other. Keyframes in the render server rather than a display link
+/// here: the desktop relayouts behind a minimize and a restore, and
+/// a main thread busy with that must not be able to hold a frame.
 ///
-/// A flattened picture without the guest falls back to what this
-/// file knows always has the app in it, a snapshot view per strip
-/// clipped to its band — fewer strips, since each is a live layer
-/// tree, but the same shape and the same keyframes either way.
-/// Nil when there is nothing to picture.
-- (NSArray<UIView *> *)lc_captureGenieStripsHorizontal:(BOOL)horizontal {
-    CGRect bounds = self.view.bounds;
-    if (CGRectIsEmpty(bounds)) return nil;
-    UIImage *picture = [self lc_genieFlattenedPicture];
-    NSInteger count = picture ? LCGenieStripCount : LCGenieSnapshotStripCount;
-    NSMutableArray<UIView *> *strips = [NSMutableArray arrayWithCapacity:count];
-    for (NSInteger i = 0; i < count; i++) {
-        CGRect band = horizontal
-            ? CGRectMake(0, bounds.size.height * i / count,
-                         bounds.size.width, bounds.size.height / count)
-            : CGRectMake(bounds.size.width * i / count, 0,
-                         bounds.size.width / count, bounds.size.height);
-        // Standing where the window stands, so even a frame shown
-        // before the animations land is the window in place.
-        UIView *strip = [[UIView alloc] initWithFrame:CGRectOffset(band, self.view.frame.origin.x, self.view.frame.origin.y)];
-        strip.userInteractionEnabled = NO;
-        if (picture) {
-            CALayer *layer = strip.layer;
-            // The band cropped out as its own small image, not the
-            // whole picture behind a contentsRect: a contentsRect
-            // still binds the full texture per layer, and trilinear
-            // minification (as first shipped) asks the render
-            // server for mipmaps of it before the first frame.
-            // A cropped band is a few dozen pixel rows, linear
-            // filtering is plenty while it moves.
-            CGFloat pictureScale = picture.scale;
-            CGRect pixelBand = CGRectMake(floor(band.origin.x * pictureScale),
-                                          floor(band.origin.y * pictureScale),
-                                          ceil(band.size.width * pictureScale),
-                                          ceil(band.size.height * pictureScale));
-            CGImageRef cropped = CGImageCreateWithImageInRect(picture.CGImage, pixelBand);
-            layer.contents = cropped ? (__bridge id)cropped : (__bridge id)picture.CGImage;
-            if (cropped) CGImageRelease(cropped);
-            layer.contentsScale = pictureScale;
-            layer.contentsGravity = kCAGravityResize;
-            layer.minificationFilter = kCAFilterLinear;
-            layer.magnificationFilter = kCAFilterLinear;
-            layer.allowsEdgeAntialiasing = NO;
-        } else {
-            UIView *snapshot = [self.view snapshotViewAfterScreenUpdates:NO];
-            if (!snapshot) return nil;
-            strip.clipsToBounds = YES;
-            snapshot.frame = CGRectMake(-band.origin.x, -band.origin.y,
-                                        bounds.size.width, bounds.size.height);
-            [strip addSubview:snapshot];
-        }
-        [strips addObject:strip];
-    }
-    NSLog(@"[LCGenie] flattened=%d strips=%ld", picture != nil, (long)strips.count);
-    return strips;
-}
-
-/// The sheet's carrier: the whole host, in the host's own
-/// coordinates (its bounds as well as its frame), so a strip's
-/// position is where it stands on the stage, and nothing of it
-/// takes a touch — the desktop under a genie is the desktop's.
-- (UIView *)lc_genieContainerWithStrips:(NSArray<UIView *> *)strips inHost:(UIView *)hostView {
-    UIView *container = [[UIView alloc] initWithFrame:hostView.bounds];
-    container.bounds = hostView.bounds;
-    container.userInteractionEnabled = NO;
-    for (UIView *strip in strips) {
-        [container addSubview:strip];
-    }
-    return container;
-}
-
-/// The sheet between the window's rect and the icon's, sampled and
-/// handed to the layers as keyframes — into the icon, or in reverse
-/// back out of it, the same samples read the other way, so the way
-/// out is the way in undone and neither can drift from the other.
-/// Keyframes in the render server rather than a display link here:
-/// the desktop relayouts behind a minimize and a restore, and a
-/// main thread busy with that must not be able to hold a frame of
-/// the sheet; sampled inside a 120Hz frame (LCGenieSampleCount),
-/// the server's linear steps between samples are never seen.
+/// The shape is worked out at the quad's two edges across the trip.
+/// The edge nearest the icon sets off at once, is stretched out to
+/// the icon by four fifths of the duration and stands there
+/// icon-narrow as the neck; the far edge barely moves for the first
+/// sixth, stays near the window's width while it stands, then
+/// accelerates in, so the picture first stretches, then is sucked
+/// through the neck rather than melted down evenly. Across the trip
+/// an edge gives up the window's width by how far it has actually
+/// travelled, the far edge later and sharper, and each edge's centre
+/// bends toward the icon's by its own progress -- wide where it
+/// still stands, icon-narrow at the neck, whichever way the icon
+/// lies, since the trip's axis is whichever the icon is mostly
+/// along and the leading end is whichever it is past. What one quad
+/// cannot do is curve: the funnel's sides are straight lines from
+/// the wide end to the neck where a Mac's bow inward. That is the
+/// settled trade -- the curved sheet was the stutter.
 ///
-/// The shape is a Mac's, worked out at the strips' edges, never per
-/// strip. Every edge has its own window of the duration: the edge
-/// nearest the icon sets off at once, stretched out fast and in the
-/// icon by about half time, where it stands as the neck; each edge
-/// behind it starts later and lands later, the far edge not moving
-/// in earnest for the first quarter and then accelerating in, so
-/// the sheet is sucked rather than melted. A few percent of the
-/// whole trip is shared by every edge early, so the window first
-/// leans toward the icon as one piece instead of a flap tearing
-/// off a frozen rectangle. Across the trip an edge gives up the
-/// window's width by how far it has actually travelled, late and
-/// then sharply, and its centre bends toward the icon a little
-/// ahead of the narrowing: wide where it still stands, curving in,
-/// icon-narrow at the neck — the funnel, whichever way the icon
-/// lies, since the strips stack along the trip and the leading end
-/// is whichever the icon is past.
+/// The quad is the exact trapezoid between its two edges -- shear
+/// for the centres standing apart, the perspective term for the
+/// widths differing (the perspective also foreshortens the picture
+/// toward the neck, which is most of the suck) -- and it ends as the
+/// picture squeezed exactly onto the icon's rect, fading only over
+/// the last tenth, where the icon's own art takes over; in reverse
+/// that is the first tenth, out of the art, the far edge shooting
+/// out first the way a Mac's does. Only the one layer's position,
+/// transform and opacity move: no bounds, no layout, the guest never
+/// re-laid out, and the picture's own size stays the size it was
+/// taken at, whatever rect it is poured between -- a window whose
+/// frame changed while it was away still lands exactly on it.
 ///
-/// A strip is the exact trapezoid between its two edges — shear for
-/// the centres standing apart, the perspective term for the widths
-/// differing — so neighbours share an edge to the point and the
-/// silhouette is one curve, where scaling alone left a staircase
-/// whenever the icon stood off to one side. It ends as the picture
-/// squeezed exactly onto the icon's rect, fading only over the last
-/// twelfth, where the icon's own art takes over; in reverse that is
-/// the first twelfth, out of the art, and the far edge shoots out
-/// first the way a Mac's does. Only layer position, transform and
-/// opacity move: no bounds, no layout, the guest never re-laid out,
-/// and the strips' own size stays the size they were cut at,
-/// whatever rect they are poured between.
-- (void)lc_animateGenieStrips:(NSArray<UIView *> *)strips horizontal:(BOOL)horizontal windowRect:(CGRect)windowRect iconRect:(CGRect)icon reverse:(BOOL)reverse completion:(void (^)(void))completion {
-    NSInteger count = strips.count;
-    if (count == 0 || count > 64) {
+/// A trip supersedes whatever trip the picture was on: the
+/// generation moves first, so the old trip's completion, fired by
+/// its animations being removed, runs into the guard and does
+/// nothing.
+- (void)lc_animateGeniePicture:(UIView *)picture windowRect:(CGRect)windowRect iconRect:(CGRect)icon reverse:(BOOL)reverse completion:(void (^)(void))completion {
+    NSUInteger generation = ++self.lc_genieGeneration;
+    if (!picture || CGRectIsEmpty(windowRect) || CGRectIsEmpty(icon)) {
         if (completion) completion();
         return;
     }
-    // Along the trip (primary) and across it (secondary), so the
-    // one shape serves bands either way up.
-    CGFloat windowPrimary = horizontal ? CGRectGetMinY(windowRect) : CGRectGetMinX(windowRect);
-    CGFloat windowPrimaryLength = horizontal ? windowRect.size.height : windowRect.size.width;
-    CGFloat windowSecondaryCenter = horizontal ? CGRectGetMidX(windowRect) : CGRectGetMidY(windowRect);
-    CGFloat windowSecondaryLength = horizontal ? windowRect.size.width : windowRect.size.height;
-    CGFloat iconPrimary = horizontal ? CGRectGetMinY(icon) : CGRectGetMinX(icon);
-    CGFloat iconPrimaryLength = horizontal ? icon.size.height : icon.size.width;
-    CGFloat iconSecondaryCenter = horizontal ? CGRectGetMidX(icon) : CGRectGetMidY(icon);
-    CGFloat iconSecondaryLength = horizontal ? icon.size.width : icon.size.height;
+    // Along the trip (primary) and across it (secondary). Mostly
+    // above or below is a vertical trip; mostly beside, a horizontal
+    // one; a diagonal short of mostly-sideways keeps the axis a
+    // Mac's genie has.
+    BOOL vertical = fabs(CGRectGetMidY(icon) - CGRectGetMidY(windowRect))
+        >= fabs(CGRectGetMidX(icon) - CGRectGetMidX(windowRect)) * 0.6;
+    CGFloat windowPrimary = vertical ? CGRectGetMinY(windowRect) : CGRectGetMinX(windowRect);
+    CGFloat windowPrimaryLength = vertical ? windowRect.size.height : windowRect.size.width;
+    CGFloat windowSecondaryCenter = vertical ? CGRectGetMidX(windowRect) : CGRectGetMidY(windowRect);
+    CGFloat windowSecondaryLength = vertical ? windowRect.size.width : windowRect.size.height;
+    CGFloat iconPrimary = vertical ? CGRectGetMinY(icon) : CGRectGetMinX(icon);
+    CGFloat iconPrimaryLength = vertical ? icon.size.height : icon.size.width;
+    CGFloat iconSecondaryCenter = vertical ? CGRectGetMidX(icon) : CGRectGetMidY(icon);
+    CGFloat iconSecondaryLength = vertical ? icon.size.width : icon.size.height;
     // Which end of the window the icon is past: that edge leads.
     BOOL leadingAtEnd = iconPrimary + iconPrimaryLength / 2
         >= windowPrimary + windowPrimaryLength / 2;
+    CGSize natural = picture.bounds.size;
+    CGFloat naturalWidth = MAX(natural.width, 0.5);
+    CGFloat naturalHeight = MAX(natural.height, 0.5);
 
     const NSInteger samples = LCGenieSampleCount;
-    NSMutableArray<NSMutableArray *> *positions = [NSMutableArray arrayWithCapacity:count];
-    NSMutableArray<NSMutableArray *> *transforms = [NSMutableArray arrayWithCapacity:count];
-    for (NSInteger i = 0; i < count; i++) {
-        [positions addObject:[NSMutableArray arrayWithCapacity:samples]];
-        [transforms addObject:[NSMutableArray arrayWithCapacity:samples]];
-    }
+    NSMutableArray<NSValue *> *positions = [NSMutableArray arrayWithCapacity:samples];
+    NSMutableArray<NSValue *> *transforms = [NSMutableArray arrayWithCapacity:samples];
     NSMutableArray<NSNumber *> *opacities = [NSMutableArray arrayWithCapacity:samples];
     NSMutableArray<NSNumber *> *keyTimes = [NSMutableArray arrayWithCapacity:samples];
 
     for (NSInteger sample = 0; sample < samples; sample++) {
         CGFloat played = (CGFloat)sample / (samples - 1);
-        // Where the sheet stands between window (0) and icon (1),
+        // Where the picture stands between window (0) and icon (1),
         // whichever way it is travelling.
         CGFloat t = reverse ? 1 - played : played;
         [keyTimes addObject:@(played)];
-        [opacities addObject:@(1 - LCGenieSmooth((t - 0.92) / 0.08))];
-        // Phase one of the Mac's two: the sides bend into the
-        // funnel, done by a little past half time, whether or not
-        // an edge has travelled that far yet (below).
-        CGFloat bend = LCGenieSmooth(t / 0.55);
+        [opacities addObject:@(1 - LCGenieSmooth((t - 0.90) / 0.10))];
+        // The two edges' windows of the duration: the leading edge
+        // there by four fifths and standing as the neck, the far
+        // edge late to leave and fast to land.
+        CGFloat leadingProgress = LCGenieSmooth(t / 0.80);
+        CGFloat farProgress = pow(LCGenieSmooth((t - 0.16) / 0.84), 1.25);
 
-        CGFloat edgePrimary[65];
-        CGFloat edgeCenter[65];
-        CGFloat edgeLength[65];
-        for (NSInteger j = 0; j <= count; j++) {
-            CGFloat fraction = (CGFloat)j / count;
-            // 1 at the edge nearest the icon, 0 at the far one.
-            CGFloat leading = leadingAtEnd ? fraction : 1 - fraction;
-            // This edge's window of the duration (phase two, the
-            // drain): the leading edge 0 to 0.62, the far edge
-            // 0.14 to 1. Wider and far more overlapped than first
-            // shipped (0-0.48 / 0.26-1): every edge is moving for
-            // most of the trip at a low peak speed (LCGenieEase),
-            // where narrow staggered windows had bands setting
-            // off and stopping in sequence, which reads as steps
-            // however many frames are delivered.
-            CGFloat start = 0.14 * pow(1 - leading, 1.2);
-            CGFloat end = 1 - 0.38 * pow(leading, 1.3);
-            CGFloat u = end > start ? (t - start) / (end - start) : (t >= end ? 1 : 0);
-            CGFloat q = LCGenieEase(u);
-            CGFloat from = windowPrimary + fraction * windowPrimaryLength;
-            CGFloat to = iconPrimary + fraction * iconPrimaryLength;
+        CGFloat edgePrimary[2];
+        CGFloat edgeCenter[2];
+        CGFloat edgeLength[2];
+        for (NSInteger j = 0; j < 2; j++) {
+            BOOL leading = (j == 1) == leadingAtEnd;
+            CGFloat q = leading ? leadingProgress : farProgress;
+            CGFloat from = windowPrimary + j * windowPrimaryLength;
+            CGFloat to = iconPrimary + j * iconPrimaryLength;
             edgePrimary[j] = from + (to - from) * q;
-            // Across the trip, the bend leads the drain: an edge
-            // narrows and centres on the icon by whichever is
-            // further along, its own travel or the funnel forming
-            // around the leading end (bend, weighted to that end),
-            // so the thin neck stands early and the wide end pours
-            // through it, as a Mac's does. No second easing on top
-            // of q: easing an eased value was what rushed the
-            // narrowing into the last frames.
-            CGFloat funnel = bend * leading * leading;
-            CGFloat centerQ = MAX(pow(q, 0.9), funnel * 0.75);
-            CGFloat widthQ = MAX(pow(q, 1.1), funnel * 0.88);
-            // Both still land exactly on the icon, and start exact.
-            if (t <= 0) { centerQ = 0; widthQ = 0; }
-            if (t >= 1) { centerQ = 1; widthQ = 1; }
             edgeCenter[j] = windowSecondaryCenter
-                + (iconSecondaryCenter - windowSecondaryCenter) * MIN(centerQ, 1);
+                + (iconSecondaryCenter - windowSecondaryCenter) * LCGenieSmooth(q);
+            // Width by ground covered, the far edge keeping the
+            // window's width longer and giving it up sharper.
+            CGFloat narrowing = leading
+                ? pow(LCGenieSmooth((q - 0.05) / 0.95), 1.1)
+                : pow(LCGenieSmooth((q - 0.10) / 0.90), 1.3);
             edgeLength[j] = windowSecondaryLength
-                + (iconSecondaryLength - windowSecondaryLength) * MIN(widthQ, 1);
+                + (iconSecondaryLength - windowSecondaryLength) * narrowing;
         }
-        // An icon the window already covers sends some edges back
-        // the way they came, and left alone neighbours would cross
-        // and a strip turn inside out mid-flight. The edges keep
-        // their order, a hair apart; both ends of the trip are
-        // ordered already, so neither the window nor the icon rect
-        // is touched by this.
-        for (NSInteger j = 1; j <= count; j++) {
-            edgePrimary[j] = MAX(edgePrimary[j], edgePrimary[j - 1] + 0.35);
+        // An icon the window already covers can send the edges past
+        // each other mid-flight; they keep their order, a point
+        // apart. Both ends of the trip are ordered already, so
+        // neither the window nor the icon rect is touched by this.
+        edgePrimary[1] = MAX(edgePrimary[1], edgePrimary[0] + 1);
+
+        CGFloat primaryCenter = (edgePrimary[0] + edgePrimary[1]) / 2;
+        CGFloat primaryLength = MAX(edgePrimary[1] - edgePrimary[0], 1);
+        CGFloat secondaryCenter = (edgeCenter[0] + edgeCenter[1]) / 2;
+        CGFloat offset0 = edgeCenter[0] - secondaryCenter;
+        CGFloat offset1 = edgeCenter[1] - secondaryCenter;
+        CGFloat length0 = MAX(edgeLength[0], 1);
+        CGFloat length1 = MAX(edgeLength[1], 1);
+        // The trapezoid in one number: the perspective denominator
+        // stands at 1 - taper across the first edge and 1 + taper
+        // across the second, which is exactly the ratio of their
+        // widths, and stays inside (-1, 1) however narrow the neck
+        // gets.
+        CGFloat ratio = length0 / length1;
+        CGFloat taper = (ratio - 1) / (ratio + 1);
+        CATransform3D transform = CATransform3DIdentity;
+        if (vertical) {
+            transform.m11 = length0 * (1 - taper) / naturalWidth;
+            transform.m22 = primaryLength / naturalHeight;
+            transform.m21 = (offset1 * (1 + taper) - offset0 * (1 - taper)) / naturalHeight;
+            transform.m41 = (offset0 * (1 - taper) + offset1 * (1 + taper)) / 2;
+            transform.m42 = primaryLength * taper / 2;
+            transform.m24 = 2 * taper / naturalHeight;
+        } else {
+            transform.m22 = length0 * (1 - taper) / naturalHeight;
+            transform.m11 = primaryLength / naturalWidth;
+            transform.m12 = (offset1 * (1 + taper) - offset0 * (1 - taper)) / naturalWidth;
+            transform.m42 = (offset0 * (1 - taper) + offset1 * (1 + taper)) / 2;
+            transform.m41 = primaryLength * taper / 2;
+            transform.m14 = 2 * taper / naturalWidth;
         }
-        for (NSInteger i = 0; i < count; i++) {
-            CGFloat primaryCenter = (edgePrimary[i] + edgePrimary[i + 1]) / 2;
-            // Half a point over, so neighbours at a stretch meet
-            // without a hairline of desktop between them.
-            CGFloat primaryLength = MAX(edgePrimary[i + 1] - edgePrimary[i], 0.35) + 0.5;
-            CGFloat secondaryCenter = (edgeCenter[i] + edgeCenter[i + 1]) / 2;
-            // Each edge's centre standing off the strip's own, and
-            // the widths at the two edges.
-            CGFloat offset0 = edgeCenter[i] - secondaryCenter;
-            CGFloat offset1 = edgeCenter[i + 1] - secondaryCenter;
-            CGFloat length0 = MAX(edgeLength[i], 1);
-            CGFloat length1 = MAX(edgeLength[i + 1], 1);
-            // The trapezoid in one number: the perspective
-            // denominator stands at 1 - taper across the first edge
-            // and 1 + taper across the second, which is exactly the
-            // ratio of their widths, and stays inside (-1, 1)
-            // however narrow the neck gets.
-            CGFloat ratio = length0 / length1;
-            CGFloat taper = (ratio - 1) / (ratio + 1);
-            CGSize natural = strips[i].bounds.size;
-            CGFloat naturalWidth = MAX(natural.width, 0.5);
-            CGFloat naturalHeight = MAX(natural.height, 0.5);
-            CATransform3D transform = CATransform3DIdentity;
-            if (horizontal) {
-                transform.m11 = length0 * (1 - taper) / naturalWidth;
-                transform.m22 = primaryLength / naturalHeight;
-                transform.m21 = (offset1 * (1 + taper) - offset0 * (1 - taper)) / naturalHeight;
-                transform.m41 = (offset0 * (1 - taper) + offset1 * (1 + taper)) / 2;
-                transform.m42 = primaryLength * taper / 2;
-                transform.m24 = 2 * taper / naturalHeight;
-            } else {
-                transform.m22 = length0 * (1 - taper) / naturalHeight;
-                transform.m11 = primaryLength / naturalWidth;
-                transform.m12 = (offset1 * (1 + taper) - offset0 * (1 - taper)) / naturalWidth;
-                transform.m42 = (offset0 * (1 - taper) + offset1 * (1 + taper)) / 2;
-                transform.m41 = primaryLength * taper / 2;
-                transform.m14 = 2 * taper / naturalWidth;
-            }
-            CGPoint center = horizontal
-                ? CGPointMake(secondaryCenter, primaryCenter)
-                : CGPointMake(primaryCenter, secondaryCenter);
-            [positions[i] addObject:[NSValue valueWithCGPoint:center]];
-            [transforms[i] addObject:[NSValue valueWithCATransform3D:transform]];
-        }
+        CGPoint center = vertical
+            ? CGPointMake(secondaryCenter, primaryCenter)
+            : CGPointMake(primaryCenter, secondaryCenter);
+        [positions addObject:[NSValue valueWithCGPoint:center]];
+        [transforms addObject:[NSValue valueWithCATransform3D:transform]];
     }
 
-    // A clipped snapshot strip faded by layer opacity is a group-
-    // opacity offscreen pass per strip per frame; a plain picture
-    // layer's opacity is free. Only the picture fades; the
-    // fallback lands squeezed onto the icon and is taken down.
-    BOOL plainPicture = strips.firstObject.subviews.count == 0;
-    // One frame's grace before the motion: the strips stand in
-    // place (fillMode both) while the render server uploads their
-    // textures and the desktop relayouts behind the hide, instead
-    // of that hitch eating the first frames and the sheet jumping
-    // to catch up with its own clock.
-    CFTimeInterval beginTime = CACurrentMediaTime() + 0.025;
+    CALayer *layer = picture.layer;
     [CATransaction begin];
     if (completion) {
-        [CATransaction setCompletionBlock:completion];
+        __weak typeof(self) weakSelf = self;
+        [CATransaction setCompletionBlock:^{
+            // Superseded trips do nothing (see above); a window gone
+            // altogether still gets its completion, which only ever
+            // takes the picture down or finds nothing to show.
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (strongSelf && strongSelf.lc_genieGeneration != generation) return;
+            completion();
+        }];
     }
-    for (NSInteger i = 0; i < count; i++) {
-        CALayer *layer = strips[i].layer;
-        // Whatever trip the strips were last on ends here: a restore
-        // that landed mid-genie pours the sheet back out of the icon
-        // from the start, rather than fighting the old animations.
-        [layer removeAllAnimations];
-        layer.position = [positions[i].lastObject CGPointValue];
-        layer.transform = [transforms[i].lastObject CATransform3DValue];
-        layer.opacity = opacities.lastObject.floatValue;
-        NSDictionary<NSString *, NSArray *> *tracks = plainPicture ? @{
-            @"position": positions[i],
-            @"transform": transforms[i],
-            @"opacity": opacities,
-        } : @{
-            @"position": positions[i],
-            @"transform": transforms[i],
-        };
-        if (!plainPicture) layer.opacity = 1;
-        for (NSString *keyPath in tracks) {
-            CAKeyframeAnimation *animation = [CAKeyframeAnimation animationWithKeyPath:keyPath];
-            animation.values = tracks[keyPath];
-            animation.keyTimes = keyTimes;
-            animation.duration = LCGenieDuration;
-            animation.beginTime = beginTime;
-            // Ask for the display's full rate by name: left to its
-            // defaults a CA animation may be paced at 60Hz on a
-            // 120Hz phone, which alone doubles every step the
-            // sheet takes. (iOS 15+; the target is past that.)
-            animation.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
-            animation.calculationMode = kCAAnimationLinear;
-            animation.fillMode = kCAFillModeBoth;
-            animation.removedOnCompletion = NO;
-            [layer addAnimation:animation forKey:[@"lcGenie." stringByAppendingString:keyPath]];
-        }
+    // Whatever trip the picture was last on ends here.
+    [layer removeAllAnimations];
+    // The model stands where the trip lands, so the animations can
+    // simply be removed on completion (the default) and nothing
+    // snaps back -- no fill mode, no removedOnCompletion to keep
+    // alive past the trip.
+    layer.position = positions.lastObject.CGPointValue;
+    layer.transform = transforms.lastObject.CATransform3DValue;
+    layer.opacity = opacities.lastObject.floatValue;
+    NSDictionary<NSString *, NSArray *> *tracks = @{
+        @"position": positions,
+        @"transform": transforms,
+        @"opacity": opacities,
+    };
+    for (NSString *keyPath in tracks) {
+        CAKeyframeAnimation *animation = [CAKeyframeAnimation animationWithKeyPath:keyPath];
+        animation.values = tracks[keyPath];
+        animation.keyTimes = keyTimes;
+        animation.duration = LCGenieDuration;
+        animation.calculationMode = kCAAnimationLinear;
+        [layer addAnimation:animation forKey:[@"lcGenie." stringByAppendingString:keyPath]];
     }
     [CATransaction commit];
 }
@@ -4252,42 +4001,42 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         } completion:nil];
         return;
     }
-    // The quick bar off, and the strips this window went in as still
-    // kept: back out of the icon the same way, the sheet poured in
-    // reverse, and the live window shown only where the sheet lands
+    // The quick bar off, and the picture this window went in as still
+    // kept: back out of the icon the same way, the trip in reverse,
+    // and the live window shown only where the picture lands
     // — shown under it any earlier, its whole rectangle would stand
-    // where the funnel has not reached yet. No strips (minimized
+    // where the neck has not reached yet. No picture (minimized
     // into the bar before it was turned off, out of picture in
     // picture, a first launch, whose guest has no frame to picture
     // yet) keeps the live window growing out of the icon below,
     // which needs no picture at all.
-    if (!self.isMaximized && self.lc_genieStrips.count
+    if (!self.isMaximized && self.lc_geniePicture
         && ![MultitaskDockManager shared].isQuickBarEnabled) {
-        NSArray<UIView *> *strips = self.lc_genieStrips;
-        UIView *container = [self lc_genieContainerWithStrips:strips inHost:hostView];
-        [hostView addSubview:container];
-        self.dockFlyer = container;
+        UIView *picture = self.lc_geniePicture;
+        [hostView addSubview:picture];
+        self.dockFlyer = picture;
         self.lc_genieRestoring = YES;
-        NSUInteger generation = ++self.lc_genieGeneration;
         __weak typeof(self) weakSelf = self;
-        [self lc_animateGenieStrips:strips
-                         horizontal:self.lc_genieHorizontalStrips
-                         windowRect:self.view.frame
-                           iconRect:icon
-                            reverse:YES
-                         completion:^{
+        [self lc_animateGeniePicture:picture
+                          windowRect:self.view.frame
+                            iconRect:icon
+                             reverse:YES
+                          completion:^{
+            // Only the current trip's completion runs (the
+            // generation guard in lc_animateGeniePicture:), so a
+            // trip that superseded this one is never undone here.
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            [container removeFromSuperview];
-            if (!strongSelf || strongSelf.lc_genieGeneration != generation) return;
+            [picture removeFromSuperview];
+            if (!strongSelf) return;
             strongSelf.lc_genieRestoring = NO;
-            strongSelf.lc_genieStrips = nil;
+            strongSelf.lc_geniePicture = nil;
             // Gone from the stage meanwhile (the app exited under the
             // animation): nothing to show.
             if (!strongSelf.view.superview) return;
             strongSelf.view.alpha = 1;
             strongSelf.view.hidden = NO;
             // The divider refresh prepareToReturnToStage scheduled
-            // ran while the window was still hidden under the sheet,
+            // ran while the window was still hidden under the picture,
             // and the status bar was read the same way: both again,
             // now that it shows.
             [strongSelf refreshSplitDivider];
@@ -4374,7 +4123,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)minimizeWindowPiP {
     if (self.zoomSnapshotVC) {
         // Picture in picture keeps the guest running in the foreground; the
-        // zoom picture, strips and drivers do not go with it.
+        // zoom picture, genie picture and drivers do not go with it.
         __weak typeof(self) weakSelf = self;
         [self lc_dismissZoomAnimated:NO goesHome:NO completion:^{
             [weakSelf minimizeWindowPiP];
