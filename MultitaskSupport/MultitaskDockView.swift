@@ -1803,6 +1803,14 @@ class AppInfoProvider {
         }
     }
 
+    /// The same sync, for the window code: a zoom presentation coming
+    /// down puts a window back on the stage (or takes it home) without
+    /// the dock changing state, so a scrim or backdrop left from before
+    /// the presentation would eat the first tap back on the desktop.
+    @objc public func lc_syncTapOutsideScrim() {
+        syncTapOutsideScrim()
+    }
+
     @objc private func tapOutsideBackdropTapped() {
         toggleDockCollapse()
     }

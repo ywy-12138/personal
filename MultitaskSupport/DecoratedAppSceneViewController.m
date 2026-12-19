@@ -304,9 +304,19 @@ static CGFloat LCSplitRatio = 0.5;
 /// The window size the icon rect was measured in: a rotation makes that rect
 /// another screen's, and the source is re-anchored rather than trusted.
 @property(nonatomic) CGSize zoomWindowSize;
-/// The Darwin registration for reading the guest's navigation state.
+/// The Darwin registration for the guest's navigation state: one token,
+/// registered for dispatch, so the same registration both answers
+/// notify_get_state synchronously and hears the guest post a change.
 @property(nonatomic) int guestNavNotifyToken;
 @property(nonatomic) BOOL hasGuestNavNotifyToken;
+/// The last navigation state read, so the diagnostic line prints on a
+/// change and not on every hit test.
+@property(nonatomic) uint64_t lastGuestNavState;
+@property(nonatomic) BOOL hasLastGuestNavState;
+/// A close gesture has begun and not yet settled: the strip carrying it
+/// must not be hidden or shown under the finger, whatever the guest
+/// publishes meanwhile.
+@property(nonatomic) BOOL zoomInteractionInFlight;
 /// Host siblings (other windows, the split backdrop) hidden while the zoom
 /// picture is what the system is animating: the desktop shows around a
 /// growing or shrinking picture, and another window floating full-size over
@@ -412,6 +422,9 @@ static CGFloat LCSplitRatio = 0.5;
 - (DecoratedAppSceneViewController *)lc_otherZoomPresentedWindow;
 - (void)lc_hideSiblingsForZoom;
 - (void)lc_restoreSiblingsAfterZoom;
+- (void)lc_applyLeftEdgeStripVisibility;
+- (void)lc_finishZoomPresentation:(LCZoomSnapshotViewController *)vc;
+- (void)lc_clearZoomHiddenIconIfOwn;
 - (void)showSplitPickerForOtherHalf;
 - (void)dismissSplitPicker;
 - (NSArray<UIMenuElement *> *)windowMenuElements;
@@ -478,6 +491,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [windows addObject:LCZoomPresentedWindow];
     }
     return windows;
+}
+
++ (DecoratedAppSceneViewController *)lc_zoomPresentedWindow {
+    DecoratedAppSceneViewController *window = LCZoomPresentedWindow;
+    return window.zoomSnapshotVC ? window : nil;
 }
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
     self = [super initWithNibName:nil bundle:nil];
@@ -704,6 +722,18 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (self.hasGuestNavNotifyToken) {
         self.hasGuestNavNotifyToken = NO;
         notify_cancel(self.guestNavNotifyToken);
+    }
+    // A window that goes away without its cleanup landing (the guest
+    // exited under a dismissal) must not leave its desktop icon hidden
+    // for the rest of the session.
+    NSString *bundleId = self.appSceneVC.bundleId;
+    if (bundleId.length) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LCZoomHiddenIconState *hidden = [LCZoomHiddenIconState shared];
+            if ([hidden.bundleId isEqualToString:bundleId]) {
+                hidden.bundleId = nil;
+            }
+        });
     }
 }
 
@@ -2276,12 +2306,24 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.zoomIconRect = rect;
     self.pendingZoomOpen = NO;
     if (self.zoomSnapshotVC) {
-        // Its picture is already up: the live window goes back on top of it.
-        [self lc_restoreLiveParts];
-        self.view.hidden = NO;
-        [self lc_adoptIntoZoomPresentation];
-        [self lc_layoutZoomEdgeStrips];
-        return;
+        if (self.zoomPresenting
+            || (self.zoomSnapshotVC.view.window && self.zoomSnapshotVC.presentingViewController)) {
+            // Its picture is really up (or on its way up): the live window
+            // goes back on top of it.
+            [self lc_restoreLiveParts];
+            self.view.hidden = NO;
+            [self lc_adoptIntoZoomPresentation];
+            [self lc_layoutZoomEdgeStrips];
+            [self lc_applyLeftEdgeStripVisibility];
+            return;
+        }
+        // A picture that is in no window and presented by nobody is a
+        // leftover, not a presentation — a dismissal that never reported,
+        // a presenter torn down under it. Trusting it here reported
+        // success while showing nothing, and the icon took tap after tap.
+        // It comes down properly and the app opens afresh below.
+        self.zoomSnapshotVC = nil;
+        [self lc_cleanupZoomGoesHome:YES];
     }
     // Already on stage (a dock tap on a window nothing covered): the
     // presentation goes up under it unanimated, never replaying an entrance
@@ -2291,22 +2333,56 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 /// Whether the guest is positively on a root screen, read synchronously from
 /// the state it publishes (see TweakLoader's guest hooks). Can-go-back and
-/// unknown both answer NO: the left strip declines the touch in its hit test
-/// and the guest's own interactive pop — or whatever a self-drawn navigation
-/// does with the edge — gets it untouched. The right edge always goes home, so
+/// unknown both answer NO: the left strip is physically hidden then (and
+/// declines in its hit test besides), so the guest's own interactive pop —
+/// or whatever a self-drawn navigation does with the edge — gets the touch
+/// untouched. The right edge always goes home, so
 /// an app whose structure cannot be read is never trapped.
 - (BOOL)lc_guestLeftEdgeShouldGoHome {
     if (!self.dataUUID.length) return NO;
     if (!self.hasGuestNavNotifyToken) {
+        // One registration, for dispatch: its token answers
+        // notify_get_state synchronously here, and its handler hears the
+        // guest post every change (the guest posts after setting the
+        // state), which is what physically hides and shows the left
+        // strip below. Registering check and dispatch separately would
+        // leave two tokens for one name and one of them to lose.
         NSString *name = [NSString stringWithFormat:@"%s%@", LC_GUEST_NAV_STATE_NOTIFICATION_PREFIX, self.dataUUID];
+        __weak typeof(self) weakSelf = self;
         int token = 0;
-        if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return NO;
+        uint32_t status = notify_register_dispatch(name.UTF8String, &token, dispatch_get_main_queue(), ^(int receivedToken) {
+            [weakSelf lc_applyLeftEdgeStripVisibility];
+        });
+        if (status != NOTIFY_STATUS_OK) return NO;
         self.guestNavNotifyToken = token;
         self.hasGuestNavNotifyToken = YES;
     }
     uint64_t state = LC_GUEST_NAV_STATE_UNKNOWN;
     if (notify_get_state(self.guestNavNotifyToken, &state) != NOTIFY_STATUS_OK) return NO;
+    if (!self.hasLastGuestNavState || state != self.lastGuestNavState) {
+        self.hasLastGuestNavState = YES;
+        self.lastGuestNavState = state;
+        NSLog(@"[LCNav] state=%llu (0 unknown, 1 root, 2 can-go-back) uuid=%@", state, self.dataUUID);
+    }
     return state == LC_GUEST_NAV_STATE_ROOT;
+}
+
+/// The left strip, physically present only on a guest root screen.
+///
+/// Declining the touch in `pointInside` was not enough on device: the
+/// strip is a tinted host view above a remote scene, and once the window
+/// stack has routed an edge touch to the host, no hit-test answer hands
+/// it on to the guest process — level 2 went home anyway. A hidden view
+/// is not in the routing at all, so the guest's own interactive pop gets
+/// the edge exactly as if no strip existed. The guest posts its state on
+/// every change and the dispatch registration above lands here; the
+/// strip's own gate stays as the synchronous second opinion.
+///
+/// Never under a finger: while a close gesture is in flight the strips
+/// stand as they are, and the settle re-applies this.
+- (void)lc_applyLeftEdgeStripVisibility {
+    if (self.zoomEdgeStrips.count != 2 || self.zoomInteractionInFlight) return;
+    self.zoomEdgeStrips.firstObject.hidden = ![self lc_guestLeftEdgeShouldGoHome];
 }
 
 /// A picture of the guest scene as it is this instant, and the window's one
@@ -2365,6 +2441,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_installZoomEdgeStrips {
     if (self.zoomEdgeStrips.count == 2) {
         [self lc_layoutZoomEdgeStrips];
+        [self lc_applyLeftEdgeStripVisibility];
         return;
     }
     NSArray<UIView *> *strips = [self.zoomSnapshotVC edgeSensorViews];
@@ -2377,6 +2454,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (self.tapOutsideScrim) [self.view bringSubviewToFront:self.tapOutsideScrim];
     [self.view bringSubviewToFront:self.lightsView];
     if (self.resizeHandle) [self.view bringSubviewToFront:self.resizeHandle];
+    // Also what registers the navigation dispatch handler, so changes
+    // are heard from the presentation's first moment, not from the first
+    // edge touch. Unknown or can-go-back starts with no left strip.
+    [self lc_applyLeftEdgeStripVisibility];
 }
 
 - (void)lc_layoutZoomEdgeStrips {
@@ -2398,6 +2479,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// window's hidden state is the caller's to decide.
 - (void)lc_restoreLiveParts {
     self.appSceneVC.view.hidden = NO;
+    // The live scene is what shows now; the full-screen picture under it
+    // leaves the render tree until a close capture shows it again.
+    [self.zoomSnapshotVC setSnapshotHidden:YES];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     [self updateLightsVisibility];
     if (self.zoomEdgeStrips.count == 2) {
@@ -2521,29 +2605,76 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
     [self lc_installZoomEdgeStrips];
     [self lc_hideSiblingsForZoom];
+    // The source above is a transparent stand-in; the real SwiftUI icon
+    // must not sit on the desktop under its own zoom. Set before the
+    // presentation runs, cleared in cleanup, only if still this app's.
+    if (self.appSceneVC.bundleId.length) {
+        [LCZoomHiddenIconState shared].bundleId = self.appSceneVC.bundleId;
+    }
     self.view.hidden = YES;
     // The window is adopted by the snapshot controller while nothing of it
     // shows, not after the entrance: re-parenting a visible guest scene at
     // the end of the zoom is a flash of whatever was under it.
     [self lc_adoptIntoZoomPresentation];
     [presenter presentViewController:vc animated:animated completion:^{
+        [weakSelf lc_finishZoomPresentation:vc];
+    }];
+    // A presentation whose completion never lands must not wedge this
+    // window: `zoomPresenting` stuck on refuses every later open, which
+    // on device is an icon that takes tap after tap and does nothing.
+    // Seconds after any real entrance, still presenting means either the
+    // picture never reached a window — tear it down and simply show the
+    // window, as every other unsound presentation here does — or it is
+    // up and only the completion went missing, so finish the open.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         typeof(self) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        strongSelf.zoomPresenting = NO;
-        if (strongSelf.zoomSnapshotVC != vc) {
-            [strongSelf lc_restoreSiblingsAfterZoom];
+        LCZoomSnapshotViewController *presented = weakVC;
+        if (!strongSelf || !presented || strongSelf.zoomSnapshotVC != presented || !strongSelf.zoomPresenting) return;
+        if (presented.view.window) {
+            [strongSelf lc_finishZoomPresentation:presented];
             return;
         }
-        // Already the snapshot's child; this only re-fronts it over the
-        // picture and restores the scene delegate the move cleared.
-        [strongSelf lc_adoptIntoZoomPresentation];
-        [strongSelf lc_restoreSiblingsAfterZoom];
-        [strongSelf lc_restoreLiveParts];
-        strongSelf.view.hidden = NO;
-        [strongSelf lc_layoutZoomEdgeStrips];
-        [strongSelf refreshSplitDivider];
-        [[MultitaskDockManager shared] updateStatusBarFix];
-    }];
+        strongSelf.zoomSnapshotVC = nil;
+        [presented dismissZoomAnimated:NO completion:^{
+            [strongSelf lc_cleanupZoomGoesHome:NO];
+        }];
+    });
+}
+
+/// The entrance is over (or its completion went missing and the timeout
+/// above found the picture up): the live window shows above the picture,
+/// and the picture leaves the render tree. Idempotent by the callers'
+/// `zoomPresenting` checks and by clearing it first here.
+- (void)lc_finishZoomPresentation:(LCZoomSnapshotViewController *)vc {
+    // Once only: a real completion landing after the timeout already
+    // finished the open must not restore the live scene over a close
+    // gesture the user has since begun.
+    if (!self.zoomPresenting) return;
+    self.zoomPresenting = NO;
+    if (self.zoomSnapshotVC != vc) {
+        [self lc_restoreSiblingsAfterZoom];
+        return;
+    }
+    // Already the snapshot's child; this only re-fronts it over the
+    // picture and restores the scene delegate the move cleared.
+    [self lc_adoptIntoZoomPresentation];
+    [self lc_restoreSiblingsAfterZoom];
+    [self lc_restoreLiveParts];
+    self.view.hidden = NO;
+    [self lc_layoutZoomEdgeStrips];
+    [self lc_applyLeftEdgeStripVisibility];
+    [self refreshSplitDivider];
+    [[MultitaskDockManager shared] updateStatusBarFix];
+}
+
+/// The desktop icon back, but only this window's: another app's
+/// presentation may already have claimed the one hidden place.
+- (void)lc_clearZoomHiddenIconIfOwn {
+    LCZoomHiddenIconState *hidden = [LCZoomHiddenIconState shared];
+    if (self.appSceneVC.bundleId.length
+        && [hidden.bundleId isEqualToString:self.appSceneVC.bundleId]) {
+        hidden.bundleId = nil;
+    }
 }
 
 - (void)lc_hideSiblingsForZoom {
@@ -2572,6 +2703,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// touch the system is being driven by.
 - (void)lc_beginZoomInteraction {
     if (!self.zoomSnapshotVC) return;
+    self.zoomInteractionInFlight = YES;
+    // updateSnapshot also shows the picture again, hidden while live.
     [self.zoomSnapshotVC updateSnapshot:[self lc_captureZoomSnapshot]];
     [self lc_hideSiblingsForZoom];
     self.appSceneVC.view.hidden = YES;
@@ -2582,11 +2715,14 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 }
 
 - (void)lc_resumeLiveAfterZoomCancel {
+    self.zoomInteractionInFlight = NO;
     if (!self.zoomSnapshotVC) return;
     [self lc_restoreSiblingsAfterZoom];
     [self lc_restoreLiveParts];
     self.view.hidden = NO;
     [self lc_adoptIntoZoomPresentation];
+    // Whatever the guest published under the finger applies now.
+    [self lc_applyLeftEdgeStripVisibility];
     [[MultitaskDockManager shared] updateStatusBarFix];
 }
 
@@ -2705,6 +2841,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self.zoomSourceView removeFromSuperview];
     self.zoomSourceView = nil;
     self.zoomPresenting = NO;
+    self.zoomInteractionInFlight = NO;
+    [self lc_clearZoomHiddenIconIfOwn];
     if (self.zoomCountedInManager) {
         self.zoomCountedInManager = NO;
         MultitaskDockManager *dock = [MultitaskDockManager shared];
@@ -2727,6 +2865,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [[MultitaskDockManager shared] ensureWindowHostingViewOnStage];
     [self refreshSplitDivider];
     [[MultitaskDockManager shared] updateStatusBarFix];
+    // The dock never changed state while the presentation was up, so a
+    // tap-outside scrim or backdrop from before it can still be standing
+    // over the desktop this window just came back to — the first tap
+    // home would be eaten collapsing a dock nobody expanded.
+    [[MultitaskDockManager shared] lc_syncTapOutsideScrim];
 }
 
 /// A window that has just become full screen by some path other than opening —

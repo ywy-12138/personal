@@ -86,6 +86,12 @@ API_AVAILABLE(ios(16.0))
 /// always-showing controls; it stays the guest app's
 /// scroll-to-top, as in a plain full-screen app.
 - (BOOL)handleStatusBarTapAction:(UIAction *)action;
+/// The one window shown through the system's zoom presentation right
+/// now, or nil. While it is, that window is the presented picture's
+/// child and the window host is in no window at all, so anything that
+/// used to find the frontmost window through the host — the status bar
+/// tap above all — must ask here first.
++ (DecoratedAppSceneViewController *)lc_zoomPresentedWindow;
 
 // Tap-outside scrim （挡板）: a tinted view over the guest scene, below
 // the window controls and resize handle. While the multitask dock is

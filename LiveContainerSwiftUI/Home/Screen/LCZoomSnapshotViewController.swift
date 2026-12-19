@@ -23,7 +23,31 @@
 //  curve, same spring as Settings.
 //
 
+import Combine
 import UIKit
+
+/// The app whose desktop icon a system zoom presentation is currently
+/// standing in for, or nil. The zoom's source is a transparent stand-in
+/// at the icon's frame (the real icon is SwiftUI's and cannot be handed
+/// to UIKit), so without this the real icon stayed sitting on the desktop
+/// while its app grew out of it and shrank back into it — the one thing
+/// the system's own zoom never shows. The window sets it as it presents
+/// and clears it, only if it is still its own, as the presentation comes
+/// down; `HomeAppIcon` hides just the icon picture for it, name left
+/// standing, as iOS does.
+///
+/// Its own tiny object, not a published property on the dock manager:
+/// every desktop icon observes this, and observing the manager would
+/// force the whole multitask dock (hosting view on the stage, hosting
+/// controller, defaults and shake listeners) into existence on the
+/// desktop's first frame, then re-render every icon on any of the
+/// manager's published changes — a defaults write included.
+@objc(LCZoomHiddenIconState)
+final class LCZoomHiddenIconState: NSObject, ObservableObject {
+    @objc static let shared = LCZoomHiddenIconState()
+    @Published @objc var bundleId: String?
+    private override init() { super.init() }
+}
 
 @objc(LCZoomSnapshotViewController)
 final class LCZoomSnapshotViewController: UIViewController {
@@ -100,6 +124,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         picture.frame = view.bounds
         picture.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         picture.isUserInteractionEnabled = false
+        picture.isHidden = false
         // At the very back, always: the live window is this controller's
         // child, above the picture, and a fresh capture taken as a close
         // gesture begins must not land over it — a cancelled gesture would
@@ -110,13 +135,28 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// Replaces the picture with a fresh capture, dropping the old one: one
     /// snapshot exists at a time, and it is of the screen being closed.
     @objc func updateSnapshot(_ picture: UIView?) {
+        // A capture is only handed over when the picture is about to be
+        // what the system animates, so it shows — including when the
+        // capture failed and the last picture stands in.
         guard let picture, picture !== snapshot else {
-            if let snapshot, snapshot.superview == nil { install(snapshot) }
+            if let snapshot {
+                if snapshot.superview == nil { install(snapshot) }
+                snapshot.isHidden = false
+            }
             return
         }
         snapshot?.removeFromSuperview()
         snapshot = picture
         if isViewLoaded { install(picture) }
+    }
+
+    /// The live window is back above the picture: the picture goes out of
+    /// the render tree instead of sitting full-screen under a running
+    /// guest for the presentation's whole life, composited every frame
+    /// for nothing. `updateSnapshot` shows it again the moment a close
+    /// begins, which is the only time it is ever seen.
+    @objc func setSnapshotHidden(_ hidden: Bool) {
+        snapshot?.isHidden = hidden
     }
 
     /// The two edge sensors (left, right), for the window to place inside its
@@ -173,8 +213,15 @@ final class LCZoomSnapshotViewController: UIViewController {
             }
             if Date() < deadline {
                 self.pollForSettle(deadline: deadline)
-            } else if !self.isBeingDismissed {
-                // Never leave a still picture holding the screen.
+            } else {
+                // The deadline is the deadline, `isBeingDismissed` or not:
+                // a dismissal the system still claims to be running after
+                // this long is one that is never going to report, and
+                // gating on it left a still picture holding the screen
+                // with the live window hidden under it. Still presented
+                // (the nil-presenter case returned above), so the window
+                // comes back; if the dismissal does land after all,
+                // viewDidDisappear tears it down as usual.
                 self.settleInteraction(closed: false)
             }
             _ = work
