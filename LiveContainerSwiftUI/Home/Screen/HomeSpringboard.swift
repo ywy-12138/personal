@@ -91,6 +91,16 @@ struct HomeSpringboard: View {
         }
         .frame(width: metrics.size.width, height: metrics.size.height)
         .coordinateSpace(.named(HomeDesign.coordinateSpace))
+        // A swipe up anywhere on the desktop — on an icon, the dock too —
+        // puts the app switcher up, the pull down to search
+        // (HomePagesView) read the other way. Anywhere, because the
+        // screen's own bottom edge is iOS's and leaves the app whole;
+        // nothing else on the desktop moves vertically, so the finger
+        // is free. Edit mode leaves the desktop to dragging icons, as it
+        // leaves the pages, and the gate below leaves it to everything
+        // else that can stand over it. No window running, nothing comes
+        // up (HomeAppSwitcher).
+        .simultaneousGesture(swipeUpToSwitcher, including: model.isEditing ? .subviews : .all)
         // Measured in the Home Screen's coordinate space, as edit mode's drag is.
         .onDrop(of: [HomeIconDropDelegate.iconType], delegate: HomeIconDropDelegate(model: model))
         .onChange(of: metrics, initial: true, publishMetrics)
@@ -102,6 +112,60 @@ struct HomeSpringboard: View {
         .onChange(of: showsDockRecents) {
             model.setShowsDockRecents(showsDockRecents)
         }
+    }
+
+    /// The swipe up to the app switcher: mostly straight up, as the pull
+    /// down to search must start mostly straight down, so a page swipe
+    /// with an upward drift brings nothing in. It opens under the finger
+    /// once the swipe has gone far enough rather than on the let-go —
+    /// the switcher is where the finger was headed, and waiting for it
+    /// to lift reads as the desktop thinking — or on a short flick let
+    /// go before it got there. Measured on the screen, as the pull is.
+    /// Opening again under the same finger is nothing: the switcher
+    /// already up stands, and the rest of that finger lands on the
+    /// desktop it started on, under the cards.
+    private var swipeUpToSwitcher: some Gesture {
+        DragGesture(minimumDistance: 24, coordinateSpace: .global)
+            .onChanged { value in
+                guard value.translation.height < -64, Self.isMostlyUp(value.translation) else { return }
+                showAppSwitcher()
+            }
+            .onEnded { value in
+                guard value.translation.height < -32,
+                      value.predictedEndTranslation.height < -180,
+                      Self.isMostlyUp(value.translation) else { return }
+                showAppSwitcher()
+            }
+    }
+
+    /// Up, and not far sideways on the way: the pull down's own measure,
+    /// turned over.
+    private static func isMostlyUp(_ translation: CGSize) -> Bool {
+        translation.height < 0 && abs(translation.width) < -translation.height * 0.6
+    }
+
+    /// The switcher, only from the desktop standing plain: not out of
+    /// edit mode or an icon being dragged or resized, not over search, a
+    /// folder, a screen such as Settings, a launch zoom, a picker or a
+    /// sheet — every one of those has the finger already, or a way out of
+    /// its own. Read as the finger moves rather than as it lands, so a
+    /// long press that turns into edit mode under the same finger is
+    /// edit mode's drag, never a swipe up. A window on stage needs no
+    /// gate: its guest takes its own touches, so only the desktop around
+    /// it can be swiped, which is exactly where the switcher should
+    /// come from.
+    private func showAppSwitcher() {
+        guard !model.isEditing, model.drag == nil, !model.isDropping, !model.isMenuDragging,
+              model.widgetResize == nil, model.folderResize == nil,
+              !model.isSearching, model.searchPull == 0,
+              !model.isFolderShown, model.openFolderID == nil,
+              model.presentedScreen == nil, !model.isCoveredByScreen,
+              model.launchZoom == nil,
+              !model.isPickingSplitApp, !model.isAddingMultitaskApp,
+              !model.isAddingWidget, !model.isCustomizing,
+              !model.isChoosingIPA, !model.isEnteringInstallURL,
+              !HomeAppSwitcher.isShown else { return }
+        HomeAppSwitcher.show()
     }
 
     /// Whether the wallpaper behind the search pill is bright, where its text

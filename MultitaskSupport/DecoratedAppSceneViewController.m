@@ -69,6 +69,24 @@ static const CGFloat LCLightsExpandedSlopRight = 22;
 static const CGFloat LCLightsExpandedSlopBottom = 18;
 static const CGSize LCLightsButtonHitSize = {32, 44};
 static const CGFloat LCWindowCornerRadius = 28;
+
+/// This screen's own corner radius, as iOS gives it (the same key the
+/// Home Screen's dock reads, HomeMetrics.systemDisplayCornerRadius),
+/// 0 where it does not. A full-screen window's picture shrinks with
+/// these corners; the window itself stands square behind the glass.
+static CGFloat LCDisplayCornerRadius(void) {
+    static CGFloat radius = -1;
+    if (radius < 0) {
+        radius = 0;
+        UIScreen *screen = UIScreen.mainScreen;
+        NSString *key = @"_displayCornerRadius";
+        if ([screen respondsToSelector:NSSelectorFromString(key)]) {
+            id value = [screen valueForKey:key];
+            if ([value isKindOfClass:NSNumber.class]) radius = [value doubleValue];
+        }
+    }
+    return radius;
+}
 // Tucking a floating window into the screen edge (zc2.0 side pull): past
 // half the window out of the safe area, or flung sideways, it tucks away
 // leaving a sliver with a glass handle; a tap or pull brings it back.
@@ -512,6 +530,9 @@ static CGFloat LCSplitRatio = 0.5;
 - (void)lc_openFullScreenWithZoomAnimated:(BOOL)animated;
 - (void)lc_adoptIntoZoomPresentation;
 - (void)lc_returnToStageFromZoom;
+- (void)lc_detachFromParentViewController;
+- (UIViewController *)lc_viewControllerOwningView:(UIView *)view;
+- (UIViewController *)lc_stageViewControllerForHost:(UIView *)host;
 + (NSArray<DecoratedAppSceneViewController *> *)lc_allWindows;
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion;
 - (void)lc_cleanupZoomGoesHome:(BOOL)goesHome;
@@ -632,8 +653,14 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
     self = [super initWithNibName:nil bundle:nil];
     self.view = [[LCWindowView alloc] initWithFrame:self.view.frame];
+    // Containment in its legal order from the window's first moment:
+    // child first, then its view into that parent's hierarchy (the
+    // host is the root's own subview), then didMove. The view used to
+    // land in the host before the window had a parent at all, which
+    // UIKit tolerates here and throws over elsewhere.
+    if (rootVC) [rootVC addChildViewController:self];
     [MultitaskDockManager.shared.windowHostingView addSubview:self.view];
-    [rootVC addChildViewController:self];
+    if (rootVC) [self didMoveToParentViewController:rootVC];
 
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
@@ -1758,6 +1785,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
     [self addChildViewController:_appSceneVC];
     [self.view insertSubview:_appSceneVC.view atIndex:0];
+    [_appSceneVC didMoveToParentViewController:self];
     _appSceneVC.view.translatesAutoresizingMaskIntoConstraints = NO;
     _appSceneVC.view.backgroundColor = UIColor.systemBackgroundColor;
 
@@ -2383,7 +2411,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             ? (kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner)
             : (kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner);
     }
-    UIViewController *parentVC = self.parentViewController ?: self;
+    // The controller that owns the view the picker lands in, by
+    // construction -- never this window's parent read blind, which
+    // is the zoom snapshot controller whenever a cover holds this
+    // window, and a child of that may not stand in the stage's host.
+    UIViewController *parentVC = [self lc_viewControllerOwningView:hostView]
+        ?: self.parentViewController ?: self;
     [parentVC addChildViewController:pickerVC];
     [hostView addSubview:pickerVC.view];
     [pickerVC didMoveToParentViewController:parentVC];
@@ -2758,6 +2791,45 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
     self.lastZoomSnapshotView = snapshot;
     return snapshot;
+}
+
+/// The app switcher's picture of this window (see the header). The
+/// scene view alone, as lc_captureZoomSnapshot takes it, so no traffic
+/// lights, sensor strip or scrim can stand in the card; but a capture
+/// of its own, never written over the cache: the cache is what the
+/// next close gesture shrinks and what a reopen grows, and the
+/// switcher looking in is neither. Hidden, the guest cannot be
+/// pictured again (a snapshot of a hidden remote scene can come back
+/// blank), so the last picture taken stands in — the zoom's cache,
+/// which minimizeWindow now keeps for a small or split window too, or
+/// failing that the genie's flyer from the trip into the icon. A
+/// picture still in a hierarchy is never lent: the genie's mid-flight
+/// belongs to that trip, whose completion would take it out of the
+/// card, and the zoom's under a cover belongs to the cover. Nil is a
+/// perfectly good answer — a window never pictured, in picture in
+/// picture since launch, say — and the card shows the icon.
+- (UIView *)lc_switcherSnapshotView {
+    UIView *scene = self.appSceneVC.view;
+    if (scene && !self.view.hidden && self.view.alpha >= 0.1 && !scene.hidden
+        && scene.bounds.size.width >= 8 && scene.bounds.size.height >= 8) {
+        UIView *snapshot = [scene snapshotViewAfterScreenUpdates:NO];
+        if (snapshot.bounds.size.width >= 8 && snapshot.bounds.size.height >= 8) {
+            return snapshot;
+        }
+        // Nothing fresh worth showing: the last picture below, if it
+        // can be lent, beats an empty card.
+    }
+    UIView *cached = self.lastZoomSnapshotView;
+    if (cached && !cached.superview
+        && cached.bounds.size.width >= 8 && cached.bounds.size.height >= 8) {
+        return cached;
+    }
+    UIView *genie = self.lc_geniePicture;
+    if (genie && !genie.superview
+        && genie.bounds.size.width >= 8 && genie.bounds.size.height >= 8) {
+        return genie;
+    }
+    return nil;
 }
 
 /// Where the system grows from: the tapped icon, checked whole — finite, a
@@ -3362,15 +3434,34 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     LCZoomSnapshotViewController *vc = self.zoomSnapshotVC;
     if (!vc) return;
     if (self.parentViewController == vc) {
+        // Already this cover's child; its view back inside it too if
+        // anything took the view out on its own (an exit path removes
+        // the view and leaves the containment standing).
+        if (self.view.superview != vc.view) {
+            [self.view removeFromSuperview];
+            if (!CGRectIsEmpty(vc.view.bounds)) self.view.frame = vc.view.bounds;
+            [vc.view addSubview:self.view];
+        }
         [vc.view bringSubviewToFront:self.view];
         self.appSceneVC.delegate = self;
         [self.appSceneVC lc_pinSceneForeground];
         return;
     }
-    if (self.parentViewController) self.zoomStageParent = self.parentViewController;
-    [self willMoveToParentViewController:nil];
-    [self.view removeFromSuperview];
-    [self removeFromParentViewController];
+    // Only a real stage is remembered as the stage. A window reopened
+    // while its last cover's teardown was still in flight is adopted
+    // straight out of that old snapshot controller, and recording
+    // *it* here is the red-dot crash: the return below then made the
+    // window the old snapshot's child again and put its view in the
+    // SwiftUI root's host -- "child view controller should have
+    // parent view controller:<UIHostingController> but actual parent
+    // is:<LCZoomSnapshotViewController>". Out of a cover, whatever
+    // stage was remembered before it stands.
+    UIViewController *parent = self.parentViewController;
+    if (parent && ![parent isKindOfClass:LCZoomSnapshotViewController.class]) {
+        self.zoomStageParent = parent;
+    }
+    [self lc_detachFromParentViewController];
+    if (self.parentViewController) return; // never addChild over a standing parent
     [vc addChildViewController:self];
     if (!CGRectIsEmpty(vc.view.bounds)) self.view.frame = vc.view.bounds;
     self.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -3387,24 +3478,96 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     LCNavLogF(@"[LCNav] zoom swap adopted into cover, coverInWindow=%@", vc.view.window ? @"yes" : @"no");
 }
 
+/// Out of whatever parent stands, in containment's one legal order --
+/// willMove to nil, the view out, removeFromParent -- and nothing is
+/// added anywhere until this has run. Idempotent: no parent only takes
+/// the view out, and a second call does nothing at all.
+- (void)lc_detachFromParentViewController {
+    if (self.parentViewController) {
+        [self willMoveToParentViewController:nil];
+        [self.view removeFromSuperview];
+        [self removeFromParentViewController];
+    } else {
+        [self.view removeFromSuperview];
+    }
+}
+
+/// The nearest controller above a view -- the only parent UIKit accepts
+/// for a child whose view lands in that view.
+- (UIViewController *)lc_viewControllerOwningView:(UIView *)view {
+    for (UIResponder *responder = view.nextResponder; responder; responder = responder.nextResponder) {
+        if ([responder isKindOfClass:UIViewController.class]) return (UIViewController *)responder;
+    }
+    return nil;
+}
+
+/// Who a window standing in the host must be the child of: the host's
+/// own owner read off the hierarchy as it is now (the SwiftUI root,
+/// in or out of the window -- a full-screen cover takes the root's
+/// view out of the window, not the host out of the root), and only
+/// with the host owned by nobody the stage remembered at adoption.
+/// A zoom snapshot controller is never the answer, remembered or
+/// read: that answer is what crashed.
+- (UIViewController *)lc_stageViewControllerForHost:(UIView *)host {
+    UIViewController *owner = [self lc_viewControllerOwningView:host];
+    if (owner && owner != self && ![owner isKindOfClass:LCZoomSnapshotViewController.class]) {
+        return owner;
+    }
+    UIViewController *saved = self.zoomStageParent;
+    if (saved && saved != self && ![saved isKindOfClass:LCZoomSnapshotViewController.class]) {
+        return saved;
+    }
+    return nil;
+}
+
 /// The presentation is gone: this window goes back to the Home Screen
 /// controller and the window host, by the same containment steps. A window
 /// whose app exited while presented had its view taken off the stage already
 /// (appSceneVCAppDidExit:) — it is only detached from the snapshot, never
 /// put back on a stage it left.
+///
+/// Every state a teardown can actually find, not just the tidy one,
+/// and idempotent over all of them: already the stage's child in the
+/// host is a no-op (a cover that never adopted, a second cleanup);
+/// a cover's child, a stray view in a cover under some other parent,
+/// a view in the host under the wrong parent -- each is formally
+/// detached whole first (lc_detachFromParentViewController) and only
+/// then made the stage's child and put in the host, the stage being
+/// the host's own owner rather than a remembered name that can be a
+/// snapshot controller (see lc_adoptIntoZoomPresentation for how it
+/// once was, and the crash that followed on the red dot).
 - (void)lc_returnToStageFromZoom {
     if (LCZoomPresentedWindow == self) LCZoomPresentedWindow = nil;
-    UIViewController *parent = self.parentViewController;
-    if (![parent isKindOfClass:LCZoomSnapshotViewController.class]) return;
-    BOOL onStage = self.view.superview != nil;
-    [self willMoveToParentViewController:nil];
-    [self.view removeFromSuperview];
-    [self removeFromParentViewController];
-    self.view.autoresizingMask = UIViewAutoresizingNone;
-    UIViewController *stage = self.zoomStageParent;
-    self.zoomStageParent = nil;
-    if (!onStage || !stage) return;
     UIView *host = [MultitaskDockManager shared].windowHostingView;
+    BOOL parentIsCover = [self.parentViewController isKindOfClass:LCZoomSnapshotViewController.class];
+    if (!self.view.superview) {
+        // The app exited while presented and its view was taken off
+        // already: out of the snapshot, never back on a stage it left.
+        if (parentIsCover) [self lc_detachFromParentViewController];
+        self.zoomStageParent = nil;
+        return;
+    }
+    UIViewController *stage = [self lc_stageViewControllerForHost:host];
+    if (!stage) {
+        // Nowhere legal to land: a cover's child is detached rather
+        // than left to crash a later add, anything else stands as is.
+        if (parentIsCover) [self lc_detachFromParentViewController];
+        self.zoomStageParent = nil;
+        return;
+    }
+    if (self.parentViewController == stage && self.view.superview == host) {
+        self.zoomStageParent = nil;
+        return;
+    }
+    [self lc_detachFromParentViewController];
+    self.zoomStageParent = nil;
+    if (self.parentViewController) {
+        // The detachment did not take; adding a child or its view
+        // anywhere from here is the crash itself, so nothing is added.
+        LCNavLogF(@"[LCNav] zoom return: window still parented after detach, left detached");
+        return;
+    }
+    self.view.autoresizingMask = UIViewAutoresizingNone;
     [stage addChildViewController:self];
     if (self.isMaximized && !CGRectIsEmpty(host.bounds)) self.view.frame = host.bounds;
     [host addSubview:self.view];
@@ -3568,6 +3731,18 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// process, state and the last snapshot kept, so tapping the icon again grows
 /// that picture back out.
 - (void)lc_cleanupZoomGoesHome:(BOOL)goesHome {
+    // A newer cover owns this window: this teardown is an old
+    // dismissal reporting late (its completion block, an onDismiss, a
+    // timeout -- every caller clears zoomSnapshotVC before asking, so
+    // a cover standing here can only be a later one). Running it would
+    // tear the new presentation's window out of its snapshot, hold a
+    // reopened guest in the background and uncount a presentation
+    // still up; the new cover's own teardown does all of this, once.
+    // The caller's completion still runs where it was handed one.
+    if (self.zoomSnapshotVC) {
+        LCNavLogF(@"[LCNav] zoom cleanup skipped: a newer cover owns the window");
+        return;
+    }
     if (goesHome) {
         // Background before the stage, and held there. Cleanup puts
         // the window back in the host visible, restores its live
@@ -3750,6 +3925,13 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         return;
     }
     self.isOpeningIntoSplitSlot = NO;
+    // The window's one cached picture, taken while it still shows: a
+    // full-screen window's cover captures its own on the way down
+    // (the branch above), but a small or split window, or a full
+    // screen with no cover up, used to hide with whatever picture an
+    // earlier zoom left, or none — and hidden, the guest cannot be
+    // pictured again. The app switcher's card is what reads it.
+    [self lc_captureZoomSnapshot];
     // Minimizing one half: the other takes the whole screen until this
     // window comes back to its half.
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
@@ -3866,14 +4048,30 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     UIView *flyer = [[UIView alloc] initWithFrame:self.view.frame];
     flyer.userInteractionEnabled = NO;
     picture.frame = flyer.bounds;
+    // The window's own corners, on the picture itself: a snapshot of
+    // a remote guest scene comes back square whatever the window
+    // masked, and the red dot's fade -- shrinking in plain sight --
+    // showed every square corner of it. Radius, continuous curve and
+    // which corners (a split half rounds only its inner two) read
+    // off the window as it stands. Full screen the window's radius
+    // is 0 and its visible corners are the screen's, so the screen's
+    // radius is what the picture shrinks with, as iOS's own does.
+    // Clipped here, never on the flyer, whose shadow clipping would
+    // take whole.
+    CALayer *windowLayer = self.view.layer;
+    CGFloat cornerRadius = windowLayer.cornerRadius;
+    if (cornerRadius <= 0 && self.isMaximized) cornerRadius = LCDisplayCornerRadius();
+    picture.layer.cornerRadius = cornerRadius;
+    picture.layer.cornerCurve = kCACornerCurveContinuous;
+    picture.layer.maskedCorners = windowLayer.maskedCorners;
+    picture.clipsToBounds = YES;
     [flyer addSubview:picture];
     // The picture stops at the window's edges, so its shadow goes around it.
-    CALayer *windowLayer = self.view.layer;
     flyer.layer.shadowColor = windowLayer.shadowColor;
     flyer.layer.shadowOpacity = windowLayer.shadowOpacity;
     flyer.layer.shadowRadius = windowLayer.shadowRadius;
     flyer.layer.shadowOffset = windowLayer.shadowOffset;
-    flyer.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:flyer.bounds cornerRadius:windowLayer.cornerRadius].CGPath;
+    flyer.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:flyer.bounds cornerRadius:cornerRadius].CGPath;
     return flyer;
 }
 

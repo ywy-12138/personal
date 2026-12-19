@@ -25,6 +25,17 @@ API_AVAILABLE(ios(16.0))
 /// a window no tap should ever bring back. A fresh window whose pid has
 /// not been assigned yet is not dead.
 @property(nonatomic, readonly) BOOL lc_isDead;
+/// A still picture of this window for the app switcher's card, or nil
+/// when there is none to show (the card draws the app's icon instead).
+/// On stage it is a fresh capture of the guest scene, the window's one
+/// cached zoom snapshot left exactly as it was — the switcher opening
+/// must not move what a close gesture will shrink. Out of sight it is
+/// that cached picture itself, or the genie's, lent rather than copied
+/// (a snapshot view has no copy): only while it stands in no hierarchy,
+/// and the borrower must put it back with the geometry, transform and
+/// opacity it was lent with, which the zoom's install and the genie's
+/// trip back out both read.
+- (nullable UIView *)lc_switcherSnapshotView;
 /// Opens a full-screen window through the system's zoom transition, growing
 /// out of `rect`: a snapshot of the window is presented by iOS itself, and the
 /// live window is shown the moment that entrance finishes.
