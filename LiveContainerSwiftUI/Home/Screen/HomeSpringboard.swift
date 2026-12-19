@@ -131,7 +131,7 @@ struct HomeSpringboard: View {
     /// a tap that did nothing.
     private func registerBuiltInCardOpener() {
         let model = model
-        HomeAppSwitcher.builtInOpener = { [weak model] id in
+        HomeAppSwitcher.builtInOpener = { [weak model] id, unanimated in
             Task { @MainActor in
                 guard let model else { return }
                 guard model.presentedScreen == nil,
@@ -139,11 +139,27 @@ struct HomeSpringboard: View {
                     LCNavLog("[LCNav] built-in card open dropped id=%@: a cover stands", id)
                     return
                 }
-                LCNavLog("[LCNav] built-in card open id=%@", id)
-                switch id {
-                case "settings": model.open(.settings)
-                case "sources": model.open(.sources)
-                default: break
+                LCNavLog("[LCNav] built-in card open id=%@ unanimated=%@",
+                         id, unanimated ? "yes" : "no")
+                let raise = {
+                    switch id {
+                    case "settings": model.open(.settings)
+                    case "sources": model.open(.sources)
+                    default: break
+                    }
+                }
+                if unanimated {
+                    // Under a card already grown to the full screen:
+                    // the icon zoom would be a second entrance
+                    // underneath the first, so the screen simply
+                    // stands, and the switcher's still goes once it
+                    // does. The same transaction the unanimated
+                    // close under the cards takes.
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { raise() }
+                } else {
+                    raise()
                 }
             }
         }

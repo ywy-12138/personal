@@ -1303,6 +1303,16 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// under the cards or report an ended for a gesture the
     /// switcher owns.
     private var holdConsumed = false
+    /// The pause happened and was answered in the hand alone:
+    /// one light tap, nothing on the glass moved, the picture
+    /// still the finger's whole. The cards are for the release
+    /// — let go still armed and the picture springs from where
+    /// the hand held it to its card; pull back inside the
+    /// disarming line first and the pause is taken back, the
+    /// swipe simply the accepted one again. (The cards rising
+    /// at the pause itself, picture growing and stack spreading
+    /// under a finger still down, is what the device refused.)
+    private var holdArmed = false
 
     /// Never the entrance (`acceptsWindowEdges` is the mirror's
     /// `entranceInProgress`, mirrored in), and only while somebody
@@ -1331,6 +1341,17 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private func updateDwell(point: CGPoint, travel: CGFloat, width: CGFloat) {
         guard hasBegun, holdEnabled, !holdConsumed else {
             if dwellAnchor != nil { cancelDwell() }
+            return
+        }
+        if holdArmed {
+            // Still the finger's picture, however far it travels
+            // now; only pulling back inside the disarming line
+            // takes the pause back. No new dwell while armed, so
+            // no second tap in the hand for one pause.
+            if travel < 24 {
+                holdArmed = false
+                LCNavLog("[LCNav] %@ hold disarmed: pulled back inside the line", diagnosticLabel)
+            }
             return
         }
         // 40 points, not 18% of the width (72 on a 402 phone,
@@ -1382,22 +1403,17 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
     }
 
-    /// The hand stopped, well in, for long enough. The switcher is
-    /// asked first and this driver cancelled only once its window
-    /// really stands over the picture — cancelling first would
-    /// spring the screen back in the open and then cover it, and a
-    /// switcher that refused would have cost the swipe its gesture
-    /// for nothing. Velocities are cleared before the cancelled is
-    /// handed over, so the system springs back from rest under the
-    /// cards rather than flinging a dismissal it was never let go
-    /// into. No ended follows, ever: `holdConsumed` owns the rest
-    /// of this finger, and the cover's teardown owns the rest of
-    /// the gesture.
+    /// The hand stopped, well in, for long enough. Nothing on
+    /// the glass answers — no cards, no growth, no spread under
+    /// a finger still down — only one light tap in the hand says
+    /// the pause was read, and the picture goes on following the
+    /// finger exactly as before. `commitHoldOnRelease` is where
+    /// the cards actually rise, if the hand lets go still armed.
     private func fireHold() {
         dwellWork = nil
         dwellAnchor = nil
         dwellGeneration += 1
-        guard hasBegun, trackedTouch != nil, holdEnabled, !holdConsumed,
+        guard hasBegun, trackedTouch != nil, holdEnabled, !holdConsumed, !holdArmed,
               state == .began || state == .changed else {
             LCNavLog("[LCNav] %@ hold dropped: begun=%@ tracking=%@ state=%d",
                      diagnosticLabel, hasBegun ? "yes" : "no",
@@ -1406,15 +1422,35 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         let travel = startEdge == .right
             ? startPoint.x - latestPoint.x : latestPoint.x - startPoint.x
-        holdConsumed = true
-        LCNavLog("[LCNav] %@ hold fired edge=%@ travel=%.0f scale=%.3f",
+        holdArmed = true
+        HomeAppSwitcher.pauseArmedHaptic()
+        LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f; picture still the finger's",
                  diagnosticLabel, startEdge == .left ? "left" : "right",
                  travel, currentScale)
+    }
+
+    /// Let go still armed: now the cards. The switcher is asked
+    /// first, with the picture standing exactly where the hand
+    /// last held it (the last moved frame's scale and geometry,
+    /// never recomputed from the release point, so the frozen
+    /// screen, the presentation rect and the front card all
+    /// agree), and this driver cancelled only once its window
+    /// really stands over the picture — the front card then
+    /// springs from that held geometry to its card size in the
+    /// open, which is the whole entrance. Velocities are cleared
+    /// before the cancelled is handed over, so the system
+    /// springs back from rest under the cards rather than
+    /// flinging a dismissal. False when the switcher refuses:
+    /// the release then runs whole as the ordinary one, commit
+    /// line and all, so a refusal costs the hand nothing.
+    private func commitHoldOnRelease() -> Bool {
+        guard hasBegun, holdEnabled, !holdConsumed,
+              state == .began || state == .changed else { return false }
+        holdConsumed = true
         guard onHold?(currentScale) == true else {
             holdConsumed = false
-            holdDeclinedThisTouch = true
-            LCNavLog("[LCNav] %@ hold declined; driver unlocked, swipe goes on", diagnosticLabel)
-            return
+            LCNavLog("[LCNav] %@ hold declined at release; ordinary release runs", diagnosticLabel)
+            return false
         }
         // The cards committed to the render server before the
         // system hears the cancelled, not in the same transaction
@@ -1427,7 +1463,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         currentVelocity = 0
         currentTranslationVelocity = .zero
         if state == .began || state == .changed { state = .cancelled }
-        LCNavLog("[LCNav] %@ hold accepted; driver cancelled at rest under the cards", diagnosticLabel)
+        LCNavLog("[LCNav] %@ hold accepted at release; driver cancelled at rest under the cards", diagnosticLabel)
+        return true
     }
 
     /// Teardown's way out of a release completion: the cover is going
@@ -1616,6 +1653,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         currentVelocity = 0
         currentTranslation = .zero
         cancelDwell()
+        holdArmed = false
         holdDeclinedThisTouch = false
         // Either edge, and the levels come free from who claimed
         // this touch. A guest's left strip only claims at level 1
@@ -1860,6 +1898,20 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             releaseSystemPinchIfNeeded()
             return
         }
+        if holdArmed {
+            holdArmed = false
+            // Before the release point is read into anything: the
+            // cards start from the last frame the hand actually
+            // held. A refusal falls through to the ordinary
+            // release below, whole.
+            if commitHoldOnRelease() {
+                hasBegun = false
+                diagFlush("hold-release")
+                clearTracking()
+                releaseSystemPinchIfNeeded()
+                return
+            }
+        }
         if let point = point(of: touch) {
             latestPoint = point
         }
@@ -1965,6 +2017,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         if releaseCompletion != nil { return }
         if claimsOnlyStrips, let trackedTouch, !touches.contains(trackedTouch) { return }
         cancelDwell(reason: "touch cancelled")
+        holdArmed = false
         if holdConsumed {
             hasBegun = false
             clearTracking()
@@ -1993,6 +2046,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         if releaseCompletion != nil { return }
         super.reset()
         cancelDwell()
+        holdArmed = false
         // `holdConsumed` stands through the reset UIKit runs after
         // the hold's own cancelled: this driver dies with its cover
         // under the cards, and must not come back eligible first.

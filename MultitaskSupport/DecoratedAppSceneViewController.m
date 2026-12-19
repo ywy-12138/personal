@@ -2683,6 +2683,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 }
 
 - (void)lc_openFullScreenWithZoomFromRect:(CGRect)rect {
+    BOOL unanimated = self.lc_nextZoomOpenUnanimated;
+    self.lc_nextZoomOpenUnanimated = NO;
     self.zoomIconRect = rect;
     self.pendingZoomOpen = NO;
     if (self.zoomSnapshotVC) {
@@ -2710,7 +2712,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // Already on stage (a dock tap on a window nothing covered): the
     // presentation goes up under it unanimated, never replaying an entrance
     // over a window the user is looking at.
-    [self lc_openFullScreenWithZoomAnimated:self.view.hidden || self.view.alpha < 0.1];
+    // Unanimated where a grown card already stands as the full
+    // screen over this: zooming out of the desktop icon under it
+    // would only be a second entrance to wait out, and the still
+    // picture going before it landed is the jump.
+    [self lc_openFullScreenWithZoomAnimated:!unanimated && (self.view.hidden || self.view.alpha < 0.1)];
 }
 
 /// Whether the left edge goes home, read synchronously from the state the
@@ -2820,15 +2826,31 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // can be lent, beats an empty card.
     }
     UIView *cached = self.lastZoomSnapshotView;
-    if (cached && !cached.superview
-        && cached.bounds.size.width >= 8 && cached.bounds.size.height >= 8) {
-        return cached;
+    if (cached && cached.bounds.size.width >= 8 && cached.bounds.size.height >= 8) {
+        // In a hierarchy is the ordinary case, not a refusal: the
+        // zoom installs this very picture in its cover and the
+        // cover is torn down around it, so every window that ever
+        // went home by an edge kept its picture in a dead cover's
+        // view — and refusing it here is why the card behind the
+        // front one stood blank on device. Off the glass, it is
+        // lent whole; the next open installs it afresh
+        // (updateSnapshot puts a picture with no superview back).
+        // On the glass it belongs to a cover standing, so a copy
+        // goes to the card and the cover keeps its own.
+        if (cached.window) {
+            UIView *copy = [cached snapshotViewAfterScreenUpdates:NO];
+            if (copy.bounds.size.width >= 8 && copy.bounds.size.height >= 8) return copy;
+        } else {
+            return cached;
+        }
     }
     UIView *genie = self.lc_geniePicture;
     if (genie && !genie.superview
         && genie.bounds.size.width >= 8 && genie.bounds.size.height >= 8) {
         return genie;
     }
+    LCNavLogF(@"[LCNav] switcher picture MISSING uuid=%@ cached=%@ genie=%@",
+              self.dataUUID, cached ? @"unusable" : @"none", genie ? @"unusable" : @"none");
     return nil;
 }
 

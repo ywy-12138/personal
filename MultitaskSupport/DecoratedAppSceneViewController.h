@@ -39,6 +39,12 @@ API_AVAILABLE(ios(16.0))
 /// Opens a full-screen window through the system's zoom transition, growing
 /// out of `rect`: a snapshot of the window is presented by iOS itself, and the
 /// live window is shown the moment that entrance finishes.
+/// One shot, consumed by the next zoom open: the cover arrives
+/// unanimated, because something else already played the entrance
+/// over the full screen (the app switcher's card grown to the
+/// glass). Everything else about the open — cover, strips, edge
+/// swipes — is the ordinary one.
+@property(nonatomic) BOOL lc_nextZoomOpenUnanimated;
 - (void)lc_openFullScreenWithZoomFromRect:(CGRect)rect NS_SWIFT_NAME(lc_openFullScreenWithZoom(fromRect:));
 /// Closes it the same way, shrinking into the icon. The window hides when
 /// the picture is gone; the guest is left exactly as a minimized window
