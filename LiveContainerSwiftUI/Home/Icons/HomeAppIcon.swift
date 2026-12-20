@@ -26,6 +26,11 @@ struct HomeAppIcon: View {
     /// for the work being done to it. Nil the rest of the time.
     var labelOverride: String? = nil
 
+    /// The dots before names (new, updated, small window
+    /// minimized). Read in the body, so this icon redraws when a
+    /// dot changes and at no other time.
+    private let dots = HomeIconDotStore.shared
+
     var body: some View {
         VStack(spacing: HomeDesign.labelSpacing) {
             // LCAppInfo keeps each icon in memory after drawing it once, and on
@@ -53,7 +58,15 @@ struct HomeAppIcon: View {
                 .accessibilityHidden(true)
 
             if showsLabel {
-                HomeIconLabel(title: labelOverride ?? app.displayName)
+                // No dot while the work is still being done to the
+                // app — "Updating..." and the pie are already saying
+                // it, and the blue is for the update finished. The
+                // dock has no names, so it carries no dots either,
+                // as on iOS.
+                HomeIconLabel(
+                    title: labelOverride ?? app.displayName,
+                    dot: labelOverride == nil && !app.isSigningInProgress ? dots.dot(for: app) : nil
+                )
             }
         }
     }

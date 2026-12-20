@@ -175,6 +175,11 @@ struct NCSourcesView: View {
     @State private var showManage = false
     // The Downloads segment exists while Settings > Source Management has it on.
     @AppStorage("LCDownloadsPageEnabled") private var downloadsPageEnabled = true
+    // Settings > Sources > App List Dynamic Colors, on as vaeann
+    // ships it. Off, no palette is ever asked for (see
+    // NCSourceDynamicColor) and the cards are the plain ones.
+    @AppStorage(NCSourceDynamicColors.defaultsKey) private var dynamicColors = true
+    @Environment(\.colorScheme) private var colorScheme
     /// Saved packages, for the downloads segment's count in the picker.
     @State private var downloadCount = 0
 
@@ -501,8 +506,32 @@ struct NCSourcesView: View {
             }
     }
 
+    /// An app's card palette while dynamic colors are on, nil
+    /// while they are off — the off path computes nothing.
+    private func cardPalette(for bundleID: String) -> NCSourceCardPalette? {
+        dynamicColors ? NCSourceCardPalette.palette(for: bundleID) : nil
+    }
+
+    /// The card's ground: vaeann's half-strength color over the
+    /// system background (opaque, so the grouped canvas behind
+    /// the list never greys it and scrolling composites no
+    /// translucency), or the plain grouped card.
+    @ViewBuilder
+    private func cardBackground(_ palette: NCSourceCardPalette?) -> some View {
+        if let palette {
+            Color(uiColor: .systemBackground)
+                .overlay(palette.primary.opacity(0.5))
+        } else {
+            Color(uiColor: .secondarySystemGroupedBackground)
+        }
+    }
+
     private func appCard(_ app: AltStoreSourceApp, sourceName: String, sourceAddress: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let palette = cardPalette(for: app.bundleIdentifier)
+        // The name keeps the label color; the smaller text takes
+        // the card's own readable shade, as vaeann's banner does.
+        let secondary = palette?.secondaryText(dark: colorScheme == .dark) ?? Color.secondary
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 13) {
                 NCSourceAppIcon(url: app.iconURL, tint: app.tintColor, size: 60)
 
@@ -512,19 +541,19 @@ struct NCSourcesView: View {
                         .lineLimit(1)
                     Text(app.developerName?.isEmpty == false ? app.developerName! : sourceName)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(secondary)
                         .lineLimit(1)
                     if let subtitle = app.subtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(secondary)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
                 Spacer(minLength: 8)
-                cardAction(for: app)
+                cardAction(for: app, palette: palette)
             }
 
             if !app.screenshots.isEmpty {
@@ -549,13 +578,13 @@ struct NCSourcesView: View {
             if let description = app.description, !description.isEmpty {
                 Text(description)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(secondary)
                     .lineLimit(3)
             }
         }
         .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .background(cardBackground(palette))
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .padding(.horizontal)
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -563,7 +592,7 @@ struct NCSourcesView: View {
     }
 
     @ViewBuilder
-    private func cardAction(for app: AltStoreSourceApp) -> some View {
+    private func cardAction(for app: AltStoreSourceApp, palette: NCSourceCardPalette?) -> some View {
         let bundleID = app.bundleIdentifier
         // Fixed-width trailing slot: swapping the capsule for the 36pt ring
         // never shifts the row's text or the control's trailing edge.
@@ -572,6 +601,8 @@ struct NCSourcesView: View {
             isBusy: isInstalling(bundleID),
             hasUpdate: updates.updates.contains { $0.id == bundleID },
             isInstalled: installedVersions[bundleID] != nil,
+            tint: palette?.primary,
+            tintText: palette?.onPrimary ?? .white,
             onGet: { install(app) },
             onUpdate: {
                 if let item = updates.updates.first(where: { $0.id == bundleID }) {
@@ -625,7 +656,9 @@ struct NCSourcesView: View {
     }
 
     private func updateCard(_ item: NCSourceUpdate) -> some View {
-        HStack(spacing: 13) {
+        let palette = cardPalette(for: item.id)
+        let secondary = palette?.secondaryText(dark: colorScheme == .dark) ?? Color.secondary
+        return HStack(spacing: 13) {
             NCSourceAppIcon(url: item.app.iconURL, tint: item.app.tintColor, size: 52)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -636,7 +669,7 @@ struct NCSourcesView: View {
                     Text(item.latestLabel)
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(secondary)
                 .lineLimit(1)
             }
 
@@ -647,6 +680,8 @@ struct NCSourcesView: View {
                 isBusy: isInstalling(item.id),
                 hasUpdate: true,
                 isInstalled: true,
+                tint: palette?.primary,
+                tintText: palette?.onPrimary ?? .white,
                 onGet: {},
                 onUpdate: { updateApp(item) },
                 onOpen: { openApp(item.id) }
@@ -654,7 +689,7 @@ struct NCSourcesView: View {
             .frame(width: 80, alignment: .trailing)
         }
         .padding(14)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .background(cardBackground(palette))
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .padding(.horizontal)
         .contentShape(Rectangle())

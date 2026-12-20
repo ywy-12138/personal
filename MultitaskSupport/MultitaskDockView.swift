@@ -809,7 +809,17 @@ class AppInfoProvider {
                     // the caller launches it new.
                     apps.removeAll { $0.appUUID == uuid }
                     targetView.removeFromSuperview()
+                    // Its minimized dot, if it died put away, goes now
+                    // rather than at the next window change.
+                    refreshWindowVisibility()
                     return false
+                }
+                // Opening it, whichever surface asked — icon, dock,
+                // card, banner: the new / updated dot before its
+                // desktop name goes (HomeIconDots). After the dead
+                // check, so a corpse clears nothing.
+                Task { @MainActor in
+                    HomeIconDotStore.shared.clearMark(forContainer: uuid)
                 }
                 ensureWindowHostingViewOnStage()
                 // The icon just tapped is where a small or split window
@@ -1073,6 +1083,30 @@ class AppInfoProvider {
             })
             if hidden != self.hiddenAppUUIDs {
                 self.hiddenAppUUIDs = hidden
+            }
+            // The green dot before a desktop name (HomeIconDots),
+            // read on this same refresh — which already runs
+            // whenever a window is minimized (hideInDock), brought
+            // back, maximized or shrunk, added or removed — so the
+            // dots follow the windows with no polling of their own.
+            // A small window put away, and only that: hidden
+            // outright (a window still pouring out of its icon
+            // stands at alpha 0, not hidden, and must not flash a
+            // dot on its way in), not maximized (a full-screen app
+            // home behind its icon, or standing in the cards, gets
+            // none), in no split half, and alive. A small window
+            // showing on the desktop gets none either: it is
+            // already there to see. Closing takes the window out
+            // of `apps` before this runs, so the dot goes with it.
+            let minimizedSmall = Set(self.apps.compactMap { app -> String? in
+                guard let view = app.view, view.isHidden,
+                      let decorated = view._viewDelegate() as? DecoratedAppSceneViewController,
+                      !decorated.isMaximized, decorated.snapSlot == 0,
+                      !decorated.lc_isDead else { return nil }
+                return app.appUUID
+            })
+            MainActor.assumeIsolated {
+                HomeIconDotStore.shared.noteMinimizedSmallWindows(minimizedSmall)
             }
         }
     }

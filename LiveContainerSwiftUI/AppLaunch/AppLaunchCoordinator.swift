@@ -595,6 +595,12 @@ final class AppLaunchCoordinator {
             // It took the replaced app's settings before the swap, and what
             // changed on them while it signed.
             newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
+            // The blue dot before its name, until it is next opened
+            // (HomeIconDots) — marked before the swap below, so the
+            // icon that takes the old one's place already carries
+            // it. Every update lands here, whichever path asked:
+            // source, link, Files, Zeus, a received app.
+            HomeIconDotStore.shared.noteInstalled(newAppModel, isUpdate: true)
             // One change to the list, so the Home Screen sees the app swapped
             // in place and its icon keeps its slot, rather than seeing it
             // leave and come back at the end.
@@ -619,6 +625,12 @@ final class AppLaunchCoordinator {
         finalNewApp.spoofSDKVersion = true
         finalNewApp.installationDate = Date.now
         newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
+        // The yellow dot before its name, until it is first opened
+        // (HomeIconDots) — a first install and another copy beside
+        // one already there alike, each in a folder of its own.
+        // Before the append below, for the same reason the landing
+        // is: the icon arrives carrying it.
+        HomeIconDotStore.shared.noteInstalled(newAppModel, isUpdate: false)
         // Record the landing BEFORE appending: `apps` is @Published and its
         // synchronous subscriber (`HomeScreenModel.syncApps`) runs while the
         // new app is being appended. With the landing already present that
@@ -857,6 +869,9 @@ final class AppLaunchCoordinator {
 
     /// Takes an uninstalled app off the Home Screen, after its files are gone.
     func removeApp(app: LCAppModel) {
+        // Its dot goes with it, rather than waiting on disk for an
+        // app that is not there.
+        HomeIconDotStore.shared.clearMark(for: app)
         sharedModel.apps.removeAll { $0 == app }
         sharedModel.hiddenApps.removeAll { $0 == app }
         sharedModel.arm32EmuApps.removeAll { $0 == app }
@@ -887,6 +902,10 @@ final class AppLaunchCoordinator {
                 found = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: folderName, from: sourceRect)
             }
             if found {
+                // Opened, by bringing its window forward: the new /
+                // updated dot goes (HomeIconDots). A fresh launch
+                // clears it in `runApp` itself.
+                HomeIconDotStore.shared.clearMark(for: app)
                 return true
             }
         }

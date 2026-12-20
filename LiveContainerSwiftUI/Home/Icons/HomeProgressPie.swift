@@ -17,7 +17,14 @@ struct HomeProgressPie: View {
     var body: some View {
         Canvas { context, size in
             let bounds = CGRect(origin: .zero, size: size)
-            context.fill(Path(roundedRect: bounds, cornerRadius: cornerRadius), with: .color(.black.opacity(0.55)))
+            // A deep grey-black, as iOS dims an updating icon (the
+            // reference screenshot: a bright orange icon gone dark
+            // maroon, its shapes still plain to read). At 0.55 the
+            // dimming read too light beside it, the unfinished part
+            // barely set apart from the wedge already showing the
+            // icon's own colours; 0.66 is that step deeper without
+            // losing the icon under it.
+            context.fill(Path(roundedRect: bounds, cornerRadius: cornerRadius), with: .color(.black.opacity(0.66)))
 
             // The ring and the wedge are cut out of the dimming.
             context.blendMode = .clear

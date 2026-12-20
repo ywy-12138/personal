@@ -150,8 +150,25 @@ enum HomeBuiltInScreenKeepAlive {
         // the cover's opaque one.
         made.sizingOptions = []
         made.view.backgroundColor = .clear
+        // Stood at the glass's size and laid out whole, here,
+        // before the cover's zoom is even asked for. Left to
+        // itself, a fresh screen's graph — its navigation stack
+        // and the controller under it included — was first built
+        // inside the presentation transition, at whatever size
+        // the container happened to be handed on the way, and the
+        // first page pushed after that open flashed in instead
+        // of sliding from the right (device, 2026-12-21, Settings
+        // and Sources alike; every later open, the graph already
+        // standing, slid as it should). One layout pass on the
+        // one open that makes the screen, the work that open was
+        // going to do inside the zoom anyway; nothing kept, no
+        // timer, and a reused screen never pays it again.
+        made.view.frame = MainWindow.window?.bounds ?? UIScreen.main.bounds
+        made.view.layoutIfNeeded()
         controllers[id] = made
-        LCNavLog("[LCNav] keepalive created id=%@ entry=%@", id, entry)
+        LCNavLog("[LCNav] keepalive created id=%@ entry=%@ primed=%.0fx%.0f navDepth=%d",
+                 id, entry, made.view.frame.width, made.view.frame.height,
+                 navigationController(of: made)?.viewControllers.count ?? -1)
         return made
     }
 
@@ -191,11 +208,31 @@ enum HomeBuiltInScreenKeepAlive {
     /// way to the page it was left on.
     static func attach(id: String, to container: UIViewController) {
         guard let kept = controllers[id], kept.parent !== container else { return }
+        // Not arrived is frozen, on the first open exactly as on
+        // every later one. A store starts live and a card swiped
+        // away resets it live, so the first open alone used to
+        // take navigation while the zoom was still landing — and
+        // a push handed to a navigation controller inside its
+        // presentation transition is the one UIKit does not
+        // animate: the page flashed in, where a later open, frozen
+        // from the last leaving until `viewDidAppear`, could only
+        // be pushed once the cover stood whole and slid. That
+        // asymmetry was the whole of the difference the hand could
+        // reach; now there is none. Here and not in the stores,
+        // because an iPad's Sources stands in no container and
+        // would never be unfrozen.
+        if id == "settings" { SettingsNavigationStore.shared.freeze() }
+        if id == "sources" { SourcesNavigationStore.shared.freeze() }
         container.addChild(kept)
         kept.view.isHidden = false
         kept.view.alpha = 1
         kept.view.transform = .identity
-        kept.view.frame = container.view.bounds
+        // A container SwiftUI has not sized yet must not stand
+        // the primed screen back at nothing; its layout says the
+        // real size the moment it has one.
+        if !container.view.bounds.isEmpty {
+            kept.view.frame = container.view.bounds
+        }
         kept.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.view.addSubview(kept.view)
         kept.didMove(toParent: container)
@@ -225,6 +262,21 @@ enum HomeBuiltInScreenKeepAlive {
         LCNavLog("[LCNav] keepalive parked id=%@ navDepth=%d leftDepth=%d",
                  id, navigationController(of: kept)?.viewControllers.count ?? -1,
                  leftStacks[id]?.count ?? 0)
+    }
+
+    /// The cover stood whole (`viewDidAppear`), said for the log
+    /// before the hand is given the path back: a first push that
+    /// still flashed after this line, with the stack in the
+    /// window at the glass's size, would be the stack's own
+    /// making and not the transition's, and the next round
+    /// should not have to guess which.
+    static func noteArrival(id: String) {
+        guard let kept = controllers[id] else { return }
+        let nav = navigationController(of: kept)
+        LCNavLog("[LCNav] keepalive arrived id=%@ navDepth=%d navInWindow=%@ size=%.0fx%.0f",
+                 id, nav?.viewControllers.count ?? -1,
+                 nav?.viewIfLoaded?.window != nil ? "yes" : "NO",
+                 kept.view.frame.width, kept.view.frame.height)
     }
 
     // MARK: The stack, in UIKit's own terms
@@ -435,7 +487,10 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         // Whole, whatever the cover has made of this container:
         // said in layout as well as by autoresizing, so a screen
         // attached while the container still stood at nothing
-        // can never be left at a stale size.
+        // can never be left at a stale size. Nothing is not a
+        // size: a container not yet sized leaves the primed
+        // screen standing until it has one.
+        guard !view.bounds.isEmpty else { return }
         for child in children where child.view.frame != view.bounds {
             child.view.frame = view.bounds
         }
@@ -451,6 +506,11 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         // A reset landing with the appearance itself, answered
         // once where it stands rather than watched for.
         HomeBuiltInScreenKeepAlive.restoreStack(id: id, at: "didAppear")
+        // Laid out whole at the size it landed at, before the
+        // hand can push anything: the stack a first page slides
+        // over is never one still settling out of the zoom.
+        view.layoutIfNeeded()
+        HomeBuiltInScreenKeepAlive.noteArrival(id: id)
         // Fully arrived: Settings' path is the hand's again. Here
         // and not at will-appear, so a graph stood back up during
         // the zoom cannot empty the binding on its way in. A

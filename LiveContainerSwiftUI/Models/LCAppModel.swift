@@ -382,7 +382,19 @@ class LCAppModel: ObservableObject, Hashable {
             }}
         }
         try await signApp(force: false)
-        
+
+        // The app is opening: its new / updated dot goes for good
+        // (HomeIconDots). Here, in the one launch funnel every
+        // entry takes — desktop, dock, folder, search, small
+        // window, split, launch links, schemes — after signing
+        // has succeeded (a launch that fails to sign keeps its
+        // dot) and before the branches below, because the classic
+        // one quits this process into the guest and nothing after
+        // it is promised a run.
+        await MainActor.run {
+            HomeIconDotStore.shared.clearMark(for: self)
+        }
+
         if let bundleIdOverride {
             UserDefaults.standard.set(bundleIdOverride, forKey: "selected")
         } else {

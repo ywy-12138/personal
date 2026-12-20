@@ -15,9 +15,19 @@ struct NCSourceManagementView: View {
     // downloads library and any imported preferences behave identically.
     @AppStorage("LCDownloadsPageEnabled") private var downloadsPageEnabled = true
     @AppStorage("LCSaveDownloadedPackages") private var saveDownloadedPackages = true
+    // The source list's card colors, on as vaeann ships them
+    // (NCSourceDynamicColor: a fixed color per bundle id, no
+    // icon ever read, so the switch is looks only, not power).
+    @AppStorage(NCSourceDynamicColors.defaultsKey) private var dynamicColors = true
 
     var body: some View {
         List {
+            Section {
+                Toggle(isOn: $dynamicColors) {
+                    Text("lc.settings.dynamicColors".loc)
+                }
+            }
+
             Section {
                 Toggle(isOn: $downloadsPageEnabled) {
                     Text("lc.settings.enableDownloadsPage".loc)

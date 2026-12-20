@@ -82,7 +82,7 @@ enum HomeCrossPageClose {
     /// The picture, stood exactly where the hand left it (the
     /// driver's own geometry, as the cards start), shrunk to a
     /// speck at the horizontal middle, 0.30 of the height down,
-    /// faded only over the last stretch. Stood on the window
+    /// fading over its small stretch (below). Stood on the window
     /// itself, over the hidden cover and the desktop under it,
     /// taking no touches and gone whole at the end; the cover's
     /// own teardown runs underneath on its own clock, as it
@@ -163,6 +163,7 @@ enum HomeCrossPageClose {
         let endCentre = CGPoint(x: bounds.midX, y: bounds.height * 0.30)
         let steps = 24
         var values: [NSValue] = []
+        var opacities: [NSNumber] = []
         var keyTimes: [NSNumber] = []
         for step in 0...steps {
             let t = CGFloat(step) / CGFloat(steps)
@@ -178,6 +179,28 @@ enum HomeCrossPageClose {
             values.append(NSValue(caTransform3D: CATransform3DMakeAffineTransform(
                 transform(scaleX: shrunk(startScaleX), scaleY: shrunk(startScaleY),
                           centre: centre))))
+            // The fade, on this very timeline. It used to be a
+            // delayed UIView ease-in over the last 0.13 seconds,
+            // iOS's measured share — but the cubic progress above
+            // has already spent the shrink by then: from a deep
+            // release the picture is some 15x33 points when that
+            // fade starts and 13x28 when it ends, and an ease-in
+            // keeps it near whole for most of even that, so on
+            // device (2026-12-21) there was plainly no fade to
+            // see, only a speck gone. A share of the clock is the
+            // wrong measure here; the size is. So the fade starts
+            // at 0.22 of the trip, when the picture is already
+            // under an eighth of the width — never a big ghost —
+            // and smoothsteps to nothing exactly as the shrink
+            // lands: still 0.97 whole at 34 points wide, about
+            // half at 15, a twentieth a beat before the end, so
+            // the eye is given the whole small stretch to watch
+            // it go, and the landing cannot pop. Keyframes beside
+            // the shrink's, in the same transaction, so the two
+            // can never drift or be parted by the teardown under
+            // them; no new layer, timer or per-frame work.
+            let fade = min(max((t - 0.22) / 0.78, 0), 1)
+            opacities.append(NSNumber(value: Double(1 - fade * fade * (3 - 2 * fade))))
             keyTimes.append(NSNumber(value: Double(t)))
         }
         // The model at the landing first, the keyframes over it
@@ -185,22 +208,26 @@ enum HomeCrossPageClose {
         // the animation leaving can never snap the picture back.
         overlay.transform = transform(scaleX: endScale, scaleY: endScale,
                                       centre: endCentre)
+        overlay.alpha = 0
         let shrink = CAKeyframeAnimation(keyPath: "transform")
         shrink.values = values
         shrink.keyTimes = keyTimes
         shrink.calculationMode = .linear
         shrink.duration = duration
         overlay.layer.add(shrink, forKey: "crossPageShrink")
-        // The fade only where iOS puts it: the last ~0.13
-        // seconds, the picture already a speck, whole exactly
-        // when the shrink lands.
-        UIView.animate(withDuration: 0.13, delay: duration - 0.13,
-                       options: [.curveEaseIn]) {
-            overlay.alpha = 0
-        } completion: { _ in
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = opacities
+        fade.keyTimes = keyTimes
+        fade.calculationMode = .linear
+        fade.duration = duration
+        overlay.layer.add(fade, forKey: "crossPageFade")
+        // Gone whole when the trip lands, as before: the model
+        // already stands faded at the landing, so this only
+        // takes the empty picture off the window.
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
             overlay.removeFromSuperview()
         }
-        LCNavLog("[LCNav] cross-page close entered: from=%.0f,%.0f %.0fx%.0f startScale=%.3f endScale=%.3f centre=0.50,0.30 duration=0.35 exponential-ease-out fade=last0.13 cover=%@",
+        LCNavLog("[LCNav] cross-page close entered: from=%.0f,%.0f %.0fx%.0f startScale=%.3f endScale=%.3f centre=0.50,0.30 duration=0.35 exponential-ease-out fade=smoothstep-from-0.22 cover=%@",
                  rect.origin.x, rect.origin.y, rect.width, rect.height,
                  startScaleX, endScale, cover != nil ? "isolated" : "MISSING")
     }

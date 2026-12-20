@@ -22756,7 +22756,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dynamic colors"
+            "value": "App List Dynamic Colors"
           }
         },
         "es": {
@@ -22828,13 +22828,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "动态颜色"
+            "value": "App列表动态颜色"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "動態顏色"
+            "value": "App列表動態顏色"
           }
         }
       }
