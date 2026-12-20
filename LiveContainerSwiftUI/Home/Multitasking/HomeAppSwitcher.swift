@@ -902,9 +902,9 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// from nothing — a fade over a frozen screen is the flash
     /// this entrance is built to not have. From inside an app the
     /// front card stands whole and opaque exactly over the picture
-    /// the finger paused on, its title and shadow the only things
-    /// withheld (a title at that scale would stand huge, a shadow
-    /// would rim a screen that had none a frame ago), and the
+    /// the finger paused on, its title the only thing
+    /// withheld (a title at that scale would stand huge; no
+    /// card has a shadow to rim it with), and the
     /// frozen picture under it is that same screen, unmoved and
     /// unblurred: the first frame on the glass is the screen as
     /// the pause left it. Every other card, and every card from
@@ -931,7 +931,6 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             // back where the stack has it.
             applyStack(to: card, index: index)
             card.alpha = 1
-            card.entranceShadowWithheld = false
             if index == 0, let sourceRect, sourceRect.width > 8, card.bounds.width > 8 {
                 // The picture, not the card, is what stood on the
                 // screen: scale so the picture is the source's
@@ -949,8 +948,6 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                         y: sourceRect.midY - card.center.y
                             - scale * pictureCentreFromCardCentre))
                 card.setHeaderAlpha(0, icon: 0)
-                card.setShadowAlpha(0)
-                card.entranceShadowWithheld = true
             } else {
                 card.transform = CGAffineTransform(scaleX: card.stackScale, y: card.stackScale)
                     .concatenating(CGAffineTransform(
@@ -1001,37 +998,22 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             // it straight to its card, monotone, no overshoot to
             // settle back from. 0.90 overshot a little on its
             // own, on top of the spring-back the freeze now hides.
-            // The front card's shadow is no part of its entrance.
-            // Faded in inside this spring it was a dark halo
-            // blooming a ring around the picture the whole way
-            // down — radius 18 at the held scale, growing in
-            // strength as the picture shrank inside it, the ring
-            // spreading round the app the device reported. The
-            // held screen had no such rim of ours, so the card
-            // travels with none, and the shadow arrives only
-            // once the card stands at its own size: one plain
-            // fade at a fixed radius and place, nothing moving
-            // or spreading. The cards from the left keep theirs
-            // whole the whole way, as they always have — a
-            // constant shadow travelling is not a bloom. The
-            // completion runs interrupted too (a hand on the
-            // stack mid-entrance), so no card is ever left
-            // shadowless for good.
-            let withheld = card.entranceShadowWithheld
-            card.entranceShadowWithheld = false
+            // No card carries a shadow at all any more (see the
+            // card itself): faded in inside this spring the front
+            // card's was a halo the whole way down, and withheld
+            // until it landed and faded in over 0.30s at a fixed
+            // radius it still read on device as a ring spreading
+            // round the app -- a gaussian shadow's visible edge
+            // walks outward as its opacity rises, fixed radius or
+            // not, and the cards behind travelling in with theirs
+            // whole put a dark fringe round the front card's left
+            // and foot besides. Nothing here animates but the
+            // stack's own places and alphas.
             UIView.animate(withDuration: index == 0 ? 0.52 : 0.50,
                            delay: Double(min(index, 6)) * 0.03,
                            usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
                            options: [.allowUserInteraction, .beginFromCurrentState]) {
-                if !withheld { card.setShadowAlpha(1) }
                 self.applyStack(to: card, index: index)
-            } completion: { _ in
-                guard withheld else { return }
-                UIView.animate(withDuration: 0.30, delay: 0,
-                               options: [.curveEaseOut, .beginFromCurrentState,
-                                         .allowUserInteraction]) {
-                    card.setShadowAlpha(1)
-                }
             }
         }
     }
@@ -1346,6 +1328,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         overlay.transform = CGAffineTransform(scaleX: scale, y: start.height / view.bounds.height)
             .concatenating(CGAffineTransform(translationX: start.midX - view.bounds.midX,
                                              y: start.midY - view.bounds.midY))
+        overlay.alpha = card.pictureAlpha
         view.addSubview(overlay)
         card.isHidden = true
         LCNavLog("[LCNav] switcher card growing from %.0f,%.0f %.0fx%.0f",
@@ -1367,6 +1350,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                        usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
                        options: [.beginFromCurrentState]) {
             overlay.transform = .identity
+            overlay.alpha = 1
         } completion: { [weak self] _ in
             guard let self else { return }
             // The picture is the screen, and the cards stand
@@ -1389,8 +1373,43 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                     let elapsed = Date().timeIntervalSince(began)
                     if settled?() == true {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                            LCNavLog("[LCNav] switcher card growth: real window up, still goes")
-                            HomeAppSwitcher.dismiss(animated: false)
+                            guard self.isOpeningCard else { return }
+                            LCNavLog("[LCNav] switcher card growth: real window up, still fades")
+                            // The still is handed over, never cut.
+                            // Dropped in one frame with the blur --
+                            // which is what an unanimated dismissal
+                            // did -- every difference between the
+                            // still and the live screen landed at
+                            // once: a guest's traffic lights and
+                            // strips the scene snapshot never had,
+                            // a frame the app moved on to while it
+                            // was away, the sharp corners where the
+                            // still's rounded ones showed blurred
+                            // ground. That one frame was the flash
+                            // on device. The blur goes first, whole
+                            // and unanimated, under a still that is
+                            // opaque but for its corner crescents:
+                            // pinned at the front of the main window
+                            // it stands over the real cover too, so
+                            // fading the still over it would reveal
+                            // a blurred app and then pop it sharp.
+                            // Then the still alone fades, 0.20s, the
+                            // live screen -- proven up above, plus
+                            // the beat already waited -- coming
+                            // through it, and only once nothing of
+                            // the still is left does this window go.
+                            // The other cards are long gone and the
+                            // card itself hidden, so nothing of the
+                            // desktop can show through the fade.
+                            // Guest, Settings and Sources alike:
+                            // one door, one handover.
+                            HomeWallpaperLayer.setDesktopBlur(false, duration: 0)
+                            UIView.animate(withDuration: 0.20, delay: 0,
+                                           options: [.curveEaseOut, .beginFromCurrentState]) {
+                                overlay.alpha = 0
+                            } completion: { _ in
+                                HomeAppSwitcher.dismiss(animated: false)
+                            }
                         }
                     } else if (elapsed > 0.45 && retries < 1) || (elapsed > 1.0 && retries < 2) {
                         retries += 1
@@ -1471,7 +1490,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
 }
 
 /// One running window as a card: its icon and name over its picture, the
-/// picture rounded and shadowed as iOS rounds it.
+/// picture rounded as iOS rounds it, with no shadow round it.
 private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     static let headerHeight: CGFloat = 30
     static let headerGap: CGFloat = 10
@@ -1523,32 +1542,29 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         nameLabel.alpha = alpha
     }
 
-    /// The shadow alone, withheld while the front card still
-    /// stands as the full screen it shrinks from — that screen
-    /// had no rim a frame ago — and brought in as it leaves the
-    /// glass. The shadow view's own alpha: its black ground
-    /// stands under the picture either way, so nothing but the
-    /// shadow itself comes and goes.
-    /// Stood as the held screen with its shadow withheld: the
-    /// entrance must not fade that shadow in while the card
-    /// still travels (see `beginEntrance`), only after it lands.
-    var entranceShadowWithheld = false
-    private var shadowBase: CGFloat = 1
-    private var bodyAlpha: CGFloat = 1
-
-    func setShadowAlpha(_ alpha: CGFloat) {
-        shadowBase = alpha
-        shadowView.alpha = alpha * bodyAlpha
-    }
-
-    /// The picture and its shadow softened by the stack, the
-    /// header untouched: the icon's own fade is the stack's
-    /// number exactly, never multiplied by this one.
+    /// The picture softened by the stack, the header
+    /// untouched: the icon's own fade is the stack's number
+    /// exactly, never multiplied by this one. No shadow view
+    /// stands under the picture, on any card, at any moment:
+    /// every way one was brought in -- inside the entrance
+    /// spring, after the card landed, constant on the cards
+    /// behind -- showed on device as a dark ring spreading or
+    /// gathering round the app, and the held screen the front
+    /// card shrinks from had no rim of ours to match. The
+    /// picture's own rounded clip is the card's whole edge;
+    /// the name keeps its small text shadow, which is round
+    /// letters, not round the picture, and is what keeps white
+    /// type readable on a light ground now that no dim stands
+    /// over the blur.
     func setBodyAlpha(_ alpha: CGFloat) {
-        bodyAlpha = alpha
         pictureView.alpha = alpha
-        shadowView.alpha = shadowBase * alpha
     }
+
+    /// How much of the picture the stack is showing -- whole at
+    /// the centre, softened behind it -- so a picture grown
+    /// from a card behind starts exactly as bright as the card
+    /// stood instead of stepping up to opaque at the tap.
+    var pictureAlpha: CGFloat { pictureView.alpha }
 
     /// A copy of this card's picture to grow into the app, or
     /// nil where there is none or it is not the screen's shape
@@ -1589,7 +1605,6 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
 
     private let iconView = UIImageView()
     private let nameLabel = UILabel()
-    private let shadowView = UIView()
     private let pictureView = UIView()
     /// What stands in the picture's place when the window was never
     /// pictured: the app's icon, large, in the middle of the card.
@@ -1597,7 +1612,8 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     private var picture: UIView?
     /// The lent picture as it was lent, to give it back that way.
     private var lent: (transform: CATransform3D, position: CGPoint, bounds: CGRect, anchor: CGPoint,
-                       opacity: Float, hidden: Bool, autoresizing: UIView.AutoresizingMask, interactive: Bool)?
+                       opacity: Float, hidden: Bool, autoresizing: UIView.AutoresizingMask, interactive: Bool,
+                       shadowOpacity: Float, borderWidth: CGFloat)?
 
     init(_ entry: HomeAppSwitcherViewController.Entry) {
         let title: String
@@ -1647,12 +1663,6 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         nameLabel.layer.shadowRadius = 6
         nameLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
 
-        shadowView.backgroundColor = .black
-        shadowView.layer.shadowColor = UIColor.black.cgColor
-        shadowView.layer.shadowOpacity = 0.35
-        shadowView.layer.shadowRadius = 18
-        shadowView.layer.shadowOffset = CGSize(width: 0, height: 8)
-
         // Dark under the picture: a small or split window's picture
         // stands whole inside a screen-shaped card, and the ground
         // around it should read as the card's, not as a missing app.
@@ -1665,7 +1675,7 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         standingIcon.layer.cornerCurve = .continuous
         standingIcon.clipsToBounds = true
 
-        for subview in [shadowView, pictureView, iconView, nameLabel] {
+        for subview in [pictureView, iconView, nameLabel] {
             subview.isUserInteractionEnabled = false
             addSubview(subview)
         }
@@ -1699,7 +1709,8 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             if own == nil {
                 lent = (picture.layer.transform, picture.layer.position, picture.bounds,
                         picture.layer.anchorPoint, picture.layer.opacity, picture.isHidden,
-                        picture.autoresizingMask, picture.isUserInteractionEnabled)
+                        picture.autoresizingMask, picture.isUserInteractionEnabled,
+                       picture.layer.shadowOpacity, picture.layer.borderWidth)
             }
             // Whole and showing, whatever trip left it as it stands: the
             // genie's picture lands in its icon at no opacity under a
@@ -1712,6 +1723,14 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             picture.layer.transform = CATransform3DIdentity
             picture.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
             picture.alpha = 1
+            // No rim of the picture's own either: a genie flyer
+            // lent to a card carries the window's shadow on its
+            // layer, and a border would stand the same way. The
+            // card's clip already cut most of it; none of it is
+            // the card's to show, and a lent picture gets both
+            // back exactly as lent (`releasePicture`).
+            picture.layer.shadowOpacity = 0
+            picture.layer.borderWidth = 0
             picture.isHidden = false
             picture.autoresizingMask = []
             picture.isUserInteractionEnabled = false
@@ -1749,6 +1768,8 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         picture.isHidden = lent.hidden
         picture.autoresizingMask = lent.autoresizing
         picture.isUserInteractionEnabled = lent.interactive
+        picture.layer.shadowOpacity = lent.shadowOpacity
+        picture.layer.borderWidth = lent.borderWidth
     }
 
     override func layoutSubviews() {
@@ -1765,11 +1786,6 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // another screen rounds in proportion, never past what a
         // card that size can carry.
         let radius = min(max(picture.width * (42 / 281), 16), 48)
-        shadowView.frame = picture
-        shadowView.layer.cornerRadius = radius
-        shadowView.layer.cornerCurve = .continuous
-        shadowView.layer.shadowPath = UIBezierPath(roundedRect: shadowView.bounds,
-                                                   cornerRadius: radius).cgPath
         pictureView.frame = picture
         pictureView.layer.cornerRadius = radius
         pictureView.layer.cornerCurve = .continuous
@@ -1785,7 +1801,15 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // was full screen and never resized at the bounds.
         if let view = self.picture, picture.width > 0, picture.height > 0,
            view.bounds.width > 0, view.bounds.height > 0 {
-            let scale = min(picture.width / view.bounds.width, picture.height / view.bounds.height)
+            // A picture of the card's own shape, rounding apart,
+            // fills it whole: the smaller share left a hair of
+            // the dark ground showing at one edge, a rim that
+            // scaled with the entrance. A small or split window,
+            // plainly another shape, still stands whole inside.
+            let across = picture.width / view.bounds.width
+            let down = picture.height / view.bounds.height
+            let scale = abs(across - down) / max(across, down) < 0.03
+                ? max(across, down) : min(across, down)
             view.transform = CGAffineTransform(scaleX: scale, y: scale)
             view.center = CGPoint(x: picture.width / 2, y: picture.height / 2)
         }
