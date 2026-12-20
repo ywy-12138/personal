@@ -536,7 +536,8 @@ final class LCZoomSnapshotViewController: UIViewController {
         // the teardown are then appearances of an empty shell.
         decorated.lc_holdGuestBackgroundForSwitcher()
         coverAncestor.viewIfLoaded?.isHidden = true
-        HomeCrossPageClose.animate(picture: picture, from: rect, in: window)
+        HomeCrossPageClose.animate(picture: picture, from: rect, in: window,
+                                   hidingCover: coverAncestor.viewIfLoaded)
         LCNavLog("[LCNav] guest cross-page close: picture shrinking to the middle, cover hidden")
         pollForSwitcherSettle(decorated: decorated,
                               deadline: Date().addingTimeInterval(0.9))

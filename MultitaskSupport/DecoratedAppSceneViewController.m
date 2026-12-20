@@ -130,6 +130,20 @@ static const NSTimeInterval LCGenieDuration = 0.55;
 // 0.55s change speed by less than a frame can show; denser sampling
 // was the strip versions' habit and buys nothing on one quad.
 static const NSInteger LCGenieSampleCount = 17;
+// How much of the trip the picture fades over. Into a showing
+// icon only the last tenth, where the icon's own art takes over.
+// Across pages there is no art to hand over to -- the floating
+// small window is sucked to a small empty rect a third of the
+// way down the glass (lc_crossPageGenieRectInHost:) -- so the
+// fade carries the last 38 percent instead, and the neck is
+// gone before it can be seen to land on nothing. Same picture,
+// same keyframes, one number different: nothing else is taken,
+// timed or blurred for the cross-page trip.
+static const CGFloat LCGenieIconFadeShare = 0.10;
+static const CGFloat LCGenieCrossPageFadeShare = 0.38;
+// The empty rect that trip is sucked into: 28 points square,
+// well under an icon, since nothing stands there to become.
+static const CGFloat LCGenieCrossPageSide = 28.0;
 
 /// Smoothstep, clamped: the genie's one easing, bent per edge below.
 static CGFloat LCGenieSmooth(CGFloat u) {
@@ -684,7 +698,8 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 - (CGRect)lc_desktopIconRectInHost:(UIView *)hostView;
 - (CGRect)lc_minimizeTargetRectInHost:(UIView *)hostView;
 - (void)lc_growLiveWindowFromRect:(CGRect)icon;
-- (void)lc_animateGeniePicture:(UIView *)picture windowRect:(CGRect)windowRect iconRect:(CGRect)icon reverse:(BOOL)reverse completion:(void (^)(void))completion;
+- (CGRect)lc_crossPageGenieRectInHost:(UIView *)hostView;
+- (void)lc_animateGeniePicture:(UIView *)picture windowRect:(CGRect)windowRect iconRect:(CGRect)icon reverse:(BOOL)reverse fadeShare:(CGFloat)fadeShare completion:(void (^)(void))completion;
 - (CGFloat)scaleIntoRect:(CGRect)rect;
 - (CGRect)stashArea;
 - (NSInteger)stashSideForVelocity:(CGPoint)velocity flung:(BOOL)flung;
@@ -2792,6 +2807,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                       windowRect:windowRect
                         iconRect:icon
                          reverse:YES
+                       fadeShare:LCGenieIconFadeShare
                       completion:^{
         // Only the current trip's completion runs (the generation
         // guard in lc_animateGeniePicture:).
@@ -4304,6 +4320,18 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.view.alpha = 1;
     UIView *hostView = self.view.superview;
     CGRect icon = hostView ? [self lc_minimizeTargetRectInHost:hostView] : CGRectNull;
+    // A floating small window whose icon plainly stands on
+    // another page: the remembered rect is an empty slot (or
+    // somebody else's icon) on the page showing, so the genie
+    // is sucked to the middle of the glass, a third down, and
+    // fades there instead -- iOS's own landing with the icon
+    // nowhere on the glass, in this window's own motion. Null
+    // for everything else (full screen, a split half, the quick
+    // bar on, the dock, a folder, this page, nobody able to
+    // swear), and those keep the target above whole.
+    CGRect crossPageRect = hostView ? [self lc_crossPageGenieRectInHost:hostView] : CGRectNull;
+    BOOL crossPage = !CGRectIsNull(crossPageRect);
+    if (crossPage) icon = crossPageRect;
     BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
     // The quick bar off and a small or split window with its icon
     // showing: the macOS genie into that icon, below. The bar on
@@ -4360,10 +4388,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // Dock. The window is already hidden and untouched, exactly
         // as under the flyer: no hold, no resize, a video in a small
         // window plays on behind the picture as it always has.
+        LCNavLogF(@"[LCNav] small genie minimize crossPage=%@ snap=%ld target=%.0f,%.0f %.0fx%.0f fade=%.2f uuid=%@",
+                  crossPage ? @"yes" : @"no", (long)self.snapSlot,
+                  icon.origin.x, icon.origin.y, icon.size.width, icon.size.height,
+                  crossPage ? LCGenieCrossPageFadeShare : LCGenieIconFadeShare, self.dataUUID);
         [self lc_animateGeniePicture:flyer
                           windowRect:windowRect
                             iconRect:icon
                              reverse:NO
+                           fadeShare:crossPage ? LCGenieCrossPageFadeShare : LCGenieIconFadeShare
                           completion:^{
             // Off the stage only: the picture stays in
             // lc_geniePicture for the way back out. A restore that
@@ -4466,9 +4499,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// for the centres standing apart, the perspective term for the
 /// widths differing (the perspective also foreshortens the picture
 /// toward the neck, which is most of the suck) -- and it ends as the
-/// picture squeezed exactly onto the icon's rect, fading only over
-/// the last tenth, where the icon's own art takes over; in reverse
-/// that is the first tenth, out of the art, the far edge shooting
+/// picture squeezed exactly onto the icon's rect, fading over
+/// `fadeShare` of the trip -- the last tenth into a showing icon,
+/// where the icon's own art takes over, wider across pages, where
+/// nothing does; in reverse that share is the first of the trip,
+/// out of the art (or out of the empty glass), the far edge shooting
 /// out first the way a Mac's does. Only the one layer's position,
 /// transform and opacity move: no bounds, no layout, the guest never
 /// re-laid out, and the picture's own size stays the size it was
@@ -4479,7 +4514,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// generation moves first, so the old trip's completion, fired by
 /// its animations being removed, runs into the guard and does
 /// nothing.
-- (void)lc_animateGeniePicture:(UIView *)picture windowRect:(CGRect)windowRect iconRect:(CGRect)icon reverse:(BOOL)reverse completion:(void (^)(void))completion {
+- (void)lc_animateGeniePicture:(UIView *)picture windowRect:(CGRect)windowRect iconRect:(CGRect)icon reverse:(BOOL)reverse fadeShare:(CGFloat)fadeShare completion:(void (^)(void))completion {
     NSUInteger generation = ++self.lc_genieGeneration;
     if (!picture || CGRectIsEmpty(windowRect) || CGRectIsEmpty(icon)) {
         if (completion) completion();
@@ -4507,6 +4542,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     CGFloat naturalHeight = MAX(natural.height, 0.5);
 
     const NSInteger samples = LCGenieSampleCount;
+    CGFloat fade = MIN(MAX(fadeShare, 0.05), 0.90);
     NSMutableArray<NSValue *> *positions = [NSMutableArray arrayWithCapacity:samples];
     NSMutableArray<NSValue *> *transforms = [NSMutableArray arrayWithCapacity:samples];
     NSMutableArray<NSNumber *> *opacities = [NSMutableArray arrayWithCapacity:samples];
@@ -4518,7 +4554,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // whichever way it is travelling.
         CGFloat t = reverse ? 1 - played : played;
         [keyTimes addObject:@(played)];
-        [opacities addObject:@(1 - LCGenieSmooth((t - 0.90) / 0.10))];
+        [opacities addObject:@(1 - LCGenieSmooth((t - (1 - fade)) / fade))];
         // The two edges' windows of the duration: the leading edge
         // there by four fifths and standing as the neck, the far
         // edge late to leave and fast to land.
@@ -4658,6 +4694,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.view.transform = CGAffineTransformIdentity;
     UIView *hostView = self.view.superview;
     CGRect icon = hostView ? [self lc_minimizeTargetRectInHost:hostView] : CGRectNull;
+    // The minimize's cross-page landing, asked afresh: brought
+    // back while its icon is still on another page (the cards, a
+    // search), the window pours back out of that same empty rect
+    // a third down, the trip in reverse with the same wider fade
+    // now at its start. Tapped on its own page the answer is
+    // plainly no, and it comes out of the real icon as always.
+    CGRect crossPageRect = hostView ? [self lc_crossPageGenieRectInHost:hostView] : CGRectNull;
+    BOOL crossPage = !CGRectIsNull(crossPageRect);
+    if (crossPage) icon = crossPageRect;
     BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
     UIViewAnimationOptions options = UIViewAnimationOptionAllowUserInteraction;
     if (CGRectIsNull(icon) || reduceMotion) {
@@ -4690,10 +4735,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.dockFlyer = picture;
         self.lc_genieRestoring = YES;
         __weak typeof(self) weakSelf = self;
+        LCNavLogF(@"[LCNav] small genie restore crossPage=%@ snap=%ld source=%.0f,%.0f %.0fx%.0f fade=%.2f uuid=%@",
+                  crossPage ? @"yes" : @"no", (long)self.snapSlot,
+                  icon.origin.x, icon.origin.y, icon.size.width, icon.size.height,
+                  crossPage ? LCGenieCrossPageFadeShare : LCGenieIconFadeShare, self.dataUUID);
         [self lc_animateGeniePicture:picture
                           windowRect:self.view.frame
                             iconRect:icon
                              reverse:YES
+                           fadeShare:crossPage ? LCGenieCrossPageFadeShare : LCGenieIconFadeShare
                           completion:^{
             // Only the current trip's completion runs (the
             // generation guard in lc_animateGeniePicture:), so a
@@ -4716,6 +4766,13 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [[MultitaskDockManager shared] updateStatusBarFix];
         }];
         return;
+    }
+    if (crossPage) {
+        // No kept picture to pour (minimized into the bar, say):
+        // the live window still grows from that same empty rect
+        // rather than from a slot on this page that is not its.
+        LCNavLogF(@"[LCNav] small restore crossPage=yes no picture, growing from %.0f,%.0f uuid=%@",
+                  icon.origin.x, icon.origin.y, self.dataUUID);
     }
     [self lc_growLiveWindowFromRect:icon];
 }
@@ -4785,6 +4842,41 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         return [MultitaskDockManager.shared iconFrameForAppUUID:self.dataUUID in:hostView];
     }
     return [self lc_desktopIconRectInHost:hostView];
+}
+
+/// Where a floating small window's genie lands when its icon
+/// plainly stands on another page, in the host's coordinates, or
+/// null whenever that is not sworn to. The question is the
+/// full-screen close's own, read through LCCrossPageBridge
+/// (`HomeCrossPageClose.isCrossPage` over the desktop's layout
+/// and page showing): the dock and its recents count as showing,
+/// a folder's icon, an id no page holds and Reduce Motion all
+/// answer no, so only a plain other page takes the landing away
+/// from the remembered icon rect -- which, unasked, was the same
+/// coordinates on the page showing, an empty slot or somebody
+/// else's icon. The app is named the way the zoom names it, the
+/// desktop item id noted at tap time for this window's bundle
+/// (`sourceIDForBundleId:`), so a window no tap ever noted (a
+/// link, a URL) simply keeps what it had. Floating only, and
+/// the quick bar off only: full screen has the system's close
+/// and its own cross-page shrink, a split half is not touched
+/// here at all, and the bar on keeps its flyer into the bar.
+/// The rect itself is iOS's measured landing with the icon
+/// nowhere on the glass -- centred, 30 percent of the way down
+/// -- 28 points square, since nothing stands there to become.
+- (CGRect)lc_crossPageGenieRectInHost:(UIView *)hostView {
+    if (!hostView || self.isMaximized || self.snapSlot != 0
+        || [MultitaskDockManager shared].isQuickBarEnabled) return CGRectNull;
+    UIWindow *window = hostView.window ?: self.view.window;
+    if (!window || CGRectIsEmpty(window.bounds)) return CGRectNull;
+    NSString *sourceID = [[LCZoomCoverState shared] sourceIDForBundleId:self.appSceneVC.bundleId];
+    if (![LCCrossPageBridge isCrossPage:sourceID]) return CGRectNull;
+    CGRect bounds = window.bounds;
+    CGFloat side = LCGenieCrossPageSide;
+    CGRect target = CGRectMake(CGRectGetMinX(bounds) + bounds.size.width * 0.50 - side / 2,
+                               CGRectGetMinY(bounds) + bounds.size.height * 0.30 - side / 2,
+                               side, side);
+    return [hostView convertRect:target fromView:window];
 }
 
 /// How much to shrink the window for it to fit in `rect`.

@@ -436,7 +436,8 @@ final class HomeBuiltInCardSession {
         controller.viewIfLoaded?.isHidden = true
         let picture = UIImageView(image: image)
         picture.contentMode = .scaleToFill
-        HomeCrossPageClose.animate(picture: picture, from: rect, in: window)
+        HomeCrossPageClose.animate(picture: picture, from: rect, in: window,
+                                   hidingCover: controller.viewIfLoaded)
         LCNavLog("[LCNav] built-in cross-page close id=%@: picture shrinking to the middle, cover hidden", id)
         pollForSettle(deadline: Date().addingTimeInterval(0.9))
         return true

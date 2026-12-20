@@ -55,6 +55,12 @@ struct AppsSettingsView: View {
             }
         }
         .modifier(AppsSectionIndexVisibility())
+        // The letters along the rim share it with the right edge
+        // swipe while this page shows, and only then (see
+        // `AppsSectionIndexEdge`): a pushed app's settings gets
+        // the ordinary rim back.
+        .onAppear { AppsSectionIndexEdge.appeared() }
+        .onDisappear { AppsSectionIndexEdge.disappeared() }
         .overlay {
             if !searchText.isEmpty && sections.isEmpty {
                 ContentUnavailableView.search
