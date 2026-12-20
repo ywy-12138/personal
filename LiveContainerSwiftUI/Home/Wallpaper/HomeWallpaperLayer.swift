@@ -689,6 +689,30 @@ final class HomeWallpaperLayer {
         placeDesktopBlur()
     }
 
+    /// The switcher's unified exit takes the blur over: no
+    /// travel or link of this layer's runs beside it, and the
+    /// fraction standing is handed back so cards, blur and
+    /// desktop can share one progress (HomeAppSwitcher).
+    func takeDesktopBlurForExit() -> CGFloat {
+        desktopBlurWanted = false
+        desktopBlurWarmed = false
+        desktopBlurPinned = false
+        desktopBlurGeneration += 1
+        desktopBlurPlacement?.cancel()
+        desktopBlurTravel = nil
+        stopDesktopBlurLink()
+        return desktopBlurView.superview != nil ? desktopBlurFraction : 0
+    }
+
+    /// One tick of that exit; nothing clears the layer whole,
+    /// the same only exit as every other door.
+    func showDesktopBlurExitFraction(_ fraction: CGFloat) {
+        guard fraction > 0.001 else { clearDesktopBlur(); return }
+        desktopBlurFraction = fraction
+        if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
+        desktopBlurAnimator?.fractionComplete = fraction
+    }
+
     /// Nothing behind the desktop: the same layer flashed once
     /// with the two taps and gone — no window of its own, no
     /// second material. A blur already standing is left whole,
@@ -770,6 +794,14 @@ final class HomeWallpaperLayer {
         MainActor.assumeIsolated {
             shared.makeDesktopStill(root: root, rootTransform: rootTransform, in: window)
         }
+    }
+
+    nonisolated static func takeDesktopBlurForExit() -> CGFloat {
+        MainActor.assumeIsolated { shared.takeDesktopBlurForExit() }
+    }
+
+    nonisolated static func showDesktopBlurExitFraction(_ fraction: CGFloat) {
+        MainActor.assumeIsolated { shared.showDesktopBlurExitFraction(fraction) }
     }
 
     nonisolated static func reassertDesktopBlur() {
