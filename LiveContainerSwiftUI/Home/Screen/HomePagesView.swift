@@ -42,7 +42,26 @@ struct HomePagesView: View {
         .scrollIndicators(.hidden)
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $model.page)
-        .scrollDisabled(model.isEditing || model.drag != nil)
+        // Only a hand actually holding something stills the pages,
+        // never edit mode itself: a swipe on the empty space turns
+        // the page while the icons jiggle, as on iOS (and as this
+        // did until 3.8.51 added `isEditing` here, which left the
+        // pages unturnable for the whole of edit mode -- the edge
+        // door was never the culprit, it is gated off while editing
+        // and never even receives the touch). An icon, folder or
+        // widget in hand is `drag`, set on the drag's first change;
+        // a resize handle's own drag is the two resizes, settling
+        // excluded so a spring still landing cannot hold the pages.
+        // The icons keep the finger that starts on them either way:
+        // their edit drag is a high-priority gesture, exactly as it
+        // stood before 3.8.51, and the folder panel's pages have
+        // scrolled under the same drag all along. The wallpaper's
+        // tap and long press fail on a swipe's first points, as
+        // they do on the plain desktop, so blank-tap-to-finish and
+        // long-press-to-edit are untouched.
+        .scrollDisabled(model.drag != nil
+                        || model.widgetResize?.isSettling == false
+                        || model.folderResize?.isSettling == false)
         .modifier(HomeScrollPhaseTracking(model: model))
         // A page held for an app being installed goes again when the install
         // fails, and the last page shows instead, as when other pages go.

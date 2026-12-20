@@ -89,6 +89,26 @@ enum HomeAppSwitcher {
 
     static var isShown: Bool { window != nil }
 
+    /// The status bar, iOS's way: faded away from the pause
+    /// haptic -- the same breath the blur rises in, the finger
+    /// still down -- gone for the whole of the cards, and faded
+    /// back on the clock of whichever exit takes them (the unified
+    /// exit's 0.46, a card growing's 0.46, a peek retreating's
+    /// 0.24). Not this window's view controller saying so: the
+    /// window is never key, so `prefersStatusBarHidden` here would
+    /// be said to nobody -- appearance belongs to the key window's
+    /// hierarchy, the desktop or the cover over it, and a desktop
+    /// modifier alone would leave a guest's and Settings' bars
+    /// standing. It is the scene-wide override the per-app status
+    /// bar fix already uses, claimed separately so neither can
+    /// unhide the other's bar (`LCStatusBarManager`). One setter
+    /// per change of mind, on animations already running: no
+    /// timer, no link, nothing per frame, and asking twice for
+    /// what already stands restarts no fade.
+    static func setStatusBarHidden(_ hidden: Bool, duration: TimeInterval) {
+        LCStatusBarManager.lc_setSwitcherStatusBarHidden(hidden, fadeDuration: duration)
+    }
+
     /// Whether a card could stand at all, a running guest window
     /// or a noted built-in. The desktop edge asks it only once a
     /// pause has actually happened, never to claim a touch: an
@@ -165,6 +185,12 @@ enum HomeAppSwitcher {
     /// rising on the release add no second tap.
     static func pauseArmedHaptic() {
         prewarmWindow()
+        // The bar goes with the blur this haptic raises (0.50 from
+        // the desktop, 0.55 in an app), a touch ahead of it, as
+        // iOS lets it dissolve while the hand is still deciding.
+        // A pause taken back gives it back at the same doors the
+        // blur and the prewarmed window go at.
+        setStatusBarHidden(true, duration: 0.42)
         let generator = UIImpactFeedbackGenerator(style: .light)
         generator.prepare()
         generator.impactOccurred(intensity: 0.4)
@@ -258,6 +284,8 @@ enum HomeAppSwitcher {
     }
 
     static func cancelPeek() {
+        // Back on the retreat's own clock, with the blur.
+        setStatusBarHidden(false, duration: 0.24)
         HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
         guard let controller, controller.isPeeking else { return }
         controller.retreatPeek { HomeAppSwitcher.dismiss(animated: false) }
@@ -569,6 +597,12 @@ enum HomeAppSwitcher {
         prewarmedWindow?.isHidden = true
         prewarmedWindow?.rootViewController = nil
         prewarmedWindow = nil
+        // The pause this window was warmed for is taken back or
+        // refused, and no cards stand: the bar its haptic faded
+        // comes back on the blur's 0.24. Cards standing keep it
+        // gone -- this is also asked where a peek's window is the
+        // switcher's own, and that door answers for itself.
+        if window == nil { setStatusBarHidden(false, duration: 0.24) }
     }
 
     private static func present(entries: [HomeAppSwitcherViewController.Entry],
@@ -607,6 +641,13 @@ enum HomeAppSwitcher {
         window.rootViewController = controller
         self.controller = controller
         self.window = window
+        // Gone for the cards, whichever door raised them: a pause
+        // already faded it at its haptic and this asks for what
+        // stands, so no fade restarts; a door that never paused
+        // fades it on the entrance's clock. After the prewarmed
+        // window is taken or refused above, whose refusal gives
+        // the bar back where no cards stand.
+        setStatusBarHidden(true, duration: 0.42)
         // Laid out whole and stood at the entrance's first frame
         // while the window is still hidden — frozen picture exactly
         // over the screen it froze, front card exactly over the
@@ -654,6 +695,18 @@ enum HomeAppSwitcher {
         // and the teardown a beat later would put the card's geometry
         // back on a genie already in flight.
         window.isUserInteractionEnabled = false
+        // The bar back on this exit's own clock, in the breath the
+        // exit starts in: the unified exit's 0.46 for the ground
+        // tapped and the last card swiped away, Reduce Motion's
+        // 0.18, and a plain 0.25 where the window simply goes (a
+        // small or split card's own restore, a card with no picture
+        // to grow). A card that grew already brought it back while
+        // growing, and a retreated peek while retreating; asking
+        // again for what stands is nothing. Never at the teardown:
+        // the bar arriving whole after the cards have left is the
+        // pop this exists to not make.
+        setStatusBarHidden(false, duration: animated
+                           ? (UIAccessibility.isReduceMotionEnabled ? 0.18 : 0.46) : 0.25)
         let teardown = {
             controller.tearDown()
             window.isHidden = true
@@ -2727,6 +2780,12 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         let start = card.pictureRect(in: view)
         guard start.width > 24, start.height > 24 else { return false }
         isOpeningCard = true
+        // The bar back while the card grows, on the growth's own
+        // 0.46, as iOS brings it in over the app arriving -- not
+        // at the handoff, where it would land whole on a screen
+        // already live. An open that fails and puts the cards back
+        // fades it away again there.
+        HomeAppSwitcher.setStatusBarHidden(false, duration: 0.46)
         // The shield, not interaction off: a disabled view hands
         // its touches to the app opening underneath.
         touchShield.isHidden = false
@@ -2967,6 +3026,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                         poll()
                     } else if elapsed > 1.7 {
                         LCNavLog("[LCNav] switcher card growth: open failed, cards restored")
+                        // The cards stand again, so the bar the
+                        // growth brought back goes again, on the
+                        // stack's return below.
+                        HomeAppSwitcher.setStatusBarHidden(true, duration: 0.30)
                         overlay.removeFromSuperview()
                         growthShadow.removeFromSuperview()
                         card.restorePictureAfterGrowth()
@@ -3786,7 +3849,13 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                     // centre — no second entrance.
                     peekUp = false
                     let shown = HomeAppSwitcher.commitPeek()
-                    if !shown { HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24) }
+                    if !shown {
+                        HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
+                        // No cards took the pause: its warmed window
+                        // and its faded bar go with it (a switcher
+                        // somehow standing keeps both).
+                        HomeAppSwitcher.cancelPrewarmedWindow()
+                    }
                     LCNavLog("[LCNav] switcher desktop peek committed edge=%@ shown=%@",
                              gesture.isLeft ? "left" : "right", shown ? "yes" : "no")
                 } else if peekUp {
@@ -3794,18 +3863,27 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                     HomeAppSwitcher.cancelPeek()
                 } else if armed, isEligible, HomeAppSwitcher.hasRunningCards {
                     let shown = HomeAppSwitcher.show()
-                    if !shown { HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24) }
+                    if !shown {
+                        HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
+                        HomeAppSwitcher.cancelPrewarmedWindow()
+                    }
                     LCNavLog("[LCNav] switcher desktop hold released edge=%@ shown=%@",
                              gesture.isLeft ? "left" : "right",
                              shown ? "yes" : "no")
                 } else {
+                    // Armed once but no longer eligible, or nothing
+                    // left to card: the pause ends whole here, its
+                    // warmed window and faded bar included, never
+                    // left standing over a plain desktop.
                     HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
+                    HomeAppSwitcher.cancelPrewarmedWindow()
                 }
             case .cancelled, .failed:
                 guard activePan === gesture else { return }
                 cancelDwell()
                 if peekUp { peekUp = false; HomeAppSwitcher.cancelPeek() }
                 HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
+                HomeAppSwitcher.cancelPrewarmedWindow()
                 holdArmed = false
                 firedThisTouch = false
                 activePan = nil

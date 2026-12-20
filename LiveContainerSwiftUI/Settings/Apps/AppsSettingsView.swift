@@ -9,7 +9,8 @@ import SwiftUI
 /// zContainer by name, under its first letter, each opening its settings,
 /// with a search field and, on iOS 26 and later, the index of letters along
 /// the edge. Hidden Apps comes last and opens after Face ID, Touch ID or the
-/// passcode, as on iOS.
+/// passcode, as on iOS. The plus at the top right adds an app, as Settings'
+/// Add App row used to.
 struct AppsSettingsView: View {
     @EnvironmentObject private var sharedModel: SharedModel
 
@@ -61,6 +62,17 @@ struct AppsSettingsView: View {
         }
         .navigationTitle("lc.tabView.apps".loc)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // Secondary containers (multiLCStatus == 2) cannot claim new
+            // installs, so they get no plus, as they had no Add App row.
+            // A different placement from the bottom search field's, so the
+            // two toolbar modifiers leave each other alone.
+            if sharedModel.multiLCStatus != 2 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    SettingsAddAppButton()
+                }
+            }
+        }
         .searchable(text: $searchText, prompt: "zc.settings.apps.search".loc)
         .settingsBottomSearch()
         .navigationDestination(isPresented: $isShowingHiddenApps) {

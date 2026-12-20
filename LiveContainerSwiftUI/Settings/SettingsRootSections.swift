@@ -9,7 +9,9 @@ import SwiftUI
 /// setup nags are gone: the top is now the plain NContainer brand card, and
 /// the functional pages (general, appearance, wallpaper, apps, sources,
 /// tweaks, signing and advanced) are filled in from the LiveContainer side.
-/// Each row opens a page of its own; Add App is a menu of ways to add an app.
+/// Each row opens a page of its own. Adding an app is not a row here: it is
+/// the plus at the top right of Apps, and Sources sits under Apps in its
+/// place.
 struct SettingsRootSections: View {
     // multiLCStatus == 2 means this process is an LC2/LC3 secondary container.
     // Source catalogs, package downloads and new installs belong to the
@@ -44,15 +46,10 @@ struct SettingsRootSections: View {
                 SettingsRow(page: .apps)
             }
 
-            // Secondary containers cannot claim new installs; adding an app
-            // is a primary-container action.
+            // Where Add App used to be. Source catalogs and downloads are
+            // the primary container's, so a secondary one has no such row,
+            // as it had none before.
             if !isSecondaryContainer {
-                SettingsAddAppRow()
-            }
-        }
-
-        if !isSecondaryContainer {
-            Section {
                 SettingsPageLink(page: .sourceManagement) {
                     SettingsRow(page: .sourceManagement)
                 }

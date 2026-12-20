@@ -10,28 +10,75 @@
 //  the phone's own: left is left, at any level, and only swiping
 //  the card away in the switcher starts the screen over.
 //
-//  The stack itself cannot be lifted out and handed back.
-//  Settings pushes with NavigationLink's destination form (the
-//  LiveContainer pages it reuses push theirs that way, level 3
-//  and beyond included) and Sources pushes its detail from an
-//  isPresented destination over @State, so no NavigationPath
-//  names where either screen stands. What can be kept is the
-//  screen whole: each built-in lives in one hosting controller
-//  of its own, held here between covers, and the cover borrows
-//  it for as long as it stands. The navigation controller, the
-//  pages pushed on it, the segment, the search text and the
-//  scroll are all still in there because nothing was ever taken
-//  down; reopening is the same hierarchy back in a window, and
-//  its pages' onAppear runs again as it lands, so a page that
-//  refreshes on appear still does.
+//  The stack itself cannot be lifted out and handed back as a
+//  value. Settings pushes with NavigationLink's destination
+//  form (the LiveContainer pages it reuses push theirs that way,
+//  level 3 and beyond included) and Sources pushes its detail
+//  from an isPresented destination over @State, so no
+//  NavigationPath names where either screen stands. What can be
+//  kept is the screen whole: each built-in lives in one hosting
+//  controller of its own, held here between covers.
+//
+//  The first version of this handed that hosting controller to
+//  SwiftUI as a UIViewControllerRepresentable and trusted a
+//  strong dictionary to be the whole of keeping it. On device
+//  (2026-12-20) the page still came back at level 1, from the
+//  desktop and from the cards alike — and every door was
+//  already the same door (icon, dock and folder through
+//  `HomeScreenModel.open`, the card through that very call,
+//  search holding no built-in at all; one cover, one id per
+//  screen, `forget` reached only by a card swiped away, and
+//  nothing in Settings, Sources or the zoom driver pops a
+//  navigation controller). So the loss was in the borrowing
+//  itself, and that borrowing had three ways to lose a screen
+//  a dictionary cannot answer:
+//
+//  - SwiftUI dismantled the hosting controller with the cover:
+//    unparented, its view taken out, a SwiftUI hierarchy left
+//    standing on nothing. A covered or unselected controller
+//    keeps its graph because it keeps its parent; a dismantled
+//    one is promised nothing, and its navigation controller is
+//    SwiftUI's to stand back at its root.
+//  - A changed value replaced `rootView` whole — and the page
+//    this was tested from is Appearance, where turning the
+//    theme is the one change that did it, mid-cover or at the
+//    next open.
+//  - Nothing anywhere remembered the stack, so one reset by
+//    either of the above was simply the answer.
+//
+//  So none of the three is left standing. SwiftUI is handed a
+//  plain container, fresh per cover and worth nothing; the
+//  hosting controller is its child while the cover stands and
+//  is transferred, parent to parent, to a parking controller
+//  that is in no window before the container is dismantled —
+//  never dismantled itself, never parentless, and never in a
+//  window's tree while away, so the edge driver's walk for a
+//  pushed navigation (`hasPushedNavigation`, every window)
+//  cannot find a parked screen and yield a desktop or guest
+//  left edge to it. The root view is said once and never
+//  replaced: the appearance is read from the observable that
+//  owns it, in the body, so a theme turned inside Settings
+//  redraws the hierarchy instead of re-rooting it, and the
+//  rest of what the root carries cannot change on a phone
+//  (the bottom edge, no presented size, the app's one each of
+//  its objects). And the stack is remembered in UIKit's own
+//  terms: the navigation controller's controllers, taken as
+//  the screen starts to leave — while they are still certainly
+//  the pages the hand left — and stood back, unanimated and
+//  before the cover is seen, if the hierarchy is found
+//  shallower at the next open. An intact hierarchy is never
+//  touched, which is the ordinary case this is built for; the
+//  restore is the floor under it, not the mechanism, and the
+//  log says which of the two answered.
 //
 //  Memory only, like the cards: a relaunch has no card and no
-//  place to return to. Off the glass the hierarchy draws
-//  nothing and its tasks and subscriptions follow its
+//  place to return to. Parked, the hierarchy is in no window,
+//  draws nothing and its tasks and subscriptions follow its
 //  disappearance, so what it costs is the resident views of a
-//  screen already opened once — no timer, no polling. An iPad
-//  keeps the plain screen in the cover: it has no card, so it
-//  would have no way to say the place is done.
+//  screen already opened once — no timer, no polling, nothing
+//  standing. An iPad keeps the plain screen in the cover: it
+//  has no card, so it would have no way to say the place is
+//  done.
 //
 
 import SwiftUI
@@ -39,59 +86,178 @@ import UIKit
 
 /// The one hosting controller each built-in screen lives in,
 /// by the id its switcher card is noted under ("settings",
-/// "sources"). Main thread whole, like the switcher and the
-/// covers that ask.
+/// "sources"), and the stack each was last left standing on.
+/// Main thread whole, like the switcher and the covers that ask.
 enum HomeBuiltInScreenKeepAlive {
     private static var controllers: [String: UIHostingController<HomeBuiltInScreenRoot>] = [:]
+    /// The pages a screen was left on, root first, held whole so
+    /// a hierarchy stood back at its root between covers can be
+    /// given its pages again. Written as the screen starts to
+    /// leave, dropped with its card.
+    private static var leftStacks: [String: [UIViewController]] = [:]
+    /// Where a screen stands between covers: a parent in no
+    /// window, its view never loaded, so a parked hierarchy is
+    /// neither drawn nor found by a walk of any window's tree.
+    private static let parking = UIViewController()
+    /// The door the next open is coming through, for the log:
+    /// the card says so itself, everything else is the icon's
+    /// own call (dock and folder included).
+    private static var nextEntry = "icon"
+
+    static func noteEntry(_ entry: String) {
+        nextEntry = entry
+    }
 
     /// The screen's controller, made the first time and the same
-    /// one every open after, its root handed the environment as
-    /// it stands now. Replacing a hosting controller's root view
-    /// with the same type keeps the state under it whole, which
-    /// is what lets a theme or an edge changed since the last
-    /// open reach a hierarchy that was never rebuilt.
+    /// one every open after. Its root is never said again (see
+    /// the file's head): `root` is used only to make it.
     static func controller(id: String,
                            root: HomeBuiltInScreenRoot) -> UIHostingController<HomeBuiltInScreenRoot> {
+        let entry = nextEntry
+        nextEntry = "icon"
         if let kept = controllers[id] {
-            // A cover still springing out when the next open lands
-            // would leave this parented to the old one, and UIKit
-            // will not hand a child to two parents. Taken back
-            // first: the leaving cover keeps its opaque ground,
-            // and the screen itself goes where the hand asked.
-            if kept.parent != nil {
-                LCNavLog("[LCNav] built-in keep-alive id=%@: still parented at reopen, taken back", id)
-                kept.willMove(toParent: nil)
-                kept.view.removeFromSuperview()
-                kept.removeFromParent()
-            }
-            if kept.rootView.refreshKey != root.refreshKey {
-                kept.rootView = root
-            }
-            LCNavLog("[LCNav] built-in keep-alive id=%@: reopening the kept screen", id)
+            LCNavLog("[LCNav] keepalive reused id=%@ entry=%@ navDepth=%d leftDepth=%d parent=%@",
+                     id, entry, navigationController(of: kept)?.viewControllers.count ?? -1,
+                     leftStacks[id]?.count ?? 0,
+                     kept.parent === parking ? "parking" : kept.parent == nil ? "NONE" : "cover")
             return kept
         }
         let made = UIHostingController(rootView: root)
         // The cover says how big the screen is, never the screen:
         // no preferred size of its own to argue with the frame
-        // the representable is given, and no ground of its own
-        // over the cover's opaque one.
+        // the container is given, and no ground of its own over
+        // the cover's opaque one.
         made.sizingOptions = []
         made.view.backgroundColor = .clear
         controllers[id] = made
-        LCNavLog("[LCNav] built-in keep-alive id=%@: made fresh", id)
+        LCNavLog("[LCNav] keepalive created id=%@ entry=%@", id, entry)
         return made
     }
 
     /// The screen started over: its card swiped away in the
     /// switcher (`HomeAppSwitcher.forgetBuiltIn`, the one door
     /// a swipe up takes), so the next open makes it fresh at
-    /// level 1. Dropping the controller is the whole of it —
-    /// the hierarchy, the stack and every @State in it go with
-    /// it. A screen standing on the glass is never forgotten
+    /// level 1. The controller and the stack it was left on go
+    /// together — either one kept would stand the old page back
+    /// up. A screen standing on the glass is never forgotten
     /// here: its card cannot be swiped while it is up.
     static func forget(id: String) {
-        guard controllers.removeValue(forKey: id) != nil else { return }
-        LCNavLog("[LCNav] built-in keep-alive id=%@: card swiped away, screen dropped whole", id)
+        leftStacks[id] = nil
+        guard let kept = controllers.removeValue(forKey: id) else { return }
+        kept.willMove(toParent: nil)
+        kept.view.removeFromSuperview()
+        kept.removeFromParent()
+        LCNavLog("[LCNav] keepalive reset id=%@: card swiped away, screen and stack dropped whole", id)
+    }
+
+    // MARK: Borrowing and parking
+
+    /// The kept screen into this cover's container, transferred
+    /// from wherever it stands — the parking, ordinarily, or a
+    /// cover still springing out when the next open lands, whose
+    /// opaque ground is what the leaving cover keeps. The stack
+    /// is answered in the same breath, before the cover is seen,
+    /// so a screen found at its root never shows level 1 on its
+    /// way to the page it was left on.
+    static func attach(id: String, to container: UIViewController) {
+        guard let kept = controllers[id], kept.parent !== container else { return }
+        container.addChild(kept)
+        kept.view.isHidden = false
+        kept.view.alpha = 1
+        kept.view.transform = .identity
+        kept.view.frame = container.view.bounds
+        kept.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.view.addSubview(kept.view)
+        kept.didMove(toParent: container)
+        restoreStack(id: id, at: "attach")
+    }
+
+    /// The kept screen out of a cover being taken down, into the
+    /// parking, before SwiftUI dismantles the container it stood
+    /// in. Only from that container: a newer cover may already
+    /// have taken the screen, and it goes where the hand asked.
+    static func park(id: String, from container: UIViewController) {
+        guard let kept = controllers[id], kept.parent === container else {
+            LCNavLog("[LCNav] keepalive park skipped id=%@: not this cover's screen any more", id)
+            return
+        }
+        // The stack as the screen started to leave is the truth
+        // (`noteStack` at will-disappear); by dismantle a reset
+        // may already have stood it at its root, so a shallower
+        // reading here never overwrites a deeper one.
+        if let nav = navigationController(of: kept),
+           nav.viewControllers.count > (leftStacks[id]?.count ?? 0) {
+            leftStacks[id] = nav.viewControllers
+        }
+        parking.addChild(kept)
+        kept.view.removeFromSuperview()
+        kept.didMove(toParent: parking)
+        LCNavLog("[LCNav] keepalive parked id=%@ navDepth=%d leftDepth=%d",
+                 id, navigationController(of: kept)?.viewControllers.count ?? -1,
+                 leftStacks[id]?.count ?? 0)
+    }
+
+    // MARK: The stack, in UIKit's own terms
+
+    /// The pages the hand is leaving, taken as the screen starts
+    /// to go — an interactive dismissal's first frame, the
+    /// unanimated close under the cards, a sheet over it — while
+    /// the navigation controller still certainly stands where it
+    /// was left. Always the whole answer, root included: a
+    /// screen the person themselves backed out to level 1 is
+    /// left at level 1, and no older stack may stand it back up.
+    static func noteStack(id: String) {
+        guard let kept = controllers[id],
+              let nav = navigationController(of: kept) else {
+            LCNavLog("[LCNav] keepalive noteStack id=%@: NO navigation controller found", id)
+            return
+        }
+        leftStacks[id] = nav.viewControllers
+        LCNavLog("[LCNav] keepalive left id=%@ depth=%d pages=%@",
+                 id, nav.viewControllers.count, describe(nav.viewControllers))
+    }
+
+    /// The left pages stood back if the hierarchy is found
+    /// shallower than it was left — the floor under a hierarchy
+    /// SwiftUI stood at its root between covers. The current
+    /// root is kept and only the pages over it are given back,
+    /// unanimated; an intact stack, or one deeper than left, is
+    /// not touched at all. Asked at attach, as the cover appears
+    /// and once it has, because a reset can land at any of those
+    /// and the log should say which.
+    static func restoreStack(id: String, at moment: String) {
+        guard let kept = controllers[id],
+              let left = leftStacks[id], left.count > 1,
+              let nav = navigationController(of: kept),
+              let root = nav.viewControllers.first else { return }
+        guard nav.viewControllers.count < left.count else {
+            if moment == "attach" {
+                LCNavLog("[LCNav] keepalive intact id=%@ depth=%d pages=%@",
+                         id, nav.viewControllers.count, describe(nav.viewControllers))
+            }
+            return
+        }
+        LCNavLog("[LCNav] keepalive RESET id=%@ at=%@ foundDepth=%d leftDepth=%d pages=%@; standing the left pages back",
+                 id, moment, nav.viewControllers.count, left.count, describe(left))
+        nav.setViewControllers([root] + left.dropFirst(), animated: false)
+    }
+
+    /// The screen's own navigation controller: the first in its
+    /// hosting controller's tree, which on a phone is the one
+    /// stack Settings or Sources stands in. A sheet either
+    /// presents is presented, never a child, so it cannot be
+    /// found here by mistake.
+    private static func navigationController(of controller: UIViewController) -> UINavigationController? {
+        if let nav = controller as? UINavigationController { return nav }
+        for child in controller.children {
+            if let nav = navigationController(of: child) { return nav }
+        }
+        return nil
+    }
+
+    private static func describe(_ pages: [UIViewController]) -> String {
+        pages.map { $0.navigationItem.title ?? $0.title ?? String(describing: type(of: $0)) }
+            .joined(separator: " > ")
     }
 }
 
@@ -102,6 +268,13 @@ enum HomeBuiltInScreenKeepAlive {
 /// so the root's injections are said again here, the scene
 /// delegate included: SwiftUI hands that one to the window's
 /// tree itself, and an app's page inside Settings reads it.
+///
+/// Said once, for the screen's whole life, so nothing in here
+/// may be a snapshot of a value that changes: the appearance is
+/// read from its observable in the body — the dark icons with
+/// it, which the root gives as that very answer — and the edge
+/// and the presented size cannot change on a phone, the only
+/// place a screen is kept.
 struct HomeBuiltInScreenRoot: View {
     let isSettings: Bool
     let model: HomeScreenModel
@@ -112,21 +285,8 @@ struct HomeBuiltInScreenRoot: View {
     let systemAppearance: SystemAppearance
     let sharedModel: SharedModel
     let sceneDelegate: SceneDelegate
-    /// The values that can stand differently at the next open,
-    /// where the objects above are the app's one each for its
-    /// whole life.
     let homeButtonEdge: HomeButtonEdge
-    let prefersDarkAppIcons: Bool
     let presentedScreenSize: CGSize?
-    let isDark: Bool
-
-    /// Whether a kept screen's root needs saying again: only a
-    /// changed value does, so an ordinary reopen touches the
-    /// hierarchy not at all.
-    var refreshKey: String {
-        let size = presentedScreenSize.map { "\($0.width)x\($0.height)" } ?? "none"
-        return "\(homeButtonEdge)|\(prefersDarkAppIcons)|\(isDark)|\(size)"
-    }
 
     var body: some View {
         Group {
@@ -145,12 +305,14 @@ struct HomeBuiltInScreenRoot: View {
         .environmentObject(sharedModel)
         .environmentObject(sceneDelegate)
         .environment(\.homeButtonEdge, homeButtonEdge)
-        .environment(\.prefersDarkAppIcons, prefersDarkAppIcons)
+        .environment(\.prefersDarkAppIcons, systemAppearance.isDark)
         .environment(\.presentedScreenSize, presentedScreenSize)
         // The cover's own two, which stop at this hosting
         // controller's edge: the appearance the chosen theme
-        // resolves to, and the brand tint for buttons and links.
-        .preferredColorScheme(isDark ? .dark : .light)
+        // resolves to, read live so turning it in Appearance
+        // redraws this hierarchy where it stands, and the brand
+        // tint for buttons and links.
+        .preferredColorScheme(systemAppearance.isDark ? .dark : .light)
         .tint(AppAccent.color)
     }
 }
@@ -169,7 +331,6 @@ struct HomeBuiltInKeptScreenView: View {
     @EnvironmentObject private var sharedModel: SharedModel
     @EnvironmentObject private var sceneDelegate: SceneDelegate
     @Environment(\.homeButtonEdge) private var homeButtonEdge
-    @Environment(\.prefersDarkAppIcons) private var prefersDarkAppIcons
     @Environment(\.presentedScreenSize) private var presentedScreenSize
 
     var body: some View {
@@ -185,39 +346,95 @@ struct HomeBuiltInKeptScreenView: View {
                                 sharedModel: sharedModel,
                                 sceneDelegate: sceneDelegate,
                                 homeButtonEdge: homeButtonEdge,
-                                prefersDarkAppIcons: prefersDarkAppIcons,
-                                presentedScreenSize: presentedScreenSize,
-                                isDark: systemAppearance.isDark))
+                                presentedScreenSize: presentedScreenSize))
             // Whole, edge to edge, the way the navigation stack
             // stood in the cover itself: a representable is laid
             // out inside the safe area by default, which would
             // leave the bar under the status bar with no safe
             // area of its own to fold into. Full size, the
-            // controller's view takes the cover's insets and the
+            // container's view takes the cover's insets and the
             // stack answers them exactly as before.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()
     }
 }
 
-/// The borrowing itself. SwiftUI parents the controller to the
-/// cover and takes it back out as the cover goes; nothing here
-/// dismantles it, because being taken down is the one thing
-/// this controller must not be. An update only re-says the root
-/// when a value in it really changed — a theme turned while the
-/// screen stands — never on the cover's ordinary re-renders.
+/// One cover's container for a kept screen: plain, fresh every
+/// open, and the only thing SwiftUI is ever handed — so the
+/// dismantle that takes the cover down takes this, never the
+/// screen. It says when the screen starts to leave and when it
+/// stands again, which are the moments the stack is taken and
+/// answered; it holds nothing else and does no other work.
+private final class HomeBuiltInContainerViewController: UIViewController {
+    let id: String
+
+    init(id: String) {
+        self.id = id
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // Whole, whatever the cover has made of this container:
+        // said in layout as well as by autoresizing, so a screen
+        // attached while the container still stood at nothing
+        // can never be left at a stale size.
+        for child in children where child.view.frame != view.bounds {
+            child.view.frame = view.bounds
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        HomeBuiltInScreenKeepAlive.restoreStack(id: id, at: "willAppear")
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // A reset landing with the appearance itself, answered
+        // once where it stands rather than watched for.
+        HomeBuiltInScreenKeepAlive.restoreStack(id: id, at: "didAppear")
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        // Before anything else answers the leaving: the pages
+        // as the hand left them, this instant.
+        HomeBuiltInScreenKeepAlive.noteStack(id: id)
+        super.viewWillDisappear(animated)
+    }
+}
+
+/// The borrowing itself. SwiftUI parents the container to the
+/// cover and dismantles it as the cover goes; the kept screen
+/// is transferred into it on the way in and out of it, into the
+/// parking, in the dismantle — never dismantled, never
+/// parentless, its root never said again. An update does
+/// nothing at all: everything the screen follows, it follows
+/// live from inside.
 private struct HomeBuiltInKeptScreen: UIViewControllerRepresentable {
     let id: String
     let root: HomeBuiltInScreenRoot
 
-    func makeUIViewController(context: Context) -> UIHostingController<HomeBuiltInScreenRoot> {
-        HomeBuiltInScreenKeepAlive.controller(id: id, root: root)
+    func makeUIViewController(context: Context) -> HomeBuiltInContainerViewController {
+        _ = HomeBuiltInScreenKeepAlive.controller(id: id, root: root)
+        let container = HomeBuiltInContainerViewController(id: id)
+        HomeBuiltInScreenKeepAlive.attach(id: id, to: container)
+        return container
     }
 
-    func updateUIViewController(_ controller: UIHostingController<HomeBuiltInScreenRoot>,
-                                context: Context) {
-        if controller.rootView.refreshKey != root.refreshKey {
-            controller.rootView = root
-        }
+    func updateUIViewController(_ container: HomeBuiltInContainerViewController,
+                                context: Context) {}
+
+    static func dismantleUIViewController(_ container: HomeBuiltInContainerViewController,
+                                          coordinator: Void) {
+        HomeBuiltInScreenKeepAlive.park(id: container.id, from: container)
     }
 }

@@ -151,6 +151,9 @@ struct HomeSpringboard: View {
                 }
                 LCNavLog("[LCNav] built-in card open id=%@ unanimated=%@",
                          id, unanimated ? "yes" : "no")
+                // The same cover and the same kept screen the icon
+                // opens; this only names the door in its log.
+                HomeBuiltInScreenKeepAlive.noteEntry("card")
                 let raise = {
                     switch id {
                     case "settings": model.open(.settings)
