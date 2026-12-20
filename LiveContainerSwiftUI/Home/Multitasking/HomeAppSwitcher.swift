@@ -856,7 +856,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
               let rect = HomeAppSwitcher.presentationRect(of: root, in: window)
         else { return }
         let scale = rect.width / window.bounds.width
-        guard scale >= 0.88, scale < 0.995,
+        guard scale >= 0.88, scale <= 1.001,
               abs(rect.midX - window.bounds.midX) <= 40,
               abs(rect.midY - window.bounds.midY) <= 40 else { return }
         desktopShrunkRect = rect
@@ -913,7 +913,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         var scale: CGFloat?
         var source = "measured"
         if let rect = desktopShrunkRect {
-            scale = min(max(rect.width / window.bounds.width, 0.88), 0.98)
+            scale = min(max(rect.width / window.bounds.width, 0.88), 1.0)
             source = "presentation"
         }
         var cursor: UIView? = root
@@ -929,7 +929,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             }
             cursor = view.superview
         }
-        let held = scale ?? 0.93
+        let held = scale ?? 1.0
         // The still the release stood is what the eye has had
         // since the hand let go; the root takes its geometry
         // whole, translation included, so the two can never
@@ -968,40 +968,39 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// a teardown landing mid-spring). Without one it is
     /// identity in the caller's transaction.
     func releaseDesktopShrink(duration: TimeInterval?) {
-        guard desktopShrinkHeld, let root = desktopRoot else {
-            desktopShrinkHeld = false
-            desktopStill?.removeFromSuperview()
-            desktopStill = nil
-            desktopStillRoot = nil
-            desktopStillTransform = nil
-            return
-        }
+        // Keyed off what is ON the glass, not the held flag:
+        // run #61 frames show the shrunk icons perfectly
+        // still for the whole 0.38s exit (dock y634 every
+        // frame) then full size in the teardown frame
+        // (y660) -- the 0.46s UIView spring either never
+        // ran (flag/race) or was swallowed, and teardown
+        // dropping the still was the pop. Now: if a still
+        // or an armed shrink stands, a bounded display
+        // link walks BOTH still-root and live root home
+        // itself (no animation system to swallow it), and
+        // the still is removed only by that link, at
+        // identity, past the cards' teardown.
+        let still = desktopStill
+        let stillRoot = desktopStillRoot
+        let start = stillRoot?.transform ?? desktopStillTransform
+            ?? desktopShrinkTransform ?? desktopRoot?.transform ?? .identity
         desktopShrinkHeld = false
         desktopShrinkTransform = nil
-        guard let duration, duration > 0 else {
-            // Unseen under a grown card, or a shape changed:
-            // the still goes with the shrink, same transaction.
-            desktopStill?.removeFromSuperview()
-            desktopStill = nil
-            desktopStillRoot = nil
-            desktopStillTransform = nil
-            root.transform = .identity
+        guard let duration, duration > 0, still != nil || desktopRoot != nil,
+              abs(start.a - 1) > 0.001 || abs(start.tx) > 0.5 || abs(start.ty) > 0.5 else {
+            still?.removeFromSuperview()
+            desktopStill = nil; desktopStillRoot = nil; desktopStillTransform = nil
+            desktopRoot?.transform = .identity
             return
         }
         desktopShrinkReleasing = true
-        // Still and root home on the one spring, the still on
-        // top until the switcher's teardown drops it over a
-        // root standing exactly where it stands.
-        let stillRoot = desktopStillRoot
-        UIView.animate(withDuration: duration, delay: 0,
-                       usingSpringWithDamping: 0.92, initialSpringVelocity: 0,
-                       options: [.allowUserInteraction, .beginFromCurrentState]) {
-            root.transform = .identity
-            // The still's root alone: the composite is opaque
-            // and whole, and transforming it whole would walk
-            // its wallpaper off the edges.
-            stillRoot?.transform = .identity
-        } completion: { [weak self] _ in
+        desktopStill = nil; desktopStillRoot = nil; desktopStillTransform = nil
+        desktopRoot?.transform = start
+        LCNavLog("[LCNav] desktop-return: link from scale=%.3f over %.2fs still=%@",
+                 start.a, duration, still != nil ? "yes" : "no")
+        HomeDesktopReturn.run(root: desktopRoot, still: still,
+                              stillRoot: stillRoot, from: start,
+                              duration: duration) { [weak self] in
             self?.desktopShrinkReleasing = false
         }
     }
@@ -1057,14 +1056,23 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             transform = armed
             source = "armed"
         } else if let rect = desktopShrunkRect {
-            let scale = min(max(rect.width / window.bounds.width, 0.88), 0.98)
+            let scale = min(max(rect.width / window.bounds.width, 0.88), 1.0)
             transform = CGAffineTransform(
                 a: scale, b: 0, c: 0, d: scale,
                 tx: min(max(rect.midX - window.bounds.midX, -40), 40),
                 ty: min(max(rect.midY - window.bounds.midY, -40), 40))
             source = "presentation"
         } else {
-            transform = CGAffineTransform(scaleX: 0.93, y: 0.93)
+            // No exact reading: full size, never an invented
+            // shrink. Run #61 frames: the still stood ~0.915
+            // (dock centre y634/720 vs 660 full) and the eye
+            // saw the blurred desktop shrink another ring the
+            // frame the hand let go -- a guessed 0.93/clamp
+            // below where the live desktop stood. Identity can
+            // at worst match a desktop the swipe had already
+            // brought nearly home; it cannot shrink it.
+            transform = .identity
+            source = "identity-no-reading"
         }
         guard let made = HomeWallpaperLayer.makeDesktopStill(
                   root: root, rootTransform: transform, in: window)
@@ -3344,5 +3352,65 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             dwellWork = nil
             dwellAnchor = nil
         }
+    }
+}
+
+/// The desktop's way home, walked by hand for its 0.46s and
+/// then gone: one display link, no resident work, no second
+/// blur or snapshot. Retained by itself while it runs so the
+/// switcher's teardown (0.38s, before this lands) cannot drop
+/// the still mid-return -- that drop was the one-frame pop.
+/// Critically-damped spring shape, normalised to land exactly
+/// at identity, synced with the cards leaving and the blur
+/// clearing on their own clocks.
+private final class HomeDesktopReturn: NSObject {
+    private static var active: HomeDesktopReturn?
+    private weak var root: UIView?
+    private let still: UIView?
+    private weak var stillRoot: UIView?
+    private let from: CGAffineTransform
+    private let duration: TimeInterval
+    private let began = CACurrentMediaTime()
+    private var link: CADisplayLink?
+    private let done: () -> Void
+    private init(root: UIView?, still: UIView?, stillRoot: UIView?,
+                 from: CGAffineTransform, duration: TimeInterval,
+                 done: @escaping () -> Void) {
+        self.root = root; self.still = still; self.stillRoot = stillRoot
+        self.from = from; self.duration = duration; self.done = done
+    }
+    static func run(root: UIView?, still: UIView?, stillRoot: UIView?,
+                    from: CGAffineTransform, duration: TimeInterval,
+                    done: @escaping () -> Void) {
+        active?.finish()
+        let made = HomeDesktopReturn(root: root, still: still, stillRoot: stillRoot,
+                                     from: from, duration: duration, done: done)
+        active = made
+        let link = CADisplayLink(target: made, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        made.link = link
+    }
+    @objc private func tick() {
+        let t = min(max((CACurrentMediaTime() - began) / duration, 0), 1)
+        if t >= 1 { finish(); return }
+        // 1-(1+6t)e^-6t, normalised: fast away, soft landing,
+        // no overshoot past full size.
+        let raw = 1 - (1 + 6 * t) * exp(-6 * t)
+        let whole = 1 - 7 * exp(-6.0)
+        let p = CGFloat(raw / whole)
+        let m = CGAffineTransform(
+            a: from.a + (1 - from.a) * p, b: 0, c: 0,
+            d: from.d + (1 - from.d) * p,
+            tx: from.tx * (1 - p), ty: from.ty * (1 - p))
+        root?.transform = m
+        stillRoot?.transform = m
+    }
+    private func finish() {
+        link?.invalidate(); link = nil
+        root?.transform = .identity
+        stillRoot?.transform = .identity
+        still?.removeFromSuperview()
+        if Self.active === self { Self.active = nil }
+        done()
     }
 }

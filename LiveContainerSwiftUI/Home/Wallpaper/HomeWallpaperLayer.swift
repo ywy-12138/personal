@@ -480,13 +480,20 @@ final class HomeWallpaperLayer {
         still.isUserInteractionEnabled = false
         still.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         if let wallpaper = container.snapshotView(afterScreenUpdates: false) {
+            // Identity FIRST: a snapshot can carry the original's
+            // transform, and setting frame/bounds under a non-identity
+            // transform is undefined -- one way the still landed a
+            // few percent smaller than the live desktop (#61).
+            wallpaper.transform = .identity
             wallpaper.bounds = container.bounds
             wallpaper.center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
             wallpaper.transform = container.transform
             wallpaper.isUserInteractionEnabled = false
             still.addSubview(wallpaper)
         }
-        rootStill.frame = window.bounds
+        rootStill.transform = .identity
+        rootStill.bounds = CGRect(origin: .zero, size: window.bounds.size)
+        rootStill.center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
         rootStill.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         rootStill.isUserInteractionEnabled = false
         rootStill.transform = rootTransform

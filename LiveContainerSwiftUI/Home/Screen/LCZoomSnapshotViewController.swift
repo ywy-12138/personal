@@ -340,6 +340,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// marks the interaction in flight, so the entrance finish
     /// defers under the finger instead of showing the live scene.
     private func edgeTouchBegan() {
+        dropReboundShield()
         guard !interactionArmed, !interactionUnsettled else { return }
         onInteractionTouchBegan?()
         interactionArmed = true
@@ -355,7 +356,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         guard interactionArmed, !interactionUnsettled else { return }
         interactionArmed = false
         LCNavLog("[LCNav] guest edge touch abandoned; live window restored")
-        onInteractionCancelled?()
+        restoreUnderReboundShield()
         flushSettledReportIfNeeded()
     }
 
@@ -975,6 +976,54 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
     }
 
+    /// Run #61 frames, every rebound (6 of 6): the app back
+    /// full-screen as this picture, then ONE pure-black frame
+    /// (mean 0.9/255, status bar alive), then the live app.
+    /// The remote scene, unhidden at the settle, publishes a
+    /// black first frame and it stands ABOVE the picture, so
+    /// the picture could not cover it. Now the picture the
+    /// eye already has is brought to the front for the
+    /// handoff, the live window restored under it, and the
+    /// picture dissolved after a short grace -- the same
+    /// still-over-live shape the card tap already uses. No
+    /// new snapshot, no link: one delayed 0.12s fade, and a
+    /// new touch takes it down at once. Touches pass through
+    /// (the picture takes none), so the guest answers during
+    /// the grace; only its first black frames are unseen.
+    private var reboundShield: DispatchWorkItem?
+    private func restoreUnderReboundShield() {
+        reboundShield?.cancel(); reboundShield = nil
+        guard isViewLoaded, let snapshot, snapshot.superview === view else {
+            onInteractionCancelled?(); return
+        }
+        snapshot.alpha = 1
+        snapshot.isHidden = false
+        snapshot.frame = view.bounds
+        view.bringSubviewToFront(snapshot)
+        onInteractionCancelled?()
+        // Adoption re-fronts the live window; the shield goes
+        // back over it in the same breath, before any commit.
+        view.bringSubviewToFront(snapshot)
+        LCNavLog("[LCNav] rebound-shield: still over live scene, dissolve after grace")
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.snapshot === snapshot else { return }
+            UIView.animate(withDuration: 0.12, delay: 0,
+                           options: [.curveEaseInOut, .allowUserInteraction]) {
+                snapshot.alpha = 0
+            } completion: { [weak self] _ in
+                guard let self, self.snapshot === snapshot else { return }
+                snapshot.alpha = 1
+                self.view.insertSubview(snapshot, at: 0)
+            }
+        }
+        reboundShield = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: work)
+    }
+    private func dropReboundShield() {
+        reboundShield?.cancel(); reboundShield = nil
+        if let snapshot { snapshot.layer.removeAllAnimations(); snapshot.alpha = 1 }
+    }
+
     private func settleInteraction(closed: Bool) {
         guard interactionUnsettled, !switcherTeardownPending else { return }
         // A flick cleared the zoom blur on its way home and then
@@ -990,7 +1039,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         settlePoll?.cancel()
         settlePoll = nil
         if !closed {
-            onInteractionCancelled?()
+            restoreUnderReboundShield()
             flushSettledReportIfNeeded()
         }
     }
