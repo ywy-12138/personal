@@ -1606,6 +1606,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // case this changes nothing). Taken back whole if the
         // pause is — rim, refusal or a close.
         HomeWallpaperLayer.setDesktopBlur(true, duration: 0.22)
+        // A small share of the held dark made ours in the same
+        // breath, so the release can start lightening the
+        // ground at once instead of waiting on the cover's
+        // teardown (HomeWallpaperLayer.armDesktopBlurReleaseDim).
+        HomeWallpaperLayer.armDesktopBlurReleaseDim()
         LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f; picture still the finger's",
                  diagnosticLabel, startEdge == .left ? "left" : "right",
                  travel, currentScale)

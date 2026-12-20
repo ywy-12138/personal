@@ -418,7 +418,56 @@ final class HomeWallpaperLayer {
         desktopBlurPinned = true
         setDesktopBlur(true, duration: duration)
         placeDesktopBlur()
-        watchDimmingRelease()
+        if watchDimmingRelease() {
+            // The lightening starts at the release, not at the
+            // teardown: the share of our own the pause stood up
+            // (`armDesktopBlurReleaseDim`) is given back over one
+            // long ease from this breath, so the ground is already
+            // travelling light while the cards travel. Said
+            // plainly, the trade: the system's share under the
+            // blur is not ours to subtract while its cover stands,
+            // so this first stretch can only give back our own
+            // share; when the teardown drops the system's, the
+            // same layer takes exactly that much over in that
+            // frame and goes on letting go (`finishDimmingRelease`)
+            // — one continuous lightening, no step and no restart
+            // the eye can point at, instead of dark held whole
+            // until the teardown and then a short fade, which read
+            // abrupt on device.
+            UIView.animate(withDuration: 0.85, delay: 0,
+                           options: [.curveEaseInOut, .beginFromCurrentState,
+                                     .allowUserInteraction]) {
+                self.desktopBlurReleaseDim.alpha = 0
+            }
+        } else {
+            // No cover — the desktop's own edge, a peek — is no
+            // system dimming and no share of ours either: the
+            // cards stand on the light ground whole, never
+            // darkened to be lightened again.
+            desktopBlurReleaseDim.layer.removeAllAnimations()
+            desktopBlurReleaseDim.alpha = 0
+        }
+    }
+
+    /// A small share of the dark, made ours at the pause haptic
+    /// inside an app, faded in on the blur's own clock. The hand
+    /// is holding a dark ground either way — the system's dimming
+    /// of the desktop, about 0.12, under the standing 0.04 — and
+    /// 0.05 more, arriving with the tap the hand just felt, is
+    /// the part of that dark the release can actually give back
+    /// the instant the finger lifts; without it nothing could
+    /// lighten until the cover's teardown, because a black layer
+    /// over the blur cannot subtract the system's share beneath
+    /// it. Taken back whole wherever the pause is
+    /// (`restoreDesktopBlurForCover`, the blur going down), so a
+    /// swipe that goes on home or springs back carries none of it.
+    func armDesktopBlurReleaseDim() {
+        guard desktopBlurWanted, desktopBlurView.superview != nil else { return }
+        UIView.animate(withDuration: 0.22, delay: 0,
+                       options: [.curveEaseOut, .beginFromCurrentState,
+                                 .allowUserInteraction]) {
+            self.desktopBlurReleaseDim.alpha = 0.05
+        }
     }
 
     /// Watches for the cover the cards rose over to leave its
@@ -432,11 +481,13 @@ final class HomeWallpaperLayer {
     /// the handover lands in the teardown's own frame or the
     /// one after it, never a poll's beat later. The blur going
     /// down cancels it whole.
-    private func watchDimmingRelease() {
+    /// Whether a cover was standing to watch — the pin's cue
+    /// that there is a system share to hand over at all.
+    private func watchDimmingRelease() -> Bool {
         dimmingReleaseWatch?.cancel()
         dimmingReleaseWatch = nil
         guard let root = window?.rootViewController,
-              let cover = root.presentedViewController else { return }
+              let cover = root.presentedViewController else { return false }
         dimmingReleaseWatch = Task { @MainActor in
             let deadline = CACurrentMediaTime() + 2.5
             while CACurrentMediaTime() < deadline {
@@ -450,6 +501,7 @@ final class HomeWallpaperLayer {
             }
             dimmingReleaseWatch = nil
         }
+        return true
     }
 
     /// The handover itself: the share the system was holding
@@ -465,9 +517,20 @@ final class HomeWallpaperLayer {
         dimmingReleaseWatch = nil
         guard desktopBlurWanted, desktopBlurPinned,
               desktopBlurView.superview != nil else { return }
+        // What the glass is actually showing of our share this
+        // frame — mid-fade from the release, or nothing where
+        // that fade already landed or no pause stood a share up
+        // — plus the system's 0.12, stood up in the same frame
+        // the system drops it: the net dark does not move, and
+        // the ease-in-out that carries it the rest of the way
+        // starts slow, so the rate the ground was lightening at
+        // is picked up rather than jumped. 0.75s for this
+        // stretch, where 0.45 whole read abrupt on device.
+        let standing = desktopBlurReleaseDim.layer.presentation()
+            .map { CGFloat($0.opacity) } ?? desktopBlurReleaseDim.alpha
         desktopBlurReleaseDim.layer.removeAllAnimations()
-        desktopBlurReleaseDim.alpha = 0.12
-        UIView.animate(withDuration: 0.45, delay: 0,
+        desktopBlurReleaseDim.alpha = standing + 0.12
+        UIView.animate(withDuration: 0.75, delay: 0,
                        options: [.curveEaseInOut, .allowUserInteraction]) {
             self.desktopBlurReleaseDim.alpha = 0
         }
@@ -505,6 +568,17 @@ final class HomeWallpaperLayer {
     /// where the setting allows, the plain desktop where not.
     func restoreDesktopBlurForCover() {
         setDesktopBlur(Self.zoomBlurEnabled, duration: 0.24)
+        // The pause's own share of the dark goes with the pause,
+        // even where the blur itself stands on for the cover —
+        // a swipe gone home or sprung back is never a shade
+        // darker for having paused.
+        if desktopBlurWanted {
+            UIView.animate(withDuration: 0.24, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState,
+                                     .allowUserInteraction]) {
+                self.desktopBlurReleaseDim.alpha = 0
+            }
+        }
     }
 
     /// Before the state that raises a cover, never after it: the
@@ -534,6 +608,10 @@ final class HomeWallpaperLayer {
 
     nonisolated static func setDesktopBlur(_ shown: Bool, duration: TimeInterval) {
         MainActor.assumeIsolated { shared.setDesktopBlur(shown, duration: duration) }
+    }
+
+    nonisolated static func armDesktopBlurReleaseDim() {
+        MainActor.assumeIsolated { shared.armDesktopBlurReleaseDim() }
     }
 
     nonisolated static func pinDesktopBlurForSwitcher(duration: TimeInterval) {

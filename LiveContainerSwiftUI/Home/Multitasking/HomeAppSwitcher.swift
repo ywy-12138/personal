@@ -931,6 +931,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             // back where the stack has it.
             applyStack(to: card, index: index)
             card.alpha = 1
+            card.entranceShadowWithheld = false
             if index == 0, let sourceRect, sourceRect.width > 8, card.bounds.width > 8 {
                 // The picture, not the card, is what stood on the
                 // screen: scale so the picture is the source's
@@ -949,6 +950,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                             - scale * pictureCentreFromCardCentre))
                 card.setHeaderAlpha(0, icon: 0)
                 card.setShadowAlpha(0)
+                card.entranceShadowWithheld = true
             } else {
                 card.transform = CGAffineTransform(scaleX: card.stackScale, y: card.stackScale)
                     .concatenating(CGAffineTransform(
@@ -999,12 +1001,37 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             // it straight to its card, monotone, no overshoot to
             // settle back from. 0.90 overshot a little on its
             // own, on top of the spring-back the freeze now hides.
+            // The front card's shadow is no part of its entrance.
+            // Faded in inside this spring it was a dark halo
+            // blooming a ring around the picture the whole way
+            // down — radius 18 at the held scale, growing in
+            // strength as the picture shrank inside it, the ring
+            // spreading round the app the device reported. The
+            // held screen had no such rim of ours, so the card
+            // travels with none, and the shadow arrives only
+            // once the card stands at its own size: one plain
+            // fade at a fixed radius and place, nothing moving
+            // or spreading. The cards from the left keep theirs
+            // whole the whole way, as they always have — a
+            // constant shadow travelling is not a bloom. The
+            // completion runs interrupted too (a hand on the
+            // stack mid-entrance), so no card is ever left
+            // shadowless for good.
+            let withheld = card.entranceShadowWithheld
+            card.entranceShadowWithheld = false
             UIView.animate(withDuration: index == 0 ? 0.52 : 0.50,
                            delay: Double(min(index, 6)) * 0.03,
                            usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
                            options: [.allowUserInteraction, .beginFromCurrentState]) {
-                card.setShadowAlpha(1)
+                if !withheld { card.setShadowAlpha(1) }
                 self.applyStack(to: card, index: index)
+            } completion: { _ in
+                guard withheld else { return }
+                UIView.animate(withDuration: 0.30, delay: 0,
+                               options: [.curveEaseOut, .beginFromCurrentState,
+                                         .allowUserInteraction]) {
+                    card.setShadowAlpha(1)
+                }
             }
         }
     }
@@ -1502,6 +1529,10 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// glass. The shadow view's own alpha: its black ground
     /// stands under the picture either way, so nothing but the
     /// shadow itself comes and goes.
+    /// Stood as the held screen with its shadow withheld: the
+    /// entrance must not fade that shadow in while the card
+    /// still travels (see `beginEntrance`), only after it lands.
+    var entranceShadowWithheld = false
     private var shadowBase: CGFloat = 1
     private var bodyAlpha: CGFloat = 1
 
