@@ -836,6 +836,16 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// one part that carries the shrink and springs home on
     /// the ground tap; the wallpaper in it never moves.
     private var desktopStillRoot: UIView?
+    /// The exact geometry the still was stood at -- the
+    /// desktop as the hand left it at the release. The live
+    /// root is armed to THIS transform at the teardown, never
+    /// to a second reading of its own: two readings of a
+    /// system shrink disagreed by a few points on device
+    /// (2026-12-20: the blurred dock at y640 of 720 under
+    /// the cover, y644 after), and any frame the still failed
+    /// to cover showed the difference.
+    private var desktopStillTransform: CGAffineTransform?
+    private var desktopStillReassertLogged = false
     /// The system dimming's own alpha, read off its view the
     /// breath before the quarantine hides it, or nil.
     private var capturedDimmingAlpha: CGFloat?
@@ -920,13 +930,19 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             cursor = view.superview
         }
         let held = scale ?? 0.93
-        let transform = CGAffineTransform(scaleX: held, y: held)
+        // The still the release stood is what the eye has had
+        // since the hand let go; the root takes its geometry
+        // whole, translation included, so the two can never
+        // disagree by the few points a fresh reading cost.
+        let transform = desktopStillTransform
+            ?? CGAffineTransform(scaleX: held, y: held)
+        if desktopStillTransform != nil { source = "still" }
         desktopShrinkTransform = transform
         root.transform = transform
         desktopShrinkHeld = true
         shrinkGuardFrames = 0
         LCNavLog("[LCNav] shrink-arm: scale=%.3f source=%@ rootInWindow=%@ coverInWindow=%@",
-                 held, source,
+                 transform.a, source,
                  root.window != nil ? "yes" : "no",
                  quarantineCover?.window != nil ? "yes" : "no")
     }
@@ -957,6 +973,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             desktopStill?.removeFromSuperview()
             desktopStill = nil
             desktopStillRoot = nil
+            desktopStillTransform = nil
             return
         }
         desktopShrinkHeld = false
@@ -967,6 +984,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             desktopStill?.removeFromSuperview()
             desktopStill = nil
             desktopStillRoot = nil
+            desktopStillTransform = nil
             root.transform = .identity
             return
         }
@@ -1012,17 +1030,46 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// the still can never land over a cover or the cards,
     /// which are a window above either way.
     private func standDesktopStill() {
-        guard desktopStill == nil, desktopShrinkHeld,
+        guard desktopStill == nil,
               let root = desktopRoot, let window = desktopWindow,
-              let transform = desktopShrinkTransform,
-              root.bounds.width > 8,
-              let made = HomeWallpaperLayer.makeDesktopStill(
+              root.bounds.width > 8, window.bounds.width > 8 else {
+            if desktopStill == nil {
+                LCNavLog("[LCNav] desktop-still refused: root=%@ window=%@",
+                         desktopRoot != nil ? "yes" : "MISSING",
+                         desktopWindow != nil ? "yes" : "MISSING")
+            }
+            return
+        }
+        // The geometry the hand was looking at, read now --
+        // at the release the root is certainly rendered and
+        // certainly where the system shrink has it, which
+        // was true of neither by the teardown (a settled
+        // full-screen cover can hold the presenter off the
+        // glass whole, and a snapshot of an unrendered view
+        // has no visible content). The armed transform where
+        // a teardown path got here first, else the last sane
+        // presentation reading whole (scale AND centre, so
+        // an off-centre shrink is not re-centred under the
+        // eye), else the measured 0.93 about the centre.
+        let transform: CGAffineTransform
+        var source = "measured"
+        if let armed = desktopShrinkTransform {
+            transform = armed
+            source = "armed"
+        } else if let rect = desktopShrunkRect {
+            let scale = min(max(rect.width / window.bounds.width, 0.88), 0.98)
+            transform = CGAffineTransform(
+                a: scale, b: 0, c: 0, d: scale,
+                tx: min(max(rect.midX - window.bounds.midX, -40), 40),
+                ty: min(max(rect.midY - window.bounds.midY, -40), 40))
+            source = "presentation"
+        } else {
+            transform = CGAffineTransform(scaleX: 0.93, y: 0.93)
+        }
+        guard let made = HomeWallpaperLayer.makeDesktopStill(
                   root: root, rootTransform: transform, in: window)
         else {
-            LCNavLog("[LCNav] desktop-still refused: held=%@ root=%@ window=%@",
-                     desktopShrinkHeld ? "yes" : "no",
-                     desktopRoot != nil ? "yes" : "MISSING",
-                     desktopWindow != nil ? "yes" : "MISSING")
+            LCNavLog("[LCNav] desktop-still refused: no snapshot of the root")
             return
         }
         // Opaque whole (wallpaper and shrunk root on black,
@@ -1036,8 +1083,9 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         }
         desktopStill = made.still
         desktopStillRoot = made.root
-        LCNavLog("[LCNav] desktop-still: opaque, stood under the live blur at scale=%.3f",
-                 transform.a)
+        desktopStillTransform = transform
+        LCNavLog("[LCNav] desktop-still: opaque, stood under the live blur at scale=%.3f source=%@ teardown=%@",
+                 transform.a, source, coverTeardownStarted ? "yes" : "release")
     }
 
     /// Hides, in the caller's transaction, every subview of the
@@ -1149,6 +1197,42 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         desktopRoot = root
         desktopWindow = window
         noteDesktopShrink()
+        // The ground frozen HERE, in the release's own
+        // transaction, not at the teardown half a second
+        // later. Frame-measured 2026-12-20 (run #60): the
+        // hand held a steady shrunk desktop, the cards
+        // travelled over it steady, and some 0.54s after the
+        // release the blurred dock jumped 24 of 720 pixels
+        // out to full size for exactly one recorded frame,
+        // then 20 back -- the teardown frame, still blurred,
+        // wallpaper unmoved, only the root's geometry reset
+        // by UIKit and reasserted a frame later. The still
+        // stood at the teardown did not cover it, and read
+        // off the code it could not be trusted to: it was
+        // not exempt from the quarantine pass below, whose
+        // link hides every non-exempt sibling in the shared
+        // container on every display frame until the
+        // teardown ends -- where that container is the
+        // window, the link hid the shield itself the frame
+        // after it stood -- and by then a settled full-screen
+        // cover may hold the presenter off the glass, whose
+        // snapshot has no visible content at all. At the
+        // release the root is rendered, at the geometry the
+        // hand left, and the cards are already up over it:
+        // the one blur pinned first (the entrance's own pin,
+        // a runloop early; already wanted from the pause, so
+        // placement only, its fraction untouched), the opaque
+        // still directly under it, exempt below and reasserted
+        // by the same bounded link. The cancelled dismissal's
+        // spring-back, the teardown's reset and the root's
+        // return all happen unseen under one unmoving
+        // picture, and the root is armed to that picture's
+        // exact transform, so nothing the eye can reach ever
+        // changes geometry until the ground tap springs it
+        // home. One server snapshot, as before, just earlier.
+        HomeWallpaperLayer.pinDesktopBlurForSwitcher(
+            duration: UIAccessibility.isReduceMotionEnabled ? 0.18 : 0.42)
+        standDesktopStill()
         let rootChain = ancestors(of: root)
         guard let container = ancestors(of: coverView).first(where: { c in
             rootChain.contains(where: { $0 === c })
@@ -1220,6 +1304,21 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
 
     @objc private func quarantineTick() {
         if !quarantineEnded { _ = applyQuarantine() }
+        // The shield still standing, visible, directly under
+        // the one blur -- checked only while this bounded
+        // link already runs, moved only where something
+        // (UIKit giving the root back over it, say) actually
+        // displaced it. No new link, no per-frame work past
+        // the teardown.
+        if let still = desktopStill, let window = desktopWindow,
+           HomeWallpaperLayer.reassertStillUnderDesktopBlur(still, in: window)
+            || still.isHidden {
+            still.isHidden = false
+            if !desktopStillReassertLogged {
+                desktopStillReassertLogged = true
+                LCNavLog("[LCNav] desktop-still: displaced or hidden, put back under the live blur")
+            }
+        }
         guard coverTeardownStarted else { noteDesktopShrink(); return }
         // Guard only, never the repair: the shrink was armed
         // before the teardown; this puts it back in the same
@@ -1266,6 +1365,9 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         let exempt = HomeWallpaperLayer.quarantineExemptViews
         for sub in container.subviews {
             if sub === root || root.isDescendant(of: sub) { continue }
+            // Our own shield, never the system's copy: hiding
+            // it here was the one-frame full-size desktop.
+            if sub === desktopStill { continue }
             if exempt.contains(where: { $0 === sub || $0.isDescendant(of: sub) }) { continue }
             if !quarantined.contains(where: { $0.view.view === sub }) {
                 quarantined.append((WeakView(sub), sub.isHidden,
@@ -1764,6 +1866,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         desktopStill?.removeFromSuperview()
         desktopStill = nil
         desktopStillRoot = nil
+        desktopStillTransform = nil
         restoreQuarantine()
         for card in departing {
             card.releasePicture()

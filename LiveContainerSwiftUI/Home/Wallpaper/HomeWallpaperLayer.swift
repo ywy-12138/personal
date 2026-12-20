@@ -434,6 +434,25 @@ final class HomeWallpaperLayer {
         return true
     }
 
+    /// The still put back directly under the blur, only where
+    /// something actually displaced it -- UIKit giving the
+    /// root back over it at a teardown, say. True where it
+    /// had to move, so the caller can log it once; a still
+    /// already in place costs two index reads and no move,
+    /// so the backdrop is never made to resample for nothing.
+    @discardableResult
+    func reassertStillUnderDesktopBlur(_ still: UIView, in window: UIWindow) -> Bool {
+        guard desktopBlurView.superview === window,
+              let blurIndex = window.subviews.firstIndex(where: { $0 === desktopBlurView })
+        else { return false }
+        if still.superview === window,
+           window.subviews.firstIndex(where: { $0 === still }) == blurIndex - 1 {
+            return false
+        }
+        window.insertSubview(still, belowSubview: desktopBlurView)
+        return true
+    }
+
     /// The desktop whole and OPAQUE, for the switcher's
     /// teardown shield: the wallpaper as it stands (its
     /// dimming and slight zoom included) with the root's
@@ -732,6 +751,11 @@ final class HomeWallpaperLayer {
     @discardableResult
     nonisolated static func standStillUnderDesktopBlur(_ still: UIView, in window: UIWindow) -> Bool {
         MainActor.assumeIsolated { shared.standStillUnderDesktopBlur(still, in: window) }
+    }
+
+    @discardableResult
+    nonisolated static func reassertStillUnderDesktopBlur(_ still: UIView, in window: UIWindow) -> Bool {
+        MainActor.assumeIsolated { shared.reassertStillUnderDesktopBlur(still, in: window) }
     }
 
     nonisolated static func makeDesktopStill(root: UIView, rootTransform: CGAffineTransform,

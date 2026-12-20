@@ -223,6 +223,70 @@ static CGFloat LCSplitRatio = 0.5;
 }
 @end
 
+/// The green dot's glyph, iPadOS's own: two small triangles
+/// on the top-left / bottom-right diagonal, never the mouse
+/// arrows of `arrow.up.left.and.arrow.down.right`. Outward
+/// (a small or split window, whose green tap fills the
+/// screen) the points face their corners; inward (already
+/// full screen, whose green tap puts the window back) they
+/// face the centre -- the glyph says what the tap will do,
+/// as the system's does. Drawn once per direction into a
+/// template image, so the dot's existing tint colours it,
+/// no asset ships, and nothing redraws per layout: two
+/// 10pt images for the process's life.
+static UIImage *LCTrafficGreenGlyph(BOOL inward) {
+    static UIImage *outwardImage;
+    static UIImage *inwardImage;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // One triangle in a 10x10 box, then its half-turn.
+        // Outward the top-left point sits at its corner with
+        // the base toward the centre; inward the point sits
+        // near the centre with the base toward the corner.
+        // The diagonal gap between the pair is the look, so
+        // neither triangle crosses the middle.
+        UIImage *(^draw)(CGPoint, CGPoint, CGPoint) = ^UIImage *(CGPoint apex, CGPoint a, CGPoint b) {
+            UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+            format.opaque = NO;
+            UIGraphicsImageRenderer *renderer =
+                [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(10, 10) format:format];
+            UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+                (void)context;
+                [[UIColor blackColor] setFill];
+                [[UIColor blackColor] setStroke];
+                for (NSInteger half = 0; half < 2; half++) {
+                    // The second triangle is the first turned
+                    // half a turn about the centre, so the
+                    // pair can never drift out of symmetry.
+                    CGPoint p[3] = {apex, a, b};
+                    if (half) {
+                        for (NSInteger i = 0; i < 3; i++) {
+                            p[i] = CGPointMake(10 - p[i].x, 10 - p[i].y);
+                        }
+                    }
+                    UIBezierPath *triangle = [UIBezierPath bezierPath];
+                    [triangle moveToPoint:p[0]];
+                    [triangle addLineToPoint:p[1]];
+                    [triangle addLineToPoint:p[2]];
+                    [triangle closePath];
+                    // A hair of round-joined stroke over the
+                    // fill: the system's corners are soft, and
+                    // a knife point at this size reads as a
+                    // splinter, not a glyph.
+                    triangle.lineWidth = 1.1;
+                    triangle.lineJoinStyle = kCGLineJoinRound;
+                    [triangle fill];
+                    [triangle stroke];
+                }
+            }];
+            return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        };
+        outwardImage = draw(CGPointMake(1.0, 1.0), CGPointMake(4.7, 1.7), CGPointMake(1.7, 4.7));
+        inwardImage = draw(CGPointMake(4.2, 4.2), CGPointMake(3.5, 0.9), CGPointMake(0.9, 3.5));
+    });
+    return inward ? inwardImage : outwardImage;
+}
+
 /// One traffic-light button. Its frame is already wider than
 /// its dot; pointInside reaches further still, so a touch the
 /// capsule routed here from its slop still counts as inside
@@ -755,7 +819,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     NSMutableArray<UIButton *> *trafficButtons = [NSMutableArray array];
     NSMutableArray<UIView *> *trafficDots = [NSMutableArray array];
     NSMutableArray<UIImageView *> *trafficGlyphs = [NSMutableArray array];
-    NSArray<NSString *> *glyphSymbols = @[@"xmark", @"minus", @"arrow.up.left.and.arrow.down.right"];
+    NSArray<NSString *> *glyphSymbols = @[@"xmark", @"minus"];
     for (NSInteger index = 0; index < 3; index++) {
         UIButton *button = [self trafficLightButtonWithColor:mutedColors[index] action:@selector(trafficLightButtonTapped:)];
         button.tag = index;
@@ -772,15 +836,23 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // iPadOS-style glyph inside the dot: shown only in the
         // enlarged 18pt controls. Added after the dot so the
         // dot stays button.subviews.firstObject.
-        UIImage *symbol = [UIImage systemImageNamed:glyphSymbols[index]
-                                 withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:8.5
-                                                                                                     weight:UIImageSymbolWeightBold]];
+        // Green carries the drawn pair of triangles (its
+        // direction is set in the layout, from the window's
+        // state); red and yellow keep their symbols.
+        UIImage *symbol = index == 2
+            ? LCTrafficGreenGlyph(self.isMaximized)
+            : [UIImage systemImageNamed:glyphSymbols[index]
+                      withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:8.5
+                                                                                          weight:UIImageSymbolWeightBold]];
         UIImageView *glyph = [[UIImageView alloc] initWithImage:symbol];
         glyph.contentMode = UIViewContentModeScaleAspectFit;
         glyph.tintColor = [UIColor colorWithWhite:0 alpha:0.78];
         glyph.userInteractionEnabled = NO;
+        // Clear, never hidden: a hidden view unhidden inside
+        // the capsule spring starts from whatever frame it
+        // was left in (see the layout), which was the glyph
+        // arriving from the dot's bottom-right corner.
         glyph.alpha = 0;
-        glyph.hidden = YES;
         [button addSubview:glyph];
         [lightsView addSubview:button];
         [trafficButtons addObject:button];
@@ -1122,9 +1194,35 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     ];
     [dot.layer removeAnimationForKey:@"lcTrafficPop"];
     [dot.layer addAnimation:[pop copy] forKey:@"lcTrafficPop"];
+    // Brighter while it swells, iPadOS's press: the dot's own
+    // colour walked a third of the way to white on the pop's
+    // own clock -- full bright at the swell's crest, home as
+    // it settles, the model colour never touched, so no exit
+    // can leave a dot lit. Red, yellow and green alike, and
+    // only for the pop's 0.42s: a layer animation, no timer,
+    // nothing resident.
+    CGFloat red = 0, green = 0, blue = 0, alpha = 1;
+    if ([dot.backgroundColor getRed:&red green:&green blue:&blue alpha:&alpha]) {
+        UIColor *bright = [UIColor colorWithRed:red + (1 - red) * 0.38
+                                          green:green + (1 - green) * 0.38
+                                           blue:blue + (1 - blue) * 0.38
+                                          alpha:alpha];
+        CAKeyframeAnimation *glow = [CAKeyframeAnimation animationWithKeyPath:@"backgroundColor"];
+        glow.values = @[(id)dot.backgroundColor.CGColor, (id)bright.CGColor,
+                        (id)dot.backgroundColor.CGColor, (id)dot.backgroundColor.CGColor];
+        glow.keyTimes = @[@0.0, @0.26, @0.62, @1.0];
+        glow.duration = pop.duration;
+        glow.timingFunctions = @[
+            [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+            [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+            [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]
+        ];
+        [dot.layer removeAnimationForKey:@"lcTrafficGlow"];
+        [dot.layer addAnimation:glow forKey:@"lcTrafficGlow"];
+    }
     if (index < (NSInteger)self.trafficGlyphs.count) {
         UIImageView *glyph = self.trafficGlyphs[index];
-        if (!glyph.hidden) {
+        if (glyph.alpha > 0.01) {
             [glyph.layer removeAnimationForKey:@"lcTrafficPop"];
             [glyph.layer addAnimation:[pop copy] forKey:@"lcTrafficPop"];
         }
@@ -1219,6 +1317,19 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         ];
     });
     NSArray<UIColor *> *colors = expanded ? expandedColors : closedColors;
+    // The green glyph's direction, before the unchanged-
+    // layout return below can skip it: full screen points
+    // inward (the tap puts the window back, small or in its
+    // half), a small or split window points outward (the
+    // tap fills the screen). Two cached images, compared by
+    // identity, so a layout pass that changes nothing
+    // writes nothing.
+    if (self.trafficGlyphs.count > 2) {
+        UIImage *green = LCTrafficGreenGlyph(self.isMaximized);
+        if (self.trafficGlyphs[2].image != green) {
+            self.trafficGlyphs[2].image = green;
+        }
+    }
     // The drag strip runs the window's whole top edge under the
     // capsule, full screen nowhere.
     // In the top half the strip sits below the status bar with
@@ -1283,17 +1394,23 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             dot.layer.cornerRadius = dotSide / 2;
             if (index < (NSInteger)self.trafficGlyphs.count) {
                 UIImageView *glyph = self.trafficGlyphs[index];
-                if (expanded) {
-                    CGFloat glyphSide = 9.5;
-                    glyph.hidden = NO;
-                    glyph.alpha = 0.78;
-                    glyph.frame = CGRectMake(CGRectGetMidX(dot.frame) - glyphSide / 2,
-                                             CGRectGetMidY(dot.frame) - glyphSide / 2,
-                                             glyphSide, glyphSide);
-                } else {
-                    glyph.alpha = 0;
-                    glyph.hidden = YES;
-                }
+                // Centred on the dot in BOTH states, sized to
+                // it, clear while closed. Closed used to hide
+                // the glyph and leave its frame wherever the
+                // last expanded layout (or its own creation)
+                // put it -- in the expanded hit frame's
+                // coordinates, far past the closed 6pt button
+                // -- so the spring unhid it there and every
+                // glyph grew in from its dot's bottom-right
+                // corner. Now dot and glyph frames animate in
+                // the one spring from concentric to concentric,
+                // so each glyph scales and fades about its own
+                // dot's centre the whole way, either direction.
+                CGFloat glyphSide = expanded ? 9.5 : 9.5 * dotSide / 18.0;
+                glyph.alpha = expanded ? 0.78 : 0;
+                glyph.frame = CGRectMake(CGRectGetMidX(dot.frame) - glyphSide / 2,
+                                         CGRectGetMidY(dot.frame) - glyphSide / 2,
+                                         glyphSide, glyphSide);
             }
         }
     };
