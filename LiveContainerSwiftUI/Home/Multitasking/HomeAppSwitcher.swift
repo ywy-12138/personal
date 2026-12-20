@@ -1934,6 +1934,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         let name: String
         let bounds: CGRect
         let fromRect: CGRect
+        let toRect: CGRect
     }
     private var exitLayers: [ExitLayer] = []
     private var exitBlurFrom: CGFloat = 0
@@ -1987,10 +1988,34 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // on the cards' and the blur's own progress. The log
         // names each layer's measured rect, so one device log
         // says outright which layer had been lying.
+        // Log-convicted 2026-12-20, under the measured-layers
+        // exit above: desktop-still scale=1.000, and at the tap
+        // still and root both 402x874 at scale 1.0 -- yet the
+        // icons under the cards stood shrunk and jumped big in
+        // the teardown frame. The shrink is in the still's
+        // CONTENT: snapshotView of a root the system zoom was
+        // holding shrunk baked that shrink into the picture,
+        // so no view geometry ever showed it and 1-to-1 was an
+        // exit that never moved. Frame-measured: dock centre
+        // y639 of 720 under the cards against y663 full size,
+        // centre 360 -- (639-360)/(663-360) = 0.921, other
+        // frames to 0.93; 0.925 stands for it, said plainly as
+        // a measurement of this system. So a cover-sourced
+        // still's wrapper (the icons alone; the wallpaper in
+        // the composite never moves) walks to the window
+        // enlarged by 1/0.925 about its centre, on this same
+        // progress: at the last frame the baked icons stand
+        // exactly where the live desktop's do, and removing
+        // the still changes nothing. The desktop's own door
+        // stands no still and is never enlarged; the live root
+        // still walks to the window plain.
+        let bakedShrink: CGFloat = 0.925
+        let coverStill = desktopStill != nil
+            && (coverTeardownStarted || quarantineCover != nil || sourceRect != nil)
         exitLayers = []
         var layerLog: [String] = []
         if let window = desktopWindow {
-            func measure(_ view: UIView?, _ name: String) {
+            func measure(_ view: UIView?, _ name: String, to toRect: CGRect) {
                 guard let view, view.window === window, !view.isHidden,
                       view.bounds.width > 8, view.bounds.height > 8,
                       let rect = HomeAppSwitcher.presentationRect(of: view, in: window)
@@ -2004,18 +2029,31 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                     return
                 }
                 exitLayers.append(ExitLayer(view: view, name: name,
-                                            bounds: view.bounds, fromRect: rect))
+                                            bounds: view.bounds, fromRect: rect,
+                                            toRect: toRect))
                 layerLog.append(String(
-                    format: "%@ rect=%.0f,%.0f %.0fx%.0f scale=%.3f bounds=%.0fx%.0f tf=%.3f",
+                    format: "%@ rect=%.0f,%.0f %.0fx%.0f scale=%.3f bounds=%.0fx%.0f tf=%.3f to=%.0f,%.0f %.0fx%.0f",
                     name, rect.origin.x, rect.origin.y, rect.width, rect.height,
-                    scale, view.bounds.width, view.bounds.height, view.transform.a))
+                    scale, view.bounds.width, view.bounds.height, view.transform.a,
+                    toRect.origin.x, toRect.origin.y, toRect.width, toRect.height))
             }
             // The still only where it really stands visible in
             // the window; a hidden or displaced one is nobody's
             // desktop and is left exactly where it is until the
             // final transaction takes it away.
-            measure(desktopStill?.isHidden == false ? desktopStillRoot : nil, "still")
-            measure(desktopRoot, "root")
+            let stillTo: CGRect
+            if coverStill {
+                let width = window.bounds.width / bakedShrink
+                let height = window.bounds.height / bakedShrink
+                stillTo = CGRect(x: window.bounds.midX - width / 2,
+                                 y: window.bounds.midY - height / 2,
+                                 width: width, height: height)
+            } else {
+                stillTo = window.bounds
+            }
+            measure(desktopStill?.isHidden == false ? desktopStillRoot : nil,
+                    "still", to: stillTo)
+            measure(desktopRoot, "root", to: window.bounds)
         }
         exitStill = desktopStill
         desktopShrinkHeld = false
@@ -2035,8 +2073,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         }
         exitDone = completion
         exitBegan = CACurrentMediaTime()
-        LCNavLog("[LCNav] switcher exit: measured layers %.2fs blur=%.3f cardsTo=%.0f %@",
+        LCNavLog("[LCNav] switcher exit: measured layers %.2fs blur=%.3f cardsTo=%.0f baked=%@ %@",
                  duration, exitBlurFrom, exitStackToX,
+                 coverStill && exitLayers.contains(where: { $0.name == "still" })
+                     ? String(format: "%.3f", bakedShrink) : "none",
                  layerLog.joined(separator: " | "))
         // Progress nought on the glass first, in this breath:
         // the frame the tap commits is the frame the hand was
@@ -2068,11 +2108,12 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             for layer in exitLayers {
                 guard let view = layer.view, view.window === window else { continue }
                 let from = layer.fromRect
+                let to = layer.toRect
                 let rect = CGRect(
-                    x: from.origin.x + (window.bounds.origin.x - from.origin.x) * p,
-                    y: from.origin.y + (window.bounds.origin.y - from.origin.y) * p,
-                    width: from.width + (window.bounds.width - from.width) * p,
-                    height: from.height + (window.bounds.height - from.height) * p)
+                    x: from.origin.x + (to.origin.x - from.origin.x) * p,
+                    y: from.origin.y + (to.origin.y - from.origin.y) * p,
+                    width: from.width + (to.width - from.width) * p,
+                    height: from.height + (to.height - from.height) * p)
                 // Bounds whole, centre and scale from the rect:
                 // at p nought this is the measured glass exactly,
                 // whatever transform or frame produced it.

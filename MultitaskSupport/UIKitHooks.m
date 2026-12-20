@@ -1206,6 +1206,91 @@ static BOOL LCSceneSuppressDeactivation(FBScene *scene, NSString *via) {
     return YES;
 }
 
+/// The teardown replay, log-convicted 2026-12-20: under the
+/// background hold, updateSettings: was forced foreground 1->0
+/// inside its own block and the door-exit reassert then found
+/// foreground 1 again and pushed 1->0. UIKit flips the scene
+/// front AFTER the block, inside the same call, so forcing the
+/// block and answering on return still tells the guest, in
+/// full, that it is in front for one turn -- the video playing
+/// a beat as the card settled. No after-the-fact write can
+/// promise that turn away; the activating call itself must
+/// never land.
+///
+/// So this one door, outermost only, under a background hold
+/// only: its block runs through _performUpdateWithoutActivation:
+/// instead, exactly as a swallowed activation's does below --
+/// the geometry and every other setting still land, the hold
+/// is applied after the block, and there is no activation half
+/// left to flip anything. A block that asked for the front is
+/// remembered as a suppressed activation, so clearing the hold
+/// repays it on reopen as before. A settings object in so many
+/// words, asking for the front, is swallowed whole (a hidden
+/// window's next reopen syncs its frame anyway); one already
+/// background passes untouched.
+///
+/// Narrow on purpose. A rebound never meets it: the gesture
+/// pause is a foreground hold and the resume releases it before
+/// pinning the scene front. Our own writes never meet it: they
+/// go through the named updateSettingsWithBlock: door, and any
+/// updateSettings: nested inside another hooked door (that
+/// door's own funnel, the without-activation call here
+/// included) stands at depth past one and passes, so this can
+/// neither recurse nor answer itself. A block shape this does
+/// not cover is NOT swallowed -- inventing arguments for a
+/// private block is how a hold becomes a crash -- it is logged
+/// once and the door-exit reassert remains its fallback, said
+/// plainly: that shape could still replay for a turn.
+static BOOL LCSceneSwallowActivatingUpdateSettings(FBScene *scene, NSArray *arguments) {
+    if(!scene || arguments.count != 1) return NO;
+    LCSceneHoldState *state = LCSceneHoldStateForScene(scene, NO);
+    if(!state) return NO;
+    @synchronized(state) {
+        if(!state.holdActive || state.holdForeground || state.bypassingHold
+           || state.doorDepth != 1) return NO;
+    }
+    id argument = arguments[0];
+    if(!argument || argument == NSNull.null) return NO;
+    if(!LCObjectIsBlock(argument)) {
+        if([argument respondsToSelector:@selector(isForeground)] && [argument isForeground]) {
+            @synchronized(state) { state.suppressedActivation = YES; }
+            LCNavLogF(@"[LCNav] scene door updateSettings: foreground settings swallowed whole under background hold scene=%p", scene);
+            return YES;
+        }
+        return NO;
+    }
+    const char *signature = LCBlockSignature(argument);
+    NSArray<NSString *> *tokens = signature ? LCParseTypeEncoding(signature) : @[];
+    NSArray<NSString *> *blockArguments = tokens.count >= 2
+        ? [tokens subarrayWithRange:NSMakeRange(2, tokens.count - 2)] : @[];
+    BOOL objectsOnly = YES;
+    for(NSString *token in blockArguments) {
+        if(![token isEqualToString:@"@"] && ![token isEqualToString:@"@?"]) objectsOnly = NO;
+    }
+    if(tokens.count < 2 || ![tokens[0] isEqualToString:@"v"] || !objectsOnly
+       || blockArguments.count < 1 || blockArguments.count > 2
+       || ![scene respondsToSelector:@selector(_performUpdateWithoutActivation:)]) {
+        LCSceneLogDoorOnce([NSString stringWithFormat:@"updateSettings:|unswallowed|%s", signature ?: "(no signature)"],
+            [NSString stringWithFormat:@"[LCNav] scene door updateSettings: block %s not safely swallowable under background hold; left to the reassert", signature ?: "(no signature)"]);
+        return NO;
+    }
+    BOOL two = blockArguments.count == 2;
+    id block = argument;
+    __weak FBScene *weakScene = scene;
+    LCNavLogF(@"[LCNav] scene door updateSettings: run without activation under background hold (%lu block arguments) scene=%p",
+              (unsigned long)blockArguments.count, scene);
+    [scene _performUpdateWithoutActivation:^(UIMutableApplicationSceneSettings *settings, FBSSceneTransitionContext *context) {
+        if(two) ((void (^)(id, id))block)(settings, context);
+        else ((void (^)(id))block)(settings);
+        if([settings respondsToSelector:@selector(isForeground)] && [settings isForeground]) {
+            @synchronized(state) { state.suppressedActivation = YES; }
+            LCNavLogF(@"[LCNav] scene door updateSettings: block asked foreground, activation never landed scene=%p", weakScene);
+        }
+        LCSceneApplyHold(weakScene, settings, @"updateSettings: without-activation");
+    }];
+    return YES;
+}
+
 /// What a generic door does before its original: nil when the hold
 /// swallows the call, the arguments to pass on otherwise (blocks
 /// wrapped, settings already forced).
@@ -1220,6 +1305,10 @@ static BOOL LCSceneSuppressDeactivation(FBScene *scene, NSString *via) {
 /// reopen syncs its frame anyway, and inventing arguments for a
 /// private block is how a hold becomes a crash.
 static NSArray *LCScenePrepareDoor(FBScene *scene, NSString *name, LCSceneDoorKind kind, NSArray *arguments) {
+    if(kind == LCSceneDoorUpdate && [name isEqualToString:@"updateSettings:"]
+       && LCSceneSwallowActivatingUpdateSettings(scene, arguments)) {
+        return nil;
+    }
     BOOL suppressed = (kind == LCSceneDoorActivate && LCSceneSuppressActivation(scene, name))
         || (kind == LCSceneDoorDeactivate && LCSceneSuppressDeactivation(scene, name));
     if(suppressed) {
