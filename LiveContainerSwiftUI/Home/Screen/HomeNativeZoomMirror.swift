@@ -1633,7 +1633,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // Gradual, on the search pull's clock, where the zoom
         // setting had left the desktop sharp; already standing
         // where it had not, and then this changes nothing.
-        HomeWallpaperLayer.setDesktopBlur(true, duration: 0.40)
+        // 0.55, the search pull's pace, and it truly
+        // travels now: the fraction is the layer's own and
+        // the release's pin takes it over mid-travel instead
+        // of the reparent snapping it whole (run #59).
+        HomeWallpaperLayer.setDesktopBlur(true, duration: 0.55)
         LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f; picture still the finger's",
                  diagnosticLabel, startEdge == .left ? "left" : "right",
                  travel, currentScale)
