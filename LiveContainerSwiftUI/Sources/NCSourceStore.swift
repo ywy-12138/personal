@@ -6,6 +6,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 
 /// The sources the person added, kept in the app group so that the page and
 /// the Home Screen icon open the same catalogue. Only what a source needs to
@@ -49,8 +50,35 @@ final class NCSourceStore {
 
     private var defaults: UserDefaults { LCUtils.appGroupUserDefault }
 
+    /// How long a fetched copy stands before a launch or a return to the
+    /// foreground fetches it again. Sources change a few times a day at
+    /// most, so six hours keeps the badge honest for the price of a
+    /// handful of small JSON fetches — no timer, no background work, and
+    /// nothing at all while every copy is fresh.
+    private static let staleAfter: TimeInterval = 6 * 60 * 60
+    /// A failed automatic fetch (a dead address, no network) is not
+    /// retried on every return to the foreground — Face ID and the app
+    /// switcher raise that too — only after this long. In memory only:
+    /// a fresh launch tries once again, and the manual refresh never
+    /// waits for it.
+    private static let autoRetryAfter: TimeInterval = 30 * 60
+    private var autoAttemptedAt: [String: Date] = [:]
+    private var isAutoRefreshing = false
+    private var foregroundObserver: NSObjectProtocol?
+
     init() {
         loadStored()
+        // The store is first touched at launch (the root view recomputes
+        // the update badge from it), so this is the launch check; the
+        // observer is the same check on every return to the foreground.
+        // Both only look at dates already in memory when nothing is stale.
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.refreshIfStale() }
+        }
+        Task { await refreshIfStale() }
     }
 
     // MARK: Stored
@@ -131,6 +159,9 @@ final class NCSourceStore {
         defaults.set(Array(disabled), forKey: Self.disabledKey)
         revision += 1
         NCSourceUpdateMonitor.shared.refresh()
+        // A source switched back on with an old copy catches up now,
+        // rather than at the next return to the foreground.
+        if enabled { Task { await refreshIfStale() } }
     }
 
     func remove(_ entry: Entry) {
@@ -145,27 +176,87 @@ final class NCSourceStore {
         NCSourceUpdateMonitor.shared.refresh()
     }
 
-    /// Fetches every source again, one after another. Failures leave the copy
-    /// held in place and only set the error, so the catalogue stays readable
-    /// when a source is down.
+    /// Fetches every enabled source again, however fresh its copy is:
+    /// the page's refresh button. Failures leave the copy held in place
+    /// and only set the error, so the catalogue stays readable when a
+    /// source is down.
     func refreshAll() async {
-        for entry in entries where entry.isEnabled {
-            guard let url = entry.url else { continue }
-            update(entry.address) { $0.isLoading = true }
-            do {
-                let (source, data) = try await AltStoreSourceLoader.load(from: url)
-                update(entry.address) { entry in
-                    entry.source = source
-                    entry.error = nil
-                    entry.isLoading = false
-                    entry.fetchedAt = Date()
+        await fetch(entries.filter(\.isEnabled).map(\.address), timeout: 30)
+    }
+
+    /// The automatic half: fetches only the enabled sources whose copy
+    /// is past ``staleAfter`` (or was never fetched), at launch and on
+    /// returning to the foreground. Nothing is scheduled and nothing
+    /// runs in the background; a check that finds every copy fresh
+    /// touches neither the network nor the disk.
+    func refreshIfStale() async {
+        guard !isAutoRefreshing else { return }
+        let now = Date()
+        let stale = entries.filter { entry in
+            guard entry.isEnabled, !entry.isLoading, entry.url != nil else { return false }
+            // A copy stamped in the future (the clock moved) is stale too,
+            // not fresh until the clock catches up with it.
+            if let fetchedAt = entry.fetchedAt {
+                let age = now.timeIntervalSince(fetchedAt)
+                guard age < 0 || age >= Self.staleAfter else { return false }
+            }
+            if let attemptedAt = autoAttemptedAt[entry.address],
+               now.timeIntervalSince(attemptedAt) < Self.autoRetryAfter {
+                return false
+            }
+            return true
+        }.map(\.address)
+        guard !stale.isEmpty else { return }
+        isAutoRefreshing = true
+        defer { isAutoRefreshing = false }
+        for address in stale { autoAttemptedAt[address] = now }
+        await fetch(stale, timeout: 20)
+    }
+
+    /// Fetches the sources at `addresses` side by side, each bounded by
+    /// `timeout`, and lands each one as it arrives: one slow or dead
+    /// address neither delays the others (the old one-after-another
+    /// refresh could sit on it for a minute) nor keeps the radio up
+    /// past the slowest source. Decoding happens in the fetch tasks,
+    /// off the main actor; only the finished copy is stored here.
+    private func fetch(_ addresses: [String], timeout: TimeInterval) async {
+        let targets: [(address: String, url: URL)] = addresses.compactMap { address in
+            URL(string: address).map { (address, $0) }
+        }
+        guard !targets.isEmpty else { return }
+        for target in targets { update(target.address) { $0.isLoading = true } }
+
+        await withTaskGroup(of: (String, Result<(AltStoreSource, Data), Error>).self) { group in
+            for target in targets {
+                group.addTask {
+                    do {
+                        return (target.address,
+                                .success(try await AltStoreSourceLoader.load(from: target.url,
+                                                                             timeout: timeout)))
+                    } catch {
+                        return (target.address, .failure(error))
+                    }
                 }
-                defaults.set(data, forKey: Self.cacheKey(entry.address))
-                defaults.set(Date(), forKey: Self.cacheKey(entry.address) + "-at")
-            } catch {
-                update(entry.address) { entry in
-                    entry.error = error.localizedDescription
-                    entry.isLoading = false
+            }
+            for await (address, result) in group {
+                // Removed while its fetch was out: its copy goes with it.
+                guard entries.contains(where: { $0.address == address }) else { continue }
+                switch result {
+                case .success(let (source, data)):
+                    let fetchedAt = Date()
+                    update(address) { entry in
+                        entry.source = source
+                        entry.error = nil
+                        entry.isLoading = false
+                        entry.fetchedAt = fetchedAt
+                    }
+                    defaults.set(data, forKey: Self.cacheKey(address))
+                    defaults.set(fetchedAt, forKey: Self.cacheKey(address) + "-at")
+                case .failure(let error):
+                    update(address) { entry in
+                        entry.error = error.localizedDescription
+                        entry.isLoading = false
+                    }
                 }
             }
         }

@@ -126,6 +126,17 @@
     return @"Unknown";
 }
 
+- (NSString*)buildVersion {
+    id build = _infoPlist[@"CFBundleVersion"];
+    if ([build isKindOfClass:NSString.class]) {
+        return build;
+    }
+    if ([build isKindOfClass:NSNumber.class]) {
+        return [build stringValue];
+    }
+    return nil;
+}
+
 - (NSString*)bundleIdentifier {
     NSString* ans = nil;
     if([self doUseLCBundleId]) {

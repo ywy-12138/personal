@@ -27,6 +27,9 @@ struct HomeIconContent: View {
     /// Hides a folder's own tile while leaving its name on the Home Screen:
     /// used when the folder is open and the desktop name must stay visible.
     var hidesFolderTile = false
+    /// An app icon's label while the app is being updated; see
+    /// HomeAppIcon. The other icons never carry one.
+    var labelOverride: String? = nil
 
     @Environment(HomeScreenModel.self) private var model
 
@@ -39,7 +42,7 @@ struct HomeIconContent: View {
                 HomeSourcesIcon(metrics: metrics, showsLabel: showsLabel, zoomSource: zoomSource)
             case .app:
                 if let app {
-                    HomeAppIcon(app: app, metrics: metrics, showsLabel: showsLabel, darkModeIcon: darkModeIcon, zoomSource: zoomSource)
+                    HomeAppIcon(app: app, metrics: metrics, showsLabel: showsLabel, darkModeIcon: darkModeIcon, zoomSource: zoomSource, labelOverride: labelOverride)
                 }
             case .folder(let id):
                 HomeFolderIcon(

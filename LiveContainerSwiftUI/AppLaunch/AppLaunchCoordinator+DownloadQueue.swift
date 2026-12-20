@@ -39,6 +39,10 @@ final class NCDownloadJob: Identifiable {
     /// Whether an app with this bundle id already exists on the Home Screen:
     /// updates draw their pie over the existing icon, new apps take a slot.
     let isUpdate: Bool
+    /// The source's own icon for the app, so a new app's Home Screen
+    /// place shows what is coming under the pie instead of a blank tile.
+    /// Nil (a source without one) keeps the plain tile.
+    let iconURL: URL?
 
     let download = DownloadHelper()
     var phase: Phase = .downloading
@@ -55,13 +59,14 @@ final class NCDownloadJob: Identifiable {
     let folder: URL
 
     init(bundleID: String, name: String?, version: String?, remoteURL: URL,
-         policy: AppInstallPolicy, isUpdate: Bool) {
+         policy: AppInstallPolicy, isUpdate: Bool, iconURL: URL? = nil) {
         self.bundleID = bundleID
         self.name = name
         self.version = version
         self.remoteURL = remoteURL
         self.policy = policy
         self.isUpdate = isUpdate
+        self.iconURL = iconURL
         self.order = Self.nextOrder
         Self.nextOrder += 1
         self.folder = FileManager.default.temporaryDirectory
@@ -110,6 +115,7 @@ extension AppLaunchCoordinator {
         name: String?,
         version: String?,
         address: String,
+        iconURL: URL? = nil,
         policy requestedPolicy: AppInstallPolicy? = nil
     ) async -> Bool {
         // A plist/itms manifest is resolved by the legacy installer; keep that
@@ -137,7 +143,8 @@ extension AppLaunchCoordinator {
             version: version,
             remoteURL: url,
             policy: policy,
-            isUpdate: installed
+            isUpdate: installed,
+            iconURL: iconURL
         )
         downloadJobs.append(job)
         startDownload(job)

@@ -8,35 +8,106 @@
 #import "LiveContainerSwiftUI-Swift.h"
 #import "VirtualWindowsHostView.h"
 #import "DecoratedAppSceneViewController.h"
+#import "LCSharedUtils.h"
 #import <objc/message.h>
+#import <objc/runtime.h>
 
-/// A view controller that exists only to be asked how the system
-/// fades a status bar: `preferredStatusBarUpdateAnimation` is the
-/// public half, and UIKit's own hide-animation parameters for it
-/// (the private getter every view controller answers) the other.
-/// Nothing of the parameters' shape is guessed here -- the object
-/// is the system's, made by the system, and only its duration is
-/// set, where it answers to that by name.
+/// The switcher's claim on the bar, read by the effective-view-
+/// controller substitution below every time UIKit asks who decides
+/// the bar's visibility. The per-app status bar fix keeps its own
+/// claim on the scene-wide private override, unanimated as it
+/// always was; the bar hides while either asks, so the switcher
+/// going home can never unhide a status-bar-fix app.
+static BOOL LCFixStatusBarHidden = NO;
+static BOOL LCSwitcherStatusBarHidden = NO;
+static BOOL LCAppliedOverrideHidden = NO;
+/// Whether the view-controller route stood up. Decided once, at
+/// the switcher's first ask: the private effective-controller
+/// getter is either on `UIViewController` or it is not, and where
+/// it is not the switcher's claim joins the override's instead.
+static BOOL LCStatusBarRouteDecided = NO;
+static BOOL LCStatusBarViewControllerRoute = NO;
+
+/// The controller UIKit is handed while the switcher's claim
+/// stands: the bar hidden, by fade. Never put in a window -- it
+/// exists only to answer the two questions the effective
+/// controller is asked, which is all the documented fade needs:
+/// `prefersStatusBarHidden` changed, `preferredStatusBarUpdate
+/// Animation` of fade, and `setNeedsStatusBarAppearanceUpdate`
+/// called inside an animation block of the wanted length. That is
+/// the one route Apple documents for a status bar fade, and the
+/// system runs it out of process on its own clock.
 @interface LCStatusBarFadeViewController : UIViewController
++ (instancetype)shared;
 @end
 
 @implementation LCStatusBarFadeViewController
++ (instancetype)shared {
+    static LCStatusBarFadeViewController *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [LCStatusBarFadeViewController new]; });
+    return shared;
+}
+- (BOOL)prefersStatusBarHidden {
+    return YES;
+}
 - (UIStatusBarAnimation)preferredStatusBarUpdateAnimation {
     return UIStatusBarAnimationFade;
 }
 @end
 
-/// The two claims on the one overriding setter, and what was last
-/// actually put to the scenes. The bar hides while either claim
-/// asks; a claim that changes nothing on the glass runs no setter
-/// and no animation, so a fade already travelling is never
-/// restarted by a second door asking for the same thing.
-static BOOL LCFixStatusBarHidden = NO;
-static BOOL LCSwitcherStatusBarHidden = NO;
-static BOOL LCAppliedStatusBarHidden = NO;
+/// Why the switcher does not fade the bar through the private
+/// override any more, said plainly. The override's animated
+/// setter exists -- `_setOverridingStatusBarHidden:
+/// animationParameters:` is on `UIStatusBarManager` in the iOS 17
+/// and iOS 26 runtime headers alike, and the text loupe fades the
+/// bar through it -- and the parameters handed to it were the
+/// system's own, made inside an animation block. On the device
+/// the bar still vanished whole, in one frame, at the pause. The
+/// override is a scene setting, not an appearance: whatever
+/// unanimated appearance update lands after it in the same breath
+/// -- the prewarmed switcher window standing up, the blur, a
+/// cover settling -- recomputes the bar from that setting and
+/// snaps it, and this app always has one of those in that breath.
+/// An appearance change is the thing UIKit animates and keeps
+/// animating across the updates that follow it, so the switcher
+/// asks as an appearance.
+///
+/// Who decides, and why this reaches every door: the switcher's
+/// window is never key, so its own controller is asked nothing.
+/// Appearance belongs to the key window's hierarchy -- the
+/// desktop's hosting controller, or the full-screen cover over it
+/// (a guest, Settings, Sources) -- and UIKit walks from there to
+/// the effective controller through
+/// `_effectiveStatusBarHiddenViewController`, a base-class method
+/// no hosting or container controller overrides (they override
+/// the public `childViewControllerForStatusBarHidden` it walks).
+/// Substituting there, only while the claim stands, is the one
+/// place that answers for desktop, guest and built-in alike
+/// without touching any of their code; with no claim the original
+/// answer stands untouched, edit mode's and a folder's included.
+/// Host process only: guests live in their own processes and
+/// never load this. Cost: one exchanged method asked only when
+/// UIKit recomputes the bar, no timer, no display link, nothing
+/// per frame, and one small controller resident.
+@interface UIViewController (LCStatusBarSwitcherClaim)
+- (UIViewController *)lc_effectiveStatusBarHiddenViewController;
+@end
+
+@implementation UIViewController (LCStatusBarSwitcherClaim)
+- (UIViewController *)lc_effectiveStatusBarHiddenViewController {
+    if (LCSwitcherStatusBarHidden) {
+        return LCStatusBarFadeViewController.shared;
+    }
+    // Exchanged with the private getter, so this selector now
+    // carries the system's own answer.
+    return [self lc_effectiveStatusBarHiddenViewController];
+}
+@end
 
 @interface LCStatusBarManager ()
-+ (BOOL)lc_applyStatusBarClaimsWithFadeDuration:(NSTimeInterval)duration;
++ (BOOL)lc_applyOverrideWithFadeDuration:(NSTimeInterval)duration;
++ (void)lc_decideSwitcherRoute;
 @end
 
 @implementation LCStatusBarManager
@@ -44,81 +115,65 @@ static BOOL LCAppliedStatusBarHidden = NO;
     LCFixStatusBarHidden = hidden;
     // Unanimated, as it always was: bringing an app to front
     // should not run an extra status bar transition.
-    return [self lc_applyStatusBarClaimsWithFadeDuration:0];
+    return [self lc_applyOverrideWithFadeDuration:0];
+}
+
++ (void)lc_decideSwitcherRoute {
+    if (LCStatusBarRouteDecided) return;
+    LCStatusBarRouteDecided = YES;
+    SEL original = NSSelectorFromString(@"_effectiveStatusBarHiddenViewController");
+    Method system = class_getInstanceMethod(UIViewController.class, original);
+    Method ours = class_getInstanceMethod(UIViewController.class,
+                                          @selector(lc_effectiveStatusBarHiddenViewController));
+    // A missing getter is a system this was not read against,
+    // and the override below answers there instead.
+    if (system && ours
+        && method_getImplementation(system)
+               != method_getImplementation(ours)) {
+        method_exchangeImplementations(system, ours);
+        LCStatusBarViewControllerRoute = YES;
+    }
+    LCNavLogF(@"[LCNav] status bar switcher route: %@",
+              LCStatusBarViewControllerRoute ? @"view controller fade"
+                                             : @"private override fallback");
 }
 
 + (void)lc_setSwitcherStatusBarHidden:(BOOL)hidden fadeDuration:(NSTimeInterval)duration {
+    [self lc_decideSwitcherRoute];
+    // Asking for what already stands restarts no fade: the pause
+    // faded the bar at its haptic, and the cards standing up a
+    // hand's beat later must not start it over.
+    if (hidden == LCSwitcherStatusBarHidden
+        && LCStatusBarViewControllerRoute) return;
     LCSwitcherStatusBarHidden = hidden;
-    [self lc_applyStatusBarClaimsWithFadeDuration:duration];
-}
-
-/// Puts the claims' answer to every connected window scene, where
-/// it differs from what stands there. A fade asks the animated
-/// setter with the system's own fade parameters, made inside a
-/// `UIView` animation of the same length -- the breath
-/// `setNeedsStatusBarAppearanceUpdate` is documented to be wrapped
-/// in, so whichever of the two UIKit reads its clock from, it reads
-/// this one. No parameters, no animated setter, or an exception
-/// from either falls back to the plain setter in that same breath:
-/// the bar still goes where it was asked, at worst without the
-/// fade. Said plainly: the fade itself is the system's to run or
-/// not -- there is no public clock for an overriding status bar --
-/// so its length on the glass is a device question, never a promise
-/// made here. Cost: one setter per change of mind, no timer, no
-/// display link, nothing resident but three booleans and the fade
-/// view controller, which is never put in a window.
-/// Returns YES where the answer stands: applied to at least one
-/// scene, or already standing.
-+ (BOOL)lc_applyStatusBarClaimsWithFadeDuration:(NSTimeInterval)duration {
-    BOOL hidden = LCFixStatusBarHidden || LCSwitcherStatusBarHidden;
-    if (hidden == LCAppliedStatusBarHidden) return YES;
-    __block BOOL applied = NO;
-    void (^apply)(void) = ^{
-        SEL plain = NSSelectorFromString(@"_setOverridingStatusBarHidden:");
-        SEL animated = NSSelectorFromString(@"_setOverridingStatusBarHidden:animationParameters:");
-        id parameters = nil;
-        if (duration > 0) {
-            @try {
-                static LCStatusBarFadeViewController *fade;
-                static dispatch_once_t once;
-                dispatch_once(&once, ^{ fade = [LCStatusBarFadeViewController new]; });
-                SEL getter = NSSelectorFromString(@"_preferredStatusBarHideAnimationParameters");
-                if ([fade respondsToSelector:getter]) {
-                    parameters = ((id (*)(id, SEL))objc_msgSend)(fade, getter);
-                }
-                if ([parameters respondsToSelector:@selector(setDuration:)]) {
-                    ((void (*)(id, SEL, NSTimeInterval))objc_msgSend)(
-                        parameters, @selector(setDuration:), duration);
-                }
-            } @catch (NSException *exception) {
-                parameters = nil;
-            }
-        }
+    if (!LCStatusBarViewControllerRoute) {
+        // Asked even for what stands: the override remembers what
+        // a scene actually took, so this is nothing once applied
+        // and a retry where no scene had taken it yet.
+        [self lc_applyOverrideWithFadeDuration:duration];
+        return;
+    }
+    // The documented fade, whole: the answer changed above, and
+    // the update is asked for inside an animation block of the
+    // caller's length -- the pause's 0.42 with the blur, an exit's
+    // or a card's growth's 0.46, a retreat's 0.24 -- so the bar
+    // travels on the same clock as the motion it belongs to, in
+    // and out alike. Coming back, the effective controller is the
+    // screen's own again, whose update animation is fade by
+    // default and nowhere overridden in this app. Asked of every
+    // window's root and the covers over it, because which of them
+    // UIKit holds controlling -- desktop, guest cover, Settings
+    // -- is its to say, and asking the rest is nothing. One update
+    // per change of mind; the system animates the bar itself, out
+    // of process, at no cost here past the ask.
+    void (^update)(void) = ^{
         for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
             if (![scene isKindOfClass:UIWindowScene.class]) continue;
-            UIStatusBarManager *manager = ((UIWindowScene *)scene).statusBarManager;
-            if (!manager) continue;
-            @try {
-                if (parameters && [manager respondsToSelector:animated]) {
-                    ((void (*)(id, SEL, BOOL, id))objc_msgSend)(manager, animated, hidden, parameters);
-                    applied = YES;
-                } else if ([manager respondsToSelector:plain]) {
-                    ((void (*)(id, SEL, BOOL))objc_msgSend)(manager, plain, hidden);
-                    applied = YES;
-                } else if ([manager respondsToSelector:animated]) {
-                    ((void (*)(id, SEL, BOOL, id))objc_msgSend)(manager, animated, hidden, nil);
-                    applied = YES;
-                }
-            } @catch (NSException *exception) {
-                // The animated door refused what it was handed:
-                // the plain one, once, so the bar is never left
-                // standing where nobody asked for it.
-                @try {
-                    if ([manager respondsToSelector:plain]) {
-                        ((void (*)(id, SEL, BOOL))objc_msgSend)(manager, plain, hidden);
-                        applied = YES;
-                    }
-                } @catch (NSException *refused) {
+            for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+                for (UIViewController *controller = window.rootViewController;
+                     controller;
+                     controller = controller.presentedViewController) {
+                    [controller setNeedsStatusBarAppearanceUpdate];
                 }
             }
         }
@@ -127,14 +182,87 @@ static BOOL LCAppliedStatusBarHidden = NO;
         [UIView animateWithDuration:duration delay:0
                             options:UIViewAnimationOptionCurveEaseInOut
                                   | UIViewAnimationOptionBeginFromCurrentState
-                         animations:apply completion:nil];
+                         animations:update completion:nil];
     } else {
-        apply();
+        update();
+    }
+    LCNavLogF(@"[LCNav] status bar switcher claim: %@ over %.2fs",
+              hidden ? @"hidden" : @"shown", duration);
+}
+
+/// The private scene-wide override: the per-app fix's claim, and
+/// the switcher's too only where the view-controller route could
+/// not stand up. A fade here hands the animated setter parameters
+/// built the way the system builds its own for the text loupe --
+/// a fresh `UIStatusBarHideAnimationParameters` from its default
+/// parameters, fade named, the length set; the class, the
+/// initializer, the `int` hide animation and the duration are all
+/// as the iOS 17 and iOS 26 runtime headers have them, and every
+/// one is asked for by name at runtime. Anything missing, or an
+/// exception from any of it, falls back to the plain setter: the
+/// bar still goes where it was asked, at worst without the fade.
+/// Not wrapped in a `UIView` animation: the parameters carry
+/// their own clock, and an empty animation block around a scene
+/// setting is one more thing for UIKit to coalesce away.
+/// Returns YES where the answer stands: applied to at least one
+/// scene, or already standing.
++ (BOOL)lc_applyOverrideWithFadeDuration:(NSTimeInterval)duration {
+    BOOL hidden = LCFixStatusBarHidden
+        || (!LCStatusBarViewControllerRoute && LCSwitcherStatusBarHidden);
+    if (hidden == LCAppliedOverrideHidden) return YES;
+    SEL plain = NSSelectorFromString(@"_setOverridingStatusBarHidden:");
+    SEL animated = NSSelectorFromString(@"_setOverridingStatusBarHidden:animationParameters:");
+    id parameters = nil;
+    if (duration > 0) {
+        @try {
+            Class parametersClass = NSClassFromString(@"UIStatusBarHideAnimationParameters");
+            SEL make = NSSelectorFromString(@"initWithDefaultParameters");
+            if (parametersClass && [parametersClass instancesRespondToSelector:make]) {
+                parameters = ((id (*)(id, SEL))objc_msgSend)([parametersClass alloc], make);
+            }
+            SEL setHideAnimation = NSSelectorFromString(@"setHideAnimation:");
+            if ([parameters respondsToSelector:setHideAnimation]) {
+                ((void (*)(id, SEL, int))objc_msgSend)(
+                    parameters, setHideAnimation, (int)UIStatusBarAnimationFade);
+            }
+            if ([parameters respondsToSelector:@selector(setDuration:)]) {
+                ((void (*)(id, SEL, NSTimeInterval))objc_msgSend)(
+                    parameters, @selector(setDuration:), duration);
+            }
+        } @catch (NSException *exception) {
+            parameters = nil;
+        }
+    }
+    BOOL applied = NO;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIStatusBarManager *manager = ((UIWindowScene *)scene).statusBarManager;
+        if (!manager) continue;
+        @try {
+            if (parameters && [manager respondsToSelector:animated]) {
+                ((void (*)(id, SEL, BOOL, id))objc_msgSend)(manager, animated, hidden, parameters);
+                applied = YES;
+            } else if ([manager respondsToSelector:plain]) {
+                ((void (*)(id, SEL, BOOL))objc_msgSend)(manager, plain, hidden);
+                applied = YES;
+            }
+        } @catch (NSException *exception) {
+            // The animated door refused what it was handed: the
+            // plain one, once, so the bar is never left standing
+            // where nobody asked for it.
+            @try {
+                if ([manager respondsToSelector:plain]) {
+                    ((void (*)(id, SEL, BOOL))objc_msgSend)(manager, plain, hidden);
+                    applied = YES;
+                }
+            } @catch (NSException *refused) {
+            }
+        }
     }
     // Only what a scene actually took is remembered as standing:
     // no scene yet leaves the claims unapplied, and the next door
-    // to ask -- either claim, either way -- puts them again.
-    if (applied) LCAppliedStatusBarHidden = hidden;
+    // to ask puts them again.
+    if (applied) LCAppliedOverrideHidden = hidden;
     return applied;
 }
 

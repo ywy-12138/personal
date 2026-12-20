@@ -3,8 +3,10 @@
 //  LiveContainerSwiftUI
 //
 //  The icon that holds a new app's place while it downloads and installs, as
-//  iOS shows one: a dimmed tile with the progress pie, named "Loading…" while
-//  the IPA downloads and "Installing…" while it is unpacked and signed.
+//  iOS shows one: the app's own icon from its source, dimmed under one
+//  continuous progress pie (HomeInstallProgress), named "Downloading..."
+//  while the IPA downloads and "Installing..." while it waits its turn,
+//  is unpacked and signed.
 //
 //  While downloading, tapping the pie pauses/resumes (the same DownloadHelper
 //  the source page's ring uses), and pressing and holding asks whether to
@@ -27,10 +29,19 @@ struct HomeInstallingIcon: View {
     var installProgressOverride: Double? = nil
     /// Cancel action for this specific job; nil cancels the active download.
     var onCancel: (() -> Void)? = nil
+    /// The source's icon for the app coming, under the pie. Nil, or a
+    /// fetch that fails, keeps the plain grey tile.
+    var iconURL: URL? = nil
+    /// A download stands before this install, so the pie is the
+    /// continuous one. Queue jobs always; the legacy path latches it
+    /// below if its download is seen, so an IPA from Files keeps the
+    /// whole pie for the install alone.
+    var includesDownload: Bool = false
 
     @Environment(AppLaunchCoordinator.self) private var coordinator
 
     @State private var askCancel = false
+    @State private var sawDownload = false
 
     var body: some View {
         VStack(spacing: HomeDesign.labelSpacing) {
@@ -38,14 +49,32 @@ struct HomeInstallingIcon: View {
                 .fill(HomeDesign.iconPlaceholder)
                 .frame(width: metrics.iconSize, height: metrics.iconSize)
                 .overlay {
-                    if isWaiting {
-                        ProgressView().controlSize(.small).tint(.white)
-                    } else {
-                        HomeProgressPie(progress: progress, cornerRadius: metrics.iconCornerRadius)
+                    // What is coming, as its source draws it — ordinarily
+                    // already in the URL cache from the card it was tapped
+                    // on, so this costs no fetch of its own. Until it
+                    // lands, and if it never does, the grey tile stands.
+                    if let iconURL {
+                        AsyncImage(url: iconURL) { phase in
+                            if case .success(let image) = phase {
+                                image.resizable().scaledToFill()
+                            }
+                        }
+                        .frame(width: metrics.iconSize, height: metrics.iconSize)
+                        .clipShape(RoundedRectangle(cornerRadius: metrics.iconCornerRadius))
                     }
                 }
                 .overlay {
-                    if download.isDownloading {
+                    // The pie in every phase, waiting included: the queue
+                    // used to drop the dimming and the wedge for a bare
+                    // spinner on a bright tile, then start the install
+                    // from empty. Now it stands dimmed where the download
+                    // left it, spinner over it, as an updating icon does.
+                    HomeProgressPie(progress: progress, cornerRadius: metrics.iconCornerRadius)
+                }
+                .overlay {
+                    if isWaiting {
+                        ProgressView().controlSize(.small).tint(.white)
+                    } else if download.isDownloading {
                         Image(systemName: download.isPaused ? "play.fill" : "pause.fill")
                             .font(.system(size: metrics.iconSize * 0.2, weight: .heavy))
                             .foregroundStyle(.white.opacity(0.92))
@@ -84,22 +113,26 @@ struct HomeInstallingIcon: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))
+        .onAppear { if download.isDownloading { sawDownload = true } }
+        .onChange(of: download.isDownloading) { _, downloading in
+            if downloading { sawDownload = true }
+        }
     }
 
     private var progress: Double {
-        if download.isDownloading {
-            return Double(download.downloadProgress)
-        }
-        if isWaiting {
-            return 0
-        }
-        return installProgressOverride ?? Double(coordinator.installProgress)
+        HomeInstallProgress.combined(
+            isDownloading: download.isDownloading,
+            download: Double(download.downloadProgress),
+            isWaiting: isWaiting,
+            install: installProgressOverride ?? Double(coordinator.installProgress),
+            includesDownload: includesDownload || sawDownload
+        )
     }
 
     private var title: String {
         if download.isDownloading {
             return download.isPaused ? "nc.downloads.paused".loc : "nc.home.downloading".loc
         }
-        return "zc.home.installing".loc
+        return "nc.home.installing".loc
     }
 }

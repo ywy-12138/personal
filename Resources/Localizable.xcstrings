@@ -41077,24 +41077,73 @@
       }
     },
     "nc.home.downloading": {
+      "comment": "Home Screen label under an app whose package is downloading.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Downloading"
+            "value": "Downloading..."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "下载中"
+            "value": "下载中..."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "下載中"
+            "value": "下載中..."
+          }
+        }
+      }
+    },
+    "nc.home.installing": {
+      "comment": "Home Screen label under a new app being unpacked and signed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installing..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装中..."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安裝中..."
+          }
+        }
+      }
+    },
+    "nc.home.updating": {
+      "comment": "Home Screen label under an installed app being updated, for the whole download and install.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新中..."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新中..."
           }
         }
       }

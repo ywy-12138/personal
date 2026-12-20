@@ -90,7 +90,13 @@ struct HomeIconCell: View {
                 showsLabel: showsLabel,
                 darkModeIcon: darkModeIcon,
                 zoomNamespace: zoomSourceNamespace,
-                hidesFolderTile: isOpenFolder
+                hidesFolderTile: isOpenFolder,
+                // An app being updated is renamed for the whole job,
+                // download, queue and install alike, the way a new
+                // app's place says what is happening to it — its own
+                // name stood there before, under a pie that gave no
+                // word for itself. The dock has no label to rename.
+                labelOverride: isUpdatingHere ? "nc.home.updating".loc : nil
             )
             .scaleEffect(mergeScale(isMergeTarget), anchor: iconAnchor)
             .background(alignment: .top) {
@@ -111,7 +117,8 @@ struct HomeIconCell: View {
                         isWaiting: job.phase == .waiting,
                         installProgressOverride: job.phase == .installing
                             ? Double(installCoordinator.installProgress) : 0,
-                        onCancel: { installCoordinator.cancelJob(job.bundleID) }
+                        onCancel: { installCoordinator.cancelJob(job.bundleID) },
+                        includesDownload: true
                     )
                     .frame(width: metrics.iconSize, height: metrics.iconSize)
                 } else if isUpdatingHere {
@@ -1006,29 +1013,40 @@ struct HomeIconUpdateProgress: View {
     var installProgressOverride: Double? = nil
     /// Cancel this specific job; nil cancels the legacy active download.
     var onCancel: (() -> Void)? = nil
+    /// A download stands before this install, so the pie is the one
+    /// continuous fraction (HomeInstallProgress), as a new app's is.
+    /// Queue jobs always; the legacy path latches it below.
+    var includesDownload: Bool = false
 
     @Environment(AppLaunchCoordinator.self) private var coordinator
     @State private var askCancel = false
+    @State private var sawDownload = false
 
     private var progress: Double {
-        if download.isDownloading {
-            return Double(download.downloadProgress)
-        }
-        if isWaiting { return 0 }
-        return installProgressOverride ?? Double(coordinator.installProgress)
+        HomeInstallProgress.combined(
+            isDownloading: download.isDownloading,
+            download: Double(download.downloadProgress),
+            isWaiting: isWaiting,
+            install: installProgressOverride ?? Double(coordinator.installProgress),
+            includesDownload: includesDownload || sawDownload
+        )
     }
 
     var body: some View {
         ZStack {
             HomeProgressPie(progress: progress, cornerRadius: metrics.iconCornerRadius)
 
-            if download.isDownloading {
+            // The spinner is the queue's alone, over the dimmed pie
+            // standing where the download left it — the same waiting
+            // a new app shows. Installing has a moving wedge and
+            // needs no spinner arguing with it.
+            if isWaiting {
+                ProgressView().controlSize(.small).tint(.white)
+            } else if download.isDownloading {
                 Image(systemName: download.isPaused ? "play.fill" : "pause.fill")
                     .font(.system(size: metrics.iconSize * 0.2, weight: .heavy))
                     .foregroundStyle(.white.opacity(0.92))
                     .shadow(radius: 2)
-            } else {
-                ProgressView().controlSize(.small).tint(.white)
             }
         }
         .contentShape(Rectangle())
@@ -1052,6 +1070,11 @@ struct HomeIconUpdateProgress: View {
             Button("lc.common.cancel".loc, role: .cancel) {}
         }
         .accessibilityElement(children: .ignore)
+        .accessibilityLabel("nc.home.updating".loc)
         .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))
+        .onAppear { if download.isDownloading { sawDownload = true } }
+        .onChange(of: download.isDownloading) { _, downloading in
+            if downloading { sawDownload = true }
+        }
     }
 }

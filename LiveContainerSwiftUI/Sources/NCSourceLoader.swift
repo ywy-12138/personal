@@ -53,6 +53,24 @@ private struct FlexibleInt64: Decodable {
     }
 }
 
+/// A build number that arrives as a JSON string in well-formed
+/// sources but as a bare number in a few; decode either as text,
+/// and never let one odd build value fail the whole source.
+private struct FlexibleString: Decodable {
+    let value: String?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let string = try? container.decode(String.self) {
+            value = string
+        } else if let number = try? container.decode(Int64.self) {
+            value = String(number)
+        } else {
+            value = nil
+        }
+    }
+}
+
 private struct AltStoreSourceAppResponse: Decodable {
     let beta: Bool?
     let name: String?
@@ -60,6 +78,10 @@ private struct AltStoreSourceAppResponse: Decodable {
     let developerName: String?
     let subtitle: String?
     let version: String?
+    // A legacy source's build, beside its version, under either
+    // spelling (see the version response below).
+    let buildVersion: FlexibleString?
+    let buildNumber: FlexibleString?
     let versionDate: String?
     let versionDescription: String?
     let downloadURL: String?
@@ -78,6 +100,8 @@ private struct AltStoreSourceAppResponse: Decodable {
         case developerName
         case subtitle
         case version
+        case buildVersion
+        case buildNumber
         case versionDate
         case versionDescription
         case downloadURL
@@ -98,26 +122,35 @@ private struct AltStoreSourceReleaseChannelResponse: Decodable {
 
 private struct AltStoreSourceAppVersionResponse: Decodable {
     let version: String?
-    let buildVersion: String?
+    /// The AltStore spelling is "buildVersion" (the app's
+    /// CFBundleVersion); some generators write "buildNumber"
+    /// instead. Only the second was read before, so most sources'
+    /// builds arrived as nil and a same-version re-ship could
+    /// never be seen.
+    let buildVersion: FlexibleString?
+    let buildNumber: FlexibleString?
     let date: String?
     let localizedDescription: String?
     let downloadURL: String?
     let size: FlexibleInt64?
-    
-    enum CodingKeys: String, CodingKey {
-        case version
-        case buildVersion = "buildNumber"
-        case date
-        case localizedDescription
-        case downloadURL
-        case size
-    }
+
+    var build: String? { buildVersion?.value ?? buildNumber?.value }
 }
 
 
 enum AltStoreSourceLoader {
-    static func load(from url: URL) async throws -> (AltStoreSource, Data) {
-        let (data, response) = try await URLSession.shared.data(from: url)
+    /// Fetches one source's JSON fresh: the local URL cache is bypassed
+    /// and caches in between are asked not to serve a stored copy, so a
+    /// refresh cannot hand back the very JSON it was meant to replace
+    /// (the plain shared-session fetch could, for as long as the
+    /// server's headers allowed). `timeout` bounds a source that hangs,
+    /// so one dead address cannot hold a parallel refresh open.
+    static func load(from url: URL, timeout: TimeInterval = 30) async throws -> (AltStoreSource, Data) {
+        var request = URLRequest(url: url,
+                                 cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: timeout)
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        let (data, response) = try await URLSession.shared.data(for: request)
         if let httpResponse = response as? HTTPURLResponse,
            !(200...299).contains(httpResponse.statusCode) {
             throw NSError(domain: "AltStoreSource", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(httpResponse.statusCode)"])
@@ -208,7 +241,7 @@ enum AltStoreSourceLoader {
             }
             return AltStoreSourceAppVersion(
                 version: versionString,
-                buildVersion: version.buildVersion,
+                buildVersion: version.build,
                 releaseDate: parseDate(version.date),
                 localizedDescription: version.localizedDescription,
                 downloadURL: downloadURL,
@@ -225,7 +258,7 @@ enum AltStoreSourceLoader {
         }
         return AltStoreSourceAppVersion(
             version: versionString,
-            buildVersion: nil,
+            buildVersion: response.buildVersion?.value ?? response.buildNumber?.value,
             releaseDate: parseDate(response.versionDate),
             localizedDescription: response.versionDescription ?? response.localizedDescription,
             downloadURL: downloadURL,

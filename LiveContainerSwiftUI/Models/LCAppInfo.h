@@ -87,6 +87,11 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 - (nullable NSString *)executableProblem;
 - (NSString*)bundleIdentifier;
 - (NSString*)version;
+// The build alone (CFBundleVersion), nil when the plist carries none:
+// what a source's buildVersion is compared against when the version
+// itself stands still. Unlike -version it never falls back, so a
+// missing build cannot be mistaken for one.
+- (nullable NSString*)buildVersion;
 - (NSMutableArray<NSString *>*)urlSchemes;
 - (instancetype)initWithBundlePath:(NSString*)bundlePath;
 - (UIImage *)generateLiveContainerWrappedIconWithStyle:(GeneratedIconStyle)style;

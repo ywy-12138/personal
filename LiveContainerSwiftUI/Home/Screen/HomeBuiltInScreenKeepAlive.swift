@@ -71,6 +71,25 @@
 //  restore is the floor under it, not the mechanism, and the
 //  log says which of the two answered.
 //
+//  That floor was then proved no floor at all (device, same
+//  day, Settings still reopening at level 1): the navigation
+//  controller is only SwiftUI's mirror of a state that lives in
+//  its graph, the graph taken out of the window stands that
+//  state at its root, and `setViewControllers` over the mirror
+//  is reconciled back to root at the next SwiftUI update. The
+//  kept controller still earns its place — scroll, search text
+//  and the rest of a screen already opened, where the graph does
+//  survive — but where Settings stands is no longer asked of
+//  it: the second level is a typed path held outside the
+//  hierarchy whole (`SettingsNavigationStore`, frozen from the
+//  cover starting to leave to its next full arrival, cleared
+//  only with the card), handed to the stack before its first
+//  frame whichever door opened it. Sources stands the same way
+//  now (`SourcesNavigationStore`: its detail as a typed route,
+//  with the segment, chosen source and search under it), frozen
+//  and cleared on the same doors, so the mirror restore below is
+//  asked of neither screen.
+//
 //  Memory only, like the cards: a relaunch has no card and no
 //  place to return to. Parked, the hierarchy is in no window,
 //  draws nothing and its tasks and subscriptions follow its
@@ -78,7 +97,9 @@
 //  screen already opened once — no timer, no polling, nothing
 //  standing. An iPad keeps the plain screen in the cover: it
 //  has no card, so it would have no way to say the place is
-//  done.
+//  done. Sources' store stands outside the cover there too, so
+//  an iPad reopens on the detail it left as a phone does; with
+//  no card to swipe, backing out by hand is what ends the place.
 //
 
 import SwiftUI
@@ -143,6 +164,15 @@ enum HomeBuiltInScreenKeepAlive {
     /// here: its card cannot be swiped while it is up.
     static func forget(id: String) {
         leftStacks[id] = nil
+        // Settings' place is data outside its hierarchy now
+        // (SettingsNavigationStore), so the card going must clear
+        // that too — before the guard, because the path can stand
+        // even where no controller does.
+        if id == "settings" { SettingsNavigationStore.shared.reset() }
+        // Sources' place is data outside its hierarchy too now
+        // (SourcesNavigationStore: the detail, segment, source and
+        // search), and goes with its card the same way.
+        if id == "sources" { SourcesNavigationStore.shared.reset() }
         guard let kept = controllers.removeValue(forKey: id) else { return }
         kept.willMove(toParent: nil)
         kept.view.removeFromSuperview()
@@ -226,6 +256,25 @@ enum HomeBuiltInScreenKeepAlive {
     /// and once it has, because a reset can land at any of those
     /// and the log should say which.
     static func restoreStack(id: String, at moment: String) {
+        // Never Settings or Sources: either second level is the
+        // typed path SwiftUI is handed (SettingsNavigationStore,
+        // SourcesNavigationStore), already standing before this
+        // cover is seen. The UIKit restore below is what two device
+        // rounds proved cannot stick — the navigation controller is
+        // SwiftUI's mirror, and an internal state that says root
+        // reconciles a hand-set stack back to root at the next
+        // update — so over a path-bound stack it could only fight
+        // the truth. It stands for a built-in screen that has no
+        // store yet, and there is none today.
+        if id == "settings" || id == "sources" {
+            if moment == "attach" {
+                LCNavLog("[LCNav] keepalive %@ opening on path=%@ navDepth=%d", id,
+                         id == "settings" ? SettingsNavigationStore.shared.describedPath
+                                          : SourcesNavigationStore.shared.describedPlace,
+                         controllers[id].flatMap { navigationController(of: $0) }?.viewControllers.count ?? -1)
+            }
+            return
+        }
         guard let kept = controllers[id],
               let left = leftStacks[id], left.count > 1,
               let nav = navigationController(of: kept),
@@ -402,11 +451,23 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         // A reset landing with the appearance itself, answered
         // once where it stands rather than watched for.
         HomeBuiltInScreenKeepAlive.restoreStack(id: id, at: "didAppear")
+        // Fully arrived: Settings' path is the hand's again. Here
+        // and not at will-appear, so a graph stood back up during
+        // the zoom cannot empty the binding on its way in. A
+        // cancelled dismissal lands here too, so a swipe taken
+        // back never leaves the path frozen.
+        if id == "settings" { SettingsNavigationStore.shared.unfreeze() }
+        if id == "sources" { SourcesNavigationStore.shared.unfreeze() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
-        // Before anything else answers the leaving: the pages
-        // as the hand left them, this instant.
+        // Before anything else answers the leaving: Settings'
+        // path frozen where the hand left it — every write from
+        // here to the next full arrival is SwiftUI tearing its
+        // graph down or standing it up, never navigation — and
+        // the pages as they stand, this instant.
+        if id == "settings" { SettingsNavigationStore.shared.freeze() }
+        if id == "sources" { SourcesNavigationStore.shared.freeze() }
         HomeBuiltInScreenKeepAlive.noteStack(id: id)
         super.viewWillDisappear(animated)
     }

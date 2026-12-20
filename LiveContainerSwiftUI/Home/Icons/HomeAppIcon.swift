@@ -21,6 +21,10 @@ struct HomeAppIcon: View {
     let darkModeIcon: Bool
     /// Marks the icon as the place its settings zoom out of.
     let zoomSource: HomeZoomSource
+    /// What stands under the icon instead of the app's name while the
+    /// app is being updated ("Updating..."), as iOS renames an icon
+    /// for the work being done to it. Nil the rest of the time.
+    var labelOverride: String? = nil
 
     var body: some View {
         VStack(spacing: HomeDesign.labelSpacing) {
@@ -49,7 +53,7 @@ struct HomeAppIcon: View {
                 .accessibilityHidden(true)
 
             if showsLabel {
-                HomeIconLabel(title: app.displayName)
+                HomeIconLabel(title: labelOverride ?? app.displayName)
             }
         }
     }

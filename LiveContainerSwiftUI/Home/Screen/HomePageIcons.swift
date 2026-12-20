@@ -116,7 +116,9 @@ struct HomePageIcons: View {
                     isWaiting: placement.job.phase == .waiting,
                     installProgressOverride: placement.job.phase == .installing
                         ? Double(coordinator.installProgress) : 0,
-                    onCancel: { coordinator.cancelJob(placement.job.bundleID) }
+                    onCancel: { coordinator.cancelJob(placement.job.bundleID) },
+                    iconURL: placement.job.iconURL,
+                    includesDownload: true
                 )
                 .position(placement.center)
                 .transition(.opacity)

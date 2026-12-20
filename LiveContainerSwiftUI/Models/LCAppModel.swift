@@ -174,6 +174,13 @@ class LCAppModel: ObservableObject, Hashable {
             return appInfo.version() ?? "?"
         }
     }
+
+    /// The installed build (CFBundleVersion), nil when the plist has
+    /// none; a source re-shipping the same version as a higher build
+    /// is judged against this.
+    public var buildVersion: String? {
+        appInfo.buildVersion()
+    }
     
     public var displayName: String {
         get {

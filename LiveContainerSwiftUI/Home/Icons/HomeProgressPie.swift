@@ -42,3 +42,31 @@ struct HomeProgressPie: View {
         .accessibilityHidden(true)
     }
 }
+
+/// One continuous fraction for a download and the install after it,
+/// the way iOS fills one pie for the whole job. Downloading and
+/// installing each used to run the pie from nothing to full, so the
+/// wedge snapped back to empty the moment the IPA landed and the
+/// queue between them showed nothing at all. Now the download owns
+/// the first three quarters — it is the long half, and the half whose
+/// length nobody can promise — waiting for the install turn stands
+/// exactly there, and unpacking/signing fills the rest. An install
+/// with no download before it (an IPA from Files) keeps the whole
+/// pie, rather than starting three quarters done.
+enum HomeInstallProgress {
+    static let downloadShare = 0.75
+
+    static func combined(isDownloading: Bool, download: Double,
+                         isWaiting: Bool, install: Double,
+                         includesDownload: Bool) -> Double {
+        let clamp = { (value: Double) in min(max(value, 0), 1) }
+        if isDownloading {
+            return downloadShare * clamp(download)
+        }
+        if isWaiting {
+            return downloadShare
+        }
+        guard includesDownload else { return clamp(install) }
+        return downloadShare + (1 - downloadShare) * clamp(install)
+    }
+}

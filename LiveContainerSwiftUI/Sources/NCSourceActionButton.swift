@@ -36,7 +36,8 @@ struct NCSourceActionButton: View {
             NCSourceProgressRing(
                 download: job.download,
                 installProgress: job.phase == .installing ? Double(coordinator.installProgress) : 0,
-                isWaiting: job.phase == .waiting
+                isWaiting: job.phase == .waiting,
+                includesDownload: true
             )
         } else if isBusy {
             NCSourceProgressRing(download: coordinator.downloadHelper,
@@ -74,14 +75,24 @@ struct NCSourceActionButton: View {
 struct NCSourceProgressRing: View {
     @ObservedObject var download: DownloadHelper
     let installProgress: Double
-    /// Finished downloading but queued behind another install: indeterminate.
+    /// Finished downloading but queued behind another install.
     var isWaiting: Bool = false
+    /// A download stands before this install: the ring fills with the
+    /// Home pie's one continuous fraction (HomeInstallProgress)
+    /// instead of running full for the download and empty again for
+    /// the install. Queue jobs always; the legacy path latches it.
+    var includesDownload: Bool = false
+    @State private var sawDownload = false
 
     private var downloading: Bool { download.isDownloading }
     private var progress: Double {
-        if downloading { return Double(download.downloadProgress) }
-        if isWaiting { return 0 }
-        return installProgress
+        HomeInstallProgress.combined(
+            isDownloading: downloading,
+            download: Double(download.downloadProgress),
+            isWaiting: isWaiting,
+            install: installProgress,
+            includesDownload: includesDownload || sawDownload
+        )
     }
 
     var body: some View {
@@ -97,21 +108,17 @@ struct NCSourceProgressRing: View {
             ZStack {
                 Circle()
                     .stroke(AppAccent.color.opacity(0.18), lineWidth: 3)
-                if isWaiting {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Circle()
-                        .trim(from: 0, to: max(0.02, min(progress, 1)))
-                        .stroke(AppAccent.color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .animation(.easeOut(duration: 0.2), value: progress)
-                }
+                Circle()
+                    .trim(from: 0, to: max(0.02, min(progress, 1)))
+                    .stroke(AppAccent.color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.easeOut(duration: 0.2), value: progress)
 
                 if downloading {
                     Image(systemName: download.isPaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 10, weight: .heavy))
                         .foregroundStyle(AppAccent.color)
-                } else if !isWaiting {
+                } else {
                     ProgressView().controlSize(.mini)
                 }
             }
@@ -120,6 +127,8 @@ struct NCSourceProgressRing: View {
         }
         .buttonStyle(.plain)
         .disabled(!downloading)
+        .onAppear { if downloading { sawDownload = true } }
+        .onChange(of: downloading) { _, now in if now { sawDownload = true } }
         .accessibilityLabel(downloading
                              ? (download.isPaused ? "nc.downloads.resume".loc : "nc.downloads.pause".loc)
                              : "zc.home.installing".loc)

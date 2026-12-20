@@ -13,19 +13,163 @@
 
 import SwiftUI
 
+/// One app's detail page, as data: which app, and the source it was
+/// opened from. Not the app itself — a copy fetched since (the
+/// six-hour refresh) would leave a kept snapshot showing the version
+/// before last, so the page is resolved from the catalogue as it
+/// stands when Sources is reopened.
+struct NCSourcesRoute: Hashable {
+    let bundleID: String
+    let sourceAddress: String?
+}
+
+/// Where Sources stands, held OUTSIDE the screen's SwiftUI hierarchy —
+/// Settings' store (`SettingsNavigationStore`) for this screen, for
+/// the same reason and on the same terms. The detail page used to be
+/// a private `@State` behind `navigationDestination(isPresented:)`,
+/// the segment, the chosen source and the search text `@State`
+/// beside it, so where the screen stood existed only in the hosting
+/// controller's graph; closing the cover parks that controller in no
+/// window (HomeBuiltInScreenKeepAlive) and SwiftUI stands a graph in
+/// that state back at its root, however whole the controller was
+/// kept. Handed back as data, the detail left is the detail
+/// reopened, over the segment, source and search it was left over —
+/// icon, dock, folder or card, same controller or a fresh graph, and
+/// standing before the cover is seen, so the list never flashes on
+/// the way. Only the card swiped away clears it
+/// (`HomeBuiltInScreenKeepAlive.forget`).
+///
+/// Frozen from the instant the cover starts to leave until it has
+/// fully arrived again, as Settings' path is: nobody can navigate,
+/// switch segments or type in a screen that is going or still zooming
+/// in, so any write in that window is SwiftUI tearing its graph down
+/// (a search field cancelling itself empty included) or standing it
+/// back up, never the hand. The log names every place write,
+/// accepted or refused; the search text itself is never logged.
+///
+/// What this does not claim: the third level (one version's page
+/// under the detail, still pushed with the destination form — a
+/// screen left there reopens at the detail, as Settings' third
+/// level reopens at its second), the detail's own insides (its
+/// scroll, expanded notes) and the list's scroll are
+/// still the graph's, and the search bar reopens with its text in
+/// place rather than raised and focused. The page and the list under
+/// it are what survive.
+///
+/// Memory only, no timer, no observer standing.
+@Observable
+final class SourcesNavigationStore {
+    static let shared = SourcesNavigationStore()
+
+    /// The pages pushed over the list, in order. At most one today —
+    /// a card opens its app's detail, and the version page under the
+    /// detail still pushes with the destination form, outside this
+    /// path — but the stack's own shape, as Settings' is.
+    private(set) var path: [NCSourcesRoute] = []
+    /// 0 software, 1 updates, 2 downloads.
+    private(set) var segment = 0
+    /// nil = every source; otherwise the selected entry's address.
+    private(set) var selectedSource: String?
+    private(set) var query = ""
+
+    /// The cover is leaving, gone, or not yet fully arrived: writes
+    /// are SwiftUI's housekeeping, not the hand's.
+    @ObservationIgnored private var isFrozen = false
+
+    var describedPlace: String {
+        let page = path.last.map { "detail \($0.bundleID)" } ?? "root"
+        return "\(page) segment=\(segment)"
+    }
+
+    /// The stack's binding, writing here: SwiftUI itself says when
+    /// the hand backs out of the detail, edge swipe included.
+    func setPath(_ newPath: [NCSourcesRoute]) {
+        guard newPath != path else { return }
+        guard !isFrozen else {
+            LCNavLog("[LCNav] sources path write REFUSED while frozen: wantedDepth=%d kept=%@",
+                     newPath.count, describedPlace)
+            return
+        }
+        path = newPath
+        LCNavLog("[LCNav] sources place = %@", describedPlace)
+    }
+
+    /// A card tapped: its detail over the list as it stands.
+    func openDetail(bundleID: String, sourceAddress: String?) {
+        setPath([NCSourcesRoute(bundleID: bundleID, sourceAddress: sourceAddress)])
+    }
+
+    func setSegment(_ newSegment: Int) {
+        guard newSegment != segment, !isFrozen else { return }
+        segment = newSegment
+        LCNavLog("[LCNav] sources place = %@", describedPlace)
+    }
+
+    func setSelectedSource(_ address: String?) {
+        guard address != selectedSource, !isFrozen else { return }
+        selectedSource = address
+    }
+
+    func setQuery(_ newQuery: String) {
+        guard newQuery != query else { return }
+        // The one refusal worth a line: a search field emptying
+        // itself as the cover goes is exactly what the freeze is for.
+        guard !isFrozen else {
+            LCNavLog("[LCNav] sources search write REFUSED while frozen")
+            return
+        }
+        query = newQuery
+    }
+
+    /// The cover started to leave (`viewWillDisappear`, before
+    /// anything else answers the leaving).
+    func freeze() {
+        isFrozen = true
+        LCNavLog("[LCNav] sources place frozen at %@", describedPlace)
+    }
+
+    /// The cover has fully arrived (`viewDidAppear`): the hand owns
+    /// the place again.
+    func unfreeze() {
+        guard isFrozen else { return }
+        isFrozen = false
+        LCNavLog("[LCNav] sources place live again at %@", describedPlace)
+    }
+
+    /// The card swiped away in the switcher, the one thing that
+    /// starts Sources over: the software list, every source, no
+    /// search, frozen or not.
+    func reset() {
+        isFrozen = false
+        path = []
+        segment = 0
+        selectedSource = nil
+        query = ""
+        LCNavLog("[LCNav] sources place reset to root: card swiped away")
+    }
+}
+
 struct NCSourcesView: View {
     @Environment(AppLaunchCoordinator.self) private var coordinator
 
     @State private var store = NCSourceStore.shared
     @State private var updates = NCSourceUpdateMonitor.shared
 
+    /// Where this screen stands, outside its hierarchy so a close
+    /// cannot take it down (see the store). Read in the body below,
+    /// so observation stands the screen back up the moment it moves.
+    private var navigation: SourcesNavigationStore { .shared }
+
     /// 0 software, 1 updates, 2 downloads — the three segments of the old
     /// LC #46 sources page, each one carrying the picker as its first row.
-    @State private var segment = 0
-
-    /// nil = every source; otherwise the selected entry's address.
-    @State private var selectedSource: String?
-    @State private var query = ""
+    /// A downloads segment switched off elsewhere while this screen was
+    /// closed reads as software here, whatever the store still holds:
+    /// the picker is never handed a selection it has no row for.
+    private var segment: Int {
+        navigation.segment == 2 && !downloadsPageEnabled ? 0 : navigation.segment
+    }
+    private var selectedSource: String? { navigation.selectedSource }
+    private var query: String { navigation.query }
 
     @State private var isRefreshing = false
     @State private var showManage = false
@@ -41,10 +185,14 @@ struct NCSourcesView: View {
     /// bundle id -> installed version, recomputed on appear / after install.
     @State private var installedVersions: [String: String] = [:]
 
-    @State private var detailApp: AltStoreSourceApp?
-
     var body: some View {
-        NavigationStack {            // As in the old LC #46 page: each segment's scroll view is the
+        // Read here, so a graph rebuilt after a close is handed the
+        // place it was left in before its first frame.
+        _ = navigation.path
+        return NavigationStack(path: Binding(
+            get: { navigation.path },
+            set: { navigation.setPath($0) }
+        )) {            // As in the old LC #46 page: each segment's scroll view is the
             // navigation view's direct content, with the picker as its first
             // row. Scrolling up slides the picker under the bar and folds the
             // large title into the middle of it, so the bar keeps iOS 26/27
@@ -122,31 +270,13 @@ struct NCSourcesView: View {
                 // The downloads segment can vanish under the selection; fall
                 // back to the software segment, whose empty state offers the
                 // way into Manage Sources.
-                if !on, segment == 2 { segment = 0 }
+                if !on, navigation.segment == 2 { navigation.setSegment(0) }
             }
             .onChange(of: segment) { _, _ in
                 if segment == 2 { reloadDownloadCount() }
             }
-            .navigationDestination(isPresented: Binding(
-                get: { detailApp != nil },
-                set: { if !$0 { detailApp = nil } }
-            )) {
-                if let detailApp {
-                    let bundleID = detailApp.bundleIdentifier
-                    NCSourceAppDetailView(
-                        app: detailApp,
-                        install: { version in install(detailApp, version: version) },
-                        isBusy: isInstalling(bundleID),
-                        hasUpdate: updates.updates.contains { $0.id == bundleID },
-                        isInstalled: installedVersions[bundleID] != nil,
-                        onUpdate: {
-                            if let item = updates.updates.first(where: { $0.id == bundleID }) {
-                                updateApp(item)
-                            }
-                        },
-                        onOpen: { openApp(bundleID) }
-                    )
-                }
+            .navigationDestination(for: NCSourcesRoute.self) { route in
+                detail(for: route)
             }
             .sheet(isPresented: $showManage) {
                 NCSourceManageView()
@@ -162,7 +292,10 @@ struct NCSourcesView: View {
 
     /// The picker every segment carries as its first row.
     private var segmentPicker: some View {
-        Picker("lc.sources.segment".loc, selection: $segment) {
+        Picker("lc.sources.segment".loc, selection: Binding(
+            get: { segment },
+            set: { navigation.setSegment($0) }
+        )) {
             Text("lc.sources.segment.software".loc).tag(0)
             Text("lc.sources.segment.updatesWithCount".localizeWithFormat(updates.updates.count)).tag(1)
             if downloadsPageEnabled {
@@ -205,7 +338,7 @@ struct NCSourcesView: View {
                      count: enabledEntries.reduce(0) { $0 + ($1.source?.apps.count ?? 0) },
                      iconURL: nil, systemImage: "square.grid.2x2", tint: nil,
                      selected: selectedSource == nil) {
-                    selectedSource = nil
+                    navigation.setSelectedSource(nil)
                 }
                 ForEach(enabledEntries) { entry in
                     chip(title: entry.name,
@@ -213,7 +346,7 @@ struct NCSourcesView: View {
                          iconURL: entry.source?.iconURL, systemImage: nil,
                          tint: entry.source?.tintColor,
                          selected: selectedSource == entry.address) {
-                        selectedSource = entry.address
+                        navigation.setSelectedSource(entry.address)
                     }
                 }
             }
@@ -278,7 +411,7 @@ struct NCSourcesView: View {
                     }
                     ForEach(visibleGroups, id: \.entry.address) { group in
                         ForEach(group.apps) { app in
-                            appCard(app, sourceName: group.entry.name)
+                            appCard(app, sourceName: group.entry.name, sourceAddress: group.entry.address)
                         }
                     }
                 }
@@ -288,7 +421,10 @@ struct NCSourcesView: View {
         // The drawer search bar on the scroll view itself, as the old page
         // has it: only this segment searches, and the bar hides on scroll
         // so the large title folds into the bar.
-        .searchable(text: $query, prompt: Text("nc.sources.search".loc))
+        .searchable(text: Binding(
+            get: { query },
+            set: { navigation.setQuery($0) }
+        ), prompt: Text("nc.sources.search".loc))
     }
 
     /// Every source present but switched off in Manage Sources.
@@ -365,7 +501,7 @@ struct NCSourcesView: View {
             }
     }
 
-    private func appCard(_ app: AltStoreSourceApp, sourceName: String) -> some View {
+    private func appCard(_ app: AltStoreSourceApp, sourceName: String, sourceAddress: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 13) {
                 NCSourceAppIcon(url: app.iconURL, tint: app.tintColor, size: 60)
@@ -423,7 +559,7 @@ struct NCSourcesView: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .padding(.horizontal)
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .onTapGesture { detailApp = app }
+        .onTapGesture { navigation.openDetail(bundleID: app.bundleIdentifier, sourceAddress: sourceAddress) }
     }
 
     @ViewBuilder
@@ -495,9 +631,9 @@ struct NCSourcesView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.app.name).font(.headline).lineLimit(1)
                 HStack(spacing: 5) {
-                    Text(item.installedVersion)
+                    Text(item.installedLabel)
                     Image(systemName: "arrow.right")
-                    Text(item.latestVersion)
+                    Text(item.latestLabel)
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -522,7 +658,7 @@ struct NCSourcesView: View {
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .padding(.horizontal)
         .contentShape(Rectangle())
-        .onTapGesture { detailApp = item.app }
+        .onTapGesture { navigation.openDetail(bundleID: item.id, sourceAddress: item.sourceAddress) }
     }
 
     private var updatesEmpty: some View {
@@ -544,6 +680,48 @@ struct NCSourcesView: View {
 
     private func openApp(_ bundleID: String) {
         Task { await coordinator.openInstalledApp(bundleIdentifier: bundleID) }
+    }
+
+    // MARK: - Detail
+
+    /// The app a kept route names, from the catalogue as it stands
+    /// now: the source it was opened from first (switched off or not —
+    /// the page was left open over it), then any source still carrying
+    /// the app, so a refresh or a removed mirror does not lose the page.
+    private func app(for route: NCSourcesRoute) -> AltStoreSourceApp? {
+        let opened = store.entries.first { $0.address == route.sourceAddress }
+        if let app = opened?.source?.apps.first(where: { $0.bundleIdentifier == route.bundleID }) {
+            return app
+        }
+        return store.entries.lazy
+            .compactMap { $0.source?.apps.first { $0.bundleIdentifier == route.bundleID } }
+            .first
+    }
+
+    @ViewBuilder
+    private func detail(for route: NCSourcesRoute) -> some View {
+        if let detailApp = app(for: route) {
+            NCSourceAppDetailView(
+                app: detailApp,
+                install: { version in install(detailApp, version: version) },
+                isBusy: isInstalling(route.bundleID),
+                hasUpdate: updates.updates.contains { $0.id == route.bundleID },
+                isInstalled: installedVersions[route.bundleID] != nil,
+                onUpdate: {
+                    if let item = updates.updates.first(where: { $0.id == route.bundleID }) {
+                        updateApp(item)
+                    }
+                },
+                onOpen: { openApp(route.bundleID) }
+            )
+        } else {
+            // Every source has dropped the app since its page was left
+            // open. Said plainly, with the way back where it always is,
+            // rather than a blank page or a silent jump to the list.
+            Text("lc.sources.section.noApps".loc)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 
     // MARK: - Actions
@@ -575,7 +753,8 @@ struct NCSourcesView: View {
                 bundleID: app.bundleIdentifier,
                 name: nil,
                 version: nil,
-                address: address
+                address: address,
+                iconURL: app.iconURL
             )
         }
     }
@@ -588,6 +767,7 @@ struct NCSourcesView: View {
                 name: nil,
                 version: nil,
                 address: address,
+                iconURL: item.app.iconURL,
                 policy: .sourceUpdate(bundleIdentifier: item.id)
             )
         }

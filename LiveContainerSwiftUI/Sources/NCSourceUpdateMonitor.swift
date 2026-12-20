@@ -22,6 +22,21 @@ struct NCSourceUpdate: Identifiable, Hashable {
     let sourceAddress: String
     let installedVersion: String
     let latestVersion: String
+    /// The builds either side, when they name one: the whole story of a
+    /// same-version update, which "1.2 → 1.2" alone would hide.
+    var installedBuild: String?
+    var latestBuild: String?
+
+    /// The installed side as the update card says it, with its build
+    /// only when the version alone would read as no change.
+    var installedLabel: String { label(installedVersion, installedBuild) }
+    var latestLabel: String { label(latestVersion, latestBuild) }
+
+    private func label(_ version: String, _ build: String?) -> String {
+        guard lcCompareVersions(installedVersion, latestVersion) == .orderedSame,
+              let build, !build.isEmpty else { return version }
+        return "\(version) (\(build))"
+    }
 
     var downloadURL: URL? {
         (app.latestVersion ?? app.versions.first)?.downloadURL
@@ -67,31 +82,53 @@ final class NCSourceUpdateMonitor {
             byBundleID[model.bundleIdentifier] = model
         }
 
-        var result: [NCSourceUpdate] = []
-        var seen = Set<String>()
+        // The highest copy of each installed app across every source,
+        // not whichever source happened to come first: a stale mirror
+        // listed above the real source used to hide the newer version
+        // (or offer its older one). First-seen order is kept for the
+        // list, and a tie keeps the earlier source, so the page does
+        // not reshuffle between refreshes.
+        var best: [String: (entry: NCSourceStore.Entry, app: AltStoreSourceApp,
+                            version: AltStoreSourceAppVersion)] = [:]
+        var order: [String] = []
 
         for entry in NCSourceStore.shared.entries where entry.isEnabled {
             guard let source = entry.source else { continue }
             for app in source.apps {
                 let bundleID = app.bundleIdentifier
-                guard seen.insert(bundleID).inserted else { continue }
-                guard let latest = app.latestVersion ?? app.versions.first else { continue }
-                guard let installedApp = byBundleID[bundleID] else { continue }
-
-                let current = installedApp.version
-                // An unreadable version ("?") is not a real installed version
-                // to compare; don't claim an update over it.
-                guard current.contains(where: \.isNumber) else { continue }
-                guard lcIsVersion(latest.version, newerThan: current) else { continue }
-
-                result.append(NCSourceUpdate(
-                    id: bundleID,
-                    app: app,
-                    sourceAddress: entry.address,
-                    installedVersion: current,
-                    latestVersion: latest.version
-                ))
+                guard byBundleID[bundleID] != nil,
+                      let latest = app.latestVersion ?? app.versions.first else { continue }
+                if let held = best[bundleID] {
+                    let candidate = (version: latest.version, build: latest.buildVersion)
+                    let current = (version: held.version.version, build: held.version.buildVersion)
+                    guard lcCompareCandidates(candidate, current) == .orderedDescending else { continue }
+                } else {
+                    order.append(bundleID)
+                }
+                best[bundleID] = (entry, app, latest)
             }
+        }
+
+        var result: [NCSourceUpdate] = []
+        for bundleID in order {
+            guard let held = best[bundleID], let installedApp = byBundleID[bundleID] else { continue }
+            let current = installedApp.version
+            // An unreadable version ("?") is not a real installed version
+            // to compare; don't claim an update over it.
+            guard current.contains(where: \.isNumber) else { continue }
+            guard lcIsNewer(version: held.version.version, build: held.version.buildVersion,
+                            thanInstalled: current,
+                            installedBuild: installedApp.buildVersion) else { continue }
+
+            result.append(NCSourceUpdate(
+                id: bundleID,
+                app: held.app,
+                sourceAddress: held.entry.address,
+                installedVersion: current,
+                latestVersion: held.version.version,
+                installedBuild: installedApp.buildVersion,
+                latestBuild: held.version.buildVersion
+            ))
         }
 
         updates = result
