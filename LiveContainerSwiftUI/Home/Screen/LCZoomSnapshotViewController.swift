@@ -573,6 +573,10 @@ final class LCZoomSnapshotViewController: UIViewController {
             LCNavLog("[LCNav] guest hold teardown done; cards live")
             HomeAppSwitcher.enableInteraction()
         }
+        // In this breath, before the teardown: the frame that
+        // gives the system's dimming back is met softened, not
+        // chased after it has flashed. Nothing with no cards up.
+        HomeAppSwitcher.coverTeardownStarting()
         guard decorated.isZoomPresented else {
             // The window no longer owns this cover (a teardown
             // landed first, by a path that left the cover item

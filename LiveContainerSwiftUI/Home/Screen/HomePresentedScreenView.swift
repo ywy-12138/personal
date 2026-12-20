@@ -444,6 +444,7 @@ final class HomeBuiltInCardSession {
                 LCNavLog("[LCNav] built-in hold settle id=%@ settled=%@ deadline=%@",
                          self.id, settled ? "yes" : "no",
                          Date() >= deadline ? "hit" : "no")
+                HomeAppSwitcher.coverTeardownStarting()
                 self.closeCover?()
                 self.pollForCoverGone(deadline: Date().addingTimeInterval(0.6))
             } else {
