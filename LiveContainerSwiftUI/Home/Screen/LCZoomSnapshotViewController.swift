@@ -776,22 +776,18 @@ final class LCZoomSnapshotViewController: UIViewController {
         // landing under the finger, and settling it here would cancel
         // the very swipe that interrupted the opening.
         if interactionUnsettled, !gestureBeganDuringEntrance, view.window != nil {
-            if interactionCommittedToClose, releaseOutcome == .deepClose {
-                // Appearing again after a DEEP swipe is the
-                // system bouncing a dismissal the hand plainly
-                // travelled into: settling it here resumed the
-                // guest and killed the poll whose fallback was
-                // about to close it. The gesture stands
-                // unsettled, paused, for that fallback. A flick
-                // the system sprang back is the opposite -- the
-                // rebound the person is looking at is the
-                // answer, and closing over it a beat later was
-                // the rebound-then-shrink bug -- so it settles
-                // below as the spring-back it visibly was.
-                LCNavLog("[LCNav] guest cover reappeared under a deep close; fallback owns it, guest stays paused")
-            } else {
-                settleInteraction(closed: false)
-            }
+            // A rebound is terminal at EVERY depth. abe78f2
+            // exempted `deepClose` here and in the poll, and
+            // "deep" is only 30% of the width (~120pt, scale
+            // ~0.58) -- an ordinary not-very-far swipe -- so
+            // the system sprang it back, this appearance was
+            // waved through for the fallback, and 0.7s later
+            // the unconditional close shrank the rebounded
+            // app home. That is the whole bug, untouched by
+            // that version for any swipe past 30%.
+            LCNavLog("[LCNav] edge-outcome: cover reappeared, rebound terminal (outcome=%@)",
+                     releaseOutcome.map { String(describing: $0) } ?? "none")
+            settleInteraction(closed: false)
         }
         // Install before the window is told the entrance landed:
         // `onPresented` adopts the live window into this cover and can
@@ -882,7 +878,8 @@ final class LCZoomSnapshotViewController: UIViewController {
         _ = velocity
         releaseOutcome = outcome
         let meantToClose = outcome != .springBack
-        let forceClose = outcome == .deepClose
+        LCNavLog("[LCNav] edge-outcome: release=%@ (system answer is final; no force-close behind a coordinator)",
+                 String(describing: outcome))
         // Said before the beat below, not after it: the driver's
         // commit already said this for an ordinary swipe, and this
         // covers a release that reached the line any other way.
@@ -893,58 +890,56 @@ final class LCZoomSnapshotViewController: UIViewController {
         // synchronously inside `touchesEnded`, so the coordinator for a
         // dismissal the system really took may not exist on the very turn
         // the finger lifted. After it, exactly one of three things is true.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            guard let self, self.interactionUnsettled, !self.switcherTeardownPending else { return }
-            if self.view.window == nil {
-                return // Gone; the cover's onDismiss owns that report.
-            }
-            let coordinator = self.coverAncestor.transitionCoordinator ?? self.transitionCoordinator
-            if coordinator != nil || self.coverAncestor.isBeingDismissed || self.isBeingDismissed {
-                // The system took the gesture: its coordinator says whether
-                // it finished or sprang back, polling only backs it up.
-                coordinator?.animate(alongsideTransition: nil) { [weak self] context in
-                    guard let self else { return }
-                    if context.isCancelled, !forceClose {
-                        // The system sprang it back and the hand
-                        // had not travelled deep: that rebound is
-                        // the end of the gesture, guest resumed,
-                        // no fallback anywhere behind it.
-                        self.settleInteraction(closed: false)
+        // Look for the system's coordinator over the next
+        // ~0.2s, not once at 0.15s: one late look could miss
+        // a fast rebound whose coordinator had already gone
+        // and misread it as "no system interaction", then
+        // close it -- the same rebound-then-shrink by the
+        // other door. Once a coordinator (or a dismissal in
+        // flight) has EVER been seen, the system owns the
+        // answer whole: cancelled = rebound stands, at every
+        // depth, and no poll or deadline here may close it.
+        // The code close below is only for a gesture the
+        // system provably never took in any look.
+        func look(_ attempt: Int) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.03 : 0.06)) { [weak self] in
+                guard let self, self.interactionUnsettled, !self.switcherTeardownPending else { return }
+                if self.view.window == nil { return }
+                let coordinator = self.coverAncestor.transitionCoordinator ?? self.transitionCoordinator
+                if coordinator != nil || self.coverAncestor.isBeingDismissed || self.isBeingDismissed {
+                    LCNavLog("[LCNav] edge-outcome: system took it (look %d); its answer stands", attempt)
+                    coordinator?.animate(alongsideTransition: nil) { [weak self] context in
+                        guard let self else { return }
+                        LCNavLog("[LCNav] edge-outcome: system finished cancelled=%@",
+                                 context.isCancelled ? "yes, rebound stands" : "no")
+                        if context.isCancelled { self.settleInteraction(closed: false) }
                     }
-                    // Cancelled but deep: the poll's fallback
-                    // still closes it. Not cancelled: the
-                    // cover's onDismiss reports it.
+                    self.pollForSettle(deadline: Date().addingTimeInterval(2.5))
+                    return
                 }
-                self.pollForSettle(deadline: Date().addingTimeInterval(forceClose ? 0.7 : 2.5), forceClose: forceClose)
-                return
-            }
-            if meantToClose {
-                // No system interaction ever took this swipe — the pinch was
-                // never found in the cover, or was found and did nothing,
-                // which on device read as edges with no reaction at all.
-                // The picture is already up and the live scene already
-                // aside, so clearing the cover item plays the system's own
-                // zoom back into the real icon: not follow-finger, but the
-                // same animated close, never a dead edge. `onDismissed`
-                // stays armed, so teardown runs as the user's hand, once.
-                LCNavLog("[LCNav] edge swipe had no system interaction; closing the cover animated (deep=%@)", forceClose ? "yes" : "no, flick")
-                self.interactionUnsettled = false
-                self.interactionArmed = false
-                self.interactionCommittedToClose = false
-                self.releaseOutcome = nil
-                self.settlePoll?.cancel()
-                self.settlePoll = nil
-                if !LCZoomCoverState.shared.dismiss(self, animated: true) {
-                    self.onInteractionCancelled?()
-                    self.flushSettledReportIfNeeded()
+                if attempt < 3 { look(attempt + 1); return }
+                if meantToClose {
+                    LCNavLog("[LCNav] edge-outcome: no coordinator in any look; closing by code (outcome=%@)",
+                             String(describing: outcome))
+                    self.interactionUnsettled = false
+                    self.interactionArmed = false
+                    self.interactionCommittedToClose = false
+                    self.releaseOutcome = nil
+                    self.settlePoll?.cancel()
+                    self.settlePoll = nil
+                    if !LCZoomCoverState.shared.dismiss(self, animated: true) {
+                        self.onInteractionCancelled?()
+                        self.flushSettledReportIfNeeded()
+                    }
+                    return
                 }
-                return
+                self.settleInteraction(closed: false)
             }
-            self.settleInteraction(closed: false)
         }
+        look(0)
     }
 
-    private func pollForSettle(deadline: Date, forceClose: Bool = false) {
+    private func pollForSettle(deadline: Date) {
         settlePoll?.cancel()
         var work: DispatchWorkItem?
         work = DispatchWorkItem { [weak self] in
@@ -952,30 +947,13 @@ final class LCZoomSnapshotViewController: UIViewController {
             if self.view.window == nil {
                 return // Gone; the cover's onDismiss owns that report.
             }
-            if !forceClose, !self.coverAncestor.isBeingDismissed, !self.isBeingDismissed,
+            if !self.coverAncestor.isBeingDismissed, !self.isBeingDismissed,
                self.coverAncestor.transitionCoordinator == nil, self.transitionCoordinator == nil {
                 self.settleInteraction(closed: false)
                 return
             }
             if Date() < deadline {
-                self.pollForSettle(deadline: deadline, forceClose: forceClose)
-            } else if forceClose {
-                // Unconditional: a swipe that meant to close, still on
-                // screen after the system had its chance, closes the
-                // cover animated whatever the coordinator claims. Gating
-                // this on coordinator absence left dead edges when a
-                // stale coordinator existed.
-                LCNavLog("[LCNav] unconditional fallback: closing cover animated")
-                self.interactionUnsettled = false
-                self.interactionArmed = false
-                self.interactionCommittedToClose = false
-                self.releaseOutcome = nil
-                self.settlePoll?.cancel()
-                self.settlePoll = nil
-                if !LCZoomCoverState.shared.dismiss(self, animated: true) {
-                    self.onInteractionCancelled?()
-                    self.flushSettledReportIfNeeded()
-                }
+                self.pollForSettle(deadline: deadline)
             } else {
                 // The deadline is the deadline, `isBeingDismissed` or not:
                 // a dismissal the system still claims to be running after
@@ -1001,7 +979,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         guard interactionUnsettled, !switcherTeardownPending else { return }
         // A flick cleared the zoom blur on its way home and then
         // rebounded: the cover stands, so its ground does too.
-        if !closed, releaseOutcome == .flickClose {
+        if !closed, let outcome = releaseOutcome, outcome != .springBack {
             HomeWallpaperLayer.restoreDesktopBlurForCover()
         }
         interactionUnsettled = false

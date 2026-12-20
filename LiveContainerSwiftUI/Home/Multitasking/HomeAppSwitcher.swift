@@ -793,6 +793,15 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     private var desktopShrinkHeld = false
     private var desktopShrinkReleasing = false
     private var coverTeardownStarted = false
+    /// The transform armed BEFORE the cover teardown (below),
+    /// kept so the short-lived link can put it straight back
+    /// if UIKit resets the root while giving it back.
+    private var desktopShrinkTransform: CGAffineTransform?
+    private var shrinkGuardFrames = 0
+    private var quarantineEnded = false
+    private var shrinkReassertLogged = false
+    private var shrinkRefusalLogged = false
+    private var shrinkGuardTicks = 0
 
     private func noteDesktopShrink() {
         guard let root = desktopRoot, let window = desktopWindow,
@@ -806,28 +815,90 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         desktopShrunkRect = rect
     }
 
-    /// The system has let the root go: its shrink, ours now,
-    /// in this same frame. Once only, and only for a cover
-    /// whose teardown actually started.
-    private func holdDesktopShrink() {
-        // Never over a cover still standing: the system has
-        // the shrink then, and ours on top of it would shrink
-        // the desktop twice.
+    /// Armed BEFORE the teardown, in the caller's breath --
+    /// the abe78f2 lesson, read off the code: that version
+    /// waited for the cover to leave the window, then tried
+    /// to shrink the root from a display link. But the
+    /// unanimated dismissal reports completion one runloop
+    /// later (`dismissZoom`), `enableInteraction` ->
+    /// `endQuarantine` invalidated the link whether or not
+    /// the cover had actually left, and the hold's own guard
+    /// (`quarantineCover?.window == nil`, root in window)
+    /// refused in exactly that race -- so on device it
+    /// commonly never ran at all, and when the link did see
+    /// the cover gone the full-size frame had already been
+    /// committed. A repair after the flash cannot unflash it.
+    ///
+    /// So the shrink stands first and the teardown happens
+    /// under it. The settle poll has already proven the
+    /// cancelled dismissal landed (no coordinator), so the
+    /// system's shrink, wherever it lives, is a model
+    /// transform by now: walk the root and its ancestors,
+    /// take a sane 0.85..<0.995 scale over as ours, and
+    /// neutralise a wrapper's copy in the same breath so
+    /// nothing is shrunk twice. No model copy found (the
+    /// presenter detached by the full-screen cover, or the
+    /// zoom keeping it private) falls back to the last
+    /// presentation reading, then the measured 0.95 -- still
+    /// armed before the root is given back, so it re-enters
+    /// the window already shrunk. The link then only guards:
+    /// if UIKit resets the root's transform during the
+    /// teardown, the armed one goes straight back, for a
+    /// few frames past the cover leaving, then the link dies.
+    private func armDesktopShrink() {
         guard coverTeardownStarted, !desktopShrinkHeld, !desktopShrinkReleasing,
-              quarantineCover?.window == nil,
               let root = desktopRoot, let window = desktopWindow,
-              root.window === window, window.bounds.width > 8 else { return }
+              window.bounds.width > 8 else {
+            if !shrinkRefusalLogged { shrinkRefusalLogged = true
+            LCNavLog("[LCNav] shrink-arm refused: teardown=%@ held=%@ root=%@ window=%@",
+                     coverTeardownStarted ? "yes" : "no",
+                     desktopShrinkHeld ? "yes" : "no",
+                     desktopRoot != nil ? "yes" : "MISSING",
+                     desktopWindow != nil ? "yes" : "MISSING") }
+            return
+        }
+        var scale: CGFloat?
+        var source = "measured"
+        var cursor: UIView? = root
+        while let view = cursor, !(view is UIWindow) {
+            let a = view.transform.a, d = view.transform.d
+            if a >= 0.85, a < 0.995, abs(a - d) < 0.02 {
+                scale = a
+                source = view === root ? "root-model" : "wrapper-model"
+                if view !== root { view.transform = .identity }
+                break
+            }
+            cursor = view.superview
+        }
         let rect = desktopShrunkRect
-        let scale = rect.map { min(max($0.width / window.bounds.width, 0.88), 0.98) } ?? 0.95
-        let offset = rect.map {
-            CGPoint(x: min(max($0.midX - window.bounds.midX, -40), 40),
-                    y: min(max($0.midY - window.bounds.midY, -40), 40))
-        } ?? .zero
-        root.transform = CGAffineTransform(scaleX: scale, y: scale)
-            .concatenating(CGAffineTransform(translationX: offset.x, y: offset.y))
+        if scale == nil, let rect {
+            scale = min(max(rect.width / window.bounds.width, 0.88), 0.98)
+            source = "presentation"
+        }
+        let held = scale ?? 0.95
+        let transform = CGAffineTransform(scaleX: held, y: held)
+        desktopShrinkTransform = transform
+        root.transform = transform
         desktopShrinkHeld = true
-        LCNavLog("[LCNav] switcher desktop shrink held: scale=%.3f from=%@",
-                 scale, rect != nil ? "presentation" : "measured")
+        shrinkGuardFrames = 0
+        LCNavLog("[LCNav] shrink-arm: scale=%.3f source=%@ rootInWindow=%@ coverInWindow=%@",
+                 held, source,
+                 root.window != nil ? "yes" : "no",
+                 quarantineCover?.window != nil ? "yes" : "no")
+    }
+
+    /// The armed shrink, put back if the teardown reset it;
+    /// arms it first where a path reached here unarmed (a
+    /// failed card open restoring the cards, say).
+    private func holdDesktopShrink() {
+        if !desktopShrinkHeld { armDesktopShrink(); return }
+        guard let root = desktopRoot, let transform = desktopShrinkTransform,
+              abs(root.transform.a - transform.a) > 0.001 else { return }
+        root.transform = transform
+        if !shrinkReassertLogged {
+            shrinkReassertLogged = true
+            LCNavLog("[LCNav] shrink-arm: root was reset by the teardown, armed transform reasserted")
+        }
     }
 
     /// Back to full size. With a duration it springs there
@@ -842,6 +913,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             return
         }
         desktopShrinkHeld = false
+        desktopShrinkTransform = nil
         guard let duration, duration > 0 else {
             root.transform = .identity
             return
@@ -863,6 +935,9 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     func noteCoverTeardownStarting() {
         noteDesktopShrink()
         coverTeardownStarted = true
+        // Before the caller tears anything down: the desktop
+        // is already shrunk by us when the system lets go.
+        armDesktopShrink()
         softenCoverTeardown()
     }
 
@@ -904,15 +979,25 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             while let c = cur { out.append(c); cur = c.superview }
             return out
         }
-        let rootChain = ancestors(of: root)
-        guard let container = ancestors(of: coverView).first(where: { c in
-            rootChain.contains(where: { $0 === c })
-        }) else { return }
-        quarantineContainer = container
+        // The shrink's references FIRST, unconditionally: a
+        // full-screen cover can take the presenter out of the
+        // window, leaving no shared container -- and the old
+        // early return then left no root, no cover and no link
+        // for the shrink to ever be armed from.
         quarantineCover = coverView
         desktopRoot = root
         desktopWindow = window
         noteDesktopShrink()
+        let rootChain = ancestors(of: root)
+        guard let container = ancestors(of: coverView).first(where: { c in
+            rootChain.contains(where: { $0 === c })
+        }) else {
+            LCNavLog("[LCNav] switcher quarantine: no shared container (rootInWindow=%@); shrink guard link only",
+                     root.window != nil ? "yes" : "no")
+            startQuarantineLink()
+            return
+        }
+        quarantineContainer = container
         let hidSibling = applyQuarantine()
         LCNavLog("[LCNav] switcher quarantine: container=%@ hid=%d sibling=%@ views=%@",
                  NSStringFromClass(type(of: container)), quarantined.count,
@@ -936,24 +1021,49 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                 if self?.teardownSoftener === share { self?.teardownSoftener = nil }
             }
         }
+        startQuarantineLink()
+    }
+
+    private func startQuarantineLink() {
+        guard quarantineLink == nil else { return }
         let link = CADisplayLink(target: self, selector: #selector(quarantineTick))
         link.add(to: .main, forMode: .common)
         quarantineLink = link
     }
 
     @objc private func quarantineTick() {
-        _ = applyQuarantine()
-        // The same short-lived link, nothing new standing:
-        // the shrink's reading kept current while the system
-        // springs back, then taken over in the very frame the
-        // cover leaves the window -- a display link runs
-        // before that frame renders, so the desktop is never
-        // seen at full size under the cards.
-        if coverTeardownStarted {
-            if quarantineCover?.window == nil { holdDesktopShrink() }
-        } else {
-            noteDesktopShrink()
+        if !quarantineEnded { _ = applyQuarantine() }
+        guard coverTeardownStarted else { noteDesktopShrink(); return }
+        // Guard only, never the repair: the shrink was armed
+        // before the teardown; this puts it back in the same
+        // frame if UIKit reset the root, and dies a few
+        // frames after the cover is really gone -- bounded,
+        // never resident.
+        // Never fight a release or a card opening, and never
+        // outlive ~3s even if a cover refuses to leave.
+        shrinkGuardTicks += 1
+        if desktopShrinkReleasing || isOpeningCard || shrinkGuardTicks > 180 {
+            quarantineLink?.invalidate(); quarantineLink = nil; return
         }
+        holdDesktopShrink()
+        if quarantineCover?.window == nil {
+            shrinkGuardFrames += 1
+            if quarantineEnded { restoreQuarantineSiblings() }
+            if shrinkGuardFrames >= 4 {
+                quarantineLink?.invalidate()
+                quarantineLink = nil
+                LCNavLog("[LCNav] shrink-arm: cover gone, guard link stopped, held=%@",
+                         desktopShrinkHeld ? "yes" : "no")
+            }
+        }
+    }
+
+    private func restoreQuarantineSiblings() {
+        guard let container = quarantineContainer, container is UIWindow else { return }
+        for entry in quarantined where !entry.isCoverBranch {
+            entry.view.view?.isHidden = entry.wasHidden
+        }
+        quarantined.removeAll { !$0.isCoverBranch }
     }
 
     /// One pass: hide every non-exempt subview of the container
@@ -990,17 +1100,25 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// the cards, and is given back only when the switcher
     /// itself is torn down (`tearDown`).
     func endQuarantine() {
-        // A cover that outstood its deadline still hands its
-        // shrink over here, before the cards answer a touch.
+        quarantineEnded = true
+        guard coverTeardownStarted else {
+            quarantineLink?.invalidate(); quarantineLink = nil
+            restoreQuarantineSiblings(); return
+        }
         holdDesktopShrink()
-        quarantineLink?.invalidate()
-        quarantineLink = nil
-        guard let container = quarantineContainer else { return }
-        if container is UIWindow {
-            for entry in quarantined where !entry.isCoverBranch {
-                entry.view.view?.isHidden = entry.wasHidden
-            }
-            quarantined.removeAll { !$0.isCoverBranch }
+        // The abe78f2 race, closed: completion can report
+        // while SwiftUI still has the cover in the window.
+        // The link is NOT killed here then -- it stops itself
+        // a few frames after the cover really leaves, and
+        // restores the siblings only then. Nothing here hides
+        // anything any more (`quarantineEnded`), so a fresh
+        // cover a tapped card presents is never touched.
+        if quarantineCover?.window == nil {
+            restoreQuarantineSiblings()
+            if quarantineLink == nil { return }
+        } else {
+            LCNavLog("[LCNav] shrink-arm: teardown reported with cover still in window; guard link kept")
+            startQuarantineLink()
         }
     }
 
@@ -1617,7 +1735,8 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             // screen picture, never by way of the desktop or its
             // icon. No picture (or Reduce Motion) keeps the
             // ordinary icon zoom whole.
-            if grow(card, then: { HomeAppSwitcher.builtInOpener?(id, true) },
+            if grow(card, contentGrace: 0.06,
+                    then: { HomeAppSwitcher.builtInOpener?(id, true) },
                     settled: { HomeAppSwitcher.builtInOnScreen.contains(id) }) {
                 return
             }
@@ -1640,7 +1759,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // desktop, not the full screen, and growing its card to
         // the glass would promise a full screen it is not.
         if let decorated = card.decorated, decorated.isMaximized,
-           grow(card, then: {
+           grow(card, contentGrace: 0.38, then: {
                decorated.lc_nextZoomOpenUnanimated = true
                _ = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: uuid, from: nil)
            }, settled: {
@@ -1676,7 +1795,8 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// pictures at that one frame, as iOS's own snapshot does.
     /// False, nothing touched, with no picture to grow, a
     /// picture not the screen's shape, or Reduce Motion.
-    private func grow(_ card: HomeAppSwitcherCard, then openReal: @escaping () -> Void,
+    private func grow(_ card: HomeAppSwitcherCard, contentGrace: TimeInterval,
+                      then openReal: @escaping () -> Void,
                       settled: (() -> Bool)?) -> Bool {
         guard !UIAccessibility.isReduceMotionEnabled,
               view.bounds.width > 8, view.bounds.height > 8,
@@ -1827,35 +1947,56 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                     guard let self, self.isOpeningCard else { return }
                     let elapsed = Date().timeIntervalSince(began)
                     if settled?() == true {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        // In a window is NOT rendered. Frame-proven
+                        // 2026-12-20 (the recording abe78f2 was
+                        // built from, re-read): the handoff frame
+                        // itself cut to a guest whose UI stood but
+                        // whose video layer was BLACK, for three
+                        // recorded frames, then the picture came
+                        // back -- the decoder re-presenting after
+                        // the foreground diff. abe78f2 polished
+                        // corners and REMOVED 0.12s of wait, so it
+                        // handed over earlier into that same black
+                        // stretch: the flash could not change.
+                        // The still now stands over the whole
+                        // resume: `contentGrace` past the live
+                        // window standing (0.38s guest -- the black
+                        // stretch measured ~0.25s from the window
+                        // showing; 0.06s built-in, no remote
+                        // decoder), rechecked, and only then let
+                        // go in one short 0.12s dissolve with its
+                        // shadow, so the traffic lights the still
+                        // never carried and a video a beat further
+                        // on arrive as a fade, never a one-frame
+                        // cut. Under the still is the real app
+                        // whole (neighbours off the glass, chosen
+                        // picture hidden), so the dissolve shows
+                        // one app becoming live, no desktop, no
+                        // cards. Said plainly: the still is frozen
+                        // that grace longer; that is the price of
+                        // not showing the guest's black frame, and
+                        // no host-side signal reports a remote
+                        // video layer's first real frame.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + contentGrace) {
                             guard self.isOpeningCard else { return }
-                            // Still up after standing under the still
-                            // for 0.08s -- its first live frames are
-                            // committed, not merely in a window. If
-                            // it went away meanwhile, keep polling
-                            // (and the failure path) instead of
-                            // cutting to the desktop.
                             guard settled?() == true else { poll(); return }
-                            LCNavLog("[LCNav] switcher card growth: real window up, hard handoff")
-                            // One transaction, no fade: the still at
-                            // identity is the full screen at the real
-                            // window's own geometry, alpha 1, its
-                            // corners filled as the app fills them, and
-                            // the real window has stood whole under it.
-                            // Fading the still over 0.20s
-                            // showed both copies at once wherever the
-                            // live content had moved on from the
-                            // picture (glass bars, a clock) and walked
-                            // the brightness between them -- the flash.
-                            // Dismissing unanimated takes the still,
-                            // its shadow, the cards and the blur away
-                            // in the same commit the real window is
-                            // already standing in: one copy before,
-                            // one after, no desktop or blur between.
-                            CATransaction.begin()
-                            CATransaction.setDisableActions(true)
-                            HomeAppSwitcher.dismiss(animated: false)
-                            CATransaction.commit()
+                            // Blur off while the still is still the
+                            // whole opaque screen, so the dissolve
+                            // can only reveal the sharp live app,
+                            // wherever the pinned layer stood.
+                            HomeWallpaperLayer.setDesktopBlur(false, duration: 0)
+                            LCNavLog("[LCNav] card-handoff: grace=%.2fs elapsed=%.2fs, dissolving still over live app",
+                                     contentGrace, Date().timeIntervalSince(began))
+                            UIView.animate(withDuration: 0.12, delay: 0,
+                                           options: [.curveEaseOut, .beginFromCurrentState]) {
+                                overlay.alpha = 0
+                                growthShadow.alpha = 0
+                            } completion: { _ in
+                                CATransaction.begin()
+                                CATransaction.setDisableActions(true)
+                                HomeAppSwitcher.dismiss(animated: false)
+                                CATransaction.commit()
+                            }
                         }
                     } else if (elapsed > 0.45 && retries < 1) || (elapsed > 1.0 && retries < 2) {
                         retries += 1
