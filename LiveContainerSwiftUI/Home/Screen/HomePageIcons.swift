@@ -63,12 +63,7 @@ struct HomePageIcons: View {
                     // layer's coordinates. Adding the offset to both drew a
                     // 1x1 folder a whole page too far right -- off the layer
                     // entirely past the first page, so it vanished.
-                    let center = showing.map {
-                        CGPoint(
-                            x: Double(placement.slot.page ?? 0) * metrics.size.width + $0.midX,
-                            y: $0.midY
-                        )
-                    } ?? tileCenter(of: placement.slot, in: shown)
+                    let center: CGPoint = folderCenter(showing, of: placement.slot, in: shown)
                     HomeFolderCell(
                         item: placement.item,
                         folder: folder,
@@ -260,6 +255,17 @@ struct HomePageIcons: View {
         let pageMetrics = shown.metrics(forPage: page, on: metrics)
         let center = pageMetrics.iconCenter(at: shown.place(ofPage: page, index: index, on: metrics))
         return CGPoint(x: Double(page) * metrics.size.width + center.x, y: center.y)
+    }
+
+    /// Where a folder's tile is centered in this layer. A live or large
+    /// frame is on its own page, so it takes the page's offset; the tile
+    /// center is already in this layer's coordinates.
+    private func folderCenter(_ showing: CGRect?, of slot: HomeSlot, in shown: HomeLayout) -> CGPoint {
+        guard let showing else {
+            return tileCenter(of: slot, in: shown)
+        }
+        let page: Int = slot.page ?? 0
+        return CGPoint(x: Double(page) * metrics.size.width + showing.midX, y: showing.midY)
     }
 
     /// The frame on its page of a folder drawn large, or nil for one that
