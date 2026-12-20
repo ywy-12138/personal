@@ -1630,7 +1630,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // where the zoom-blur setting put it there, in which
         // case this changes nothing). Taken back whole if the
         // pause is — rim, refusal or a close.
-        HomeWallpaperLayer.setDesktopBlur(true, duration: 0.22)
+        // Gradual, on the search pull's clock, where the zoom
+        // setting had left the desktop sharp; already standing
+        // where it had not, and then this changes nothing.
+        HomeWallpaperLayer.setDesktopBlur(true, duration: 0.40)
         LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f; picture still the finger's",
                  diagnosticLabel, startEdge == .left ? "left" : "right",
                  travel, currentScale)
@@ -2029,6 +2032,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // so the screen shrinks over a blurred desktop.
             if HomeWallpaperLayer.zoomBlurEnabled {
                 HomeWallpaperLayer.setDesktopBlur(true, duration: 0.18)
+            } else {
+                // Clear and in place from the first move, so a
+                // pause haptic can blur gradually instead of
+                // inserting a layer and animating it in one
+                // breath, which landed whole in one frame.
+                HomeWallpaperLayer.warmDesktopBlur()
             }
             LCNavLog("[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f",
                   edge == .left ? "left" : "right",

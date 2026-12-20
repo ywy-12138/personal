@@ -60,6 +60,16 @@ final class HomeWallpaperLayer {
     /// torn down under them cannot take it away with its
     /// transition container. Cleared when the blur goes.
     private var desktopBlurPinned = false
+    /// Stood clear (no effect) over the root from an edge
+    /// swipe's first move, so the pause haptic animates an
+    /// effect on a view already in the hierarchy a frame and
+    /// more. Frame-proven 2026-12-20: inserted and animated
+    /// in the haptic's own breath, the effect did not travel
+    /// at all -- sharp desktop one recorded frame, the whole
+    /// blur and its darkening the next (bottom gradient
+    /// 3.40 to 0.19 in one frame, both entries). A clear
+    /// effect view costs no backdrop pass.
+    private var desktopBlurWarmed = false
     private var desktopBlurGeneration = 0
     var desktopBlurIsShown: Bool { desktopBlurWanted }
 
@@ -285,7 +295,7 @@ final class HomeWallpaperLayer {
     /// window instead. Moving is placement only: the effect is
     /// never touched here.
     private func placeDesktopBlur() {
-        guard desktopBlurWanted, let window else { return }
+        guard desktopBlurWanted || desktopBlurWarmed, let window else { return }
         let root = window.rootViewController?.view
         if desktopBlurPinned {
             if desktopBlurView.superview !== window {
@@ -320,7 +330,7 @@ final class HomeWallpaperLayer {
         desktopBlurPlacement = Task { @MainActor in
             for delay in [60, 140, 300] {
                 try? await Task.sleep(for: .milliseconds(delay))
-                guard !Task.isCancelled, desktopBlurWanted else { return }
+                guard !Task.isCancelled, desktopBlurWanted || desktopBlurWarmed else { return }
                 placeDesktopBlur()
             }
         }
@@ -334,11 +344,41 @@ final class HomeWallpaperLayer {
     /// ground can only go soft once and then hold. The effect
     /// itself is animated, never the effect view's alpha, which
     /// is the one way a blur fades without popping.
+    /// The clear layer stood over the root ahead of any need
+    /// (an edge swipe's first move, blur setting off), and
+    /// followed into the transition container on the same
+    /// bounded clock, so a pause haptic a beat later finds it
+    /// in place and its effect can actually travel.
+    func warmDesktopBlur() {
+        guard !desktopBlurWanted else { return }
+        desktopBlurWarmed = true
+        placeDesktopBlur()
+        followDesktopBlurPlacement()
+    }
+
+    /// A still of the desktop itself, stood directly under
+    /// this one live blur in the main window (the switcher's
+    /// teardown shield). The blur stays the only effect and
+    /// goes on sampling live; the still is content, not a
+    /// blurred picture. False where the blur stands in some
+    /// other host, so nothing is ever stood over the cover.
+    @discardableResult
+    func standStillUnderDesktopBlur(_ still: UIView, in window: UIWindow) -> Bool {
+        guard desktopBlurView.superview === window else { return false }
+        window.insertSubview(still, belowSubview: desktopBlurView)
+        return true
+    }
+
     func setDesktopBlur(_ shown: Bool, duration: TimeInterval = 0.32) {
         if shown {
             let already = desktopBlurWanted
+            let stoodClear = desktopBlurView.window != nil
             desktopBlurWanted = true
-            desktopBlurGeneration += 1
+            // Only a fresh ask moves the generation: the cards
+            // pinning a blur the haptic just raised must not
+            // cancel its still-pending travel.
+            if !already { desktopBlurGeneration += 1 }
+            let generation = desktopBlurGeneration
             placeDesktopBlur()
             followDesktopBlurPlacement()
             guard !already, desktopBlurView.superview != nil else { return }
@@ -346,14 +386,32 @@ final class HomeWallpaperLayer {
                 desktopBlurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
                 return
             }
-            UIView.animate(withDuration: duration, delay: 0,
-                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
-                self.desktopBlurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+            // The effect, eased both ways as the search pull
+            // reads, never the view's alpha. A layer inserted
+            // this very breath gets one runloop clear first:
+            // animated in the breath that inserted it, the
+            // effect landed whole in one frame on device.
+            let travel = {
+                UIView.animate(withDuration: duration, delay: 0,
+                               options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]) {
+                    self.desktopBlurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+                }
+            }
+            if stoodClear {
+                travel()
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.desktopBlurWanted,
+                          self.desktopBlurGeneration == generation else { return }
+                    travel()
+                }
             }
             return
         }
         let was = desktopBlurWanted
+        let wasWarmed = desktopBlurWarmed && !was
         desktopBlurWanted = false
+        desktopBlurWarmed = false
         desktopBlurPinned = false
         desktopBlurGeneration += 1
         desktopBlurPlacement?.cancel()
@@ -361,7 +419,11 @@ final class HomeWallpaperLayer {
         // Asked down where it is already going down (the cover's
         // state after the driver's own close): the fade in flight
         // finishes, never cut short by the second ask.
-        if !was, duration > 0 { return }
+        if !was, duration > 0 {
+            // Only the clear warmed layer can be standing here.
+            if wasWarmed { desktopBlurView.removeFromSuperview() }
+            return
+        }
         if duration <= 0 {
             desktopBlurView.layer.removeAllAnimations()
             desktopBlurView.effect = nil
@@ -455,6 +517,15 @@ final class HomeWallpaperLayer {
     /// ours a cover quarantine (HomeAppSwitcher) must never hide.
     nonisolated static var quarantineExemptViews: [UIView] {
         MainActor.assumeIsolated { [shared.container, shared.desktopBlurView] }
+    }
+
+    nonisolated static func warmDesktopBlur() {
+        MainActor.assumeIsolated { shared.warmDesktopBlur() }
+    }
+
+    @discardableResult
+    nonisolated static func standStillUnderDesktopBlur(_ still: UIView, in window: UIWindow) -> Bool {
+        MainActor.assumeIsolated { shared.standStillUnderDesktopBlur(still, in: window) }
     }
 
     nonisolated static func reassertDesktopBlur() {
