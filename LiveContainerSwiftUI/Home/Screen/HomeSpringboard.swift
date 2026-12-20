@@ -137,6 +137,10 @@ struct HomeSpringboard: View {
         HomeCrossPageClose.iconIsOnShowingPage = { [weak model] id in
             MainActor.assumeIsolated { model?.iconIsOnShowingPage(id) }
         }
+        // The switcher still's icon, from the same owner.
+        HomeAppSwitcher.desktopIconFrame = { [weak model] id in
+            MainActor.assumeIsolated { model?.desktopIconFrame(id) }
+        }
         HomeAppSwitcher.builtInOpener = { [weak model] id, unanimated in
             Task { @MainActor in
                 guard let model else { return }

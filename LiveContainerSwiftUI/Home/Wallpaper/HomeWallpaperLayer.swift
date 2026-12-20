@@ -472,14 +472,16 @@ final class HomeWallpaperLayer {
     /// spring that one home. Content under the one live
     /// blur, never a blurred picture, never a second effect.
     func makeDesktopStill(root: UIView, rootTransform: CGAffineTransform,
-                          in window: UIWindow) -> (still: UIView, root: UIView)? {
+                          in window: UIWindow) -> (still: UIView, root: UIView, wallpaper: UIView?)? {
         guard let rootStill = root.snapshotView(afterScreenUpdates: false) else { return nil }
         let still = UIView(frame: window.bounds)
         still.backgroundColor = .black
         still.isOpaque = true
         still.isUserInteractionEnabled = false
         still.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        var wallpaperStill: UIView?
         if let wallpaper = container.snapshotView(afterScreenUpdates: false) {
+            wallpaperStill = wallpaper
             // Identity FIRST: a snapshot can carry the original's
             // transform, and setting frame/bounds under a non-identity
             // transform is undefined -- one way the still landed a
@@ -509,7 +511,14 @@ final class HomeWallpaperLayer {
         wrapper.addSubview(rootStill)
         wrapper.transform = rootTransform
         still.addSubview(wrapper)
-        return (still, wrapper)
+        // The wallpaper handed back too: it stands at the
+        // container's own transform, and a built-in cover
+        // holds that at the screen zoom (1.04) while the live
+        // layer comes back to 1.0 under the cards -- the
+        // switcher's exit walks this copy home on its one
+        // progress, or the swap at the end shrinks the whole
+        // wallpaper four percent in a single frame.
+        return (still, wrapper, wallpaperStill)
     }
 
     /// The paused animator that shows `desktopBlurFraction`,
@@ -801,7 +810,7 @@ final class HomeWallpaperLayer {
     }
 
     nonisolated static func makeDesktopStill(root: UIView, rootTransform: CGAffineTransform,
-                                              in window: UIWindow) -> (still: UIView, root: UIView)? {
+                                              in window: UIWindow) -> (still: UIView, root: UIView, wallpaper: UIView?)? {
         MainActor.assumeIsolated {
             shared.makeDesktopStill(root: root, rootTransform: rootTransform, in: window)
         }

@@ -111,6 +111,13 @@ enum HomeAppSwitcher {
     /// ordinary icon zoom, for a card with no picture to grow.
     static var builtInOpener: ((String, Bool) -> Void)?
 
+    /// An icon's real frame on the glass by its desktop item
+    /// id -- the page showing or the dock only, nil across
+    /// pages or in a folder. Set by the desktop, which owns
+    /// the layout; the still's faded-back icon stands only
+    /// where this swears the icon is.
+    static var desktopIconFrame: ((String) -> CGRect?)?
+
     /// Built-ins actually on the glass right now, said by their
     /// screens appearing and disappearing. A card grown to the
     /// full screen keeps its still until its screen is in here:
@@ -844,6 +851,18 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// one part that carries the shrink and springs home on
     /// the ground tap; the wallpaper in it never moves.
     private var desktopStillRoot: UIView?
+    /// The wallpaper inside that composite, at whatever
+    /// transform the live layer stood at when the still was
+    /// made -- a built-in cover's screen zoom above all.
+    /// The exit walks it home with everything else.
+    private var desktopStillWallpaper: UIView?
+    /// The system shrink baked into a cover-sourced still's
+    /// content, frame-measured (see `beginUnifiedExit`).
+    /// One number for both readers: the exit enlarges the
+    /// wrapper by its inverse, and the faded-back icon is
+    /// stood inside that wrapper at this shrink, so the two
+    /// can never disagree about where an icon is.
+    private static let bakedDesktopShrink: CGFloat = 0.925
     /// The exact geometry the still was stood at -- the
     /// desktop as the hand left it at the release. The live
     /// root is armed to THIS transform at the teardown, never
@@ -997,12 +1016,12 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         guard let duration, duration > 0, still != nil || desktopRoot != nil,
               abs(start.a - 1) > 0.001 || abs(start.tx) > 0.5 || abs(start.ty) > 0.5 else {
             still?.removeFromSuperview()
-            desktopStill = nil; desktopStillRoot = nil; desktopStillTransform = nil
+            desktopStill = nil; desktopStillRoot = nil; desktopStillWallpaper = nil; desktopStillTransform = nil
             desktopRoot?.transform = .identity
             return
         }
         desktopShrinkReleasing = true
-        desktopStill = nil; desktopStillRoot = nil; desktopStillTransform = nil
+        desktopStill = nil; desktopStillRoot = nil; desktopStillWallpaper = nil; desktopStillTransform = nil
         desktopRoot?.transform = start
         LCNavLog("[LCNav] desktop-return: link from scale=%.3f over %.2fs still=%@",
                  start.a, duration, still != nil ? "yes" : "no")
@@ -1109,9 +1128,108 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         }
         desktopStill = made.still
         desktopStillRoot = made.root
+        desktopStillWallpaper = made.wallpaper
         desktopStillTransform = transform
+        fadeSourceIconIntoStill(wrapper: made.root, in: window)
         LCNavLog("[LCNav] desktop-still: opaque, stood under the live blur at scale=%.3f source=%@ teardown=%@",
                  transform.a, source, coverTeardownStarted ? "yes" : "release")
+    }
+
+    /// The front app's icon, faded back into its place in
+    /// the still, under the one live blur -- iOS 27's own
+    /// answer, asked for on device, and the ground tap's
+    /// last frame says why. The system zoom hides the source
+    /// icon while its cover stands, so the still holds an
+    /// empty slot; run #66 frames, Settings out of the
+    /// cards: the desktop travelled home whole and landed
+    /// within a pixel, and the gear was simply not there one
+    /// recorded frame and whole the next, the teardown swap
+    /// itself. No exit timing can soften an icon that only
+    /// exists on one side of the swap; it has to be in the
+    /// still before the exit starts.
+    ///
+    /// So, the breath the still stands -- the hand has let
+    /// go, the card is travelling, the blur is up -- the
+    /// card's own icon image fades in over the empty slot,
+    /// INSIDE the still's wrapper and at the baked shrink
+    /// about the window's centre: it stands where the baked
+    /// icons round it stand, blurred by the same one layer,
+    /// and the exit's wrapper walk then carries it home to
+    /// exactly the live icon's rect with no clock of its
+    /// own, gone with the still in the swap it no longer
+    /// shows in. Only where the desktop swears to the place
+    /// (the page showing or the dock): across pages, in a
+    /// folder, or with no icon image to hand, nothing is
+    /// stood and the slot stays empty as before. The cover
+    /// door only, by construction -- the desktop's own door
+    /// stands no still, and its icons were never hidden.
+    /// Said plainly: a badge the zoom also hid (Sources'
+    /// count) is not drawn here and may still arrive with
+    /// the live desktop, small; the icon was the flash.
+    /// Cost: one image view of an image the card already
+    /// holds, one 0.35s alpha fade the render server runs,
+    /// no snapshot, no second blur, nothing resident past
+    /// the still.
+    private func fadeSourceIconIntoStill(wrapper: UIView, in window: UIWindow) {
+        guard let card = cards.first, let image = card.headerIcon else {
+            LCNavLog("[LCNav] still-icon: no front card icon, slot left empty")
+            return
+        }
+        // Who the front card is, as a desktop item id: a
+        // built-in's id already is one; a guest is the icon
+        // its standing cover zoomed out of, checked against
+        // the window's own folder where that is known, else
+        // the app's home key in so many words.
+        let id: String?
+        if let builtInID = card.builtInID {
+            id = builtInID
+        } else if let app = card.app {
+            let relative = app.appInfo?.relativeBundlePath
+            if let source = LCZoomCoverState.shared.cover?.sourceID,
+               relative.map({ source.hasSuffix(":" + $0) }) ?? true {
+                id = source
+            } else if let bundle = app.appInfo?.bundleIdentifier(), let relative {
+                id = "app:\(bundle):\(relative)"
+            } else {
+                id = nil
+            }
+        } else {
+            id = nil
+        }
+        guard let id, let frame = HomeAppSwitcher.desktopIconFrame?(id),
+              frame.width > 8, frame.height > 8,
+              window.bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) else {
+            LCNavLog("[LCNav] still-icon: no sworn place for %@, slot left empty",
+                     id ?? "unknown")
+            return
+        }
+        let shrink = Self.bakedDesktopShrink
+        let centre = CGPoint(
+            x: window.bounds.midX + (frame.midX - window.bounds.midX) * shrink,
+            y: window.bounds.midY + (frame.midY - window.bounds.midY) * shrink)
+        let icon = UIImageView(image: image)
+        icon.frame = CGRect(x: centre.x - frame.width * shrink / 2,
+                            y: centre.y - frame.height * shrink / 2,
+                            width: frame.width * shrink,
+                            height: frame.height * shrink)
+        icon.contentMode = .scaleAspectFill
+        // The desktop's own corner, at the size it stands:
+        // the exit scales the wrapper, corner and all, to
+        // the live icon's exact shape.
+        icon.layer.cornerRadius = frame.width * shrink * CGFloat(HomeDesign.iconCornerFraction)
+        icon.layer.cornerCurve = .continuous
+        icon.clipsToBounds = true
+        icon.isUserInteractionEnabled = false
+        icon.alpha = 0
+        wrapper.addSubview(icon)
+        LCNavLog("[LCNav] still-icon: %@ fading in at %.0f,%.0f %.0fx%.0f (live %.0f,%.0f %.0fx%.0f) under the blur",
+                 id, icon.frame.origin.x, icon.frame.origin.y,
+                 icon.frame.width, icon.frame.height,
+                 frame.origin.x, frame.origin.y, frame.width, frame.height)
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.35,
+                       delay: 0, options: [.curveEaseOut]) {
+            icon.alpha = 1
+        }
     }
 
     /// Hides, in the caller's transaction, every subview of the
@@ -2009,7 +2127,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // the still changes nothing. The desktop's own door
         // stands no still and is never enlarged; the live root
         // still walks to the window plain.
-        let bakedShrink: CGFloat = 0.925
+        let bakedShrink = Self.bakedDesktopShrink
         let coverStill = desktopStill != nil
             && (coverTeardownStarted || quarantineCover != nil || sourceRect != nil)
         exitLayers = []
@@ -2053,13 +2171,27 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             }
             measure(desktopStill?.isHidden == false ? desktopStillRoot : nil,
                     "still", to: stillTo)
+            // The still's wallpaper home on this same progress.
+            // Run #66 frames, Settings: icons landed within a
+            // pixel and the ground still flashed, because the
+            // still's wallpaper stood at the built-in cover's
+            // screen zoom -- measured exactly 1.04 of the live
+            // wallpaper the frame before the swap (the live
+            // layer had come back to 1.0 under the cards at
+            // the teardown), a four-percent shrink of the
+            // whole picture in the one teardown frame. A guest
+            // cover never zooms the wallpaper, so its copy
+            // measures the window and walks window to window;
+            // the desktop door stands no still at all.
+            measure(desktopStill?.isHidden == false ? desktopStillWallpaper : nil,
+                    "wallpaper", to: window.bounds)
             measure(desktopRoot, "root", to: window.bounds)
         }
         exitStill = desktopStill
         desktopShrinkHeld = false
         desktopShrinkTransform = nil
         desktopShrinkReleasing = true
-        desktopStill = nil; desktopStillRoot = nil; desktopStillTransform = nil
+        desktopStill = nil; desktopStillRoot = nil; desktopStillWallpaper = nil; desktopStillTransform = nil
         exitBlurFrom = HomeWallpaperLayer.takeDesktopBlurForExit()
         exitFrozenFrom = frozenBackdrop?.alpha ?? 0
         exitShareFrom = 0
@@ -2170,6 +2302,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         desktopStill?.removeFromSuperview()
         desktopStill = nil
         desktopStillRoot = nil
+        desktopStillWallpaper = nil
         desktopStillTransform = nil
         restoreQuarantine()
         for card in departing {
@@ -2831,6 +2964,10 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// from a card behind starts exactly as bright as the card
     /// stood instead of stepping up to opaque at the tap.
     var pictureAlpha: CGFloat { pictureView.alpha }
+
+    /// The icon the card already holds, for the still to
+    /// fade back into the desktop slot the zoom emptied.
+    var headerIcon: UIImage? { iconView.image }
 
     /// The picture and its shadow aside while a copy of them
     /// grows (see `grow`): the header is not theirs to take.

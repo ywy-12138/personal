@@ -66,6 +66,22 @@ extension HomeScreenModel {
         return holding == (page ?? 0)
     }
 
+    /// An icon's real frame on the glass, by its item id, for
+    /// the switcher's still to fade that icon back into its
+    /// place under the blur. Only a place that can be sworn
+    /// to: the page showing or the dock, through the same
+    /// `iconFrame(of:)` an opening zooms out of. Nil across
+    /// pages, in a folder (open or not -- the still may hold
+    /// no folder panel to put it in), in the dock's recents,
+    /// or for an id no item answers to, and nil means no
+    /// icon is stood anywhere rather than one guessed at.
+    func desktopIconFrame(_ id: String) -> CGRect? {
+        guard let item = HomeItem(id: id),
+              !layout.folders.values.contains(where: { $0.items.contains(item) })
+        else { return nil }
+        return iconFrame(of: item)
+    }
+
     // MARK: Page dots
 
     /// Shows the page dots while the pages move, and "Search" again shortly
