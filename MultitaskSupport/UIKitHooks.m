@@ -955,18 +955,53 @@ void hook_FBScene_configureParameters(FBScene* self, SEL _cmd, void (^parameters
     LCSceneDoorExitAndReassert(self, @"configureParameters");
 }
 
-/// YES when this activation is the hold's to swallow. Background
-/// hold only, and logged every time: activations under a hold are
-/// rare, and which door the hosting controller really uses is the
+/// YES when this activation is the hold's to swallow: a
+/// background hold, or the gesture's deactivated pause
+/// (foreground with real deactivation reasons standing).
+/// Logged every time: activations under a hold are rare, and
+/// which door the hosting controller really uses is the
 /// question a device log should answer outright.
+///
+/// The deactivated half is the card replay (2026-12-20 device,
+/// twice: paused under the moving finger, playing again for a
+/// beat as the card formed, then paused -- and still so under
+/// ff13322, which took the background hold before the driver
+/// cancelled). That ordering could not close it whole, read
+/// off the paths: the background hold is taken inside the
+/// release handler, but UIKit may already have moved the
+/// synthetic recognizer on and started the system's
+/// spring-back -- cover reappearing, hosting controller
+/// activating the scene in so many words -- before that
+/// handler ever ran, and the switcher's own window goes up
+/// before the hold besides. Every one of those activations
+/// landed under the DEACTIVATED pause, which this door used
+/// to wave through: the settings still read inactive, so the
+/// door-exit reassert pushed no diff, the guest had been told
+/// active by the activation itself, and only the teardown's
+/// background diff, a spring later, paused it again. An
+/// activation under a pause the finger is still holding is
+/// nobody's to grant, whenever it arrives: swallowed here,
+/// its update block run without activation by the generic
+/// door, exactly as under a background hold. A real rebound
+/// is untouched -- the resume releases the pause BEFORE it
+/// pins the scene foreground, so no hold stands when that
+/// activation is asked for -- and an opening's foreground
+/// hold carries no reasons, so it never matches. The
+/// swallowed activation is remembered, and a later background
+/// hold's clear repays it on reopen as before.
 static BOOL LCSceneSuppressActivation(FBScene *scene, NSString *via) {
     LCSceneHoldState *state = LCSceneHoldStateForScene(scene, NO);
     if(!scene || !state) return NO;
+    BOOL deactivated = NO;
     @synchronized(state) {
-        if(!state.holdActive || state.holdForeground) return NO;
+        if(!state.holdActive) return NO;
+        deactivated = state.holdForeground && state.holdHasDeactivation
+            && state.holdDeactivationReasons != 0;
+        if(state.holdForeground && !deactivated) return NO;
         state.suppressedActivation = YES;
     }
-    LCNavLogF(@"[LCNav] scene activation suppressed under background hold via=%@ scene=%p sceneClass=%@",
+    LCNavLogF(@"[LCNav] scene activation suppressed under %@ hold via=%@ scene=%p sceneClass=%@",
+              deactivated ? @"deactivated-pause" : @"background",
               via, scene, NSStringFromClass([scene class]));
     return YES;
 }

@@ -1920,9 +1920,22 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     private var exitDuration: TimeInterval = 0.46
     private var exitStackFrom: CGAffineTransform = .identity
     private var exitStackToX: CGFloat = 0
-    private var exitDesktopFrom: CGAffineTransform = .identity
     private var exitStill: UIView?
-    private weak var exitStillRoot: UIView?
+    /// One desktop layer the exit walks home, from the rect it
+    /// measurably stood at on the glass when the ground was
+    /// tapped -- never from a record of where it was supposed
+    /// to stand. Its own bounds are kept whole and reasserted
+    /// every tick, so a window layout pass re-framing the root
+    /// view under a transform (frame set to the window's
+    /// bounds, bounds inflated to match, the shrink visually
+    /// gone in one frame) cannot reach the glass either.
+    private struct ExitLayer {
+        weak var view: UIView?
+        let name: String
+        let bounds: CGRect
+        let fromRect: CGRect
+    }
+    private var exitLayers: [ExitLayer] = []
     private var exitBlurFrom: CGFloat = 0
     private var exitFrozenFrom: CGFloat = 0
     private var exitShareFrom: CGFloat = 0
@@ -1944,44 +1957,67 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         exitDuration = duration
         exitStackFrom = stackView.transform
         exitStackToX = leaveLeftTargetX()
-        // 5876346, read off the code against the device report
-        // (background enlarged at once, THEN the exit): the one
-        // progress was real, but what it walked was not
-        // guaranteed to be what was on the glass. (1) The
-        // teardown can give the root back above the still and
-        // `enableInteraction` only brought the BLUR to the
-        // front, so the visible desktop was the live root --
-        // and the exit's first act was `root.transform =
-        // stillRoot.transform` in one transaction, so any
-        // divergence between the two was a one-frame jump,
-        // before a single tick. (2) The shrink stood on the
-        // _UISnapshotView itself, flexible-autoresizing under
-        // a transform. (3) A still refused at the release left
-        // the root alone under UIKit's own layout.
-        // Now the still is the ONLY desktop the exit shows:
-        // made here if the release could not, stood opaque
-        // directly under the blur and above the root before the
-        // first frame, its plain wrapper the one thing walked,
-        // and the live root not touched at all until the final
-        // transaction, where it takes identity in the same
-        // breath the still and the blur go. Nothing UIKit
-        // re-frames can reach the glass meanwhile.
-        var from = desktopShrinkTransform ?? desktopStillTransform
-            ?? desktopStillRoot?.transform ?? .identity
-        if from.a < 0.85 || from.a > 1.001 { from = .identity }
-        if desktopStill == nil, abs(from.a - 1) > 0.001 {
-            desktopStillTransform = from
-            standDesktopStill()
+        // Frame-proven on device under ff13322 (2026-12-20
+        // recording, measured): the cards had moved one pixel
+        // and the blurred dock was already at its full-size
+        // place (icon centre y639 of 720 at rest, y663 the
+        // first exit frame, flat after), the blur still whole.
+        // The link was running -- the cards ride the same tick
+        // -- so the jump was in this breath itself, and every
+        // candidate was a way the exit could disagree with the
+        // glass: a recorded transform written over the wrapper
+        // that stood there, a still restood above the root (or
+        // made fresh) swapping the visible desktop for another
+        // geometry, an insert into the main window provoking
+        // the layout pass that re-frames the root view under
+        // its transform and unshrinks it visually. Three
+        // versions guessed which; this one makes all three
+        // impossible instead of picking. Nothing is inserted,
+        // moved, made or swapped here, and no record is read:
+        // every desktop layer actually standing in the main
+        // window -- the still's wrapper and the live root,
+        // whichever of them the eye has, in whichever order
+        // the teardown left them -- is measured where it
+        // stands (presentation layers, bounds inflation and
+        // all) and walked from exactly that rect to the
+        // window's, its own bounds reasserted each tick after
+        // any layout the tap provoked has run. A layer already
+        // full size interpolates full to full; the shrunk one
+        // the eye is looking at can only arrive gradually,
+        // on the cards' and the blur's own progress. The log
+        // names each layer's measured rect, so one device log
+        // says outright which layer had been lying.
+        exitLayers = []
+        var layerLog: [String] = []
+        if let window = desktopWindow {
+            func measure(_ view: UIView?, _ name: String) {
+                guard let view, view.window === window, !view.isHidden,
+                      view.bounds.width > 8, view.bounds.height > 8,
+                      let rect = HomeAppSwitcher.presentationRect(of: view, in: window)
+                else {
+                    layerLog.append("\(name)=absent")
+                    return
+                }
+                let scale = rect.width / window.bounds.width
+                guard scale >= 0.70, scale <= 1.05, rect.height > 8 else {
+                    layerLog.append(String(format: "%@=refused %.3f", name, scale))
+                    return
+                }
+                exitLayers.append(ExitLayer(view: view, name: name,
+                                            bounds: view.bounds, fromRect: rect))
+                layerLog.append(String(
+                    format: "%@ rect=%.0f,%.0f %.0fx%.0f scale=%.3f bounds=%.0fx%.0f tf=%.3f",
+                    name, rect.origin.x, rect.origin.y, rect.width, rect.height,
+                    scale, view.bounds.width, view.bounds.height, view.transform.a))
+            }
+            // The still only where it really stands visible in
+            // the window; a hidden or displaced one is nobody's
+            // desktop and is left exactly where it is until the
+            // final transaction takes it away.
+            measure(desktopStill?.isHidden == false ? desktopStillRoot : nil, "still")
+            measure(desktopRoot, "root")
         }
         exitStill = desktopStill
-        exitStillRoot = desktopStillRoot
-        if let still = exitStill, let window = desktopWindow {
-            still.isHidden = false
-            _ = HomeWallpaperLayer.reassertStillUnderDesktopBlur(still, in: window)
-        }
-        exitDesktopFrom = from
-        exitStillRoot?.transform = from
-        exitMovesRoot = exitStill == nil && abs(from.a - 1) > 0.001
         desktopShrinkHeld = false
         desktopShrinkTransform = nil
         desktopShrinkReleasing = true
@@ -1999,10 +2035,9 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         }
         exitDone = completion
         exitBegan = CACurrentMediaTime()
-        LCNavLog("[LCNav] switcher exit: still-only %.2fs from=%.3f root=%.3f blur=%.3f still=%@ movesRoot=%@ cardsTo=%.0f",
-                 duration, from.a, desktopRoot?.transform.a ?? -1, exitBlurFrom,
-                 exitStill != nil ? "yes" : "no",
-                 exitMovesRoot ? "yes-FALLBACK" : "no", exitStackToX)
+        LCNavLog("[LCNav] switcher exit: measured layers %.2fs blur=%.3f cardsTo=%.0f %@",
+                 duration, exitBlurFrom, exitStackToX,
+                 layerLog.joined(separator: " | "))
         // Progress nought on the glass first, in this breath:
         // the frame the tap commits is the frame the hand was
         // looking at, whatever the link's first tick timing.
@@ -2011,8 +2046,6 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         link.add(to: .main, forMode: .common)
         exitLink = link
     }
-
-    private var exitMovesRoot = false
 
     /// One eased progress, every part in the same call: cards
     /// left, the still's desktop home, the blur's fraction,
@@ -2025,9 +2058,32 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         }
         stackView.transform = mix(exitStackFrom,
                                   CGAffineTransform(translationX: exitStackToX, y: 0))
-        let desktop = mix(exitDesktopFrom, .identity)
-        exitStillRoot?.transform = desktop
-        if exitMovesRoot { desktopRoot?.transform = desktop }
+        // Any layout the tap (or the last tick) provoked runs
+        // first, so the geometry written next is the last
+        // word this frame: a window re-framing its root view
+        // under a transform is answered in the same breath,
+        // before anything renders.
+        desktopWindow?.layoutIfNeeded()
+        if let window = desktopWindow {
+            for layer in exitLayers {
+                guard let view = layer.view, view.window === window else { continue }
+                let from = layer.fromRect
+                let rect = CGRect(
+                    x: from.origin.x + (window.bounds.origin.x - from.origin.x) * p,
+                    y: from.origin.y + (window.bounds.origin.y - from.origin.y) * p,
+                    width: from.width + (window.bounds.width - from.width) * p,
+                    height: from.height + (window.bounds.height - from.height) * p)
+                // Bounds whole, centre and scale from the rect:
+                // at p nought this is the measured glass exactly,
+                // whatever transform or frame produced it.
+                view.bounds = layer.bounds
+                let mid = CGPoint(x: rect.midX, y: rect.midY)
+                view.center = view.superview?.convert(mid, from: window) ?? mid
+                view.transform = CGAffineTransform(
+                    scaleX: rect.width / layer.bounds.width,
+                    y: rect.height / layer.bounds.height)
+            }
+        }
         HomeWallpaperLayer.showDesktopBlurExitFraction(exitBlurFrom * (1 - p))
         frozenBackdrop?.alpha = exitFrozenFrom * (1 - p)
         teardownSoftener?.alpha = exitShareFrom * (1 - p)
@@ -2051,7 +2107,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                 root.frame = window.bounds
             }
         }
-        exitStill?.removeFromSuperview(); exitStill = nil; exitStillRoot = nil
+        exitStill?.removeFromSuperview(); exitStill = nil; exitLayers = []
         HomeWallpaperLayer.showDesktopBlurExitFraction(0)
         desktopShrinkReleasing = false
         LCNavLog("[LCNav] switcher exit: landed, desktop identity, blur gone, teardown now")
