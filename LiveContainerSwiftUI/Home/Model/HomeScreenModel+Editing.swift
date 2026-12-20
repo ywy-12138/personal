@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 /// Edit mode: jiggling icons that can be dragged to a new place, into or out
 /// of the dock, onto another page by holding them at the side of the screen,
@@ -28,10 +29,61 @@ extension HomeScreenModel {
     /// start to jiggle and get their badges under the menu's shrinking
     /// preview, which would then land on an icon already tilted.
     func beginEditingAfterMenu() {
-        Task { [weak self] in
-            try? await Task.sleep(for: HomeDesign.menuCloseDuration)
+        // Taken now, while the menu is still up: the action runs before the
+        // system takes it down, and afterwards there is nothing to find.
+        // Held strongly below, so its leaving the window can be watched
+        // even once the system has let go of it.
+        let container = contextMenuContainer()
+        Task { @MainActor [weak self] in
+            if let container {
+                // Wait for the system to actually take the menu out of its
+                // window, however long its platter takes to shrink back
+                // onto the icon. The fixed wait this replaces was a guess
+                // at that length, and when the close ran longer the icons
+                // flipped into their jiggle under a platter still settling
+                // -- the whole screen appeared to shake hard once. Polled
+                // a frame at a time only for the few hundred milliseconds
+                // of the close, and given up on after about a second and a
+                // half, so a container the system keeps can never hold
+                // edit mode off for good.
+                var polls = 0
+                while container.window != nil, polls < 94 {
+                    polls += 1
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+            } else {
+                // No container found -- the system named it differently, or
+                // the menu was already gone. The old fixed wait is kept
+                // only for this case.
+                try? await Task.sleep(for: HomeDesign.menuCloseDuration)
+            }
             self?.beginEditing()
         }
+    }
+
+    /// The container the system presents a long-press menu in
+    /// (_UIContextMenuContainerView, still so named on iOS 27), in any
+    /// scene's windows, or nil when no menu is up. The dock's calibrator
+    /// in HomeIconCell searches the same way, with more fallbacks; here a
+    /// miss only means the fixed wait above, so the plain search is enough.
+    /// Only one context menu is ever on screen, and this runs only from an
+    /// item in one, so a container found now is that menu's.
+    private func contextMenuContainer() -> UIView? {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let scene = scene as? UIWindowScene else { continue }
+            for window in scene.windows {
+                var level = window.subviews
+                for _ in 0..<3 {
+                    if let found = level.first(where: {
+                        NSStringFromClass(type(of: $0)).contains("ContextMenuContainer")
+                    }) {
+                        return found
+                    }
+                    level = level.flatMap(\.subviews)
+                }
+            }
+        }
+        return nil
     }
 
     /// Ends edit mode, as Done or a tap on the wallpaper do. An icon still

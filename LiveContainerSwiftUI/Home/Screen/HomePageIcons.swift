@@ -58,6 +58,17 @@ struct HomePageIcons: View {
                         ?? frame.map(\.size)
                         ?? CGSize(width: metrics.iconSize, height: metrics.iconSize)
                     let showing = live ?? frame
+                    // A live or large frame is on its own page, so it takes
+                    // the page's offset; tileCenter is already in this
+                    // layer's coordinates. Adding the offset to both drew a
+                    // 1x1 folder a whole page too far right -- off the layer
+                    // entirely past the first page, so it vanished.
+                    let center = showing.map {
+                        CGPoint(
+                            x: Double(placement.slot.page ?? 0) * metrics.size.width + $0.midX,
+                            y: $0.midY
+                        )
+                    } ?? tileCenter(of: placement.slot, in: shown)
                     HomeFolderCell(
                         item: placement.item,
                         folder: folder,
@@ -69,11 +80,7 @@ struct HomePageIcons: View {
                         isOnScreen: placement.slot.page == currentPage,
                         darkModeIcon: darkModeIcon
                     )
-                    .position(
-                        x: Double(placement.slot.page ?? 0) * metrics.size.width
-                            + (showing?.midX ?? tileCenter(of: placement.slot, in: shown).x),
-                        y: showing?.midY ?? tileCenter(of: placement.slot, in: shown).y
-                    )
+                    .position(center)
                     .zIndex(live == nil ? 0 : 1)
                     // Let go, a folder trades its icon for this tile in the
                     // same place, with no fade between them, which would show
