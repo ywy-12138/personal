@@ -20,11 +20,30 @@ struct HomeJiggle: ViewModifier {
     var strength = 1.0
     /// The point it tilts around: its icon's center, or a widget's.
     var anchor = UnitPoint.center
+    /// When the wobble started growing from nothing, as a reference date
+    /// interval, or nil for full strength at once. See
+    /// `HomeDesign.jiggleRampDuration`.
+    var rampStart: TimeInterval?
+
+    /// How much of the wobble shows at `time`: nothing at the ramp's
+    /// start, all of it once the ramp is over, eased at both ends in
+    /// between so neither the start nor the arrival has a corner in it.
+    /// Worked out from the same clock as the wobble itself, inside the
+    /// timeline that already redraws every frame while it jiggles, so the
+    /// ramp costs no timer, no state and nothing at all once it is over.
+    private func amplitude(at time: TimeInterval) -> Double {
+        guard let rampStart else { return 1 }
+        let progress = (time - rampStart) / HomeDesign.jiggleRampDuration
+        guard progress > 0 else { return 0 }
+        guard progress < 1 else { return 1 }
+        return progress * progress * (3 - 2 * progress)
+    }
 
     func body(content: Content) -> some View {
         TimelineView(.animation(minimumInterval: nil, paused: !isActive)) { timeline in
+            let time = timeline.date.timeIntervalSinceReferenceDate
             let motion = isActive
-                ? HomeJiggleMotion(time: timeline.date.timeIntervalSinceReferenceDate, seed: seed, strength: strength)
+                ? HomeJiggleMotion(time: time, seed: seed, strength: strength, amplitude: amplitude(at: time))
                 : .rest
             // Only the motion's own change back to rest animates, not every
             // step while it jiggles, nor anything else in the icon.
@@ -56,11 +75,16 @@ struct HomeJiggleMotion: Equatable {
 
     /// Where an icon is at `time`, in seconds. As in SpringBoard, the tilt
     /// starts from one side and the shifts from the other, each at a point
-    /// up to a second into its swing that `seed` picks.
-    init(time: TimeInterval, seed: Int, strength: Double) {
-        tilt = -HomeDesign.jiggleTilt * strength * Self.swing(time + Self.start(seed, motion: 0), oneWay: HomeDesign.jiggleTiltDuration)
-        x = HomeDesign.jiggleShift * Self.swing(time + Self.start(seed, motion: 1), oneWay: HomeDesign.jiggleShiftXDuration)
-        y = HomeDesign.jiggleShift * Self.swing(time + Self.start(seed, motion: 2), oneWay: HomeDesign.jiggleShiftYDuration)
+    /// up to a second into its swing that `seed` picks. `amplitude` is how
+    /// much of the whole wobble shows, shifts and all, while it is still
+    /// growing from nothing -- the shifts must grow with the tilt, or the
+    /// icons would still jump sideways in the first frame. It is kept
+    /// apart from `strength`, which is the tilt's alone, so a widget at
+    /// full wobble moves exactly as it always has.
+    init(time: TimeInterval, seed: Int, strength: Double, amplitude: Double = 1) {
+        tilt = -HomeDesign.jiggleTilt * strength * amplitude * Self.swing(time + Self.start(seed, motion: 0), oneWay: HomeDesign.jiggleTiltDuration)
+        x = HomeDesign.jiggleShift * amplitude * Self.swing(time + Self.start(seed, motion: 1), oneWay: HomeDesign.jiggleShiftXDuration)
+        y = HomeDesign.jiggleShift * amplitude * Self.swing(time + Self.start(seed, motion: 2), oneWay: HomeDesign.jiggleShiftYDuration)
     }
 
     /// From 1 to -1 and back, taking `oneWay` seconds each way, easing in
@@ -87,7 +111,8 @@ struct HomeJiggleMotion: Equatable {
 extension View {
     /// Makes the view jiggle like a Home Screen icon in edit mode while
     /// `isActive` is true, tilting around `anchor`.
-    func homeJiggle(isActive: Bool, seed: Int, strength: Double = 1, anchor: UnitPoint = .center) -> some View {
-        modifier(HomeJiggle(isActive: isActive, seed: seed, strength: strength, anchor: anchor))
+    func homeJiggle(isActive: Bool, seed: Int, strength: Double = 1, anchor: UnitPoint = .center,
+                    rampStart: TimeInterval? = nil) -> some View {
+        modifier(HomeJiggle(isActive: isActive, seed: seed, strength: strength, anchor: anchor, rampStart: rampStart))
     }
 }

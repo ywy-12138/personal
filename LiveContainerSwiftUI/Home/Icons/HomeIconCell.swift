@@ -245,7 +245,7 @@ struct HomeIconCell: View {
                     .position(x: iconLeft + HomeDesign.minusBadgeInset * contentScale, y: HomeDesign.minusBadgeInset * contentScale)
             }
         }
-        .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted, seed: jiggleSeed, anchor: iconAnchor)
+        .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted, seed: jiggleSeed, anchor: iconAnchor, rampStart: model.jiggleRampStart)
         // An open folder's icon hides, but its desktop name stays put; the
         // folder's tile only hides its own artwork in HomeFolderIcon.
         .opacity(isLifted || isFormingGhost ? 0 : 1)
@@ -267,7 +267,7 @@ struct HomeIconCell: View {
     /// being dragged out of its menu, for the reason where it is attached.
     @ViewBuilder
     private var menuItems: some View {
-        if !model.isEditing || model.isMenuDragging {
+        if !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
             HomeIconMenu(item: item, app: app, isRecent: isRecent)
                 .environment(model)
                 .environment(\.prefersDarkAppIcons, darkModeIcon)

@@ -23,7 +23,7 @@ struct HomeIconMenu: View {
     @Environment(HomeScreenModel.self) private var model
 
     var body: some View {
-        if !model.isEditing || model.isMenuDragging {
+        if !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
             switch item {
             case .app:
                 if let app {

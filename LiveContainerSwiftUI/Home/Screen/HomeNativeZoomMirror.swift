@@ -1415,6 +1415,29 @@ final class HomeNativeZoomMirror {
         return result
     }
 
+    /// Deepest navigation stack in this one window (0: none).
+    /// Touch-down only, for the section-index check below: the
+    /// typed Settings path still says Apps while an app's own
+    /// settings stand pushed over it, and the depth is what tells
+    /// the letters' page (2) from that page (3). This window
+    /// alone, never the others `hasPushedNavigation` walks: a
+    /// guest or desktop stack elsewhere says nothing about which
+    /// Settings page is on the glass here.
+    static func navigationDepth(in window: UIWindow) -> Int {
+        var depth = 0
+        func visit(_ vc: UIViewController?) {
+            guard let vc else { return }
+            if let nav = vc as? UINavigationController {
+                depth = max(depth, nav.viewControllers.count)
+                for child in nav.viewControllers { visit(child) }
+            }
+            if let presented = vc.presentedViewController { visit(presented) }
+            for child in vc.children { visit(child) }
+        }
+        visit(window.rootViewController)
+        return depth
+    }
+
     // MARK: target/action 读取
 
     private struct TargetAction {
@@ -1617,7 +1640,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// This touch landed on the right rim of Settings > Apps while
     /// the system's section index of letters stood there (see
     /// `AppsSectionIndexEdge`): the rim was claimed wider for it,
-    /// and `touchesMoved` asks it for a plainly horizontal swipe
+    /// and `touchesMoved` asks it for the ordinary angle, with inboard slop
     /// before beginning, so a tap on a letter or a scrub down the
     /// letters is the index's alone.
     private var startOverSectionIndex = false
@@ -1626,8 +1649,49 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// cards can never lend its wide rim to Sources or an app's
     /// settings if its disappear was never called.
     private var appsSectionIndexShowing: Bool {
-        !claimsOnlyStrips && diagnosticLabel == "settings"
-            && AppsSectionIndexEdge.isShowing
+        guard !claimsOnlyStrips, diagnosticLabel == "settings" else { return false }
+        if AppsSectionIndexEdge.isShowing { return true }
+        // The appear/disappear counter is not the only witness,
+        // and on device (2026-12-21, right edge of Apps still
+        // hard to swipe home after the wide rim shipped) it
+        // cannot be trusted as one: Settings is a kept hosting
+        // controller parked parent-to-parent in no window
+        // (`HomeBuiltInScreenKeepAlive`), its graph taken out of
+        // the window and stood back whole, and SwiftUI promises
+        // a graph in that state no balanced appear/disappear --
+        // the same unpromise that lost the navigation stack
+        // itself. A counter left at zero loses the wide rim AND
+        // `canBePrevented` together, which is the index eating
+        // the edge exactly as it did before either existed. So
+        // where Settings stands is asked of the data that
+        // already answers it for the reopen: the typed path says
+        // Apps, and the stack is two deep -- three is an app's
+        // settings pushed over the letters, which keeps the
+        // ordinary rim whole. Asked at touch-down and at
+        // arbitration only, and only when the counter already
+        // said no; nothing per frame, nothing standing.
+        guard #available(iOS 26.0, *),
+              SettingsNavigationStore.shared.path.last == .apps,
+              let window else { return false }
+        return HomeNativeZoomMirror.navigationDepth(in: window) == 2
+    }
+    /// One refused section-index touch, measured for one log line
+    /// when it leaves: the furthest inboard it ever got, the
+    /// vertical travel standing beside that frame, and how many
+    /// moved events the driver was actually offered. Together
+    /// they separate the three ways this edge can still fail --
+    /// no moves at all (the touch never reached the window
+    /// driver, or was cancelled out from under it), moves that
+    /// never travelled (a tap), and travel the angle refused.
+    private var indexDiagMaxInboard: CGFloat = 0
+    private var indexDiagDyAtMax: CGFloat = 0
+    private var indexDiagMoves = 0
+
+    private func logSectionIndexRefusal(_ how: String) {
+        guard startOverSectionIndex, !hasBegun else { return }
+        LCNavLog("[LCNav] apps index right edge REFUSED how=%@ startX=%.0f moves=%d maxInboard=%.0f dyAtMax=%.0f state=%d",
+                 how, startPoint.x, indexDiagMoves,
+                 indexDiagMaxInboard, indexDiagDyAtMax, state.rawValue)
     }
     private var samples: [(time: TimeInterval, point: CGPoint)] = []
     private var currentScale: CGFloat = 1
@@ -2161,6 +2225,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         reportedPoint = point
         hasLocation = true
         startOverSectionIndex = false
+        indexDiagMaxInboard = 0
+        indexDiagDyAtMax = 0
+        indexDiagMoves = 0
         if claimsOnlyStrips {
             // A sensor strip claimed it: its hit test already arbitrated
             // this touch (left unless the guest is confirmed able to go
@@ -2196,7 +2263,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // stand inboard of the ordinary rim and their touch
                 // target further inboard still, so the rim claimed
                 // here covers that target whole — and the touch is
-                // marked, so only a plainly horizontal swipe ever
+                // marked, so only a swipe across ever
                 // takes it from the index (see `AppsSectionIndexEdge`).
                 startEdge = .right
                 startOverSectionIndex = appsSectionIndexShowing
@@ -2282,18 +2349,52 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let isHorizontal: Bool
         switch edge {
         case .right:
-            // Over the section index the swipe must be plainly
-            // horizontal, and plainly travelled, before it is ours:
-            // a letter tapped, or the letters scrubbed with the
-            // slight inboard drift a thumb always has, stays the
-            // index's whole, while a swipe across — fast or slow,
-            // pause into the cards included — clears this in its
-            // first frames. Cumulative, like the ordinary gate, so
-            // a long scrub down the letters cannot turn into a
-            // dismissal on a late sideways wobble either.
-            isHorizontal = startOverSectionIndex
-                ? dx < -12 && abs(dx) > abs(dy) * 1.1
-                : dx < -3 && abs(dx) > abs(dy) * 0.8
+            // Over the section index, the ANGLE is the ordinary
+            // page's own again, and that is the fix, not a
+            // loosening for its own sake. The first version asked
+            // 12 points and |dx| > 1.1|dy| CUMULATIVE from
+            // touch-down -- and cumulative is what made it hard
+            // on device (2026-12-21): a thumb leaving the right
+            // rim travels an arc, down or up as it comes across,
+            // and any swipe steeper than about 42 degrees, or one
+            // whose first frames slid a little along the letters
+            // before turning across, could travel the whole
+            // screen without the ratio ever coming true, because
+            // the early vertical is never given back. The
+            // ordinary pages prove 0.8 daily against a vertical
+            // scroll on this very rim, and a scrub down the
+            // letters is that scroll: its dy grows by hundreds
+            // while its inboard drift stays a thumb's few points,
+            // so the same angle refuses it whole. What the index
+            // keeps over an ordinary page is only slop, and only
+            // inboard: the outermost 18 points -- the glass rim a
+            // swipe home starts on, inboard of nothing the
+            // letters need a tap from -- are the driver's on the
+            // ordinary terms entire (3 points), the rest of the
+            // claimed 54 asks 8, so a letter tapped or pressed
+            // with a settling thumb never begins a shrink. Last,
+            // the arc's rescue: 28 points plainly inboard at
+            // better than 0.55 of the vertical is a hand coming
+            // across however it started -- a scrub that drifted
+            // 28 inboard has travelled far past 51 down the
+            // letters by then and still refuses. A tap moves
+            // none of these; the index is never touched, delayed
+            // or required to fail, so its scrub and haptics stay
+            // the system's while any of this is being decided.
+            if startOverSectionIndex {
+                if !hasBegun {
+                    indexDiagMoves += 1
+                    if -dx > indexDiagMaxInboard {
+                        indexDiagMaxInboard = -dx
+                        indexDiagDyAtMax = dy
+                    }
+                }
+                let slop: CGFloat = startPoint.x >= width - 18 ? 3 : 8
+                isHorizontal = (dx < -slop && abs(dx) > abs(dy) * 0.8)
+                    || (dx < -28 && abs(dx) > abs(dy) * 0.55)
+            } else {
+                isHorizontal = dx < -3 && abs(dx) > abs(dy) * 0.8
+            }
         case .left:
             isHorizontal = dx > 3 && abs(dx) > abs(dy) * 0.8
         }
@@ -2330,7 +2431,14 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // land over a strip, but the gate also shapes the first
             // frame the system sees, and Settings' shape is the one
             // proven on device.
-            if time - startTimestamp < 0.045 && travelNow < 16 {
+            // Over the letters, 10 points of already-angled
+            // travel is intent enough to not wait the pinch gate
+            // out: the index recognised at touch-down, and every
+            // frame spent still-possible is a frame arbitration
+            // can still take. Ordinary pages and the guest keep
+            // 16 whole.
+            if time - startTimestamp < 0.045
+                && travelNow < (startOverSectionIndex ? 10 : 16) {
                 currentTranslation = CGPoint(x: dx, y: dy)
                 return
             }
@@ -2670,6 +2778,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         } else {
             // A tap, or a hold that never swiped: the swap armed at
             // touch-down goes back before anything else reads state.
+            logSectionIndexRefusal("ended")
             onTouchAbandoned?()
         }
         diagFlush("ended")
@@ -2706,6 +2815,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             hasBegun = false
             onEnded?(.springBack, 0)
         } else if trackedTouch != nil {
+            // Cancelled before ever beginning, over the letters:
+            // the one line that convicts arbitration outright if
+            // it is arbitration, moves and all.
+            logSectionIndexRefusal("cancelled")
             onTouchAbandoned?()
         }
         diagFlush("cancelled")

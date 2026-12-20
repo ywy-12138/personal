@@ -331,6 +331,17 @@ final class HomeBuiltInCardSession {
                // bounded retry below takes it once the page stands
                // (and cards that page, the better picture anyway).
                !Self.navigationTransitionRunning(in: controller),
+               // And never on the store's word either: a push
+               // queued for the first arrival's ready instant,
+               // or run inside the last beat, is a slide this
+               // draw must not share frames with -- the
+               // coordinator check above is UIKit's answer
+               // about a SwiftUI push, which is exactly the
+               // answer that could not be trusted to have
+               // stood up yet when this attempt fell.
+               !(self.id == "settings"
+                   ? SettingsNavigationStore.shared.isPushBusy
+                   : SourcesNavigationStore.shared.isPushBusy),
                !controller.isBeingPresented, !controller.isBeingDismissed {
                 self.isSettled = true
                 let picture = self.capture()
@@ -347,8 +358,11 @@ final class HomeBuiltInCardSession {
     /// asked once per capture attempt -- a walk of
     /// a handful of controllers, no observer standing.
     private static func navigationTransitionRunning(in controller: UIViewController) -> Bool {
-        if let nav = controller as? UINavigationController,
-           nav.transitionCoordinator != nil { return true }
+        // Any controller's coordinator, not the navigation
+        // controller's alone: a push's coordinator stands on
+        // the pages being moved whether or not it stands on
+        // the stack moving them.
+        if controller.transitionCoordinator != nil { return true }
         return controller.children.contains { navigationTransitionRunning(in: $0) }
     }
 

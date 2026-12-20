@@ -251,6 +251,27 @@ enum HomeDesign {
     /// How long a long-press menu takes to close, which Edit Home Screen waits
     /// out before the icons start to jiggle.
     static let menuCloseDuration = Duration.milliseconds(400)
+    /// How long Edit Home Screen waits before edit mode starts under the
+    /// menu's close: long enough for the system to have committed the
+    /// dismissal and be fading its actions out (that fade is the first
+    /// ~0.2s of the close), and no longer. Waiting for the menu's
+    /// container to actually leave its window was tried and was what made
+    /// entering edit mode feel slow: the container stays until the whole
+    /// platter spring has settled, well after the menu has stopped being
+    /// seen, and the give-up cap behind it was about a second and a half.
+    /// The jiggle's ramp below, not the wait, is what keeps the icons
+    /// from snapping into their wobble under the still-landing platter.
+    static let menuEditDelay = Duration.milliseconds(180)
+    /// How long the jiggle takes to grow from nothing to its full wobble
+    /// when edit mode starts under a closing menu, in seconds. The wobble
+    /// is worked out from the clock, so an icon switched into it at full
+    /// strength jumps straight to whatever tilt that moment holds -- up to
+    /// the full 0.03 radians, every icon a different way in the same
+    /// frame, which is the one hard shake the whole screen appeared to
+    /// make. Grown over this long (a little over one whole tilt swing of
+    /// 0.256s, eased at both ends), there is no frame where anything
+    /// jumps, and the wobble is full about as the platter lands.
+    static let jiggleRampDuration = 0.38
     /// How much a dragged icon grows.
     static let liftedScale = 1.12
     /// How much bigger a widget shows while it's dragged: less than an icon,

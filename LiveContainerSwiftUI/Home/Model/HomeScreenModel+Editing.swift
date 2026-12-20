@@ -25,39 +25,83 @@ extension HomeScreenModel {
     }
 
     /// Starts edit mode from Edit Home Screen in an icon's long-press menu,
-    /// once the menu has closed, as on iOS. Started at once, the icons would
-    /// start to jiggle and get their badges under the menu's shrinking
-    /// preview, which would then land on an icon already tilted.
+    /// under the menu's close rather than after it, as on iOS: the badges
+    /// and controls arrive while the system's backdrop is clearing, and
+    /// the jiggle grows from nothing instead of snapping on.
+    ///
+    /// Both waits this replaces were wrong in opposite directions. A fixed
+    /// 400ms could land while the platter was still settling, and because
+    /// the wobble is worked out from the clock, every icon jumped in that
+    /// one frame to whatever tilt the moment held -- the whole screen
+    /// shaking hard once. Waiting instead for the menu's container to
+    /// actually leave its window fixed the shake by waiting out the whole
+    /// platter spring, container and all, with a give-up cap of about a
+    /// second and a half behind it, which is what made entering edit mode
+    /// feel slow: the menu had long stopped being seen before anything
+    /// answered the tap. Neither wait was the real fault -- the snap was.
+    /// So the wait is now only long enough for the dismissal to be
+    /// committed and its actions fading (`HomeDesign.menuEditDelay`), the
+    /// ramp (`HomeDesign.jiggleRampDuration`) removes the snap at any
+    /// point in the close, and the container is still watched, but only
+    /// in the background and only to know when the menus may go empty:
+    /// changing a closing menu crashes UIKit, so their actions are kept
+    /// until it has really gone.
     func beginEditingAfterMenu() {
+        guard !isEditing else {
+            return
+        }
         // Taken now, while the menu is still up: the action runs before the
         // system takes it down, and afterwards there is nothing to find.
         // Held strongly below, so its leaving the window can be watched
         // even once the system has let go of it.
         let container = contextMenuContainer()
+        let tappedAt = CACurrentMediaTime()
+        menuEditToken += 1
+        let token = menuEditToken
+        // Set while the menu is still whole, before edit mode could empty
+        // it: the actions anyone sees do not change at any point in the
+        // close, which is the whole of what UIKit asks.
+        keepsClosingMenuActions = true
         Task { @MainActor [weak self] in
+            try? await Task.sleep(for: HomeDesign.menuEditDelay)
+            guard let self, token == menuEditToken else {
+                return
+            }
+            jiggleRampStart = Date().timeIntervalSinceReferenceDate
+            beginEditing()
+            let editingAt = Int((CACurrentMediaTime() - tappedAt) * 1000)
+            // The background watch: nothing on screen waits for it. A
+            // look every 32ms, only until the container leaves or about
+            // a second and a half has passed since the tap, so a container
+            // the system keeps can never hold the menus' actions for good.
+            var containerGoneAt: Int?
             if let container {
-                // Wait for the system to actually take the menu out of its
-                // window, however long its platter takes to shrink back
-                // onto the icon. The fixed wait this replaces was a guess
-                // at that length, and when the close ran longer the icons
-                // flipped into their jiggle under a platter still settling
-                // -- the whole screen appeared to shake hard once. Polled
-                // a frame at a time only for the few hundred milliseconds
-                // of the close, and given up on after about a second and a
-                // half, so a container the system keeps can never hold
-                // edit mode off for good.
-                var polls = 0
-                while container.window != nil, polls < 94 {
-                    polls += 1
-                    try? await Task.sleep(for: .milliseconds(16))
+                while container.window != nil, CACurrentMediaTime() - tappedAt < 1.6 {
+                    try? await Task.sleep(for: .milliseconds(32))
+                }
+                if container.window == nil {
+                    containerGoneAt = Int((CACurrentMediaTime() - tappedAt) * 1000)
                 }
             } else {
                 // No container found -- the system named it differently, or
-                // the menu was already gone. The old fixed wait is kept
-                // only for this case.
-                try? await Task.sleep(for: HomeDesign.menuCloseDuration)
+                // the menu was already gone. The actions are kept a fixed
+                // while past the old close guess instead, in the background
+                // either way.
+                try? await Task.sleep(for: .milliseconds(420))
             }
-            self?.beginEditing()
+            guard token == menuEditToken else {
+                return
+            }
+            keepsClosingMenuActions = false
+            // The numbers the next round would otherwise have to guess at:
+            // when edit mode actually started, and when the container the
+            // old code waited for really left -- the difference is exactly
+            // the slowness that was reported.
+            LCNavLog("[LCNav] edit-after-menu: editing at %dms, jiggle ramp %.2fs, container %@, menu actions released at %dms",
+                     editingAt, HomeDesign.jiggleRampDuration,
+                     containerGoneAt.map { "gone at \($0)ms" }
+                         ?? (container == nil ? "not found" : "still in window at the cap"),
+                     Int((CACurrentMediaTime() - tappedAt) * 1000))
         }
     }
 
@@ -65,7 +109,8 @@ extension HomeScreenModel {
     /// (_UIContextMenuContainerView, still so named on iOS 27), in any
     /// scene's windows, or nil when no menu is up. The dock's calibrator
     /// in HomeIconCell searches the same way, with more fallbacks; here a
-    /// miss only means the fixed wait above, so the plain search is enough.
+    /// miss only means the fixed background hold above, so the plain
+    /// search is enough.
     /// Only one context menu is ever on screen, and this runs only from an
     /// item in one, so a container found now is that menu's.
     private func contextMenuContainer() -> UIView? {

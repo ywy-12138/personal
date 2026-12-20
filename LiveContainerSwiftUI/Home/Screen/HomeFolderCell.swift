@@ -126,7 +126,7 @@ struct HomeFolderCell: View {
             // wrapper rebuilt the folder's glass on entering edit mode and
             // made its edges flash. Menu items are empty while editing.
             .contextMenu {
-                if !model.isEditing || model.isMenuDragging {
+                if !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
                     HomeIconMenu(item: item, app: nil)
                 }
             }
@@ -185,7 +185,8 @@ struct HomeFolderCell: View {
             // to the small icon cell (the top-left badge twitched upward).
             .homeJiggle(
                 isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted,
-                seed: jiggleSeed
+                seed: jiggleSeed,
+                rampStart: model.jiggleRampStart
             )
             .opacity(isLifted ? 0 : 1)
             .animation(nil, value: isLifted)

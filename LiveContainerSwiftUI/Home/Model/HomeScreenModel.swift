@@ -110,6 +110,21 @@ final class HomeScreenModel {
     /// Whether an icon dragged out of its menu is moving across the Home
     /// Screen. Icon menus keep their actions until it is dropped.
     var isMenuDragging = false
+    /// Whether a menu Edit Home Screen was picked from is still closing.
+    /// Edit mode now starts under that close instead of after it, and
+    /// changing a closing menu crashes UIKit (see HomeIconMenu), so the
+    /// menus keep their actions until the system has taken the menu's
+    /// container out of its window -- watched in the background, where
+    /// its slowness costs nothing anyone can see.
+    var keepsClosingMenuActions = false
+    /// When the jiggle last started growing from nothing, as a reference
+    /// date interval, or nil when it has never had to. Only edit mode
+    /// started under a closing menu sets it; once the ramp is over it
+    /// simply means full strength, so nothing has to clear it.
+    var jiggleRampStart: TimeInterval?
+    /// Which Edit Home Screen the background watch belongs to, so an old
+    /// one finishing late cannot release a newer menu's actions.
+    @ObservationIgnored var menuEditToken = 0
     @ObservationIgnored var reflowTask: Task<Void, Never>?
     @ObservationIgnored var pageTurnDirection = 0
     @ObservationIgnored var pageTurnTask: Task<Void, Never>?

@@ -128,6 +128,36 @@ enum HomeBuiltInScreenKeepAlive {
     /// first build eating the animation whole).
     private static var arrivedAt: [String: Date] = [:]
     private static var firstPushLogged: Set<String> = []
+    /// The first arrival after a screen's birth, and when its
+    /// first push may really run. The settling the container
+    /// reports (`viewDidAppear` and the coordinator finished)
+    /// is NOT the stack being ready to animate a push, and the
+    /// device proved it the one way that cannot be argued with
+    /// (2026-12-21, run #79, the queue already standing): a
+    /// Sources card writes the store's path directly, no
+    /// NavigationLink in between, so a tap inside the frozen
+    /// window cannot reach the stack at all -- yet the first
+    /// detail still flashed in. Either the tap landed after
+    /// the unfreeze, or the replay at the settling was itself
+    /// still inside the bad window; both say the same thing,
+    /// that the settling signal fires before a first push can
+    /// animate (the zoom spring's tail and the graph's first
+    /// whole draw outlive the coordinator), and waiting a beat
+    /// by hand was what made it slide. So the wait is the
+    /// screen's, not the hand's: on the first arrival after
+    /// birth only, a deeper path queues until this instant --
+    /// the later of a floor from the arrival's start and a
+    /// beat past the settling -- and until the cover is
+    /// verifiably at rest (no coordinator on any ancestor, no
+    /// layer animation or transform left on the way up),
+    /// capped so a wrapper that never reads as rest can never
+    /// hold a push for good. Later opens, which slide as they
+    /// stand, are never held at all. Dates only, checked when
+    /// a push is asked for and once when a queued one comes
+    /// due: no timer standing, no polling, nothing resident.
+    private static var arrivalStartedAt: [String: Date] = [:]
+    private static var firstArrivalPending: Set<String> = []
+    private static var pushReadyAt: [String: Date] = [:]
 
     static func noteEntry(_ entry: String) {
         nextEntry = entry
@@ -170,6 +200,8 @@ enum HomeBuiltInScreenKeepAlive {
         made.view.layoutIfNeeded()
         controllers[id] = made
         firstPushLogged.remove(id)
+        firstArrivalPending.insert(id)
+        pushReadyAt[id] = nil
         LCNavLog("[LCNav] keepalive created id=%@ entry=%@ primed=%.0fx%.0f navDepth=%d",
                  id, entry, made.view.frame.width, made.view.frame.height,
                  navigationController(of: made)?.viewControllers.count ?? -1)
@@ -193,6 +225,9 @@ enum HomeBuiltInScreenKeepAlive {
         // (SourcesNavigationStore: the detail, segment, source and
         // search), and goes with its card the same way.
         if id == "sources" { SourcesNavigationStore.shared.reset() }
+        firstArrivalPending.remove(id)
+        pushReadyAt[id] = nil
+        arrivalStartedAt[id] = nil
         guard let kept = controllers.removeValue(forKey: id) else { return }
         kept.willMove(toParent: nil)
         kept.view.removeFromSuperview()
@@ -274,9 +309,79 @@ enum HomeBuiltInScreenKeepAlive {
     /// for no answer. What the fast tap needed was not a new
     /// stack but the old one at rest: the push queues in the
     /// store until this settling and slides then.
+    /// The cover started arriving (`viewWillAppear`): the
+    /// floor the first push's ready instant is measured from.
+    static func noteArrivalStart(id: String) {
+        arrivalStartedAt[id] = Date()
+    }
+
+    /// How long a deeper path must still queue before the stack
+    /// can animate it: nothing, on every arrival but the first
+    /// after birth and once that one's instant has passed with
+    /// the cover at rest (see `pushReadyAt`). Asked only when a
+    /// push is written or a queued one comes due.
+    static func pushHoldRemaining(id: String) -> TimeInterval {
+        guard let ready = pushReadyAt[id] else { return 0 }
+        let now = Date()
+        if now < ready { return ready.timeIntervalSince(now) }
+        // Past the instant, the cover itself must also read as
+        // at rest -- but only for a bounded beat: a wrapper
+        // that keeps a transform or an animation of its own
+        // must never be able to hold a push for good.
+        if now < ready.addingTimeInterval(0.8), !coverAtRest(id: id) {
+            return 0.05
+        }
+        pushReadyAt[id] = nil
+        return 0
+    }
+
+    /// Seconds since this arrival started, for the push log:
+    /// which side of the settling a fast tap really landed on.
+    static func secondsSinceArrivalStart(id: String) -> TimeInterval {
+        arrivalStartedAt[id].map { Date().timeIntervalSince($0) } ?? -1
+    }
+
+    /// No transition coordinator on the kept screen or any
+    /// ancestor, and no layer animation or transform left on
+    /// the views between it and the window: the zoom spring
+    /// really finished, not merely reported finished. A screen
+    /// in no window is not at rest either -- its push waits for
+    /// the cap above rather than sliding over nothing.
+    private static func coverAtRest(id: String) -> Bool {
+        guard let kept = controllers[id],
+              kept.viewIfLoaded?.window != nil else { return false }
+        var controller: UIViewController? = kept
+        while let current = controller {
+            if current.transitionCoordinator != nil { return false }
+            controller = current.parent
+        }
+        var view: UIView? = kept.viewIfLoaded
+        while let current = view, !(current is UIWindow) {
+            if !current.transform.isIdentity { return false }
+            if let keys = current.layer.animationKeys(), !keys.isEmpty {
+                return false
+            }
+            view = current.superview
+        }
+        return true
+    }
+
     static func noteArrival(id: String, in container: UIViewController) {
         guard let kept = controllers[id] else { return }
         arrivedAt[id] = Date()
+        if firstArrivalPending.remove(id) != nil {
+            // The wait the hand used to pay by eye, said once:
+            // a floor from the arrival's start (a settling that
+            // fired early cannot shorten it) and a beat past
+            // the settling itself, whichever is later.
+            let floor = (arrivalStartedAt[id] ?? Date()).addingTimeInterval(1.05)
+            let ready = max(floor, Date().addingTimeInterval(0.32))
+            pushReadyAt[id] = ready
+            LCNavLog("[LCNav] keepalive first arrival id=%@ settledAt=+%.2fs pushReadyIn=%.2fs atRest=%@",
+                     id, secondsSinceArrivalStart(id: id),
+                     ready.timeIntervalSinceNow,
+                     coverAtRest(id: id) ? "yes" : "NO")
+        }
         let nav = navigationController(of: kept)
         LCNavLog("[LCNav] keepalive settled id=%@ navDepth=%d navInWindow=%@ coordinator=%@ animations=%@ size=%.0fx%.0f",
                  id,
@@ -500,6 +605,7 @@ private final class HomeBuiltInContainerViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        HomeBuiltInScreenKeepAlive.noteArrivalStart(id: id)
         // Arriving, whichever door: the first open was frozen
         // arriving at the attach, and a dismissal taken back was
         // frozen leaving -- a row tapped during the spring-back

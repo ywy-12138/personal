@@ -68,6 +68,10 @@ static const CGFloat LCLightsExpandedSlopY = 14;
 static const CGFloat LCLightsExpandedSlopRight = 22;
 static const CGFloat LCLightsExpandedSlopBottom = 18;
 static const CGSize LCLightsButtonHitSize = {32, 44};
+// The pressed dot's light: white at this alpha over the dot's own
+// colour -- a touch further than the 35% that read as nothing on
+// device, still short of washed out.
+static const CGFloat LCTrafficPressLightAlpha = 0.42;
 static const CGFloat LCWindowCornerRadius = 28;
 
 /// This screen's own corner radius, as iOS gives it (the same key the
@@ -404,6 +408,19 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// (xmark / minus / diagonal expand arrows). Hidden while the capsule is
 /// closed, they show only when the controls are expanded.
 @property(nonatomic) NSArray<UIImageView *> *trafficGlyphs;
+/// One clear white circle inside each dot, the press light (see
+/// trafficLightButtonPressed:). Its own layer, never the dot's
+/// backgroundColor: the layout animates that colour between the
+/// expanded and closed states, and an animation of ours on the
+/// same key path would be overridden by the collapse the green
+/// tap starts on the very next turn.
+@property(nonatomic) NSArray<UIView *> *trafficPressLights;
+/// Dots whose press light is fading out after a tap. A state
+/// change clearing the lights (the green tap collapsing the
+/// capsule, say) leaves these alone, or the fade the finger
+/// lifting was meant to reveal would be taken off before its
+/// first frame.
+@property(nonatomic) NSMutableIndexSet *trafficPressFadeIndexes;
 @property(nonatomic) BOOL lightsExpanded;
 /// Counts timed collapses/hides, so only the latest one's timer
 /// acts; any interaction with the controls cancels the pending one
@@ -839,6 +856,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     NSMutableArray<UIButton *> *trafficButtons = [NSMutableArray array];
     NSMutableArray<UIView *> *trafficDots = [NSMutableArray array];
     NSMutableArray<UIImageView *> *trafficGlyphs = [NSMutableArray array];
+    NSMutableArray<UIView *> *trafficPressLights = [NSMutableArray array];
     NSArray<NSString *> *glyphSymbols = @[@"xmark", @"minus"];
     for (NSInteger index = 0; index < 3; index++) {
         UIButton *button = [self trafficLightButtonWithColor:mutedColors[index] action:@selector(trafficLightButtonTapped:)];
@@ -876,12 +894,16 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [button addSubview:glyph];
         [lightsView addSubview:button];
         [trafficButtons addObject:button];
-        [trafficDots addObject:button.subviews.firstObject];
+        UIView *dot = button.subviews.firstObject;
+        [trafficDots addObject:dot];
+        [trafficPressLights addObject:dot.subviews.firstObject];
         [trafficGlyphs addObject:glyph];
     }
     self.trafficButtons = trafficButtons;
     self.trafficDots = trafficDots;
     self.trafficGlyphs = trafficGlyphs;
+    self.trafficPressLights = trafficPressLights;
+    self.trafficPressFadeIndexes = [NSMutableIndexSet indexSet];
     lightsView.buttons = trafficButtons;
     lightsView.accessibilityLabel = @"Window Controls";
     UITapGestureRecognizer *lightsTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(lightsCapsuleTapped)];
@@ -1175,81 +1197,138 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     dot.layer.cornerRadius = 3;
     dot.layer.cornerCurve = kCACornerCurveContinuous;
     dot.userInteractionEnabled = NO;
+    // The press light, inside the dot and clear at rest: it
+    // scales with the dot's pop, the glyph (a sibling added
+    // later) stays dark on top of it, and the layout keeps its
+    // frame and radius the dot's own. Three clear 18pt circles
+    // for the window's life; nothing draws while they rest.
+    UIView *pressLight = [[UIView alloc] initWithFrame:dot.bounds];
+    pressLight.backgroundColor = UIColor.whiteColor;
+    pressLight.alpha = 0;
+    pressLight.layer.cornerRadius = 3;
+    pressLight.layer.cornerCurve = kCACornerCurveContinuous;
+    pressLight.userInteractionEnabled = NO;
+    [dot addSubview:pressLight];
     [button addSubview:dot];
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     // The press light, apart from the tap itself: bright the
     // moment the finger lands (or slides back in), home the
-    // moment it lifts, slides out or is cancelled -- the long
-    // press that opens the capsule's menu cancels the button's
-    // touch, so the menu never fights it. The tap above keeps
+    // moment it slides out or is cancelled -- the long press
+    // that opens the capsule's menu cancels the button's
+    // touch, so the menu never fights it. Touch-up-inside is
+    // deliberately NOT a release here: the tap handler fades
+    // the light out instead (see there for why an instant
+    // release was invisible on device). The tap above keeps
     // its own timing untouched: pop and action still run on
     // touch-up-inside, the window moving at once.
     [button addTarget:self action:@selector(trafficLightButtonPressed:)
      forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
     [button addTarget:self action:@selector(trafficLightButtonReleased:)
-     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside
+     forControlEvents:UIControlEventTouchUpOutside
                       | UIControlEventTouchCancel | UIControlEventTouchDragExit];
     return button;
 }
 
 // iPadOS's press: the dot under the finger brightens at once
-// and stays bright while it is held, so the press shows even
-// though the window itself moves on the tap's next frame and
-// the pop's swell is barely seen. Only the pressed dot, and
-// only expanded -- closed, the buttons take no touches at all.
+// and stays bright while it is held (until the long press's
+// menu cancels the touch). Only the pressed dot, and only
+// expanded -- closed, the buttons take no touches at all.
+//
+// Why the first version showed nothing on device, from the
+// code alone: the light lived only while the finger was down
+// and was removed in the touch-up-inside turn, but an 18pt
+// dot is wholly under the finger that presses it, so no
+// uncovered frame of it was ever drawn -- and on the next
+// turn the action collapsed the capsule (green), pictured
+// the window (red) or hid it (yellow), each already unlit.
+// The touch path itself is clean: the capsule's hit test
+// hands the touch to the nearest button, the glass is below
+// the buttons and takes no touches, the tap recognizer is
+// disabled while expanded, the window touch observer delays
+// and cancels nothing, and no scroll view stands above. The
+// log line below is the one device check of that: a press
+// with no line would mean touch-down never arrives, and the
+// tap's own fade (trafficLightButtonTapped:) lights the dot
+// either way.
 - (void)trafficLightButtonPressed:(UIButton *)sender {
     if (!self.lightsExpanded) return;
     NSInteger index = sender.tag;
-    if (index < 0 || index >= (NSInteger)self.trafficDots.count) return;
-    UIView *dot = self.trafficDots[index];
-    CGFloat red = 0, green = 0, blue = 0, alpha = 1;
-    if (![dot.backgroundColor getRed:&red green:&green blue:&blue alpha:&alpha]) return;
-    // The dot's own colour walked 35% of the way to white --
-    // plainly brighter under the finger, short of washed out.
-    // The one brightening there is: the pop on release only
-    // swells the dot, its colour no longer lit a second time
-    // after the finger has gone. Pinned on the layer as its own
-    // animation, the model colour never touched: the layout
-    // owns that colour (bright expanded, muted closed, and a
-    // pass that changes nothing writes nothing), so a model
-    // write here could be stranded by its early return, while
-    // taking this animation off always lands on whatever
-    // colour the layout currently holds. Its own key, too, so
-    // the pop's scale (lcTrafficPop) runs exactly as before. From and to the one bright
-    // colour: a single colour change, no timer, nothing
-    // running while the finger rests.
-    UIColor *bright = [UIColor colorWithRed:red + (1 - red) * 0.35
-                                      green:green + (1 - green) * 0.35
-                                       blue:blue + (1 - blue) * 0.35
-                                      alpha:alpha];
-    CABasicAnimation *press = [CABasicAnimation animationWithKeyPath:@"backgroundColor"];
-    press.fromValue = (id)bright.CGColor;
-    press.toValue = (id)bright.CGColor;
-    press.duration = 0.01;
-    press.fillMode = kCAFillModeForwards;
-    press.removedOnCompletion = NO;
-    [dot.layer removeAnimationForKey:@"lcTrafficPress"];
-    [dot.layer addAnimation:press forKey:@"lcTrafficPress"];
+    if (index < 0 || index >= (NSInteger)self.trafficPressLights.count) return;
+    LCNavLogF(@"[LCNav] traffic press down index=%ld", (long)index);
+    // A fade from an earlier tap never dims a fresh press:
+    // index first, so the fade's completion sees it superseded
+    // and leaves this press alone.
+    [self.trafficPressFadeIndexes removeIndex:(NSUInteger)index];
+    UIView *light = self.trafficPressLights[index];
+    [light.layer removeAnimationForKey:@"lcTrafficPressFade"];
+    light.alpha = LCTrafficPressLightAlpha;
 }
 
-// The finger lifted, slid out or was cancelled: that dot goes
-// home to the layout's colour. On a tap this runs in the same
-// turn as the tap itself, in whichever order the control sends
-// them -- the pop carries another key, so only the press light
-// comes off either way, and no frame is drawn between.
+// The finger slid out, lifted outside or was cancelled (the
+// long press's menu): that dot goes home at once. A tap that
+// lands fades instead -- see trafficLightButtonTapped:.
 - (void)trafficLightButtonReleased:(UIButton *)sender {
     NSInteger index = sender.tag;
-    if (index < 0 || index >= (NSInteger)self.trafficDots.count) return;
-    [self.trafficDots[index].layer removeAnimationForKey:@"lcTrafficPress"];
+    if (index < 0 || index >= (NSInteger)self.trafficPressLights.count) return;
+    [self.trafficPressFadeIndexes removeIndex:(NSUInteger)index];
+    UIView *light = self.trafficPressLights[index];
+    [light.layer removeAnimationForKey:@"lcTrafficPressFade"];
+    light.alpha = 0;
 }
 
-/// Every dot home at once: the capsule's menu coming up, or
-/// the controls changing state under a resting finger (the
-/// first-open timer shrinking them, say), where no button
-/// event is owed.
+/// The tap landed: the light the finger was covering stands
+/// a beat after it lifts, then fades -- the first uncovered
+/// frames are the whole effect, and they run beside the pop
+/// and the window's own motion, delaying neither. Lit here
+/// as well as on touch-down, so the paths that never send a
+/// touch-down (the status-bar band sending touch-up-inside
+/// alone) light the same. The model alpha stays lit until
+/// the fade ends, so the picture red and yellow take of the
+/// window on the next turn carries the bright dot into the
+/// close/minimize animation; the completion then puts it
+/// home. One short opacity animation on one small layer, no
+/// timer, nothing running at rest.
+- (void)fadeTrafficLightPressAtIndex:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)self.trafficPressLights.count) return;
+    UIView *light = self.trafficPressLights[index];
+    [light.layer removeAnimationForKey:@"lcTrafficPressFade"];
+    light.alpha = LCTrafficPressLightAlpha;
+    [self.trafficPressFadeIndexes addIndex:(NSUInteger)index];
+    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue = @(LCTrafficPressLightAlpha);
+    fade.toValue = @0;
+    fade.beginTime = [light.layer convertTime:CACurrentMediaTime() fromLayer:nil] + 0.08;
+    fade.duration = 0.34;
+    fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    fade.fillMode = kCAFillModeBoth;
+    fade.removedOnCompletion = NO;
+    __weak typeof(self) weakSelf = self;
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        typeof(self) strongSelf = weakSelf;
+        // Superseded by a fresh press or release (which took
+        // the index, then the animation): not ours to unlight.
+        if (!strongSelf || ![strongSelf.trafficPressFadeIndexes containsIndex:(NSUInteger)index]
+            || ![light.layer animationForKey:@"lcTrafficPressFade"]) return;
+        [strongSelf.trafficPressFadeIndexes removeIndex:(NSUInteger)index];
+        [light.layer removeAnimationForKey:@"lcTrafficPressFade"];
+        light.alpha = 0;
+    }];
+    [light.layer addAnimation:fade forKey:@"lcTrafficPressFade"];
+    [CATransaction commit];
+}
+
+/// Every resting dot home at once: the capsule's menu coming
+/// up, or the controls changing state under a resting finger
+/// (the first-open timer shrinking them, say), where no
+/// button event is owed. A dot fading from the tap that
+/// caused the state change is left to finish -- the green
+/// tap collapses the capsule on the next turn, and clearing
+/// it there was half of why the press never showed.
 - (void)clearTrafficLightPressHighlights {
-    for (UIView *dot in self.trafficDots) {
-        [dot.layer removeAnimationForKey:@"lcTrafficPress"];
+    for (NSInteger index = 0; index < (NSInteger)self.trafficPressLights.count; index++) {
+        if ([self.trafficPressFadeIndexes containsIndex:(NSUInteger)index]) continue;
+        self.trafficPressLights[index].alpha = 0;
     }
 }
 
@@ -1266,6 +1345,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // The control acts on the tap itself: the pop is a flourish on the dot,
     // not a wait before the window closes or minimizes. The action runs on
     // the next turn of the run loop only so the pop has a frame to start in.
+    // The press light fades from here, beside the pop and the
+    // action below, never in front of either.
+    [self fadeTrafficLightPressAtIndex:index];
     if (!UIAccessibilityIsReduceMotionEnabled()) {
         [self bounceTrafficLightAtIndex:index];
     }
@@ -1464,6 +1546,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             }
             dot.backgroundColor = colors[index];
             dot.layer.cornerRadius = dotSide / 2;
+            if (index < (NSInteger)self.trafficPressLights.count) {
+                // The press light is the dot, in both states and
+                // all the way between: same frame, same radius,
+                // in the one spring, so a light fading through
+                // the green tap's collapse never shows a corner.
+                UIView *light = self.trafficPressLights[index];
+                light.frame = dot.bounds;
+                light.layer.cornerRadius = dotSide / 2;
+            }
             if (index < (NSInteger)self.trafficGlyphs.count) {
                 UIImageView *glyph = self.trafficGlyphs[index];
                 // Centred on the dot in BOTH states, sized to

@@ -61,6 +61,15 @@ final class SettingsNavigationStore {
     /// page — but the stack's own shape, so nothing here changes
     /// if a typed route is ever added deeper.
     private(set) var path: [SettingsPage] = []
+    /// Bumped when a write is queued or refused, and read in
+    /// the stack's body: the path itself did not move, so
+    /// observation alone would never stand the stack back up
+    /// to be handed it -- and a NavigationLink SwiftUI had
+    /// already begun pushing internally must be reconciled
+    /// against the unchanged path in this same turn, or the
+    /// queue is a queue in name only and the page goes in
+    /// unanimated exactly as tapped.
+    private(set) var revision = 0
 
     /// The cover is leaving, gone, or not yet fully arrived:
     /// path writes are SwiftUI's housekeeping, not the hand's.
@@ -77,6 +86,21 @@ final class SettingsNavigationStore {
     /// not animate. One optional, no timer, nothing standing.
     @ObservationIgnored private var isArriving = false
     @ObservationIgnored private var queuedPath: [SettingsPage]?
+    /// A queued push's one scheduled replay, and when a push
+    /// last really ran: the card picture asks the second so a
+    /// whole hierarchy draw can never land inside a slide,
+    /// whatever a transition coordinator does or does not say
+    /// about a SwiftUI push.
+    @ObservationIgnored private var replayScheduled = false
+    @ObservationIgnored private var lastPushAt: Date?
+
+    /// A push queued or just run: heavy arrival work (the card
+    /// picture) waits this out instead of sharing the slide's
+    /// frames.
+    var isPushBusy: Bool {
+        queuedPath != nil
+            || lastPushAt.map { Date().timeIntervalSince($0) < 0.7 } == true
+    }
 
     var describedPath: String {
         path.isEmpty ? "root"
@@ -88,10 +112,23 @@ final class SettingsNavigationStore {
     /// log line is the proof of which side tried to empty it.
     func setPath(_ newPath: [SettingsPage]) {
         guard newPath != path else { return }
-        if isFrozen, isArriving, newPath.count > path.count {
+        // Deeper, and either the cover has not settled or the
+        // first arrival's stack is not yet ready to animate
+        // (HomeBuiltInScreenKeepAlive.pushReadyAt -- the
+        // settling alone was proved too early on device, a
+        // Sources tap that cannot bypass this queue still
+        // flashing). Queued whole either way; a settled cover
+        // schedules the one replay itself, an unsettled one's
+        // unfreeze re-enters here and does.
+        let hold = HomeBuiltInScreenKeepAlive.pushHoldRemaining(id: "settings")
+        if newPath.count > path.count, (isFrozen && isArriving) || (!isFrozen && hold > 0) {
             queuedPath = newPath
-            LCNavLog("[LCNav] settings push QUEUED until the cover settles: %@",
+            LCNavLog("[LCNav] settings push QUEUED at=+%.2fs frozen=%@ hold=%.2fs: %@",
+                     HomeBuiltInScreenKeepAlive.secondsSinceArrivalStart(id: "settings"),
+                     isFrozen ? "yes" : "no", hold,
                      newPath.map { String(describing: $0) }.joined(separator: " > "))
+            revision += 1
+            if !isFrozen { scheduleQueuedReplay(after: hold) }
             return
         }
         guard !isFrozen else {
@@ -99,10 +136,13 @@ final class SettingsNavigationStore {
                      newPath.isEmpty ? "root"
                         : newPath.map { String(describing: $0) }.joined(separator: " > "),
                      describedPath)
+            revision += 1
             return
         }
+        if newPath.count > path.count { lastPushAt = Date() }
         path = newPath
-        LCNavLog("[LCNav] settings path = %@", describedPath)
+        LCNavLog("[LCNav] settings path = %@ at=+%.2fs", describedPath,
+                 HomeBuiltInScreenKeepAlive.secondsSinceArrivalStart(id: "settings"))
         // Bounded diagnostic, once per screen birth: whether the
         // first page's slide is actually running 80ms after this
         // write (HomeBuiltInScreenKeepAlive.noteFirstPush).
@@ -139,6 +179,32 @@ final class SettingsNavigationStore {
         LCNavLog("[LCNav] settings path live again at %@ queued=%@",
                  describedPath, queued != nil ? "yes" : "no")
         if let queued { setPath(queued) }
+    }
+
+    /// The queued push's one replay, when the first arrival's
+    /// hold comes due. Re-asked rather than trusted: the cover
+    /// may still not read as at rest (one more short beat, the
+    /// keepalive's cap bounding the whole), or may have left,
+    /// whose freeze dropped the queue and leaves this nothing
+    /// to do. One bounded dispatch per queued push, never a
+    /// timer standing.
+    private func scheduleQueuedReplay(after delay: TimeInterval) {
+        guard !replayScheduled else { return }
+        replayScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.01) { [weak self] in
+            guard let self else { return }
+            self.replayScheduled = false
+            guard !self.isFrozen, let queued = self.queuedPath else { return }
+            let hold = HomeBuiltInScreenKeepAlive.pushHoldRemaining(id: "settings")
+            if hold > 0 {
+                self.scheduleQueuedReplay(after: hold)
+                return
+            }
+            self.queuedPath = nil
+            LCNavLog("[LCNav] settings queued push REPLAYED at=+%.2fs",
+                     HomeBuiltInScreenKeepAlive.secondsSinceArrivalStart(id: "settings"))
+            self.setPath(queued)
+        }
     }
 
     /// The card swiped away in the switcher, the one thing that
@@ -192,6 +258,7 @@ struct SettingsView: View {
     private var phoneStack: some View {
         let navigation = SettingsNavigationStore.shared
         _ = navigation.path
+        _ = navigation.revision
         return NavigationStack(path: Binding(
             get: { navigation.path },
             set: { navigation.setPath($0) }
