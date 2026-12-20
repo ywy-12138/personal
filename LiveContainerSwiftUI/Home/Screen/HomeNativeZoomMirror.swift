@@ -10,6 +10,31 @@ import Darwin
 
 enum LCEdgeSide { case left, right }
 
+/// The one decision a release makes, said once by the driver
+/// and obeyed by everyone after it. There used to be only a
+/// progress number, and the owner re-judged it: a short fast
+/// swipe the driver committed on velocity alone could be
+/// sprung back whole by the system -- the app plainly home
+/// in the hand again -- and the owner's unconditional
+/// fallback then closed it into the icon a beat later, the
+/// rebound-then-shrink reported on device (2026-12-20). Now
+/// a rebound is terminal wherever the hand had not travelled
+/// deep: only `deepClose` may be forced home over a system
+/// that bounced it, and `springBack` is handed to the system
+/// as a cancellation at rest, so its own threshold can never
+/// finish a swipe the driver had already kept.
+enum HomeEdgeReleaseOutcome {
+    /// Inside the commit line: the app stays, for good.
+    case springBack
+    /// Committed on velocity alone, well inside the deep
+    /// line: the system is asked to finish it, and if the
+    /// system springs it back instead, that rebound stands.
+    case flickClose
+    /// Travelled deep: home, even over a system that bounced
+    /// it or never took the gesture at all.
+    case deepClose
+}
+
 /// Going home to a page the icon is not on — opened from the
 /// second page, home, the first page turned to, the app raised
 /// again from the cards, then an edge swipe home. The system
@@ -200,7 +225,7 @@ final class HomeNativeZoomMirror {
     /// driver's span) and its release velocity, so the owner can tell a
     /// swipe that meant to close from one that sprang back — and close it
     /// itself, animated, if no system interaction ever took the gesture.
-    var onEdgeInteractionEnded: ((CGFloat, CGFloat) -> Void)?
+    var onEdgeInteractionEnded: ((HomeEdgeReleaseOutcome, CGFloat) -> Void)?
     /// The hand let go past the commit line: this swipe is closing,
     /// said the instant it is decided — before the synthetic drive
     /// home, before the gesture is ended to the system, and so well
@@ -544,8 +569,8 @@ final class HomeNativeZoomMirror {
             DispatchQueue.main.async { self?.logRecognizersDrivingAlongside() }
             self?.onEdgeInteractionBegan?()
         }
-        gesture.onEnded = { [weak self] progress, velocity in
-            self?.onEdgeInteractionEnded?(progress, velocity)
+        gesture.onEnded = { [weak self] outcome, velocity in
+            self?.onEdgeInteractionEnded?(outcome, velocity)
         }
         gesture.onCommitted = { [weak self] in self?.onEdgeInteractionCommitted?() }
         gesture.onTouchBegan = { [weak self] window in
@@ -1178,7 +1203,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     var onBegan: (() -> Void)?
     /// Release progress (a share of the span) and velocity; (0, 0) when
     /// the touch was cancelled rather than let go.
-    var onEnded: ((CGFloat, CGFloat) -> Void)?
+    var onEnded: ((HomeEdgeReleaseOutcome, CGFloat) -> Void)?
     /// The release crossed the commit line (see the mirror's
     /// `onEdgeInteractionCommitted`): fired once, at the decision,
     /// before the drive home or the ended that follows it.
@@ -2155,7 +2180,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // anything below touches the velocity: progress over the
             // span its fallback was tuned against, and the hand's real
             // release velocity.
-            var progress: CGFloat = 0
+            var outcome: HomeEdgeReleaseOutcome = .springBack
             var releaseVelocity = currentVelocity
             var crossPageTook = false
             if let window, let edge = startEdge {
@@ -2168,7 +2193,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // back to the edge it came from has travelled nothing,
                 // whatever side of its landing point it stops on.
                 let travel = max(0, outward * dx)
-                progress = travel / (width * 0.48)
                 // The natural values where the finger actually left,
                 // which a fast hand can be a frame past its last moved
                 // event: the same scale and fitted translation the
@@ -2210,10 +2234,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // after the finger left only delayed the ended by
                 // up to a quarter second while the system watched a
                 // parked recognizer, and fast swipes sprang back.
-                let committed = travel >= width * 0.30
+                let deep = travel >= width * 0.30
+                let committed = deep
                     || (travel >= 36 && currentVelocity <= -1.8)
                 if committed {
-                    progress = max(progress, 1)
+                    outcome = deep ? .deepClose : .flickClose
                     // Home for good: the blurred desktop clears
                     // on the dismissal's own clock, so the icon
                     // lands on the sharp desktop. A spring-back
@@ -2241,7 +2266,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                                  currentTranslationVelocity.x, currentTranslationVelocity.y)
                     }
                 } else {
-                    progress = 0
+                    outcome = .springBack
                     LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f decision=spring-back",
                              diagnosticLabel, edge == .left ? "left" : "right",
                              travel, currentScale, currentVelocity)
@@ -2266,9 +2291,23 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 releaseSystemPinchIfNeeded()
                 return
             }
-            if state == .began || state == .changed { state = .ended }
+            if outcome == .springBack {
+                // A cancellation at rest, exactly as an accepted
+                // pause hands the system: an `ended` carrying the
+                // hand's real closing velocity and a shrunken
+                // scale left the system's own threshold free to
+                // finish a swipe this driver had just kept --
+                // one decision, made above, and the system is
+                // told that one. It springs the picture back
+                // from rest, as it does under the cards.
+                currentVelocity = 0
+                currentTranslationVelocity = .zero
+                if state == .began || state == .changed { state = .cancelled }
+            } else if state == .began || state == .changed {
+                state = .ended
+            }
             hasBegun = false
-            onEnded?(progress, releaseVelocity)
+            onEnded?(outcome, releaseVelocity)
         } else {
             // A tap, or a hold that never swiped: the swap armed at
             // touch-down goes back before anything else reads state.
@@ -2306,7 +2345,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         if hasBegun {
             if state == .began || state == .changed { state = .cancelled }
             hasBegun = false
-            onEnded?(0, 0)
+            onEnded?(.springBack, 0)
         } else if trackedTouch != nil {
             onTouchAbandoned?()
         }
@@ -2338,7 +2377,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.holdArmed else { return }
                 if !self.commitHoldOnRelease(source: "reset-fallback") {
-                    self.onEnded?(0, 0)
+                    self.onEnded?(.springBack, 0)
                 }
             }
         }

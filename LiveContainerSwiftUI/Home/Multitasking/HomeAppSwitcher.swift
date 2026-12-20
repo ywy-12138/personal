@@ -457,7 +457,7 @@ enum HomeAppSwitcher {
     /// `softenCoverTeardown`). No cards standing -- a cross-page
     /// close takes the same teardown -- makes this nothing.
     static func coverTeardownStarting() {
-        controller?.softenCoverTeardown()
+        controller?.noteCoverTeardownStarting()
     }
 
     /// The cards are up over a cover mid-dismissal: everything
@@ -578,6 +578,13 @@ enum HomeAppSwitcher {
             HomeWallpaperLayer.setDesktopBlur(false, duration: 0)
         }
         if animated && !UIAccessibility.isReduceMotionEnabled {
+            // The desktop the system had shrunk under the app,
+            // held shrunk under the cards (see the controller),
+            // comes back on its own spring while the stack
+            // leaves and the blur clears -- the return an edge
+            // swipe home shows, never the one-frame snap the
+            // teardown used to make under the cards.
+            controller.releaseDesktopShrink(duration: 0.46)
             HomeWallpaperLayer.setDesktopBlur(false, duration: 0.38)
             // Out the way the stack came in: the whole stack
             // slides off the left edge and the blur and dim go
@@ -591,6 +598,7 @@ enum HomeAppSwitcher {
                 teardown()
             }
         } else if animated {
+            controller.releaseDesktopShrink(duration: 0.18)
             HomeWallpaperLayer.setDesktopBlur(false, duration: 0.18)
             UIView.animate(withDuration: 0.18, animations: { controller.view.alpha = 0 }) { _ in
                 teardown()
@@ -741,6 +749,123 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// teardown must not soften a step that no longer exists.
     private var dimmingAlreadyTravelled = false
 
+    // MARK: The shrunk desktop, held
+
+    /// Frame-measured on device (2026-12-20, every entry in
+    /// the recording): the dock's blurred icons stood some
+    /// 16 of 720 pixels nearer the middle while the cover
+    /// stood -- the system zoom's own shrink of the
+    /// presenting desktop, a scale of about 0.95 about the
+    /// centre -- and snapped back to full size in the single
+    /// frame the unanimated teardown gave the root back, at
+    /// rest under settled cards. That snap is the background
+    /// flash: not brightness (the ground's tone already
+    /// travelled), geometry. The desktop should simply stay
+    /// as the app left it until the person goes back to it.
+    ///
+    /// So the shrink is taken over, once, in the frame the
+    /// system lets it go: one transform on the root view
+    /// (icons, dock and search capsule together, as the
+    /// system had them; the wallpaper and the one blur layer
+    /// stand outside the root and are not touched), no
+    /// screenshot, no second blur, no standing work at all --
+    /// the quarantine's own short-lived link, already running
+    /// until the teardown, is what notices the cover gone
+    /// before that frame renders. It leaves on a spring when
+    /// the ground is tapped or the last card goes, and in the
+    /// same unanimated transaction as the cards when an app
+    /// takes the glass (the desktop is under it either way).
+    /// The desktop's own door never quarantines a cover, so a
+    /// desktop that was never shrunk is never shrunk here.
+    /// Touches need nothing: the cards' window takes them
+    /// while it stands, and UIKit hit-tests a transformed
+    /// root through its transform on the way back.
+    private weak var desktopRoot: UIView?
+    private weak var desktopWindow: UIWindow?
+    /// Where the root really stood under the system, last
+    /// sane reading before the teardown, where its
+    /// presentation layers will swear to one. They may not --
+    /// the zoom's transform has answered full-screen here
+    /// before -- and then the measured 0.95 about the centre
+    /// stands in, said plainly as a measurement of this
+    /// system, not a promise about every one.
+    private var desktopShrunkRect: CGRect?
+    private var desktopShrinkHeld = false
+    private var desktopShrinkReleasing = false
+    private var coverTeardownStarted = false
+
+    private func noteDesktopShrink() {
+        guard let root = desktopRoot, let window = desktopWindow,
+              root.window === window, window.bounds.width > 8,
+              let rect = HomeAppSwitcher.presentationRect(of: root, in: window)
+        else { return }
+        let scale = rect.width / window.bounds.width
+        guard scale >= 0.88, scale < 0.995,
+              abs(rect.midX - window.bounds.midX) <= 40,
+              abs(rect.midY - window.bounds.midY) <= 40 else { return }
+        desktopShrunkRect = rect
+    }
+
+    /// The system has let the root go: its shrink, ours now,
+    /// in this same frame. Once only, and only for a cover
+    /// whose teardown actually started.
+    private func holdDesktopShrink() {
+        // Never over a cover still standing: the system has
+        // the shrink then, and ours on top of it would shrink
+        // the desktop twice.
+        guard coverTeardownStarted, !desktopShrinkHeld, !desktopShrinkReleasing,
+              quarantineCover?.window == nil,
+              let root = desktopRoot, let window = desktopWindow,
+              root.window === window, window.bounds.width > 8 else { return }
+        let rect = desktopShrunkRect
+        let scale = rect.map { min(max($0.width / window.bounds.width, 0.88), 0.98) } ?? 0.95
+        let offset = rect.map {
+            CGPoint(x: min(max($0.midX - window.bounds.midX, -40), 40),
+                    y: min(max($0.midY - window.bounds.midY, -40), 40))
+        } ?? .zero
+        root.transform = CGAffineTransform(scaleX: scale, y: scale)
+            .concatenating(CGAffineTransform(translationX: offset.x, y: offset.y))
+        desktopShrinkHeld = true
+        LCNavLog("[LCNav] switcher desktop shrink held: scale=%.3f from=%@",
+                 scale, rect != nil ? "presentation" : "measured")
+    }
+
+    /// Back to full size. With a duration it springs there
+    /// while the cards leave (damping under 1 a touch, as the
+    /// system's own return settles; the model is identity
+    /// from the first frame, so nothing can be left shrunk by
+    /// a teardown landing mid-spring). Without one it is
+    /// identity in the caller's transaction.
+    func releaseDesktopShrink(duration: TimeInterval?) {
+        guard desktopShrinkHeld, let root = desktopRoot else {
+            desktopShrinkHeld = false
+            return
+        }
+        desktopShrinkHeld = false
+        guard let duration, duration > 0 else {
+            root.transform = .identity
+            return
+        }
+        desktopShrinkReleasing = true
+        UIView.animate(withDuration: duration, delay: 0,
+                       usingSpringWithDamping: 0.92, initialSpringVelocity: 0,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            root.transform = .identity
+        } completion: { [weak self] _ in
+            self?.desktopShrinkReleasing = false
+        }
+    }
+
+    /// The teardown is starting, in the caller's breath: the
+    /// shrink's last reading taken while the system still has
+    /// it, the dimming softened as before, and the link told
+    /// to take the shrink over the frame the cover leaves.
+    func noteCoverTeardownStarting() {
+        noteDesktopShrink()
+        coverTeardownStarted = true
+        softenCoverTeardown()
+    }
+
     /// Hides, in the caller's transaction, every subview of the
     /// lowest container the cover and the desktop share except
     /// the desktop's own branch, the wallpaper and the one blur
@@ -785,6 +910,9 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         }) else { return }
         quarantineContainer = container
         quarantineCover = coverView
+        desktopRoot = root
+        desktopWindow = window
+        noteDesktopShrink()
         let hidSibling = applyQuarantine()
         LCNavLog("[LCNav] switcher quarantine: container=%@ hid=%d sibling=%@ views=%@",
                  NSStringFromClass(type(of: container)), quarantined.count,
@@ -813,7 +941,20 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         quarantineLink = link
     }
 
-    @objc private func quarantineTick() { _ = applyQuarantine() }
+    @objc private func quarantineTick() {
+        _ = applyQuarantine()
+        // The same short-lived link, nothing new standing:
+        // the shrink's reading kept current while the system
+        // springs back, then taken over in the very frame the
+        // cover leaves the window -- a display link runs
+        // before that frame renders, so the desktop is never
+        // seen at full size under the cards.
+        if coverTeardownStarted {
+            if quarantineCover?.window == nil { holdDesktopShrink() }
+        } else {
+            noteDesktopShrink()
+        }
+    }
 
     /// One pass: hide every non-exempt subview of the container
     /// not already recorded. True where a sibling besides the
@@ -849,6 +990,9 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// the cards, and is given back only when the switcher
     /// itself is torn down (`tearDown`).
     func endQuarantine() {
+        // A cover that outstood its deadline still hands its
+        // shrink over here, before the cards answer a touch.
+        holdDesktopShrink()
         quarantineLink?.invalidate()
         quarantineLink = nil
         guard let container = quarantineContainer else { return }
@@ -1298,6 +1442,11 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// Everything lent given back and everything swiped away closed, so
     /// no picture, card or half-closed app outlives the window.
     func tearDown() {
+        // Unanimated exits (an app whole on the glass, a peek
+        // retreated) give the desktop back in this same
+        // transaction; a spring already carrying it home is
+        // left to land -- its model is identity already.
+        if desktopShrinkHeld { releaseDesktopShrink(duration: nil) }
         restoreQuarantine()
         for card in departing {
             card.releasePicture()
@@ -1319,6 +1468,9 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // mid-animation or mid-drag must not put the cards back
         // where they were.
         guard view.bounds.size != laidOutSize, view.bounds.width > 0, view.bounds.height > 0 else { return }
+        // A screen that changed shape: a shrink measured on
+        // the old one is nobody's geometry any more.
+        if laidOutSize != .zero, desktopShrinkHeld { releaseDesktopShrink(duration: nil) }
         laidOutSize = view.bounds.size
         metrics = makeMetrics()
         drag = min(max(drag, 0), maxDrag)
@@ -1550,12 +1702,21 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         overlay.addSubview(copy)
         let scale = start.width / view.bounds.width
         overlay.layer.cornerCurve = .continuous
-        // The card's own radius, kept on the glass the whole
-        // way up: in layer units it starts divided by the scale
-        // and is animated back to itself as the scale reaches 1,
-        // so what shows never squares off and never jumps to the
-        // screen's radius. At the full screen the hardware's own
-        // corners take over when the real app replaces the still.
+        // The card's own radius on the glass at the tap, in
+        // layer units divided by the scale. Where it ends is
+        // the fix, frame-measured 2026-12-20: kept at the
+        // card's radius at the full screen, the still stood
+        // exact in geometry (edges identical to the live app
+        // to the pixel) but with the light blurred desktop
+        // showing in its four corners, and the handoff cut
+        // those corners to the app in one frame -- corner
+        // brightness 23 to 9 in the recording, every tap, the
+        // whole of the flash that was left. The live app fills
+        // the rectangle and the hardware rounds it, so the
+        // still must arrive filling it too: the radius
+        // travels to nothing, eased in so nearly all of the
+        // squaring happens in the last stretch, where the
+        // picture is already the screen's shape.
         let cardRadius = min(max(start.width * (42 / 281), 16), 48)
         overlay.layer.cornerRadius = cardRadius / max(scale, 0.1)
         overlay.transform = CGAffineTransform(scaleX: scale, y: start.height / view.bounds.height)
@@ -1582,23 +1743,29 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         growthShadow.alpha = card.pictureAlpha
         view.addSubview(growthShadow)
         view.addSubview(overlay)
-        card.isHidden = true
+        // The picture alone steps aside for its copy, never
+        // the card whole: hiding the card took its icon and
+        // name off the glass in the tap's own frame, a pop
+        // plain in the recording before anything had moved.
+        // The header stands where it stood and fades in the
+        // growing spring below, as iOS lets the name go.
+        card.hidePictureForGrowth()
         LCNavLog("[LCNav] switcher card growing from %.0f,%.0f %.0fx%.0f",
                  start.origin.x, start.origin.y, start.width, start.height)
 
         let corners = CABasicAnimation(keyPath: "cornerRadius")
         corners.fromValue = overlay.layer.cornerRadius
-        corners.toValue = cardRadius
-        corners.duration = 0.42
-        corners.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        overlay.layer.cornerRadius = cardRadius
+        corners.toValue = 0
+        corners.duration = 0.46
+        corners.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        overlay.layer.cornerRadius = 0
         overlay.layer.add(corners, forKey: "lcCardCorners")
         let shadowCorners = CABasicAnimation(keyPath: "cornerRadius")
         shadowCorners.fromValue = growthShadow.layer.cornerRadius
-        shadowCorners.toValue = cardRadius
-        shadowCorners.duration = 0.42
-        shadowCorners.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        growthShadow.layer.cornerRadius = cardRadius
+        shadowCorners.toValue = 0
+        shadowCorners.duration = 0.46
+        shadowCorners.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        growthShadow.layer.cornerRadius = 0
         growthShadow.layer.add(shadowCorners, forKey: "lcCardCorners")
         // The rest of the stack leaves the way it stands, in
         // the growing picture's own spring below -- never faded
@@ -1632,6 +1799,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             for other in self.cards where other !== card {
                 other.applyCardTransform()
             }
+            card.setHeaderAlpha(0, icon: 0)
         } completion: { [weak self] _ in
             guard let self else { return }
             // The picture is the screen, and the cards stand
@@ -1645,18 +1813,24 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             // window or screen is on the glass (plus a beat for
             // its first frame), and a real failure puts the
             // switcher back exactly as it stood.
+            // The still is the whole rectangle now, corners and
+            // all, so the held desktop shrink goes back unseen
+            // before the real screen is presented over the root:
+            // no cover is ever raised over a root we transformed,
+            // and its icon geometry is the ordinary one.
+            self.releaseDesktopShrink(duration: nil)
             openReal()
             let began = Date()
             var retries = 0
             func poll() {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
                     guard let self, self.isOpeningCard else { return }
                     let elapsed = Date().timeIntervalSince(began)
                     if settled?() == true {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                             guard self.isOpeningCard else { return }
                             // Still up after standing under the still
-                            // for 0.12s -- its first live frames are
+                            // for 0.08s -- its first live frames are
                             // committed, not merely in a window. If
                             // it went away meanwhile, keep polling
                             // (and the failure path) instead of
@@ -1666,9 +1840,9 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                             // One transaction, no fade: the still at
                             // identity is the full screen at the real
                             // window's own geometry, alpha 1, its
-                            // corners the card's travelled radius, and
-                            // the real window has stood whole under it
-                            // for 0.12s. Fading the still over 0.20s
+                            // corners filled as the app fills them, and
+                            // the real window has stood whole under it.
+                            // Fading the still over 0.20s
                             // showed both copies at once wherever the
                             // live content had moved on from the
                             // picture (glass bars, a clock) and walked
@@ -1692,7 +1866,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                         LCNavLog("[LCNav] switcher card growth: open failed, cards restored")
                         overlay.removeFromSuperview()
                         growthShadow.removeFromSuperview()
-                        card.isHidden = false
+                        card.restorePictureAfterGrowth()
+                        // The cards stand again, so the desktop
+                        // under them stands as the app left it.
+                        self.holdDesktopShrink()
                         self.isOpeningCard = false
                         self.touchShield.isHidden = !self.isInteractionLocked
                         // The neighbours back in from whichever
@@ -1703,17 +1880,25 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                         UIView.animate(withDuration: 0.30, delay: 0,
                                        usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
                                        options: [.beginFromCurrentState]) {
-                            for other in self.cards {
-                                other.alpha = 1
-                                other.applyCardTransform()
-                            }
+                            for other in self.cards { other.alpha = 1 }
+                            // The stack whole, so the chosen card's
+                            // header comes back at exactly the
+                            // alphas the stack had it at.
+                            self.layoutStack()
                         }
                     } else {
                         poll()
                     }
                 }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { poll() }
+            // No beat before asking: the still standing frozen
+            // at the full screen is itself what the eye catches
+            // (a paused video, then life), and the old 0.12s
+            // here plus the poll's own beats held it some 0.3s
+            // after landing for nothing -- the real window is
+            // still rechecked standing under the still before
+            // the handoff, which is the part that matters.
+            poll()
         }
         return true
     }
@@ -1859,6 +2044,18 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// from a card behind starts exactly as bright as the card
     /// stood instead of stepping up to opaque at the tap.
     var pictureAlpha: CGFloat { pictureView.alpha }
+
+    /// The picture and its shadow aside while a copy of them
+    /// grows (see `grow`): the header is not theirs to take.
+    func hidePictureForGrowth() {
+        pictureView.isHidden = true
+        shadowView.isHidden = true
+    }
+
+    func restorePictureAfterGrowth() {
+        pictureView.isHidden = false
+        shadowView.isHidden = false
+    }
 
     /// A copy of this card's picture to grow into the app, or
     /// nil where there is none or it is not the screen's shape
