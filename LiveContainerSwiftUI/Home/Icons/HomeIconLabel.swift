@@ -13,31 +13,52 @@ struct HomeIconLabel: View {
     /// The name, shown as it is.
     let title: String
     /// The dot standing before the name, when the app carries one
-    /// (HomeIconDots): new, updated, or a small window minimized.
+    /// (HomeIconDots): new, updated, or open in a small window.
     /// Nil — every other icon, and an app with nothing to say —
     /// draws the name exactly as it always did.
     var dot: HomeIconDot? = nil
 
     @Environment(WallpaperStore.self) private var wallpaper
 
+    /// The dot's width and the gap it keeps from the name: what it
+    /// hangs into, on the name's left.
+    private static let dotRoom = 12.0
+
     var body: some View {
-        // Dot and name as one group, centred together under the
-        // icon as iOS centres them: the name gives up the dot's
-        // width and shifts over, rather than the dot hanging off a
-        // name still centred on its own. A name too long for its
-        // column truncates as before, the dot keeping its size.
-        HStack(spacing: 4) {
-            if let dot {
-                Circle()
-                    .fill(dot.color)
-                    // About two thirds of the name's cap height, as
-                    // in the reference screenshot.
-                    .frame(width: 8, height: 8)
-                    .shadow(color: wallpaper.image == nil ? .clear : HomeDesign.labelShadow, radius: HomeDesign.labelShadowRadius, y: 0.5)
-                    .accessibilityHidden(true)
+        // The name is centred on the icon exactly as it is with no
+        // dot at all, and the dot hangs off its left end, outside
+        // the layout — an overlay, so it takes no part in the
+        // centring and never pushes the name over, as in the iOS
+        // reference. It hugs the words actually shown: the overlay
+        // is anchored to the text's own frame, so a short name
+        // carries it close in and a truncated one at the cut text's
+        // left end. While a dot stands, the name gives up the dot's
+        // room on both sides alike — symmetric, so its centre never
+        // moves; only a name long enough to truncate notices, and
+        // it truncates a little sooner rather than the dot running
+        // into the neighbouring column or off the screen's edge.
+        name
+            .overlay(alignment: .leading) {
+                if let dot {
+                    Circle()
+                        .fill(dot.color)
+                        // About two thirds of the name's cap height,
+                        // as in the reference screenshot.
+                        .frame(width: 8, height: 8)
+                        .shadow(color: wallpaper.image == nil ? .clear : HomeDesign.labelShadow, radius: HomeDesign.labelShadowRadius, y: 0.5)
+                        // Out of the text's frame altogether: the
+                        // dot's 8 and a 4 gap to the first letter.
+                        .offset(x: -Self.dotRoom)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
             }
-            name
-        }
+            .padding(.horizontal, dot == nil ? 0 : Self.dotRoom)
+            // The dot fades in and out on the one change that brings
+            // or takes it — no timer, nothing running between. A
+            // long name's truncation eases with it, its centre
+            // still; a short name does not move at all.
+            .animation(.easeInOut(duration: 0.25), value: dot)
     }
 
     private var name: some View {

@@ -2697,6 +2697,31 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }];
 }
 
+// The window's mode, noted where it changes: the green dot before
+// the app's desktop name (HomeIconDots) stands exactly while the
+// window is a small one, and entering or leaving a split half —
+// by the picker, a drag, a partner closing — refreshed nothing
+// before, so a dot read only on the dock's other refreshes would
+// have outlived the mode it named. Both setters ask for that same
+// refresh on a real change and nothing more; it reads the windows
+// on the next turn of the main run loop, so a change that sets the
+// slot and the maximized flag together is read once, settled, and
+// a mode that did not change costs nothing. Init writes the ivars
+// directly, before the window is in the dock's list; being added
+// there runs the refresh that first reads it.
+
+- (void)setIsMaximized:(BOOL)isMaximized {
+    if (_isMaximized == isMaximized) return;
+    _isMaximized = isMaximized;
+    [[MultitaskDockManager shared] refreshWindowVisibility];
+}
+
+- (void)setSnapSlot:(NSInteger)snapSlot {
+    if (_snapSlot == snapSlot) return;
+    _snapSlot = snapSlot;
+    [[MultitaskDockManager shared] refreshWindowVisibility];
+}
+
 #pragma mark - System zoom open / close (full screen)
 //
 // One state machine for a full-screen window, the Settings/app-source way: the
@@ -4267,6 +4292,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // actually gone too (appSceneVCAppDidExit:).
     [self refreshSplitDivider];
     _isAppTerminationRequested = true;
+    // Dead from here (lc_isDead), whatever the exit report's
+    // timing: the green dot before its desktop name goes with
+    // the close itself, not whenever the process is heard from.
+    [[MultitaskDockManager shared] refreshWindowVisibility];
     if ([_appSceneVC isAppRunning]) {
         [_appSceneVC terminate];
     } else {

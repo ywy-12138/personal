@@ -5,10 +5,13 @@
 //  The small dot iOS stands before an app's name: yellow while a
 //  newly installed app has never been opened, blue while an updated
 //  one has not been opened since the update, and — this container's
-//  own — green while the app's small window sits minimized, so the
-//  desktop says at a glance which icons hold a window put away.
-//  Opening the app takes the yellow or blue away for good; the
-//  green follows the window and goes when it comes back or closes.
+//  own — green the whole while the app stands open in a small
+//  window, in use beside the desktop or put away minimized, so
+//  the desktop says at a glance which icons hold a small window
+//  still running. Opening the app takes the yellow or blue away
+//  for good; the green follows the window and goes only when it
+//  closes, or stops being a small window (full screen, a split
+//  half — those carry no dot).
 //
 
 import SwiftUI
@@ -19,8 +22,9 @@ enum HomeIconDot {
     case newApp
     /// Updated and not opened since.
     case updated
-    /// Its small window is minimized right now.
-    case minimizedSmallWindow
+    /// It stands open in a small window right now, showing or
+    /// minimized.
+    case smallWindowOpen
 
     var color: Color {
         switch self {
@@ -31,7 +35,7 @@ enum HomeIconDot {
             // The light sky blue of the reference screenshot, not the
             // deeper system blue: over a wallpaper the deep one sinks.
             Color(red: 0.36, green: 0.80, blue: 0.99)
-        case .minimizedSmallWindow:
+        case .smallWindowOpen:
             Color(red: 0.19, green: 0.82, blue: 0.35)
         }
     }
@@ -45,10 +49,10 @@ enum HomeIconDot {
 /// (`bundleId:relativeBundlePath`, the key the layout itself uses,
 /// so two copies of one bundle id keep their own dots), and survive
 /// a restart until the app is opened. The green is never saved: it
-/// is the set of containers whose small window is minimized this
+/// is the set of containers standing open in a small window this
 /// minute, handed over by `MultitaskDockManager` on the same
-/// visibility refresh its dock already runs whenever a window is
-/// minimized, brought back or closed.
+/// visibility refresh its dock already runs whenever a window
+/// opens, is minimized, brought back, changes mode or closes.
 @MainActor
 @Observable
 final class HomeIconDotStore {
@@ -67,24 +71,24 @@ final class HomeIconDotStore {
     @ObservationIgnored private let storageKey = "LCHomeIconDots"
 
     private var marks: [String: Mark]
-    /// Containers (window uuids) whose small window is minimized.
-    private var minimizedSmallWindowContainers: Set<String> = []
+    /// Containers (window uuids) open in a small window.
+    private var smallWindowContainers: Set<String> = []
 
     private init() {
         let saved = defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
         marks = saved.compactMapValues(Mark.init(rawValue:))
     }
 
-    /// The dot for an app, or nil. A minimized small window wins:
+    /// The dot for an app, or nil. An open small window wins:
     /// it is the state of this minute, and in practice the two
     /// never meet — opening the window already took the yellow or
     /// blue away, and a running app cannot be updated under it.
     /// Were they to meet anyway, closing the window would simply
     /// uncover the mark again.
     func dot(for app: LCAppModel) -> HomeIconDot? {
-        if !minimizedSmallWindowContainers.isEmpty,
-           app.uiContainers.contains(where: { minimizedSmallWindowContainers.contains($0.folderName) }) {
-            return .minimizedSmallWindow
+        if !smallWindowContainers.isEmpty,
+           app.uiContainers.contains(where: { smallWindowContainers.contains($0.folderName) }) {
+            return .smallWindowOpen
         }
         guard let key = app.homeKey, let mark = marks[key] else {
             return nil
@@ -143,14 +147,14 @@ final class HomeIconDotStore {
         }
     }
 
-    // MARK: - Minimized small windows
+    // MARK: - Open small windows
 
-    /// The window manager's latest reading of which small windows
-    /// sit minimized. Assigned only on a real change, so the icons
-    /// reading it redraw for a dot appearing or going, never for
-    /// a refresh that found everything as it was.
-    func noteMinimizedSmallWindows(_ containers: Set<String>) {
-        guard containers != minimizedSmallWindowContainers else { return }
-        minimizedSmallWindowContainers = containers
+    /// The window manager's latest reading of which apps stand
+    /// open in a small window. Assigned only on a real change, so
+    /// the icons reading it redraw for a dot appearing or going,
+    /// never for a refresh that found everything as it was.
+    func noteSmallWindowsOpen(_ containers: Set<String>) {
+        guard containers != smallWindowContainers else { return }
+        smallWindowContainers = containers
     }
 }

@@ -175,9 +175,10 @@ struct NCSourcesView: View {
     @State private var showManage = false
     // The Downloads segment exists while Settings > Source Management has it on.
     @AppStorage("LCDownloadsPageEnabled") private var downloadsPageEnabled = true
-    // Settings > Sources > App List Dynamic Colors, on as vaeann
-    // ships it. Off, no palette is ever asked for (see
-    // NCSourceDynamicColor) and the cards are the plain ones.
+    // Settings > Sources > App List Dynamic Colors, on as
+    // LiveContainer ships it: each card wears its own icon's
+    // color (NCSourceDynamicColor). Off, no color is ever asked
+    // for and the cards are the plain ones.
     @AppStorage(NCSourceDynamicColors.defaultsKey) private var dynamicColors = true
     @Environment(\.colorScheme) private var colorScheme
     /// Saved packages, for the downloads segment's count in the picker.
@@ -506,30 +507,34 @@ struct NCSourcesView: View {
             }
     }
 
-    /// An app's card palette while dynamic colors are on, nil
-    /// while they are off — the off path computes nothing.
-    private func cardPalette(for bundleID: String) -> NCSourceCardPalette? {
-        dynamicColors ? NCSourceCardPalette.palette(for: bundleID) : nil
-    }
-
-    /// The card's ground: vaeann's half-strength color over the
-    /// system background (opaque, so the grouped canvas behind
-    /// the list never greys it and scrolling composites no
-    /// translucency), or the plain grouped card.
-    @ViewBuilder
+    /// The card's ground: the plain grouped card, with the
+    /// icon's color at half strength over the system background
+    /// laid over it when there is one (opaque, so the grouped
+    /// canvas behind the list never greys it and scrolling
+    /// composites no translucency). One shape either way, so a
+    /// color arriving after its icon fades in instead of the
+    /// card changing under the eye in a frame.
     private func cardBackground(_ palette: NCSourceCardPalette?) -> some View {
-        if let palette {
-            Color(uiColor: .systemBackground)
-                .overlay(palette.primary.opacity(0.5))
-        } else {
-            Color(uiColor: .secondarySystemGroupedBackground)
-        }
+        Color(uiColor: .secondarySystemGroupedBackground)
+            .overlay {
+                if let palette {
+                    Color(uiColor: .systemBackground)
+                        .overlay(palette.primary.opacity(0.5))
+                        .transition(.opacity)
+                }
+            }
     }
 
     private func appCard(_ app: AltStoreSourceApp, sourceName: String, sourceAddress: String) -> some View {
-        let palette = cardPalette(for: app.bundleIdentifier)
+        NCSourceIconColors(iconURL: app.iconURL, isEnabled: dynamicColors) { palette in
+            appCardContent(app, sourceName: sourceName, sourceAddress: sourceAddress, palette: palette)
+        }
+    }
+
+    private func appCardContent(_ app: AltStoreSourceApp, sourceName: String, sourceAddress: String, palette: NCSourceCardPalette?) -> some View {
         // The name keeps the label color; the smaller text takes
-        // the card's own readable shade, as vaeann's banner does.
+        // the card's own readable shade, as the old app list's
+        // banner does.
         let secondary = palette?.secondaryText(dark: colorScheme == .dark) ?? Color.secondary
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 13) {
@@ -656,7 +661,12 @@ struct NCSourcesView: View {
     }
 
     private func updateCard(_ item: NCSourceUpdate) -> some View {
-        let palette = cardPalette(for: item.id)
+        NCSourceIconColors(iconURL: item.app.iconURL, isEnabled: dynamicColors) { palette in
+            updateCardContent(item, palette: palette)
+        }
+    }
+
+    private func updateCardContent(_ item: NCSourceUpdate, palette: NCSourceCardPalette?) -> some View {
         let secondary = palette?.secondaryText(dark: colorScheme == .dark) ?? Color.secondary
         return HStack(spacing: 13) {
             NCSourceAppIcon(url: item.app.iconURL, tint: item.app.tintColor, size: 52)
@@ -828,22 +838,47 @@ struct NCSourcesView: View {
 }
 
 /// An app's icon in a source row: the rounded square an icon would use, with
-/// the source's tint behind it while it loads.
+/// the source's tint behind it while it loads. Drawn from
+/// `NCSourceIconLoader` rather than AsyncImage, so the picture and the
+/// card's color are one download between them and an icon already decoded
+/// is there on the row's first frame instead of after a spinner.
 struct NCSourceAppIcon: View {
     let url: URL?
     var tint: Color?
     var size: CGFloat = 44
 
+    /// What has arrived, kept with the address it belongs to: a row whose
+    /// icon changes under it never shows the old one, and a failure is
+    /// remembered for as long as the row stands, so scrolling does not
+    /// ask a dead server again every time the row is drawn. A row built
+    /// again asks again.
+    private struct Loaded {
+        let url: URL
+        let image: UIImage?
+    }
+
+    @State private var loaded: Loaded?
+
+    init(url: URL?, tint: Color? = nil, size: CGFloat = 44) {
+        self.url = url
+        self.tint = tint
+        self.size = size
+        _loaded = State(initialValue: url.flatMap { url in
+            NCSourceIconLoader.cachedImage(for: url).map { Loaded(url: url, image: $0) }
+        })
+    }
+
     var body: some View {
-        AsyncImage(url: url) { phase in
-            switch phase {
-            case .success(let image):
-                image
+        Group {
+            if loaded?.url == url, let image = loaded?.image {
+                Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-            case .failure:
+            } else if url == nil || loaded?.url == url {
+                // No icon to load, or one that did not: the plain
+                // placeholder, with no spinner standing forever.
                 placeholder
-            default:
+            } else {
                 placeholder
                     .overlay(ProgressView().controlSize(.small))
             }
@@ -854,6 +889,12 @@ struct NCSourceAppIcon: View {
             RoundedRectangle(cornerRadius: size * HomeDesign.iconCornerFraction, style: .continuous)
                 .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
         )
+        .task(id: url) {
+            guard let url, loaded?.url != url else { return }
+            let image = await NCSourceIconLoader.image(for: url)
+            guard !Task.isCancelled else { return }
+            loaded = Loaded(url: url, image: image)
+        }
     }
 
     private var placeholder: some View {
@@ -864,4 +905,3 @@ struct NCSourceAppIcon: View {
             )
     }
 }
-

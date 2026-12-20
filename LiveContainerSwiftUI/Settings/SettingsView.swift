@@ -85,6 +85,10 @@ final class SettingsNavigationStore {
         }
         path = newPath
         LCNavLog("[LCNav] settings path = %@", describedPath)
+        // Bounded diagnostic, once per screen birth: whether the
+        // first page's slide is actually running 80ms after this
+        // write (HomeBuiltInScreenKeepAlive.noteFirstPush).
+        if !newPath.isEmpty { HomeBuiltInScreenKeepAlive.noteFirstPush(id: "settings") }
     }
 
     /// The cover started to leave (`viewWillDisappear`, before

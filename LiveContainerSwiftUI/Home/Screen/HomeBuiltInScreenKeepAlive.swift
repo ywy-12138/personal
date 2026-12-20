@@ -124,6 +124,35 @@ enum HomeBuiltInScreenKeepAlive {
     /// the card says so itself, everything else is the icon's
     /// own call (dock and folder included).
     private static var nextEntry = "icon"
+    /// Screens whose graph was born in the cover now standing:
+    /// made in `makeUIViewController`, first built in a window
+    /// inside the zoom transition, and never yet through the
+    /// park-and-reattach every later open goes through. That is
+    /// the one structural difference left between a first open
+    /// (first page flashes in, device 2026-12-21, freeze and
+    /// priming already in) and a later one (slides): no
+    /// animation suppression stands anywhere on this path (no
+    /// `performWithoutAnimation`, no disabled `CATransaction`
+    /// left open, no `disablesAnimations` but the unanimated
+    /// close under the cards), the path is frozen until
+    /// `viewDidAppear` so no tap lands inside the transition,
+    /// and Settings pushes by `NavigationLink(value:)` where
+    /// Sources writes its path by hand, so the write's form is
+    /// not the common factor either. What is common is a
+    /// navigation controller SwiftUI stood up during a
+    /// presentation transition and has never taken down and
+    /// stood back up. `noteArrival` gives it exactly that one
+    /// cycle, once, under a snapshot.
+    private static var bornThisCover: Set<String> = []
+    /// When the cover last stood whole, and whether the first
+    /// push after a screen's birth has been logged: the bounded
+    /// diagnostic that convicts what is left if a first page
+    /// still flashes (a transition coordinator standing 80ms
+    /// after the path write is an animation running; none, with
+    /// the check itself arriving late, is the destination's
+    /// first build eating the animation whole).
+    private static var arrivedAt: [String: Date] = [:]
+    private static var firstPushLogged: Set<String> = []
 
     static func noteEntry(_ entry: String) {
         nextEntry = entry
@@ -166,6 +195,8 @@ enum HomeBuiltInScreenKeepAlive {
         made.view.frame = MainWindow.window?.bounds ?? UIScreen.main.bounds
         made.view.layoutIfNeeded()
         controllers[id] = made
+        bornThisCover.insert(id)
+        firstPushLogged.remove(id)
         LCNavLog("[LCNav] keepalive created id=%@ entry=%@ primed=%.0fx%.0f navDepth=%d",
                  id, entry, made.view.frame.width, made.view.frame.height,
                  navigationController(of: made)?.viewControllers.count ?? -1)
@@ -181,6 +212,7 @@ enum HomeBuiltInScreenKeepAlive {
     /// here: its card cannot be swiped while it is up.
     static func forget(id: String) {
         leftStacks[id] = nil
+        bornThisCover.remove(id)
         // Settings' place is data outside its hierarchy now
         // (SettingsNavigationStore), so the card going must clear
         // that too — before the guard, because the path can stand
@@ -270,13 +302,93 @@ enum HomeBuiltInScreenKeepAlive {
     /// window at the glass's size, would be the stack's own
     /// making and not the transition's, and the next round
     /// should not have to guess which.
-    static func noteArrival(id: String) {
-        guard let kept = controllers[id] else { return }
+    /// Returns true when the first-arrival cycle below has taken
+    /// the unfreeze over, so the container does not hand the path
+    /// to the hand mid-cycle.
+    @discardableResult
+    static func noteArrival(id: String, in container: UIViewController) -> Bool {
+        guard let kept = controllers[id] else { return false }
+        arrivedAt[id] = Date()
         let nav = navigationController(of: kept)
-        LCNavLog("[LCNav] keepalive arrived id=%@ navDepth=%d navInWindow=%@ size=%.0fx%.0f",
-                 id, nav?.viewControllers.count ?? -1,
+        LCNavLog("[LCNav] keepalive arrived id=%@ born=%@ navDepth=%d navInWindow=%@ coordinator=%@ animations=%@ size=%.0fx%.0f",
+                 id, bornThisCover.contains(id) ? "yes" : "no",
+                 nav?.viewControllers.count ?? -1,
                  nav?.viewIfLoaded?.window != nil ? "yes" : "NO",
+                 container.transitionCoordinator != nil ? "standing" : "none",
+                 UIView.areAnimationsEnabled ? "on" : "OFF",
                  kept.view.frame.width, kept.view.frame.height)
+        // The one cycle a later open has always had and a first
+        // open never has (see `bornThisCover`): parked out of the
+        // window for a single runloop turn, then attached again
+        // exactly as the next cover would attach it, so the
+        // navigation controller SwiftUI stood up inside the zoom
+        // is taken down and stood back up at rest before the hand
+        // can push over it. Under a snapshot of itself, interaction
+        // off for that one turn, path still frozen throughout, so
+        // nothing is seen, no tap is refused, and the place (root,
+        // the only place a newborn screen can stand) cannot move.
+        // Once per screen per run, one snapshot dropped in the
+        // same turn it was taken, no timer standing.
+        guard bornThisCover.contains(id),
+              (nav?.viewControllers.count ?? 0) <= 1,
+              container.viewIfLoaded?.window != nil,
+              let still = kept.view.snapshotView(afterScreenUpdates: false)
+        else { return false }
+        bornThisCover.remove(id)
+        still.frame = container.view.bounds
+        still.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.view.addSubview(still)
+        container.view.isUserInteractionEnabled = false
+        park(id: id, from: container)
+        DispatchQueue.main.async {
+            defer {
+                still.removeFromSuperview()
+                container.view.isUserInteractionEnabled = true
+            }
+            // Gone inside the one turn: the screen stays parked,
+            // which is where a closed cover leaves it anyway, and
+            // the path stays frozen for the next arrival.
+            guard container.viewIfLoaded?.window != nil else {
+                LCNavLog("[LCNav] keepalive first-arrival cycle dropped id=%@: cover already gone", id)
+                return
+            }
+            attach(id: id, to: container)
+            container.view.layoutIfNeeded()
+            arrivedAt[id] = Date()
+            let nav = controllers[id].flatMap { navigationController(of: $0) }
+            LCNavLog("[LCNav] keepalive first-arrival cycle done id=%@ navDepth=%d navInWindow=%@ animations=%@",
+                     id, nav?.viewControllers.count ?? -1,
+                     nav?.viewIfLoaded?.window != nil ? "yes" : "NO",
+                     UIView.areAnimationsEnabled ? "on" : "OFF")
+            if id == "settings" { SettingsNavigationStore.shared.unfreeze() }
+            if id == "sources" { SourcesNavigationStore.shared.unfreeze() }
+        }
+        return true
+    }
+
+    /// The first page pushed after a screen's birth, logged once
+    /// with one bounded check 80ms later (see `arrivedAt`): a
+    /// coordinator standing then is the slide running; none is a
+    /// push UIKit never animated, and the check's own lateness
+    /// says whether the main thread was busy building the page
+    /// through the animation instead.
+    static func noteFirstPush(id: String) {
+        guard !firstPushLogged.contains(id) else { return }
+        firstPushLogged.insert(id)
+        let written = Date()
+        let sinceArrival = arrivedAt[id].map { written.timeIntervalSince($0) } ?? -1
+        let nav = controllers[id].flatMap { navigationController(of: $0) }
+        LCNavLog("[LCNav] keepalive first push id=%@ sinceArrival=%.2fs navDepth=%d navInWindow=%@ animations=%@",
+                 id, sinceArrival, nav?.viewControllers.count ?? -1,
+                 nav?.viewIfLoaded?.window != nil ? "yes" : "NO",
+                 UIView.areAnimationsEnabled ? "on" : "OFF")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            let nav = controllers[id].flatMap { navigationController(of: $0) }
+            LCNavLog("[LCNav] keepalive first push +%.0fms id=%@ navDepth=%d coordinator=%@",
+                     Date().timeIntervalSince(written) * 1000, id,
+                     nav?.viewControllers.count ?? -1,
+                     nav?.transitionCoordinator != nil ? "RUNNING" : "none")
+        }
     }
 
     // MARK: The stack, in UIKit's own terms
@@ -510,14 +622,16 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         // hand can push anything: the stack a first page slides
         // over is never one still settling out of the zoom.
         view.layoutIfNeeded()
-        HomeBuiltInScreenKeepAlive.noteArrival(id: id)
+        let cycleTookUnfreeze = HomeBuiltInScreenKeepAlive.noteArrival(id: id, in: self)
         // Fully arrived: Settings' path is the hand's again. Here
         // and not at will-appear, so a graph stood back up during
         // the zoom cannot empty the binding on its way in. A
         // cancelled dismissal lands here too, so a swipe taken
         // back never leaves the path frozen.
-        if id == "settings" { SettingsNavigationStore.shared.unfreeze() }
-        if id == "sources" { SourcesNavigationStore.shared.unfreeze() }
+        if !cycleTookUnfreeze {
+            if id == "settings" { SettingsNavigationStore.shared.unfreeze() }
+            if id == "sources" { SourcesNavigationStore.shared.unfreeze() }
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {

@@ -41089,13 +41089,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "下载中..."
+            "value": "正在下载..."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "下載中..."
+            "value": "正在下載..."
           }
         }
       }
@@ -41113,13 +41113,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "安装中..."
+            "value": "正在安装..."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "安裝中..."
+            "value": "正在安裝..."
           }
         }
       }
@@ -41137,13 +41137,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新中..."
+            "value": "正在更新..."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新中..."
+            "value": "正在更新..."
           }
         }
       }

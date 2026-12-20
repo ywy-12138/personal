@@ -15,19 +15,14 @@ struct NCSourceManagementView: View {
     // downloads library and any imported preferences behave identically.
     @AppStorage("LCDownloadsPageEnabled") private var downloadsPageEnabled = true
     @AppStorage("LCSaveDownloadedPackages") private var saveDownloadedPackages = true
-    // The source list's card colors, on as vaeann ships them
-    // (NCSourceDynamicColor: a fixed color per bundle id, no
-    // icon ever read, so the switch is looks only, not power).
+    // The source list's card colors, on as LiveContainer ships
+    // them (NCSourceDynamicColor: each card's own icon color,
+    // taken once from the icon the row loads anyway and cached,
+    // so the switch is looks only, not power).
     @AppStorage(NCSourceDynamicColors.defaultsKey) private var dynamicColors = true
 
     var body: some View {
         List {
-            Section {
-                Toggle(isOn: $dynamicColors) {
-                    Text("lc.settings.dynamicColors".loc)
-                }
-            }
-
             Section {
                 Toggle(isOn: $downloadsPageEnabled) {
                     Text("lc.settings.enableDownloadsPage".loc)
@@ -48,6 +43,16 @@ struct NCSourceManagementView: View {
                 Text("lc.settings.sourceManagement".loc)
             } footer: {
                 Text("nc.settings.sourceManagementFooter".loc)
+            }
+
+            // Under the downloads switches, in a section of its
+            // own: it is how the list looks, nothing to do with
+            // the downloads page or the packages kept for it, and
+            // the footer above belongs to those two.
+            Section {
+                Toggle(isOn: $dynamicColors) {
+                    Text("lc.settings.dynamicColors".loc)
+                }
             }
         }
         .navigationTitle("lc.settings.sourceManagement".loc)
