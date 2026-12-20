@@ -3218,6 +3218,39 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
 }
 
+/// The cards are up and this window is going home under them;
+/// the pause becomes the background hold NOW, in the release's
+/// own breath, before the driver hands the system its cancelled
+/// (2026-12-20 device: paused under the finger, the guest
+/// played again the moment the card formed, then paused). Read
+/// off the hooks, that blip was guaranteed: the gesture pause
+/// is foreground-with-deactivation-reasons, and
+/// LCSceneSuppressActivation swallows activations only under a
+/// BACKGROUND hold -- so the cancelled dismissal's spring-back
+/// reappearing let the hosting controller activate the scene
+/// in so many words, the settings still read inactive so the
+/// door-exit reassert pushed nothing, and only the teardown's
+/// background hold, a spring later, paused it again. Under the
+/// background hold that same activation is suppressed whole
+/// (its update block run without activation, the activation
+/// remembered and repaid on reopen by LCSceneClearHold) --
+/// the proven trip-home path, merely taken before the
+/// spring-back instead of after it. Not the voided close-commit
+/// upgrade: no system dismissal is in flight here, the cover
+/// is hidden, the cards own the glass, and the teardown below
+/// was going to take this exact hold either way. A spring-back
+/// never reaches here (cards refused = ordinary release, pause
+/// untouched, resume as accepted), and small/split windows
+/// have no cover to pause.
+- (void)lc_holdGuestBackgroundForSwitcher {
+    FBScene *scene = self.appSceneVC.presenter.scene;
+    if (!scene) return;
+    self.zoomPauseHoldGeneration = 0;
+    self.zoomPauseHoldIsBackground = YES;
+    LCSceneHoldBackground(scene);
+    LCNavLogF(@"[LCNav] guest hold: background hold taken at the cards, before the spring-back");
+}
+
 /// Presents a snapshot of this window through the system's zoom transition. The
 /// system does all of the animating — the curve, the spring, the interactive
 /// dismissal — out of and back into the icon, exactly as it does for the

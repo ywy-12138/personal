@@ -50,6 +50,11 @@ API_AVAILABLE(ios(16.0))
 /// the picture is gone; the guest is left exactly as a minimized window
 /// leaves it — running, foreground settings untouched.
 - (void)lc_closeFullScreenWithZoomAnimated:(BOOL)animated completion:(void (^)(void))completion NS_SWIFT_NAME(lc_closeFullScreenWithZoom(animated:completion:));
+/// The cards accepted this window: its gesture pause becomes the
+/// background hold now, before the driver is cancelled, so the
+/// spring-back's activation is suppressed instead of replaying
+/// the guest under the cards.
+- (void)lc_holdGuestBackgroundForSwitcher;
 /// The container the window's app runs in.
 @property(nonatomic, readonly) NSString *dataUUID;
 /// Which half of the screen the window is snapped to: 0 floating,

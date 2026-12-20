@@ -104,6 +104,12 @@ struct HomeSearchView: View {
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
+            // Content that fits does not slide: a hand pushing
+            // the empty glass up is closing search, not bouncing
+            // a page that has nowhere to go (2026-12-20 device:
+            // sometimes the interface just slid). Tall results
+            // still scroll and bounce as before.
+            .scrollBounceBehavior(.basedOnSize)
             .homeSearchScrollEdges()
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 fieldBar
@@ -212,13 +218,29 @@ struct HomeSearchView: View {
     private var closesOnTapOrSwipeUp: some View {
         closesOnTap
             .simultaneousGesture(
-                DragGesture(minimumDistance: 12)
+                // GLOBAL space, the whole bug (2026-12-20): in
+                // the default local space the background rides
+                // the scroll view up WITH the finger, so the
+                // translation read near nought however far the
+                // hand travelled -- it closed only when the
+                // scroll happened to resist (an edge, a bounce),
+                // and slid the interface the rest of the time.
+                // Global translation is the hand's real travel,
+                // scroll or no scroll. Trade-off, plainly: an
+                // upward hand that STARTS on empty glass closes
+                // at 56 points even over tall results; scrolling
+                // them starts on the results themselves, icons
+                // and rows keep their taps, the field is outside
+                // this background whole.
+                DragGesture(minimumDistance: 12, coordinateSpace: .global)
                     .onChanged { value in
                         let travel = value.translation
                         guard model.isSearching,
                               travel.height < -56,
                               -travel.height > abs(travel.width)
                         else { return }
+                        LCNavLog("[LCNav] search: empty-glass swipe up %.0fpt global; closing",
+                                 -travel.height)
                         model.closeSearch()
                     }
             )

@@ -489,6 +489,16 @@ enum HomeAppSwitcher {
         // system put it: the same blur layer back over it.
         controller?.endQuarantine()
         HomeWallpaperLayer.reassertDesktopBlur()
+        // The blur just came to the front of the window, and the
+        // teardown may have given the root back ABOVE the still
+        // (order: still, root, blur) -- the visible desktop was
+        // then the live root, a view UIKit owns and re-frames,
+        // not the still the exit was walking. That is one whole
+        // way the one-progress exit (5876346) could be running
+        // correctly and still show the background enlarging at
+        // once. The still goes back directly under the blur in
+        // this same breath, above the root, every time.
+        controller?.restandStillUnderBlur()
         controller?.setInteractionLocked(false)
     }
 
@@ -1007,6 +1017,16 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// shrink's last reading taken while the system still has
     /// it, the dimming softened as before, and the link told
     /// to take the shrink over the frame the cover leaves.
+    /// The opaque still directly under the one blur, above the
+    /// live root, visible -- wherever the teardown left things.
+    func restandStillUnderBlur() {
+        guard let still = desktopStill, let window = desktopWindow else { return }
+        still.isHidden = false
+        if HomeWallpaperLayer.reassertStillUnderDesktopBlur(still, in: window) {
+            LCNavLog("[LCNav] desktop-still: restood under the blur, above the root")
+        }
+    }
+
     func noteCoverTeardownStarting() {
         noteDesktopShrink()
         coverTeardownStarted = true
@@ -1050,7 +1070,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // eye), else the measured 0.93 about the centre.
         let transform: CGAffineTransform
         var source = "measured"
-        if let armed = desktopShrinkTransform {
+        if let armed = desktopShrinkTransform ?? desktopStillTransform {
             transform = armed
             source = "armed"
         } else if let rect = desktopShrunkRect {
@@ -1917,20 +1937,58 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// identity -- the desktop door neither shrinks nor darkens.
     func beginUnifiedExit(duration: TimeInterval, completion: @escaping () -> Void) {
         exitLink?.invalidate()
+        // No guard link may answer this exit: it could hide the
+        // still (no longer `desktopStill` below), reassert a
+        // shrink, or restand anything mid-travel.
+        quarantineLink?.invalidate(); quarantineLink = nil
         exitDuration = duration
         exitStackFrom = stackView.transform
         exitStackToX = leaveLeftTargetX()
+        // 5876346, read off the code against the device report
+        // (background enlarged at once, THEN the exit): the one
+        // progress was real, but what it walked was not
+        // guaranteed to be what was on the glass. (1) The
+        // teardown can give the root back above the still and
+        // `enableInteraction` only brought the BLUR to the
+        // front, so the visible desktop was the live root --
+        // and the exit's first act was `root.transform =
+        // stillRoot.transform` in one transaction, so any
+        // divergence between the two was a one-frame jump,
+        // before a single tick. (2) The shrink stood on the
+        // _UISnapshotView itself, flexible-autoresizing under
+        // a transform. (3) A still refused at the release left
+        // the root alone under UIKit's own layout.
+        // Now the still is the ONLY desktop the exit shows:
+        // made here if the release could not, stood opaque
+        // directly under the blur and above the root before the
+        // first frame, its plain wrapper the one thing walked,
+        // and the live root not touched at all until the final
+        // transaction, where it takes identity in the same
+        // breath the still and the blur go. Nothing UIKit
+        // re-frames can reach the glass meanwhile.
+        var from = desktopShrinkTransform ?? desktopStillTransform
+            ?? desktopStillRoot?.transform ?? .identity
+        if from.a < 0.85 || from.a > 1.001 { from = .identity }
+        if desktopStill == nil, abs(from.a - 1) > 0.001 {
+            desktopStillTransform = from
+            standDesktopStill()
+        }
         exitStill = desktopStill
         exitStillRoot = desktopStillRoot
-        exitDesktopFrom = desktopStillRoot?.transform ?? desktopStillTransform
-            ?? desktopShrinkTransform ?? desktopRoot?.transform ?? .identity
+        if let still = exitStill, let window = desktopWindow {
+            still.isHidden = false
+            _ = HomeWallpaperLayer.reassertStillUnderDesktopBlur(still, in: window)
+        }
+        exitDesktopFrom = from
+        exitStillRoot?.transform = from
+        exitMovesRoot = exitStill == nil && abs(from.a - 1) > 0.001
         desktopShrinkHeld = false
         desktopShrinkTransform = nil
         desktopShrinkReleasing = true
         desktopStill = nil; desktopStillRoot = nil; desktopStillTransform = nil
-        desktopRoot?.transform = exitDesktopFrom
         exitBlurFrom = HomeWallpaperLayer.takeDesktopBlurForExit()
         exitFrozenFrom = frozenBackdrop?.alpha ?? 0
+        exitShareFrom = 0
         // A dimming share still travelling (ground tapped inside
         // its 0.70s) joins this progress too, from the alpha on
         // the glass -- never cut off at the teardown as a step.
@@ -1941,19 +1999,25 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         }
         exitDone = completion
         exitBegan = CACurrentMediaTime()
-        LCNavLog("[LCNav] switcher exit: unified %.2fs desktop=%.3f blur=%.3f still=%@ cardsTo=%.0f",
-                 duration, exitDesktopFrom.a, exitBlurFrom,
-                 exitStill != nil ? "yes" : "no", exitStackToX)
+        LCNavLog("[LCNav] switcher exit: still-only %.2fs from=%.3f root=%.3f blur=%.3f still=%@ movesRoot=%@ cardsTo=%.0f",
+                 duration, from.a, desktopRoot?.transform.a ?? -1, exitBlurFrom,
+                 exitStill != nil ? "yes" : "no",
+                 exitMovesRoot ? "yes-FALLBACK" : "no", exitStackToX)
+        // Progress nought on the glass first, in this breath:
+        // the frame the tap commits is the frame the hand was
+        // looking at, whatever the link's first tick timing.
+        applyExitProgress(0)
         let link = CADisplayLink(target: self, selector: #selector(unifiedExitTick))
         link.add(to: .main, forMode: .common)
         exitLink = link
     }
 
-    @objc private func unifiedExitTick() {
-        let raw = min(max((CACurrentMediaTime() - exitBegan) / exitDuration, 0), 1)
-        // Ease in and out, the blur travel's own formula -- now
-        // literally shared by all three, not merely similar.
-        let p = CGFloat(raw < 0.5 ? 2 * raw * raw : 1 - pow(-2 * raw + 2, 2) / 2)
+    private var exitMovesRoot = false
+
+    /// One eased progress, every part in the same call: cards
+    /// left, the still's desktop home, the blur's fraction,
+    /// any share. None can be a frame ahead of another.
+    private func applyExitProgress(_ p: CGFloat) {
         func mix(_ f: CGAffineTransform, _ t: CGAffineTransform) -> CGAffineTransform {
             CGAffineTransform(a: f.a + (t.a - f.a) * p, b: f.b + (t.b - f.b) * p,
                               c: f.c + (t.c - f.c) * p, d: f.d + (t.d - f.d) * p,
@@ -1962,14 +2026,31 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         stackView.transform = mix(exitStackFrom,
                                   CGAffineTransform(translationX: exitStackToX, y: 0))
         let desktop = mix(exitDesktopFrom, .identity)
-        desktopRoot?.transform = desktop
         exitStillRoot?.transform = desktop
+        if exitMovesRoot { desktopRoot?.transform = desktop }
         HomeWallpaperLayer.showDesktopBlurExitFraction(exitBlurFrom * (1 - p))
         frozenBackdrop?.alpha = exitFrozenFrom * (1 - p)
         teardownSoftener?.alpha = exitShareFrom * (1 - p)
+    }
+
+    @objc private func unifiedExitTick() {
+        let raw = min(max((CACurrentMediaTime() - exitBegan) / exitDuration, 0), 1)
+        // Ease in and out, literally shared by all parts.
+        let p = CGFloat(raw < 0.5 ? 2 * raw * raw : 1 - pow(-2 * raw + 2, 2) / 2)
+        applyExitProgress(p)
         guard raw >= 1 else { return }
         exitLink?.invalidate(); exitLink = nil
-        desktopRoot?.transform = .identity
+        // The final transaction whole: the live root, untouched
+        // under the opaque still for the whole travel, takes
+        // identity (and its window's frame, if UIKit re-framed
+        // it under a transform meanwhile) in the same breath
+        // the still leaves and the blur is already nothing.
+        if let root = desktopRoot {
+            root.transform = .identity
+            if let window = desktopWindow, root.superview === window {
+                root.frame = window.bounds
+            }
+        }
         exitStill?.removeFromSuperview(); exitStill = nil; exitStillRoot = nil
         HomeWallpaperLayer.showDesktopBlurExitFraction(0)
         desktopShrinkReleasing = false

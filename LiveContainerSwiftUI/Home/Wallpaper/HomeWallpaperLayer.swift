@@ -494,11 +494,22 @@ final class HomeWallpaperLayer {
         rootStill.transform = .identity
         rootStill.bounds = CGRect(origin: .zero, size: window.bounds.size)
         rootStill.center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
-        rootStill.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         rootStill.isUserInteractionEnabled = false
-        rootStill.transform = rootTransform
-        still.addSubview(rootStill)
-        return (still, rootStill)
+        // A PLAIN wrapper carries the shrink, never the snapshot
+        // view itself, and neither autoresizes (2026-12-20, the
+        // ground tap still enlarging at once under one progress):
+        // a _UISnapshotView is the system's view, flexible
+        // autoresizing under a non-identity transform is
+        // undefined, and any layout pass the tap provoked could
+        // re-frame it full size before the exit's first tick.
+        // A plain UIView at a fixed size is only ever where its
+        // transform puts it.
+        let wrapper = UIView(frame: window.bounds)
+        wrapper.isUserInteractionEnabled = false
+        wrapper.addSubview(rootStill)
+        wrapper.transform = rootTransform
+        still.addSubview(wrapper)
+        return (still, wrapper)
     }
 
     /// The paused animator that shows `desktopBlurFraction`,

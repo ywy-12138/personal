@@ -484,6 +484,11 @@ final class LCZoomSnapshotViewController: UIViewController {
         // system's spring-back, whenever the cancelled reaches
         // it, runs on a hidden view under the cards. The poll
         // below tears it down whole either way.
+        // Before the driver is cancelled (it cancels only once
+        // this returns): the pause becomes the background hold,
+        // so the spring-back's activation cannot replay the
+        // guest under the forming card.
+        decorated.lc_holdGuestBackgroundForSwitcher()
         HomeAppSwitcher.quarantineCover(coverAncestor.viewIfLoaded)
         LCNavLog("[LCNav] guest hold: cards up, picture=%@ cover quarantined; waiting for the spring-back to settle",
                  cardPicture != nil ? "copied" : "MISSING")
