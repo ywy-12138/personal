@@ -65,6 +65,18 @@ final class SettingsNavigationStore {
     /// The cover is leaving, gone, or not yet fully arrived:
     /// path writes are SwiftUI's housekeeping, not the hand's.
     @ObservationIgnored private var isFrozen = false
+    /// Frozen because the cover is ARRIVING (not leaving): a
+    /// deeper path written now can only be the hand tapping a
+    /// row before the zoom has settled -- housekeeping never
+    /// deepens a stack -- so it is queued, not refused, and
+    /// replayed the instant the cover settles (`unfreeze`).
+    /// That fast tap was the first-page flash (device
+    /// 2026-12-21: tapped at once it flashed in, waited a beat
+    /// it slid): a push handed to a navigation controller
+    /// inside its presentation transition is one UIKit does
+    /// not animate. One optional, no timer, nothing standing.
+    @ObservationIgnored private var isArriving = false
+    @ObservationIgnored private var queuedPath: [SettingsPage]?
 
     var describedPath: String {
         path.isEmpty ? "root"
@@ -76,6 +88,12 @@ final class SettingsNavigationStore {
     /// log line is the proof of which side tried to empty it.
     func setPath(_ newPath: [SettingsPage]) {
         guard newPath != path else { return }
+        if isFrozen, isArriving, newPath.count > path.count {
+            queuedPath = newPath
+            LCNavLog("[LCNav] settings push QUEUED until the cover settles: %@",
+                     newPath.map { String(describing: $0) }.joined(separator: " > "))
+            return
+        }
         guard !isFrozen else {
             LCNavLog("[LCNav] settings path write REFUSED while frozen: wanted=%@ kept=%@",
                      newPath.isEmpty ? "root"
@@ -92,24 +110,43 @@ final class SettingsNavigationStore {
     }
 
     /// The cover started to leave (`viewWillDisappear`, before
-    /// anything else answers the leaving).
-    func freeze() {
+    /// anything else answers the leaving), or is arriving and
+    /// has not settled yet (`arriving`, from the attach). A
+    /// leaving freeze drops any queued push with it: a row
+    /// tapped on the way in and then swiped home before the
+    /// landing must not push itself on the next open.
+    func freeze(arriving: Bool = false) {
         isFrozen = true
-        LCNavLog("[LCNav] settings path frozen at %@", describedPath)
+        isArriving = arriving
+        if !arriving { queuedPath = nil }
+        LCNavLog("[LCNav] settings path frozen at %@ arriving=%@",
+                 describedPath, arriving ? "yes" : "no")
     }
 
-    /// The cover has fully arrived (`viewDidAppear`): the hand
-    /// owns the path again.
+    /// The cover has settled (the container's own answer:
+    /// `viewDidAppear` AND the transition coordinator finished,
+    /// one runloop turn on): the hand owns the path again, and
+    /// a push queued on the way in is replayed now, over a
+    /// navigation controller at rest, so it slides as any
+    /// later push does. The click is never lost and never
+    /// waited on past the landing itself.
     func unfreeze() {
         guard isFrozen else { return }
         isFrozen = false
-        LCNavLog("[LCNav] settings path live again at %@", describedPath)
+        isArriving = false
+        let queued = queuedPath
+        queuedPath = nil
+        LCNavLog("[LCNav] settings path live again at %@ queued=%@",
+                 describedPath, queued != nil ? "yes" : "no")
+        if let queued { setPath(queued) }
     }
 
     /// The card swiped away in the switcher, the one thing that
     /// starts Settings over: level 1 next open, frozen or not.
     func reset() {
         isFrozen = false
+        isArriving = false
+        queuedPath = nil
         path = []
         LCNavLog("[LCNav] settings path reset to root: card swiped away")
     }

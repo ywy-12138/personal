@@ -68,10 +68,14 @@
 //  that paused must lift before the cards are its to move, every
 //  card is the screen's shape whatever shape its window is, so a
 //  small or split window's picture stands whole inside its card
-//  rather than filling it, the order behind the front window is
-//  launch order — nothing here records which window was last
-//  used — and there is no long-press menu and no swipe down to
-//  dismiss. A card tapped does not grow back into its window
+//  rather than filling it, the order is when each app was last
+//  opened (`lastOpened`), newest in front — and where the stack
+//  comes to rest is the door's: from inside an app one card on,
+//  that app's card carried to the right by the entrance itself
+//  and the app before it centred, since a hand that paused in
+//  an app is likeliest leaving it; from the desktop the newest
+//  card centred and on top. There is no long-press menu and no
+//  swipe down to dismiss. A card tapped does not grow back into its window
 //  from the card; the ordinary entrance plays, as before.
 
 import SwiftUI
@@ -123,6 +127,43 @@ enum HomeAppSwitcher {
     /// persisting its card would promise a place that is gone.
     private static var builtIns: [HomeAppSwitcherBuiltIn] = []
 
+    /// When each card's app was last opened this run, guests by
+    /// container and built-ins by id, memory only -- a window
+    /// has no card after a relaunch either, so there is nothing
+    /// to persist for. One date per card, written at the doors
+    /// an app is actually opened through and read only when the
+    /// cards are stood: no timer, no observer, nothing per
+    /// frame. A guest never stamped (a window standing before
+    /// any door here saw it) falls back to its `lastLaunched`,
+    /// which is its launch and no more.
+    private static var lastOpened: [String: Date] = [:]
+
+    private static func guestKey(_ uuid: String) -> String { "guest:" + uuid }
+    private static func builtInKey(_ id: String) -> String { "builtIn:" + id }
+
+    /// A guest opened: a window newly standing, or an existing
+    /// one brought forward, whichever surface asked -- icon,
+    /// dock, card, banner (`bringMultitaskViewToFront` and
+    /// `addRunningAppWithInfo`, the two funnels). Said from
+    /// whichever thread the window arrived on, kept on the main
+    /// one with every other door here.
+    static func noteGuestOpened(uuid: String) {
+        if Thread.isMainThread {
+            lastOpened[guestKey(uuid)] = Date()
+        } else {
+            DispatchQueue.main.async { lastOpened[guestKey(uuid)] = Date() }
+        }
+    }
+
+    /// A card tapped here, opened by that tap whatever door it
+    /// then goes through -- a built-in's own note lands only
+    /// once its screen has settled, and the order should not
+    /// wait on that to be true.
+    fileprivate static func noteCardOpened(guestUUID: String?, builtInID: String?) {
+        if let guestUUID { lastOpened[guestKey(guestUUID)] = Date() }
+        if let builtInID { lastOpened[builtInKey(builtInID)] = Date() }
+    }
+
     /// Opens a built-in by the id it was noted under. Set by
     /// whoever owns Settings/Sources; a built-in card tapped
     /// takes this switcher down whole first and only then calls
@@ -164,6 +205,10 @@ enum HomeAppSwitcher {
         builtIns.append(HomeAppSwitcherBuiltIn(id: id, title: title,
                                                icon: icon ?? previous?.icon,
                                                picture: picture ?? previous?.picture))
+        // Noted as its screen settles open, and again at an edge
+        // pause inside it: either way it is the app in hand, so
+        // it is the newest card until another app is opened.
+        lastOpened[builtInKey(id)] = Date()
         LCNavLog("[LCNav] switcher built-in noted: %@ picture=%@ builtIns=%d",
                  id, (picture ?? previous?.picture) != nil ? "yes" : "no", builtIns.count)
     }
@@ -172,6 +217,7 @@ enum HomeAppSwitcher {
     /// saying the place is gone. An id never noted is nothing.
     static func forgetBuiltIn(id: String) {
         builtIns.removeAll(where: { $0.id == id })
+        lastOpened[builtInKey(id)] = nil
         // The kept screen goes with the card: swiping it away is
         // the one thing that starts Settings or Sources over at
         // level 1 (HomeBuiltInScreenKeepAlive).
@@ -220,17 +266,19 @@ enum HomeAppSwitcher {
         HomeWallpaperLayer.flashDesktopBlur()
     }
 
-    /// A card for every running window, then the built-ins. The
-    /// order, said plainly: guests in launch order (nothing here
-    /// records which guest was last used), built-ins after them in
-    /// the order they were last noted — a built-in is noted when
-    /// it is left, so it is recent by construction, where a
-    /// guest's launch may be hours old — and whichever window is
-    /// actually in front is moved last by the door that opens the
-    /// cards. So a guest launched after Settings was left still
-    /// stands behind Settings' card until it is the front window;
-    /// that is the simplification one timestamp per built-in and
-    /// none per guest buys. The registry is the multitask
+    /// A card for every running window and every built-in, in
+    /// the order their apps were last opened (`lastOpened`),
+    /// oldest first and the newest last -- the controller reads
+    /// it the other way, newest in front. Guests and built-ins
+    /// in the one order, so an app opened after Settings stands
+    /// in front of Settings' card, where launch order with the
+    /// built-ins after it left Settings on top whatever had been
+    /// opened since. Said plainly, "opened" is the word: a small
+    /// window touched where it stands on the desktop is not
+    /// opened again (its scene takes that touch to another
+    /// process), so it keeps the place its opening gave it. The
+    /// sort is stable, so cards no date can separate keep the
+    /// order they were gathered in. The registry is the multitask
     /// dock's own list, the one every icon tap finds its window
     /// through, so the switcher can neither show a window the dock
     /// has lost nor miss one it holds; a window whose app is dead, or
@@ -239,23 +287,29 @@ enum HomeAppSwitcher {
     /// stop.
     private static func runningEntries() -> [HomeAppSwitcherViewController.Entry] {
         var seen = Set<String>()
-        var entries: [HomeAppSwitcherViewController.Entry] = []
+        var dated: [(entry: HomeAppSwitcherViewController.Entry, opened: Date)] = []
         for app in MultitaskDockManager.shared.apps where seen.insert(app.appUUID).inserted {
             guard let decorated = app.view?._viewDelegate() as? DecoratedAppSceneViewController,
                   !decorated.lc_isDead else { continue }
-            entries.append(.init(kind: .guest(app: app, decorated: decorated)))
+            dated.append((.init(kind: .guest(app: app, decorated: decorated)),
+                          lastOpened[guestKey(app.appUUID)]
+                              ?? app.appInfo?.lastLaunched ?? .distantPast))
         }
         for builtIn in builtIns {
-            entries.append(.init(kind: .builtIn(builtIn)))
+            dated.append((.init(kind: .builtIn(builtIn)),
+                          lastOpened[builtInKey(builtIn.id)] ?? .distantPast))
         }
-        return entries
+        return dated.sorted { $0.opened < $1.opened }.map { $0.entry }
     }
 
     /// The cards from the desktop, nobody named in front: the
-    /// frontmost window showing stands last in the entries (in
-    /// front of the stack); with nothing showing, the last entry
-    /// stands there — the most recently noted built-in where one
-    /// is noted, the last launched guest where none is. No frozen backdrop and no shield — nothing is
+    /// app last opened stands in front of the stack and centred,
+    /// the rest behind it to the left in the order they were
+    /// opened -- from the desktop no app is being left, so
+    /// nothing is carried to the right. A small or split window
+    /// showing on the desktop keeps the place its opening gave
+    /// it, no more: what shows is not what was opened last. No
+    /// frozen backdrop and no shield — nothing is
     /// being torn down under the cards, and the blur takes the
     /// desktop itself. False with nothing put up when the cards
     /// are already up or nothing is running.
@@ -293,32 +347,16 @@ enum HomeAppSwitcher {
 
     private static func showDesktop(peek: Bool) -> Bool {
         guard window == nil else { return false }
-        var entries = runningEntries()
+        let entries = runningEntries()
         guard !entries.isEmpty else { return false }
-        // The window in front, as the host stacks them — the frontmost
-        // one showing. A full-screen window under the zoom cover is
-        // the cover's child and in no host, so what shows here is a
-        // small or split window. The rest keep launch order to its
-        // left, which read from the front window leftwards is most
-        // recently launched first, as iOS lays them.
-        let hosted: [UIView] = Array(MultitaskDockManager.shared.windowHostingView.subviews.reversed())
-        var front: DecoratedAppSceneViewController? = nil
-        for subview in hosted where !subview.isHidden && subview.alpha >= 0.1 {
-            guard let decorated = subview._viewDelegate() as? DecoratedAppSceneViewController
-            else { continue }
-            if entries.contains(where: { $0.decorated === decorated }) {
-                front = decorated
-                break
-            }
-        }
-        if let front, let index = entries.firstIndex(where: { $0.decorated === front }) {
-            let entry = entries.remove(at: index)
-            entries.append(entry)
-        }
+        // Already last-opened last (`runningEntries`), and the
+        // stack comes to rest at its first card: the newest
+        // centred and on top, the peek's cards no less than the
+        // committed ones.
         let shown = present(entries: entries, frozenBackdrop: nil,
                             locksInteraction: false, sourceRect: nil, peek: peek)
         if !peek {
-            LCNavLog("[LCNav] switcher desktop show: cards=%d shown=%@",
+            LCNavLog("[LCNav] switcher desktop show: cards=%d centred=newest shown=%@",
                      entries.count, shown ? "yes" : "no")
         }
         return shown
@@ -329,8 +367,13 @@ enum HomeAppSwitcher {
     /// child, in no host, its scene hidden under the picture being
     /// swiped, so the stage cannot see it in front and its scene
     /// cannot be pictured — `picture`, a copy of the cover's own, is
-    /// its card's. It stands last and centred, the rest in launch
-    /// order to its left. `frozenBackdrop` is the screen as the pause
+    /// its card's. It stands last -- the newest, and stamped so
+    /// -- but the stack comes to rest one card on from it: the
+    /// entrance carries its card to the right, to the very place
+    /// a drag of one card leaves it, and centres the app opened
+    /// before it, since a hand that paused in an app is likeliest
+    /// on its way to another. The one card there is, is centred:
+    /// there is no other app to centre. `frozenBackdrop` is the screen as the pause
     /// found it, static under the blur: the cancelled dismissal
     /// springs back and the cover is torn down under these cards,
     /// and a live blur would show both moving. Touches are shielded
@@ -356,10 +399,15 @@ enum HomeAppSwitcher {
         var entry = entries.remove(at: index)
         entry.injectedPicture = picture
         entries.append(entry)
+        // The app in hand is the newest, whatever door opened
+        // it and whether that door stamped it: the desktop's
+        // cards then stand it in front, as these do.
+        noteCardOpened(guestUUID: entry.guestUUID, builtInID: nil)
         let shown = present(entries: entries, frozenBackdrop: frozenBackdrop,
-                            locksInteraction: true, sourceRect: sourceRect)
-        LCNavLog("[LCNav] switcher hold show: cards=%d shown=%@ shielded=yes",
-                 entries.count, shown ? "yes" : "no")
+                            locksInteraction: true, sourceRect: sourceRect,
+                            centredIndex: 1)
+        LCNavLog("[LCNav] switcher hold show: cards=%d centred=%d shown=%@ shielded=yes",
+                 entries.count, min(1, entries.count - 1), shown ? "yes" : "no")
         return shown
     }
 
@@ -370,7 +418,10 @@ enum HomeAppSwitcher {
     /// where the hand held the shrunken screen (`sourceRect`) so
     /// it travels continuously into its place instead of taking
     /// the desktop's in-from-the-left entrance over a screen the
-    /// hand was already holding. False, nothing put up, when the
+    /// hand was already holding. Its place is the guest's too:
+    /// one card on, this screen's card carried to the right and
+    /// the app opened before it centred, or itself centred where
+    /// it is the one card. False, nothing put up, when the
     /// cards are already up or the id has no card.
     static func show(frontBuiltInID id: String, frozenBackdrop: UIView?,
                      sourceRect: CGRect?) -> Bool {
@@ -382,10 +433,12 @@ enum HomeAppSwitcher {
         }
         let entry = entries.remove(at: index)
         entries.append(entry)
+        noteCardOpened(guestUUID: nil, builtInID: id)
         let shown = present(entries: entries, frozenBackdrop: frozenBackdrop,
-                            locksInteraction: true, sourceRect: sourceRect)
-        LCNavLog("[LCNav] switcher built-in hold show: cards=%d shown=%@ shielded=yes",
-                 entries.count, shown ? "yes" : "no")
+                            locksInteraction: true, sourceRect: sourceRect,
+                            centredIndex: 1)
+        LCNavLog("[LCNav] switcher built-in hold show: cards=%d centred=%d shown=%@ shielded=yes",
+                 entries.count, min(1, entries.count - 1), shown ? "yes" : "no")
         return shown
     }
 
@@ -605,9 +658,13 @@ enum HomeAppSwitcher {
         if window == nil { setStatusBarHidden(false, duration: 0.24) }
     }
 
+    /// `centredIndex` is where the stack comes to rest, counted
+    /// from the newest card: the desktop's 0, an app's 1. The
+    /// controller clamps it to the cards there are.
     private static func present(entries: [HomeAppSwitcherViewController.Entry],
                                 frozenBackdrop: UIView?, locksInteraction: Bool,
-                                sourceRect: CGRect?, peek: Bool = false) -> Bool {
+                                sourceRect: CGRect?, peek: Bool = false,
+                                centredIndex: Int = 0) -> Bool {
         guard window == nil, !entries.isEmpty,
               let scene = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
@@ -618,7 +675,8 @@ enum HomeAppSwitcher {
         let controller = HomeAppSwitcherViewController(entries: entries,
                                                        frozenBackdrop: frozenBackdrop,
                                                        locksInteraction: locksInteraction,
-                                                       sourceRect: sourceRect)
+                                                       sourceRect: sourceRect,
+                                                       centredIndex: centredIndex)
         // The pause's already-landed window where one stands
         // in this scene (see `prewarmWindow`), a fresh one
         // only for a door that never paused.
@@ -790,6 +848,11 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
 
         var builtInID: String? {
             if case .builtIn(let builtIn) = kind { return builtIn.id }
+            return nil
+        }
+
+        var guestUUID: String? {
+            if case .guest(let app, _) = kind { return app.appUUID }
             return nil
         }
     }
@@ -1837,14 +1900,29 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     }
 
     init(entries: [Entry], frozenBackdrop: UIView?, locksInteraction: Bool,
-         sourceRect: CGRect?) {
-        // Entries arrive launch order with the front window last;
-        // the stack reads the other way, newest in front.
+         sourceRect: CGRect?, centredIndex: Int = 0) {
+        // Entries arrive last-opened last; the stack reads the
+        // other way, newest in front.
         let ordered: [Entry] = Array(entries.reversed())
         cards = ordered.map { entry in HomeAppSwitcherCard(entry) }
         self.frozenBackdrop = frozenBackdrop
         isInteractionLocked = locksInteraction
         self.sourceRect = sourceRect
+        // Where the stack comes to rest, in the stack's own one
+        // number and on a card exactly -- never between two, so
+        // the name, the snap and the swipe up all read the state
+        // a drag of that many cards would have left, because it
+        // is that state. Set before the entrance's first frame
+        // is stood, so the entrance simply travels to it: from
+        // inside an app the front card shrinks from the picture
+        // the hand held straight to its place at the right in
+        // the one spring it always took, the card before it in
+        // from the left to the centre, no second motion laid
+        // over the first and nothing standing centred only to
+        // be moved again. Clamped to the cards there are: the
+        // one card is centred whichever door raised it.
+        drag = CGFloat(min(max(centredIndex, 0), max(cards.count - 1, 0)))
+            * Self.dragPerCard
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -2702,6 +2780,11 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// there, its icon the way in, as after any dead window's tap here.
     private func open(_ card: HomeAppSwitcherCard) {
         guard !isOpeningCard else { return }
+        // Opened by this tap, so the newest card from here: the
+        // desktop's cards centre it, and a pause inside it
+        // centres the app this one was chosen over.
+        HomeAppSwitcher.noteCardOpened(guestUUID: card.app?.appUUID,
+                                       builtInID: card.builtInID)
         if let id = card.builtInID {
             LCNavLog("[LCNav] switcher built-in card tapped: %@ opener=%@",
                      id, HomeAppSwitcher.builtInOpener != nil ? "set" : "MISSING")

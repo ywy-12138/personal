@@ -321,6 +321,16 @@ final class HomeBuiltInCardSession {
             if let controller = self.controller,
                controller.viewIfLoaded?.window != nil,
                controller.transitionCoordinator == nil,
+               // Never inside a page's slide either: this picture
+               // is a whole hierarchy drawn at twice scale, and
+               // landing it in the first push's animation is main-thread
+               // work the slide has to share its frames
+               // with -- a fast tap's page, above all, whose push
+               // now replays the instant the cover settles, right
+               // where this capture was scheduled to fall. The
+               // bounded retry below takes it once the page stands
+               // (and cards that page, the better picture anyway).
+               !Self.navigationTransitionRunning(in: controller),
                !controller.isBeingPresented, !controller.isBeingDismissed {
                 self.isSettled = true
                 let picture = self.capture()
@@ -331,6 +341,15 @@ final class HomeBuiltInCardSession {
             }
             if attempt < 48 { self.scheduleSettledCapture(attempt: attempt + 1) }
         }
+    }
+
+    /// Whether any navigation stack under this cover is mid-transition,
+    /// asked once per capture attempt -- a walk of
+    /// a handful of controllers, no observer standing.
+    private static func navigationTransitionRunning(in controller: UIViewController) -> Bool {
+        if let nav = controller as? UINavigationController,
+           nav.transitionCoordinator != nil { return true }
+        return controller.children.contains { navigationTransitionRunning(in: $0) }
     }
 
     // MARK: The pause, from inside

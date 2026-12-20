@@ -87,8 +87,8 @@
 //  frame whichever door opened it. Sources stands the same way
 //  now (`SourcesNavigationStore`: its detail as a typed route,
 //  with the segment, chosen source and search under it), frozen
-//  and cleared on the same doors, so the mirror restore below is
-//  asked of neither screen.
+//  and cleared on the same doors; the mirror restore is gone
+//  whole (see `noteOpening`).
 //
 //  Memory only, like the cards: a relaunch has no card and no
 //  place to return to. Parked, the hierarchy is in no window,
@@ -107,15 +107,10 @@ import UIKit
 
 /// The one hosting controller each built-in screen lives in,
 /// by the id its switcher card is noted under ("settings",
-/// "sources"), and the stack each was last left standing on.
+/// "sources"). Where each stands is its store's, not this file's.
 /// Main thread whole, like the switcher and the covers that ask.
 enum HomeBuiltInScreenKeepAlive {
     private static var controllers: [String: UIHostingController<HomeBuiltInScreenRoot>] = [:]
-    /// The pages a screen was left on, root first, held whole so
-    /// a hierarchy stood back at its root between covers can be
-    /// given its pages again. Written as the screen starts to
-    /// leave, dropped with its card.
-    private static var leftStacks: [String: [UIViewController]] = [:]
     /// Where a screen stands between covers: a parent in no
     /// window, its view never loaded, so a parked hierarchy is
     /// neither drawn nor found by a walk of any window's tree.
@@ -124,26 +119,6 @@ enum HomeBuiltInScreenKeepAlive {
     /// the card says so itself, everything else is the icon's
     /// own call (dock and folder included).
     private static var nextEntry = "icon"
-    /// Screens whose graph was born in the cover now standing:
-    /// made in `makeUIViewController`, first built in a window
-    /// inside the zoom transition, and never yet through the
-    /// park-and-reattach every later open goes through. That is
-    /// the one structural difference left between a first open
-    /// (first page flashes in, device 2026-12-21, freeze and
-    /// priming already in) and a later one (slides): no
-    /// animation suppression stands anywhere on this path (no
-    /// `performWithoutAnimation`, no disabled `CATransaction`
-    /// left open, no `disablesAnimations` but the unanimated
-    /// close under the cards), the path is frozen until
-    /// `viewDidAppear` so no tap lands inside the transition,
-    /// and Settings pushes by `NavigationLink(value:)` where
-    /// Sources writes its path by hand, so the write's form is
-    /// not the common factor either. What is common is a
-    /// navigation controller SwiftUI stood up during a
-    /// presentation transition and has never taken down and
-    /// stood back up. `noteArrival` gives it exactly that one
-    /// cycle, once, under a snapshot.
-    private static var bornThisCover: Set<String> = []
     /// When the cover last stood whole, and whether the first
     /// push after a screen's birth has been logged: the bounded
     /// diagnostic that convicts what is left if a first page
@@ -166,9 +141,8 @@ enum HomeBuiltInScreenKeepAlive {
         let entry = nextEntry
         nextEntry = "icon"
         if let kept = controllers[id] {
-            LCNavLog("[LCNav] keepalive reused id=%@ entry=%@ navDepth=%d leftDepth=%d parent=%@",
+            LCNavLog("[LCNav] keepalive reused id=%@ entry=%@ navDepth=%d parent=%@",
                      id, entry, navigationController(of: kept)?.viewControllers.count ?? -1,
-                     leftStacks[id]?.count ?? 0,
                      kept.parent === parking ? "parking" : kept.parent == nil ? "NONE" : "cover")
             return kept
         }
@@ -195,7 +169,6 @@ enum HomeBuiltInScreenKeepAlive {
         made.view.frame = MainWindow.window?.bounds ?? UIScreen.main.bounds
         made.view.layoutIfNeeded()
         controllers[id] = made
-        bornThisCover.insert(id)
         firstPushLogged.remove(id)
         LCNavLog("[LCNav] keepalive created id=%@ entry=%@ primed=%.0fx%.0f navDepth=%d",
                  id, entry, made.view.frame.width, made.view.frame.height,
@@ -211,8 +184,6 @@ enum HomeBuiltInScreenKeepAlive {
     /// up. A screen standing on the glass is never forgotten
     /// here: its card cannot be swiped while it is up.
     static func forget(id: String) {
-        leftStacks[id] = nil
-        bornThisCover.remove(id)
         // Settings' place is data outside its hierarchy now
         // (SettingsNavigationStore), so the card going must clear
         // that too — before the guard, because the path can stand
@@ -253,8 +224,8 @@ enum HomeBuiltInScreenKeepAlive {
         // reach; now there is none. Here and not in the stores,
         // because an iPad's Sources stands in no container and
         // would never be unfrozen.
-        if id == "settings" { SettingsNavigationStore.shared.freeze() }
-        if id == "sources" { SourcesNavigationStore.shared.freeze() }
+        if id == "settings" { SettingsNavigationStore.shared.freeze(arriving: true) }
+        if id == "sources" { SourcesNavigationStore.shared.freeze(arriving: true) }
         container.addChild(kept)
         kept.view.isHidden = false
         kept.view.alpha = 1
@@ -268,7 +239,7 @@ enum HomeBuiltInScreenKeepAlive {
         kept.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.view.addSubview(kept.view)
         kept.didMove(toParent: container)
-        restoreStack(id: id, at: "attach")
+        noteOpening(id: id)
     }
 
     /// The kept screen out of a cover being taken down, into the
@@ -280,90 +251,40 @@ enum HomeBuiltInScreenKeepAlive {
             LCNavLog("[LCNav] keepalive park skipped id=%@: not this cover's screen any more", id)
             return
         }
-        // The stack as the screen started to leave is the truth
-        // (`noteStack` at will-disappear); by dismantle a reset
-        // may already have stood it at its root, so a shallower
-        // reading here never overwrites a deeper one.
-        if let nav = navigationController(of: kept),
-           nav.viewControllers.count > (leftStacks[id]?.count ?? 0) {
-            leftStacks[id] = nav.viewControllers
-        }
         parking.addChild(kept)
         kept.view.removeFromSuperview()
         kept.didMove(toParent: parking)
-        LCNavLog("[LCNav] keepalive parked id=%@ navDepth=%d leftDepth=%d",
-                 id, navigationController(of: kept)?.viewControllers.count ?? -1,
-                 leftStacks[id]?.count ?? 0)
+        LCNavLog("[LCNav] keepalive parked id=%@ navDepth=%d",
+                 id, navigationController(of: kept)?.viewControllers.count ?? -1)
     }
 
-    /// The cover stood whole (`viewDidAppear`), said for the log
-    /// before the hand is given the path back: a first push that
-    /// still flashed after this line, with the stack in the
-    /// window at the glass's size, would be the stack's own
-    /// making and not the transition's, and the next round
-    /// should not have to guess which.
-    /// Returns true when the first-arrival cycle below has taken
-    /// the unfreeze over, so the container does not hand the path
-    /// to the hand mid-cycle.
-    @discardableResult
-    static func noteArrival(id: String, in container: UIViewController) -> Bool {
-        guard let kept = controllers[id] else { return false }
+    /// The cover settled (the container's answer, below), said
+    /// for the log before the hand is given the path back: a
+    /// first push that still flashed after this line, with the
+    /// stack in the window at the glass's size and no coordinator
+    /// standing, would be the destination's own first build and
+    /// not the transition's, and `noteFirstPush` says which.
+    ///
+    /// The park-and-reattach cycle 1246239 ran here is gone
+    /// whole: on device it fixed nothing (the flash stayed, and
+    /// waiting a beat was what made it slide), and it tore the
+    /// graph down and stood it back up at exactly the moment a
+    /// fast hand taps -- a navigation controller rebuilt under
+    /// the finger, a snapshot taken and a second layout paid,
+    /// for no answer. What the fast tap needed was not a new
+    /// stack but the old one at rest: the push queues in the
+    /// store until this settling and slides then.
+    static func noteArrival(id: String, in container: UIViewController) {
+        guard let kept = controllers[id] else { return }
         arrivedAt[id] = Date()
         let nav = navigationController(of: kept)
-        LCNavLog("[LCNav] keepalive arrived id=%@ born=%@ navDepth=%d navInWindow=%@ coordinator=%@ animations=%@ size=%.0fx%.0f",
-                 id, bornThisCover.contains(id) ? "yes" : "no",
+        LCNavLog("[LCNav] keepalive settled id=%@ navDepth=%d navInWindow=%@ coordinator=%@ animations=%@ size=%.0fx%.0f",
+                 id,
                  nav?.viewControllers.count ?? -1,
                  nav?.viewIfLoaded?.window != nil ? "yes" : "NO",
                  container.transitionCoordinator != nil ? "standing" : "none",
                  UIView.areAnimationsEnabled ? "on" : "OFF",
                  kept.view.frame.width, kept.view.frame.height)
-        // The one cycle a later open has always had and a first
-        // open never has (see `bornThisCover`): parked out of the
-        // window for a single runloop turn, then attached again
-        // exactly as the next cover would attach it, so the
-        // navigation controller SwiftUI stood up inside the zoom
-        // is taken down and stood back up at rest before the hand
-        // can push over it. Under a snapshot of itself, interaction
-        // off for that one turn, path still frozen throughout, so
-        // nothing is seen, no tap is refused, and the place (root,
-        // the only place a newborn screen can stand) cannot move.
-        // Once per screen per run, one snapshot dropped in the
-        // same turn it was taken, no timer standing.
-        guard bornThisCover.contains(id),
-              (nav?.viewControllers.count ?? 0) <= 1,
-              container.viewIfLoaded?.window != nil,
-              let still = kept.view.snapshotView(afterScreenUpdates: false)
-        else { return false }
-        bornThisCover.remove(id)
-        still.frame = container.view.bounds
-        still.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        container.view.addSubview(still)
-        container.view.isUserInteractionEnabled = false
-        park(id: id, from: container)
-        DispatchQueue.main.async {
-            defer {
-                still.removeFromSuperview()
-                container.view.isUserInteractionEnabled = true
-            }
-            // Gone inside the one turn: the screen stays parked,
-            // which is where a closed cover leaves it anyway, and
-            // the path stays frozen for the next arrival.
-            guard container.viewIfLoaded?.window != nil else {
-                LCNavLog("[LCNav] keepalive first-arrival cycle dropped id=%@: cover already gone", id)
-                return
-            }
-            attach(id: id, to: container)
-            container.view.layoutIfNeeded()
-            arrivedAt[id] = Date()
-            let nav = controllers[id].flatMap { navigationController(of: $0) }
-            LCNavLog("[LCNav] keepalive first-arrival cycle done id=%@ navDepth=%d navInWindow=%@ animations=%@",
-                     id, nav?.viewControllers.count ?? -1,
-                     nav?.viewIfLoaded?.window != nil ? "yes" : "NO",
-                     UIView.areAnimationsEnabled ? "on" : "OFF")
-            if id == "settings" { SettingsNavigationStore.shared.unfreeze() }
-            if id == "sources" { SourcesNavigationStore.shared.unfreeze() }
-        }
-        return true
     }
 
     /// The first page pushed after a screen's birth, logged once
@@ -391,68 +312,20 @@ enum HomeBuiltInScreenKeepAlive {
         }
     }
 
-    // MARK: The stack, in UIKit's own terms
-
-    /// The pages the hand is leaving, taken as the screen starts
-    /// to go — an interactive dismissal's first frame, the
-    /// unanimated close under the cards, a sheet over it — while
-    /// the navigation controller still certainly stands where it
-    /// was left. Always the whole answer, root included: a
-    /// screen the person themselves backed out to level 1 is
-    /// left at level 1, and no older stack may stand it back up.
-    static func noteStack(id: String) {
-        guard let kept = controllers[id],
-              let nav = navigationController(of: kept) else {
-            LCNavLog("[LCNav] keepalive noteStack id=%@: NO navigation controller found", id)
-            return
-        }
-        leftStacks[id] = nav.viewControllers
-        LCNavLog("[LCNav] keepalive left id=%@ depth=%d pages=%@",
-                 id, nav.viewControllers.count, describe(nav.viewControllers))
-    }
-
-    /// The left pages stood back if the hierarchy is found
-    /// shallower than it was left — the floor under a hierarchy
-    /// SwiftUI stood at its root between covers. The current
-    /// root is kept and only the pages over it are given back,
-    /// unanimated; an intact stack, or one deeper than left, is
-    /// not touched at all. Asked at attach, as the cover appears
-    /// and once it has, because a reset can land at any of those
-    /// and the log should say which.
-    static func restoreStack(id: String, at moment: String) {
-        // Never Settings or Sources: either second level is the
-        // typed path SwiftUI is handed (SettingsNavigationStore,
-        // SourcesNavigationStore), already standing before this
-        // cover is seen. The UIKit restore below is what two device
-        // rounds proved cannot stick — the navigation controller is
-        // SwiftUI's mirror, and an internal state that says root
-        // reconciles a hand-set stack back to root at the next
-        // update — so over a path-bound stack it could only fight
-        // the truth. It stands for a built-in screen that has no
-        // store yet, and there is none today.
-        if id == "settings" || id == "sources" {
-            if moment == "attach" {
-                LCNavLog("[LCNav] keepalive %@ opening on path=%@ navDepth=%d", id,
-                         id == "settings" ? SettingsNavigationStore.shared.describedPath
-                                          : SourcesNavigationStore.shared.describedPlace,
-                         controllers[id].flatMap { navigationController(of: $0) }?.viewControllers.count ?? -1)
-            }
-            return
-        }
-        guard let kept = controllers[id],
-              let left = leftStacks[id], left.count > 1,
-              let nav = navigationController(of: kept),
-              let root = nav.viewControllers.first else { return }
-        guard nav.viewControllers.count < left.count else {
-            if moment == "attach" {
-                LCNavLog("[LCNav] keepalive intact id=%@ depth=%d pages=%@",
-                         id, nav.viewControllers.count, describe(nav.viewControllers))
-            }
-            return
-        }
-        LCNavLog("[LCNav] keepalive RESET id=%@ at=%@ foundDepth=%d leftDepth=%d pages=%@; standing the left pages back",
-                 id, moment, nav.viewControllers.count, left.count, describe(left))
-        nav.setViewControllers([root] + left.dropFirst(), animated: false)
+    /// Where the screen is opening, for the log: the typed path
+    /// its store hands SwiftUI, already standing before the
+    /// cover is seen. The UIKit mirror restore that stood here
+    /// is gone whole -- two device rounds proved it cannot
+    /// stick (an internal state that says root reconciles a
+    /// hand-set stack back at the next update), both screens
+    /// have stores, and the only ids that ever reach this file
+    /// are those two, so it was unreachable code holding whole
+    /// page controllers in memory between covers for nothing.
+    private static func noteOpening(id: String) {
+        LCNavLog("[LCNav] keepalive %@ opening on path=%@ navDepth=%d", id,
+                 id == "settings" ? SettingsNavigationStore.shared.describedPath
+                                  : SourcesNavigationStore.shared.describedPlace,
+                 controllers[id].flatMap { navigationController(of: $0) }?.viewControllers.count ?? -1)
     }
 
     /// The screen's own navigation controller: the first in its
@@ -468,10 +341,6 @@ enum HomeBuiltInScreenKeepAlive {
         return nil
     }
 
-    private static func describe(_ pages: [UIViewController]) -> String {
-        pages.map { $0.navigationItem.title ?? $0.title ?? String(describing: type(of: $0)) }
-            .joined(separator: " > ")
-    }
 }
 
 /// Settings or Sources with everything the window's root would
@@ -580,6 +449,27 @@ struct HomeBuiltInKeptScreenView: View {
 /// answered; it holds nothing else and does no other work.
 private final class HomeBuiltInContainerViewController: UIViewController {
     let id: String
+    /// This arrival's settling, in its two halves. Neither alone
+    /// is the cover at rest: `viewDidAppear` can land while the
+    /// system's zoom coordinator still stands (and a push inside
+    /// that coordinator is the unanimated one the hand saw), and
+    /// the coordinator can finish a beat before the appearance
+    /// is reported. The path is handed back -- and a push queued
+    /// in the store replayed -- only when both have answered,
+    /// one runloop turn on, so SwiftUI's own update for the
+    /// landing has flushed and the stack the page slides over is
+    /// finished, not finishing. Event-driven whole: no timer, no
+    /// polling, and an unanimated open (the card) has no
+    /// coordinator and settles at its appearance. The wait a fast
+    /// tap ever pays is the rest of the zoom it tapped inside,
+    /// never anything added past it.
+    private var hasAppeared = false
+    private var transitionPending = false
+    private var hasSettled = false
+    /// Bumped as the cover starts to leave, so a settling already
+    /// queued on the runloop can never unfreeze a screen on its
+    /// way out (or replay its push over the desktop).
+    private var arrivalGeneration = 0
 
     init(id: String) {
         self.id = id
@@ -610,39 +500,90 @@ private final class HomeBuiltInContainerViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        HomeBuiltInScreenKeepAlive.restoreStack(id: id, at: "willAppear")
+        // Arriving, whichever door: the first open was frozen
+        // arriving at the attach, and a dismissal taken back was
+        // frozen leaving -- a row tapped during the spring-back
+        // deserves the same queue as one tapped during the zoom.
+        if id == "settings" { SettingsNavigationStore.shared.freeze(arriving: true) }
+        if id == "sources" { SourcesNavigationStore.shared.freeze(arriving: true) }
+        registerTransitionIfNeeded()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        // A reset landing with the appearance itself, answered
-        // once where it stands rather than watched for.
-        HomeBuiltInScreenKeepAlive.restoreStack(id: id, at: "didAppear")
-        // Laid out whole at the size it landed at, before the
-        // hand can push anything: the stack a first page slides
-        // over is never one still settling out of the zoom.
-        view.layoutIfNeeded()
-        let cycleTookUnfreeze = HomeBuiltInScreenKeepAlive.noteArrival(id: id, in: self)
-        // Fully arrived: Settings' path is the hand's again. Here
-        // and not at will-appear, so a graph stood back up during
-        // the zoom cannot empty the binding on its way in. A
-        // cancelled dismissal lands here too, so a swipe taken
-        // back never leaves the path frozen.
-        if !cycleTookUnfreeze {
-            if id == "settings" { SettingsNavigationStore.shared.unfreeze() }
-            if id == "sources" { SourcesNavigationStore.shared.unfreeze() }
+        hasAppeared = true
+        // A coordinator that only stood up after will-appear is
+        // still the transition's own answer; none standing now
+        // is a transition already over, whatever a completion
+        // still in flight may say after.
+        registerTransitionIfNeeded()
+        LCNavLog("[LCNav] keepalive didAppear id=%@ coordinator=%@ pending=%@ animated=%@",
+                 id, coverCoordinator != nil ? "standing" : "none",
+                 transitionPending ? "yes" : "no", animated ? "yes" : "no")
+        if coverCoordinator == nil { transitionPending = false }
+        settleIfReady()
+    }
+
+    /// The cover's transition coordinator: this container is the
+    /// SwiftUI cover's child, so the presentation and its
+    /// coordinator live on an ancestor, not here (the guest
+    /// cover's own walk).
+    private var coverCoordinator: UIViewControllerTransitionCoordinator? {
+        var current: UIViewController? = self
+        while let controller = current {
+            if let coordinator = controller.transitionCoordinator { return coordinator }
+            current = controller.parent
+        }
+        return nil
+    }
+
+    private func registerTransitionIfNeeded() {
+        guard !transitionPending, !hasSettled, let coordinator = coverCoordinator
+        else { return }
+        // Only a coordinator that took the completion is waited
+        // on. Cancelled counts as finished: a dismissal taken
+        // back leaves this screen standing, and its settling is
+        // this same one.
+        transitionPending = coordinator.animate(alongsideTransition: nil) { [weak self] context in
+            guard let self else { return }
+            self.transitionPending = false
+            LCNavLog("[LCNav] keepalive transition finished id=%@ cancelled=%@ appeared=%@",
+                     self.id, context.isCancelled ? "yes" : "no",
+                     self.hasAppeared ? "yes" : "no")
+            self.settleIfReady()
+        }
+    }
+
+    private func settleIfReady() {
+        guard hasAppeared, !transitionPending, !hasSettled,
+              viewIfLoaded?.window != nil else { return }
+        hasSettled = true
+        let generation = arrivalGeneration
+        // One runloop turn, not a delay: the landing's own SwiftUI
+        // update and layout flush first, then the path goes back
+        // and a queued push slides over the finished stack.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.arrivalGeneration == generation,
+                  self.viewIfLoaded?.window != nil else { return }
+            self.view.layoutIfNeeded()
+            HomeBuiltInScreenKeepAlive.noteArrival(id: self.id, in: self)
+            if self.id == "settings" { SettingsNavigationStore.shared.unfreeze() }
+            if self.id == "sources" { SourcesNavigationStore.shared.unfreeze() }
         }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
-        // Before anything else answers the leaving: Settings'
-        // path frozen where the hand left it — every write from
-        // here to the next full arrival is SwiftUI tearing its
-        // graph down or standing it up, never navigation — and
-        // the pages as they stand, this instant.
+        // Before anything else answers the leaving: the path
+        // frozen where the hand left it, any queued push dropped
+        // with the leaving (the store's own terms), this arrival
+        // voided so nothing queued on the runloop can settle a
+        // screen on its way out.
+        arrivalGeneration += 1
+        hasAppeared = false
+        transitionPending = false
+        hasSettled = false
         if id == "settings" { SettingsNavigationStore.shared.freeze() }
         if id == "sources" { SourcesNavigationStore.shared.freeze() }
-        HomeBuiltInScreenKeepAlive.noteStack(id: id)
         super.viewWillDisappear(animated)
     }
 }

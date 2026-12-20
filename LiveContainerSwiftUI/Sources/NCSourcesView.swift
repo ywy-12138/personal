@@ -75,6 +75,15 @@ final class SourcesNavigationStore {
     /// The cover is leaving, gone, or not yet fully arrived: writes
     /// are SwiftUI's housekeeping, not the hand's.
     @ObservationIgnored private var isFrozen = false
+    /// Frozen because the cover is arriving, and the detail a
+    /// fast tap asked for before it settled: Settings' queue
+    /// (`SettingsNavigationStore`) for this screen, same terms
+    /// -- only a deeper path queues, replayed at the settling,
+    /// dropped if the cover leaves first. Segment, source and
+    /// search writes stay plainly refused: none of them is a
+    /// push the transition could strip of its animation.
+    @ObservationIgnored private var isArriving = false
+    @ObservationIgnored private var queuedPath: [NCSourcesRoute]?
 
     var describedPlace: String {
         let page = path.last.map { "detail \($0.bundleID)" } ?? "root"
@@ -85,6 +94,12 @@ final class SourcesNavigationStore {
     /// the hand backs out of the detail, edge swipe included.
     func setPath(_ newPath: [NCSourcesRoute]) {
         guard newPath != path else { return }
+        if isFrozen, isArriving, newPath.count > path.count {
+            queuedPath = newPath
+            LCNavLog("[LCNav] sources push QUEUED until the cover settles: depth=%d",
+                     newPath.count)
+            return
+        }
         guard !isFrozen else {
             LCNavLog("[LCNav] sources path write REFUSED while frozen: wantedDepth=%d kept=%@",
                      newPath.count, describedPlace)
@@ -92,6 +107,7 @@ final class SourcesNavigationStore {
         }
         path = newPath
         LCNavLog("[LCNav] sources place = %@", describedPlace)
+        if !newPath.isEmpty { HomeBuiltInScreenKeepAlive.noteFirstPush(id: "sources") }
     }
 
     /// A card tapped: its detail over the list as it stands.
@@ -122,18 +138,29 @@ final class SourcesNavigationStore {
     }
 
     /// The cover started to leave (`viewWillDisappear`, before
-    /// anything else answers the leaving).
-    func freeze() {
+    /// anything else answers the leaving), or is arriving and
+    /// has not settled yet (`arriving`, from the attach). A
+    /// leaving freeze drops any queued detail with it.
+    func freeze(arriving: Bool = false) {
         isFrozen = true
-        LCNavLog("[LCNav] sources place frozen at %@", describedPlace)
+        isArriving = arriving
+        if !arriving { queuedPath = nil }
+        LCNavLog("[LCNav] sources place frozen at %@ arriving=%@",
+                 describedPlace, arriving ? "yes" : "no")
     }
 
-    /// The cover has fully arrived (`viewDidAppear`): the hand owns
-    /// the place again.
+    /// The cover has settled (the container's own answer): the
+    /// hand owns the place again, and a detail queued on the
+    /// way in slides in now, over a stack at rest.
     func unfreeze() {
         guard isFrozen else { return }
         isFrozen = false
-        LCNavLog("[LCNav] sources place live again at %@", describedPlace)
+        isArriving = false
+        let queued = queuedPath
+        queuedPath = nil
+        LCNavLog("[LCNav] sources place live again at %@ queued=%@",
+                 describedPlace, queued != nil ? "yes" : "no")
+        if let queued { setPath(queued) }
     }
 
     /// The card swiped away in the switcher, the one thing that
@@ -141,6 +168,8 @@ final class SourcesNavigationStore {
     /// search, frozen or not.
     func reset() {
         isFrozen = false
+        isArriving = false
+        queuedPath = nil
         path = []
         segment = 0
         selectedSource = nil

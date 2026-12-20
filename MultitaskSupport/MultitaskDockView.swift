@@ -821,6 +821,11 @@ class AppInfoProvider {
                 Task { @MainActor in
                     HomeIconDotStore.shared.clearMark(forContainer: uuid)
                 }
+                // And the last app opened, for the switcher's order
+                // (HomeAppSwitcher): an existing window brought
+                // forward updates no launch date, so this funnel is
+                // the one place that knows it was opened again.
+                HomeAppSwitcher.noteGuestOpened(uuid: uuid)
                 ensureWindowHostingViewOnStage()
                 // The icon just tapped is where a small or split window
                 // grows out of and, with the quick bar off, shrinks back
@@ -980,6 +985,11 @@ class AppInfoProvider {
 
         let appName = appInfo?.displayName() ?? "Unknown App"
         let appModel = DockAppModel(appName: appName, appUUID: appUUID, appInfo: appInfo, view: view)
+        // A window newly standing was just opened: the newest
+        // card in the switcher (HomeAppSwitcher), stamped here
+        // rather than read off a launch date written whenever
+        // the launch happened to return.
+        HomeAppSwitcher.noteGuestOpened(uuid: appUUID)
 
         DispatchQueue.main.async {
             withAnimation(Constants.appsAnimation) {
