@@ -1510,6 +1510,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             if travel < 10 {
                 holdArmed = false
                 HomeWallpaperLayer.restoreDesktopBlurForCover()
+                HomeAppSwitcher.cancelPrewarmedWindow()
                 LCNavLog("[LCNav] %@ hold disarmed: pulled back to the rim travel=%.0f", diagnosticLabel, travel)
             } else {
                 armedScale = currentScale
@@ -1693,6 +1694,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         guard onHold?(armedScale) == true else {
             holdConsumed = false
             HomeWallpaperLayer.restoreDesktopBlurForCover()
+            HomeAppSwitcher.cancelPrewarmedWindow()
             LCNavLog("[LCNav] %@ hold declined at release; ordinary release runs", diagnosticLabel)
             return false
         }
@@ -2169,6 +2171,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 if travel < 10 {
                     holdArmed = false
                     HomeWallpaperLayer.restoreDesktopBlurForCover()
+                    HomeAppSwitcher.cancelPrewarmedWindow()
                     LCNavLog("[LCNav] %@ hold cancelled at release: back on the rim travel=%.0f",
                              diagnosticLabel, travel)
                 }

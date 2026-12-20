@@ -118,8 +118,6 @@ final class HomeWallpaperLayer {
     private var desktopBlurLinkTarget: DesktopBlurLinkTarget?
     private var desktopBlurTravel: (from: CGFloat, to: CGFloat,
                                     began: CFTimeInterval, duration: TimeInterval)?
-    /// The last tick actually shown, so a main-thread stall
-    /// is not repaid as a jump (see `desktopBlurTick`).
     private var desktopBlurLastTick: CFTimeInterval?
     var desktopBlurIsShown: Bool { desktopBlurWanted }
 
@@ -595,18 +593,16 @@ final class HomeWallpaperLayer {
     /// down -- no resident link, no timer, no polling.
     private func desktopBlurTick() {
         guard var travel = desktopBlurTravel else { stopDesktopBlurLink(); return }
-        // A stall is never repaid in one frame. The release
-        // that raises the cards captures the screen and
-        // builds a window on this thread, and the clock kept
-        // running through it: 2026-12-20 19:40 frames, the
-        // pause's blur travelled evenly, one recorded frame
-        // repeated whole (the stall), and the next halved
-        // the dock's gradient at once (1.70 to 0.83) -- the
-        // dock visibly snapping soft on the release, even
-        // where the card window landed on time. Any gap past
-        // 25ms moves the travel's own start forward by the
-        // excess, so the ramp resumes from the fraction the
-        // glass last showed and simply ends that much later.
+        // A main-thread stall is never repaid in one frame:
+        // the release captures the screen and builds the
+        // cards on this thread while the clock runs (#68
+        // frames: one recorded frame repeated whole, then
+        // the dock's gradient halved at once, 2.02 to 1.04
+        // -- the blur snapping soft on the release). Any
+        // gap past 25ms moves the travel's start forward by
+        // the excess, so the ramp resumes from the fraction
+        // last shown and ends that much later. The fraction
+        // alone; no geometry, no card, no new link.
         let now = CACurrentMediaTime()
         if let last = desktopBlurLastTick, now - last > 0.025 {
             travel.began += (now - last) - 0.025
