@@ -38,11 +38,27 @@ struct HomePresentedScreenView: View {
     }
     var body: some View {
         Group {
+            // On a phone, Settings and Sources are the kept
+            // screens (HomeBuiltInScreenKeepAlive): the cover
+            // borrows the one hierarchy each lives in, so an edge
+            // swipe home or a pause into the cards leaves the page
+            // standing where it was, and only the card swiped away
+            // starts it over. An iPad has no card to say that with
+            // and keeps the plain screen; an app's settings is a
+            // different app every time and is never kept.
             switch screen {
             case .settings:
-                SettingsView()
+                if SharedModel.isPhone {
+                    HomeBuiltInKeptScreenView(isSettings: true)
+                } else {
+                    SettingsView()
+                }
             case .sources:
-                NCSourcesView()
+                if SharedModel.isPhone {
+                    HomeBuiltInKeptScreenView(isSettings: false)
+                } else {
+                    NCSourcesView()
+                }
             case .appSettings(let app):
                 HomeAppSettingsScreen(app: app)
             }

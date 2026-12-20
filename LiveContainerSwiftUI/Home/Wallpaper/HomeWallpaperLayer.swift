@@ -118,6 +118,9 @@ final class HomeWallpaperLayer {
     private var desktopBlurLinkTarget: DesktopBlurLinkTarget?
     private var desktopBlurTravel: (from: CGFloat, to: CGFloat,
                                     began: CFTimeInterval, duration: TimeInterval)?
+    /// The last tick actually shown, so a main-thread stall
+    /// is not repaid as a jump (see `desktopBlurTick`).
+    private var desktopBlurLastTick: CFTimeInterval?
     var desktopBlurIsShown: Bool { desktopBlurWanted }
 
     /// Settings > Appearance: the desktop blurred while a screen
@@ -566,6 +569,7 @@ final class HomeWallpaperLayer {
         }
         let scaled = max(duration * Double(distance / Self.desktopBlurHeldFraction), 0.08)
         desktopBlurTravel = (desktopBlurFraction, target, CACurrentMediaTime(), scaled)
+        desktopBlurLastTick = nil
         if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
         LCNavLog("[LCNav] blur-travel: %.3f to %.3f over %.2fs",
                  desktopBlurFraction, target, scaled)
@@ -590,8 +594,26 @@ final class HomeWallpaperLayer {
     /// the held share stands paused there until it is asked
     /// down -- no resident link, no timer, no polling.
     private func desktopBlurTick() {
-        guard let travel = desktopBlurTravel else { stopDesktopBlurLink(); return }
-        let raw = min(max((CACurrentMediaTime() - travel.began) / travel.duration, 0), 1)
+        guard var travel = desktopBlurTravel else { stopDesktopBlurLink(); return }
+        // A stall is never repaid in one frame. The release
+        // that raises the cards captures the screen and
+        // builds a window on this thread, and the clock kept
+        // running through it: 2026-12-20 19:40 frames, the
+        // pause's blur travelled evenly, one recorded frame
+        // repeated whole (the stall), and the next halved
+        // the dock's gradient at once (1.70 to 0.83) -- the
+        // dock visibly snapping soft on the release, even
+        // where the card window landed on time. Any gap past
+        // 25ms moves the travel's own start forward by the
+        // excess, so the ramp resumes from the fraction the
+        // glass last showed and simply ends that much later.
+        let now = CACurrentMediaTime()
+        if let last = desktopBlurLastTick, now - last > 0.025 {
+            travel.began += (now - last) - 0.025
+            desktopBlurTravel = travel
+        }
+        desktopBlurLastTick = now
+        let raw = min(max((now - travel.began) / travel.duration, 0), 1)
         // Ease in and out, the search pull's own feel: slow
         // off the sharp desktop, slow onto the ground, so
         // neither end has an edge to catch the eye.

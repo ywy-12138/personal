@@ -146,8 +146,14 @@ enum HomeAppSwitcher {
 
     /// Drops a built-in's card — its swipe up here, or its owner
     /// saying the place is gone. An id never noted is nothing.
+    /// The kept screen goes with the card, picture and place in
+    /// the same breath: swiping the card away is the one thing
+    /// that starts Settings or Sources over at level 1, where
+    /// every other way of leaving keeps the page standing
+    /// (HomeBuiltInScreenKeepAlive).
     static func forgetBuiltIn(id: String) {
         builtIns.removeAll(where: { $0.id == id })
+        HomeBuiltInScreenKeepAlive.forget(id: id)
     }
 
     /// The pause read, said by the hand as lightly as the Taptic
@@ -482,7 +488,7 @@ enum HomeAppSwitcher {
     static func quarantineCover(_ coverView: UIView?) {
         guard let coverView else { return }
         if let controller {
-            controller.quarantine(coverView)
+            controller.quarantineWhenWindowLands(coverView)
         } else {
             coverView.isHidden = true
         }
@@ -759,6 +765,15 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     private weak var quarantineContainer: UIView?
     private weak var quarantineCover: UIView?
     private var quarantineLink: CADisplayLink?
+    /// A quarantine asked for in the release's own breath,
+    /// waiting for this window to have actually composited
+    /// (see `quarantineWhenWindowLands`), and the entrance
+    /// held with it so the front card stands still, exactly
+    /// over the live cover, until the ground is swapped.
+    private weak var pendingQuarantineCover: UIView?
+    private var pendingQuarantineLink: CADisplayLink?
+    private var pendingQuarantineTicks = 0
+    private var entranceWaitsForQuarantine = false
     /// The dimming was taken away with the quarantine and its
     /// share is already being travelled (below), so the
     /// teardown must not soften a step that no longer exists.
@@ -1357,6 +1372,70 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             }
         }
         return best
+    }
+
+    /// The quarantine, two display frames after the release
+    /// asked for it -- never in the release's own transaction.
+    /// Frame-convicted 2026-12-20 19:40 (Sources, 30fps
+    /// recording): the hand held the shrunken screen steady,
+    /// and the release frame showed NO card and NO dimming
+    /// share at all -- dark card pixels 75.5% to 0.3% for
+    /// exactly one recorded frame, the dock's left end
+    /// 66.4 to 81.7 and back to 65.9, that step the 0.18
+    /// share to the percent -- while the main window's half
+    /// (cover hidden, still stood, blur pinned) composited
+    /// on time. A brand-new UIWindow's first frame is not
+    /// promised the vsync its transaction is flushed for:
+    /// its surface and the card's fresh capture can land a
+    /// frame behind the main window, and hiding the cover
+    /// in that same transaction is then one frame with
+    /// neither copy of the app on the glass, the dock
+    /// flashing bright and uncovered. So the cover stays
+    /// live, exactly under the identical front card, until
+    /// this window has had a frame of its own: the first
+    /// tick is the frame the window was flushed for, the
+    /// second is the first one it is certainly in. The
+    /// cancelled dismissal springs back behind the card for
+    /// those two frames from rest -- a point or two at most,
+    /// the card held still over it (the entrance waits
+    /// below) -- and the still, the share and the hiding
+    /// then land in one transaction over a window already
+    /// on the glass, which is the order this dance always
+    /// meant. Bounded: the link dies at the second tick,
+    /// and a 60ms fallback (before either owner's 80ms
+    /// settle poll can tear the cover down) runs it anyway
+    /// where a display link was somehow starved. No new
+    /// snapshot, nothing resident.
+    func quarantineWhenWindowLands(_ coverView: UIView) {
+        guard pendingQuarantineLink == nil else { quarantine(coverView); return }
+        pendingQuarantineCover = coverView
+        pendingQuarantineTicks = 0
+        let link = CADisplayLink(target: self, selector: #selector(pendingQuarantineTick))
+        link.add(to: .main, forMode: .common)
+        pendingQuarantineLink = link
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            guard let self, self.pendingQuarantineLink != nil else { return }
+            LCNavLog("[LCNav] switcher quarantine: display link starved, 60ms fallback")
+            self.runPendingQuarantine()
+        }
+    }
+
+    @objc private func pendingQuarantineTick() {
+        pendingQuarantineTicks += 1
+        guard pendingQuarantineTicks >= 2 else { return }
+        runPendingQuarantine()
+    }
+
+    private func runPendingQuarantine() {
+        pendingQuarantineLink?.invalidate()
+        pendingQuarantineLink = nil
+        let cover = pendingQuarantineCover
+        pendingQuarantineCover = nil
+        if let cover { quarantine(cover) }
+        if entranceWaitsForQuarantine {
+            entranceWaitsForQuarantine = false
+            beginEntrance()
+        }
     }
 
     func quarantine(_ coverView: UIView) {
@@ -1974,6 +2053,15 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// not a second picture faded over the first.
     func beginEntrance() {
         guard entrancePrepared, !entranceBegun else { return }
+        // A cover door whose quarantine is still waiting for
+        // this window to land (see `quarantineWhenWindowLands`):
+        // the front card holds the held geometry still over
+        // the live cover, and the motion starts in the
+        // quarantine's own breath, a frame or two later.
+        if pendingQuarantineLink != nil {
+            entranceWaitsForQuarantine = true
+            return
+        }
         entranceBegun = true
         // The ground, taken over without a seam: the very layer
         // the pause haptic raised, pinned to the front of the
@@ -2102,6 +2190,12 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // still (no longer `desktopStill` below), reassert a
         // shrink, or restand anything mid-travel.
         quarantineLink?.invalidate(); quarantineLink = nil
+        // Nor a quarantine still waiting for the window to
+        // land: the shield makes this unreachable by touch,
+        // and a programmatic exit must not have a still stood
+        // under it two frames in.
+        pendingQuarantineLink?.invalidate(); pendingQuarantineLink = nil
+        pendingQuarantineCover = nil; entranceWaitsForQuarantine = false
         exitDuration = duration
         exitStackFrom = stackView.transform
         exitStackToX = leaveLeftTargetX()
@@ -2296,7 +2390,26 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                     y: rect.height / layer.bounds.height)
             }
         }
-        HomeWallpaperLayer.showDesktopBlurExitFraction(exitBlurFrom * (1 - p))
+        // The blur's share, spent faster than the geometry's.
+        // A material's fraction is not linear to the eye (see
+        // the held fraction): at half progress 0.39 of
+        // ultra-thin is still nearly the whole blur, so on
+        // the plain progress almost all the sharpening
+        // arrived in the exit's last four recorded frames
+        // (2026-12-20 19:40: dock gradient 1.6 to 4.2 in
+        // 0.13s, settled 4.3, the frame difference still
+        // 5.9 where the cards had been gone a tenth of a
+        // second) -- that concentration, with the still's
+        // crossfade stacked on the same frames, is the dock
+        // flash on the ground tap; no single frame stepped
+        // and the icons landed within a pixel, so neither
+        // the baked shrink nor a hard swap was left to fix.
+        // The 1.7 power hands most of the radius back while
+        // the cards are still leaving and lets the last
+        // stretch travel gently: same one layer, same link,
+        // one exponent on a number already computed.
+        HomeWallpaperLayer.showDesktopBlurExitFraction(
+            exitBlurFrom * CGFloat(pow(Double(1 - p), 1.7)))
         frozenBackdrop?.alpha = exitFrozenFrom * (1 - p)
         teardownSoftener?.alpha = exitShareFrom * (1 - p)
         // The material, which no geometry can land. The
@@ -2308,13 +2421,17 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // is not the live glass refracting the wallpaper
         // under it, and that pop stands on its own. So the
         // still crossfades into the live desktop already
-        // standing under it, over the exit's last 0.14s
-        // only: the shared ease has spent most of its travel
-        // by then (about 95% home at the fade's middle, the
-        // baked dock within a point or so of the live one),
-        // and a smoothstep starts and ends the fade gently,
-        // so no second desktop ever stands beside the first
-        // at any strength the eye can catch -- the glass
+        // standing under it, over the exit's last 0.24s,
+        // plain linear. 0.14s of smoothstep was measured on
+        // device (2026-12-20 19:40) stacking the material's
+        // whole change onto the same last four frames as the
+        // blur's sharpening -- a smoothstep's middle travels
+        // half again as fast as linear -- and the dock
+        // flashed where no frame had stepped. Spread over
+        // 0.24s the fade begins while the blur is still
+        // whole enough to hide the few points the baked dock
+        // is from the live one, and neither end has a slope
+        // the eye can catch against that blur: the glass
         // simply becomes live while the last of the blur
         // clears, and the teardown removes a still already
         // at nothing. One alpha on a view already standing,
@@ -2325,10 +2442,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // which at least never fades to a hole.
         if exitStillCrossfades, let still = exitStill {
             let fadeStart = exitDuration > 0
-                ? CGFloat(max(0, 1 - 0.14 / exitDuration)) : 0
+                ? CGFloat(max(0, 1 - 0.24 / exitDuration)) : 0
             let t = fadeStart < 1
                 ? min(max((raw - fadeStart) / (1 - fadeStart), 0), 1) : 1
-            still.alpha = 1 - t * t * (3 - 2 * t)
+            still.alpha = 1 - t
         }
     }
 
@@ -2364,6 +2481,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// Everything lent given back and everything swiped away closed, so
     /// no picture, card or half-closed app outlives the window.
     func tearDown() {
+        pendingQuarantineLink?.invalidate()
+        pendingQuarantineLink = nil
+        pendingQuarantineCover = nil
+        entranceWaitsForQuarantine = false
         // Unanimated exits (an app whole on the glass, a peek
         // retreated) give the desktop back in this same
         // transaction; a spring already carrying it home is
