@@ -451,6 +451,12 @@ final class HomeWallpaperLayer {
         MainActor.assumeIsolated { shared.pinDesktopBlurForSwitcher(duration: duration) }
     }
 
+    /// The wallpaper and the one blur layer: the only views of
+    /// ours a cover quarantine (HomeAppSwitcher) must never hide.
+    nonisolated static var quarantineExemptViews: [UIView] {
+        MainActor.assumeIsolated { [shared.container, shared.desktopBlurView] }
+    }
+
     nonisolated static func reassertDesktopBlur() {
         MainActor.assumeIsolated { shared.reassertDesktopBlur() }
     }

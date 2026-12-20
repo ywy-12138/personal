@@ -392,8 +392,8 @@ final class HomeBuiltInCardSession {
         }
         // Hidden in the cards' own transaction, as the guest's
         // cover: the spring-back runs on a hidden view.
-        controller.viewIfLoaded?.isHidden = true
-        LCNavLog("[LCNav] built-in hold id=%@: cards up, cover hidden; waiting for the spring-back", id)
+        HomeAppSwitcher.quarantineCover(controller.viewIfLoaded)
+        LCNavLog("[LCNav] built-in hold id=%@: cards up, cover quarantined; waiting for the spring-back", id)
         pollForSettle(deadline: Date().addingTimeInterval(0.9))
         return true
     }

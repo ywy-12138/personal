@@ -460,12 +460,34 @@ enum HomeAppSwitcher {
         controller?.softenCoverTeardown()
     }
 
+    /// The cards are up over a cover mid-dismissal: everything
+    /// the system put in the transition container besides the
+    /// desktop and our blur -- the cover, its zoom clone or
+    /// snapshot, the dimming view -- is hidden in this same
+    /// transaction and kept hidden until the teardown is done
+    /// (see the controller's quarantine). Hiding the cover's
+    /// own view alone left the system's copy springing back
+    /// under the pinned blur: the pale ring spreading round
+    /// the front card, a second copy of the app, frame-proven
+    /// 2026-12-20 (a light shell round the card from the
+    /// release until the teardown frame, when it and the
+    /// dimming left together and the ground jumped).
+    static func quarantineCover(_ coverView: UIView?) {
+        guard let coverView else { return }
+        if let controller {
+            controller.quarantine(coverView)
+        } else {
+            coverView.isHidden = true
+        }
+    }
+
     /// The cover under the cards is gone and the stage is as a tap
     /// expects it: the shield comes off. A switcher already down, or
     /// never shielded, makes this nothing.
     static func enableInteraction() {
         // The cover gone and the root given back wherever the
         // system put it: the same blur layer back over it.
+        controller?.endQuarantine()
         HomeWallpaperLayer.reassertDesktopBlur()
         controller?.setInteractionLocked(false)
     }
@@ -704,6 +726,152 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// `softenCoverTeardown`.
     private var teardownSoftener: UIView?
 
+    // MARK: Cover quarantine (one copy of the app on the glass)
+
+    /// Views the quarantine hid, with the hidden state they had,
+    /// so nothing of ours stays hidden past it. Weak: the
+    /// system's own views are gone with the teardown.
+    private var quarantined: [(view: WeakView, wasHidden: Bool, isCoverBranch: Bool)] = []
+    private final class WeakView { weak var view: UIView?; init(_ v: UIView) { view = v } }
+    private weak var quarantineContainer: UIView?
+    private weak var quarantineCover: UIView?
+    private var quarantineLink: CADisplayLink?
+    /// The dimming was taken away with the quarantine and its
+    /// share is already being travelled (below), so the
+    /// teardown must not soften a step that no longer exists.
+    private var dimmingAlreadyTravelled = false
+
+    /// Hides, in the caller's transaction, every subview of the
+    /// lowest container the cover and the desktop share except
+    /// the desktop's own branch, the wallpaper and the one blur
+    /// layer -- the cover, any zoom clone/snapshot the system
+    /// is animating instead of it, and its dimming view, known
+    /// or not -- and re-hides on every display frame until
+    /// `endQuarantine`, so a copy the cancelled dismissal adds
+    /// or unhides mid-spring never reaches the glass (the link
+    /// runs before the frame renders). Exactly one copy of the
+    /// app is then visible: the front card, stood at the
+    /// driver's held geometry before this is called.
+    ///
+    /// The ground, same breath: taking the dimming away here
+    /// instead of at the teardown would move the measured step
+    /// (ground some 0.79-0.87 of its settled brightness while
+    /// the cover stood, 2026-12-20 frames) to the release
+    /// frame whole. Its share -- 0.17 black, under the stack,
+    /// never over a card -- is stood in the very transaction
+    /// that hides the dimming, so the release frame keeps the
+    /// brightness the hand was looking at, and travelled to
+    /// nothing over the entrance's own 0.46s, while the cards
+    /// are moving: no standing dim, no pause dark, nothing
+    /// left to jump when the teardown lands at rest. Said
+    /// plainly: 0.17 is the measured middle of a dimming that
+    /// is not uniform over the screen, so a few percent may
+    /// still travel visibly on some wallpapers; it cannot step
+    /// in one frame any more. Only where a sibling besides the
+    /// cover branch was actually hidden -- with no dimming view
+    /// found, the old teardown softener stays the fallback.
+    func quarantine(_ coverView: UIView) {
+        coverView.isHidden = true
+        guard isViewLoaded, let window = coverView.window,
+              let root = window.rootViewController?.view else { return }
+        func ancestors(of v: UIView) -> [UIView] {
+            var out: [UIView] = []; var cur: UIView? = v
+            while let c = cur { out.append(c); cur = c.superview }
+            return out
+        }
+        let rootChain = ancestors(of: root)
+        guard let container = ancestors(of: coverView).first(where: { c in
+            rootChain.contains(where: { $0 === c })
+        }) else { return }
+        quarantineContainer = container
+        quarantineCover = coverView
+        let hidSibling = applyQuarantine()
+        LCNavLog("[LCNav] switcher quarantine: container=%@ hid=%d sibling=%@ views=%@",
+                 NSStringFromClass(type(of: container)), quarantined.count,
+                 hidSibling ? "yes" : "no",
+                 quarantined.compactMap { $0.view.view.map { NSStringFromClass(type(of: $0)) } }
+                     .joined(separator: ","))
+        if hidSibling, teardownSoftener == nil {
+            dimmingAlreadyTravelled = true
+            let share = UIView(frame: view.bounds)
+            share.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            share.backgroundColor = .black
+            share.alpha = 0.17
+            share.isUserInteractionEnabled = false
+            view.insertSubview(share, belowSubview: stackView)
+            teardownSoftener = share
+            UIView.animate(withDuration: 0.46, delay: 0,
+                           options: [.curveEaseOut, .allowUserInteraction]) {
+                share.alpha = 0
+            } completion: { [weak self] _ in
+                share.removeFromSuperview()
+                if self?.teardownSoftener === share { self?.teardownSoftener = nil }
+            }
+        }
+        let link = CADisplayLink(target: self, selector: #selector(quarantineTick))
+        link.add(to: .main, forMode: .common)
+        quarantineLink = link
+    }
+
+    @objc private func quarantineTick() { _ = applyQuarantine() }
+
+    /// One pass: hide every non-exempt subview of the container
+    /// not already recorded. True where a sibling besides the
+    /// cover's own branch was hidden this pass or an earlier one.
+    @discardableResult
+    private func applyQuarantine() -> Bool {
+        guard let container = quarantineContainer, let cover = quarantineCover,
+              let window = container as? UIWindow ?? container.window,
+              let root = window.rootViewController?.view else {
+            return quarantined.contains { !$0.isCoverBranch }
+        }
+        let exempt = HomeWallpaperLayer.quarantineExemptViews
+        for sub in container.subviews {
+            if sub === root || root.isDescendant(of: sub) { continue }
+            if exempt.contains(where: { $0 === sub || $0.isDescendant(of: sub) }) { continue }
+            if !quarantined.contains(where: { $0.view.view === sub }) {
+                quarantined.append((WeakView(sub), sub.isHidden,
+                                    sub === cover || cover.isDescendant(of: sub)))
+            }
+            sub.isHidden = true
+        }
+        cover.isHidden = true
+        return quarantined.contains { !$0.isCoverBranch }
+    }
+
+    /// The teardown is done: the link stops first -- a card
+    /// tapped next presents a fresh cover in that window, and
+    /// nothing here may hide it -- and every view of ours that
+    /// is still standing gets its own hidden state back. The
+    /// system's transition views are gone with their container
+    /// by now; a cover branch or a container sibling somehow
+    /// still in place stays hidden rather than reappearing over
+    /// the cards, and is given back only when the switcher
+    /// itself is torn down (`tearDown`).
+    func endQuarantine() {
+        quarantineLink?.invalidate()
+        quarantineLink = nil
+        guard let container = quarantineContainer else { return }
+        if container is UIWindow {
+            for entry in quarantined where !entry.isCoverBranch {
+                entry.view.view?.isHidden = entry.wasHidden
+            }
+            quarantined.removeAll { !$0.isCoverBranch }
+        }
+    }
+
+    /// Every quarantined view still alive back as it stood --
+    /// the switcher is going, so a cover that somehow survived
+    /// its teardown is the stage's again, never left hidden.
+    private func restoreQuarantine() {
+        quarantineLink?.invalidate()
+        quarantineLink = nil
+        for entry in quarantined { entry.view.view?.isHidden = entry.wasHidden }
+        quarantined = []
+        quarantineContainer = nil
+        quarantineCover = nil
+    }
+
     /// The deep-then-light step, lessened and nothing more.
     /// Frame-measured on device (2026-12-20): the ground held
     /// steady through the cards' travel and settling, then
@@ -726,14 +894,20 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// and a peek, a refusal or a swipe home never reaches
     /// here. Under the stack, so no card is dimmed.
     func softenCoverTeardown() {
-        guard isInteractionLocked, teardownSoftener == nil, isViewLoaded else { return }
+        guard isInteractionLocked, teardownSoftener == nil, !dimmingAlreadyTravelled,
+              isViewLoaded else { return }
         let softener = UIView(frame: view.bounds)
         softener.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         softener.backgroundColor = .black
-        softener.alpha = 0.08
+        softener.alpha = 0.16
         softener.isUserInteractionEnabled = false
         view.insertSubview(softener, belowSubview: stackView)
         teardownSoftener = softener
+        // Committed before the teardown the caller runs next:
+        // frame-measured, the share otherwise reached the glass
+        // two frames after the dimming left -- bright, then
+        // dark, then light again, the flash itself.
+        CATransaction.flush()
         UIView.animate(withDuration: 0.32, delay: 0.05,
                        options: [.curveEaseOut, .allowUserInteraction]) {
             softener.alpha = 0
@@ -1124,6 +1298,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// Everything lent given back and everything swiped away closed, so
     /// no picture, card or half-closed app outlives the window.
     func tearDown() {
+        restoreQuarantine()
         for card in departing {
             card.releasePicture()
             card.closeCard()
@@ -1480,43 +1655,33 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                     if settled?() == true {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                             guard self.isOpeningCard else { return }
-                            LCNavLog("[LCNav] switcher card growth: real window up, still fades")
-                            // The still is handed over, never cut.
-                            // Dropped in one frame with the blur --
-                            // which is what an unanimated dismissal
-                            // did -- every difference between the
-                            // still and the live screen landed at
-                            // once: a guest's traffic lights and
-                            // strips the scene snapshot never had,
-                            // a frame the app moved on to while it
-                            // was away, the sharp corners where the
-                            // still's rounded ones showed blurred
-                            // ground. That one frame was the flash
-                            // on device. The blur goes first, whole
-                            // and unanimated, under a still that is
-                            // opaque but for its corner crescents:
-                            // pinned at the front of the main window
-                            // it stands over the real cover too, so
-                            // fading the still over it would reveal
-                            // a blurred app and then pop it sharp.
-                            // Then the still alone fades, 0.20s, the
-                            // live screen -- proven up above, plus
-                            // the beat already waited -- coming
-                            // through it, and only once nothing of
-                            // the still is left does this window go.
-                            // The other cards are long gone and the
-                            // card itself hidden, so nothing of the
-                            // desktop can show through the fade.
-                            // Guest, Settings and Sources alike:
-                            // one door, one handover.
-                            HomeWallpaperLayer.setDesktopBlur(false, duration: 0)
-                            UIView.animate(withDuration: 0.20, delay: 0,
-                                           options: [.curveEaseOut, .beginFromCurrentState]) {
-                                overlay.alpha = 0
-                                growthShadow.alpha = 0
-                            } completion: { _ in
-                                HomeAppSwitcher.dismiss(animated: false)
-                            }
+                            // Still up after standing under the still
+                            // for 0.12s -- its first live frames are
+                            // committed, not merely in a window. If
+                            // it went away meanwhile, keep polling
+                            // (and the failure path) instead of
+                            // cutting to the desktop.
+                            guard settled?() == true else { poll(); return }
+                            LCNavLog("[LCNav] switcher card growth: real window up, hard handoff")
+                            // One transaction, no fade: the still at
+                            // identity is the full screen at the real
+                            // window's own geometry, alpha 1, its
+                            // corners the card's travelled radius, and
+                            // the real window has stood whole under it
+                            // for 0.12s. Fading the still over 0.20s
+                            // showed both copies at once wherever the
+                            // live content had moved on from the
+                            // picture (glass bars, a clock) and walked
+                            // the brightness between them -- the flash.
+                            // Dismissing unanimated takes the still,
+                            // its shadow, the cards and the blur away
+                            // in the same commit the real window is
+                            // already standing in: one copy before,
+                            // one after, no desktop or blur between.
+                            CATransaction.begin()
+                            CATransaction.setDisableActions(true)
+                            HomeAppSwitcher.dismiss(animated: false)
+                            CATransaction.commit()
                         }
                     } else if (elapsed > 0.45 && retries < 1) || (elapsed > 1.0 && retries < 2) {
                         retries += 1

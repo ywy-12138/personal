@@ -476,8 +476,8 @@ final class LCZoomSnapshotViewController: UIViewController {
         // system's spring-back, whenever the cancelled reaches
         // it, runs on a hidden view under the cards. The poll
         // below tears it down whole either way.
-        coverAncestor.viewIfLoaded?.isHidden = true
-        LCNavLog("[LCNav] guest hold: cards up, picture=%@ cover hidden; waiting for the spring-back to settle",
+        HomeAppSwitcher.quarantineCover(coverAncestor.viewIfLoaded)
+        LCNavLog("[LCNav] guest hold: cards up, picture=%@ cover quarantined; waiting for the spring-back to settle",
                  cardPicture != nil ? "copied" : "MISSING")
         pollForSwitcherSettle(decorated: decorated,
                               deadline: Date().addingTimeInterval(0.9))
