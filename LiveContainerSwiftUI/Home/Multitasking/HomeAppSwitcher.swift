@@ -857,12 +857,27 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// The exit walks it home with everything else.
     private var desktopStillWallpaper: UIView?
     /// The system shrink baked into a cover-sourced still's
-    /// content, frame-measured (see `beginUnifiedExit`).
-    /// One number for both readers: the exit enlarges the
-    /// wrapper by its inverse, and the faded-back icon is
-    /// stood inside that wrapper at this shrink, so the two
-    /// can never disagree about where an icon is.
-    private static let bakedDesktopShrink: CGFloat = 0.925
+    /// content, frame-measured (see `beginUnifiedExit`) --
+    /// and measured again per door, because the doors
+    /// disagree. A guest's still, 2026-12-20 recording with
+    /// the faded-back icon in it: the exit stood still for
+    /// its last frames and the swap to the live desktop
+    /// moved the baked neighbours alone, the top row some
+    /// 3 recorded pixels low and the dock some 4 high --
+    /// landed about 1.2% small at 0.925, so a guest cover
+    /// bakes about 0.914. A built-in's (Settings/Sources)
+    /// landed within a pixel at 0.925 in the run #66 frames,
+    /// so that door keeps its own number untouched. Which
+    /// one a still was stood under is stored with the still
+    /// (`desktopStillBakedShrink`): the exit enlarges the
+    /// wrapper by that number's inverse and the faded-back
+    /// icon stands inside the wrapper at that same shrink,
+    /// so the two readers can never disagree about where an
+    /// icon is, even if the front card is swiped away
+    /// before the ground is tapped.
+    private static let bakedGuestDesktopShrink: CGFloat = 0.914
+    private static let bakedBuiltInDesktopShrink: CGFloat = 0.925
+    private var desktopStillBakedShrink: CGFloat?
     /// The exact geometry the still was stood at -- the
     /// desktop as the hand left it at the release. The live
     /// root is armed to THIS transform at the teardown, never
@@ -1016,12 +1031,12 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         guard let duration, duration > 0, still != nil || desktopRoot != nil,
               abs(start.a - 1) > 0.001 || abs(start.tx) > 0.5 || abs(start.ty) > 0.5 else {
             still?.removeFromSuperview()
-            desktopStill = nil; desktopStillRoot = nil; desktopStillWallpaper = nil; desktopStillTransform = nil
+            desktopStill = nil; desktopStillRoot = nil; desktopStillWallpaper = nil; desktopStillTransform = nil; desktopStillBakedShrink = nil
             desktopRoot?.transform = .identity
             return
         }
         desktopShrinkReleasing = true
-        desktopStill = nil; desktopStillRoot = nil; desktopStillWallpaper = nil; desktopStillTransform = nil
+        desktopStill = nil; desktopStillRoot = nil; desktopStillWallpaper = nil; desktopStillTransform = nil; desktopStillBakedShrink = nil
         desktopRoot?.transform = start
         LCNavLog("[LCNav] desktop-return: link from scale=%.3f over %.2fs still=%@",
                  start.a, duration, still != nil ? "yes" : "no")
@@ -1130,9 +1145,14 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         desktopStillRoot = made.root
         desktopStillWallpaper = made.wallpaper
         desktopStillTransform = transform
+        // The front card names the door this still came
+        // through, now, while it is certainly the front one.
+        desktopStillBakedShrink = cards.first?.builtInID != nil
+            ? Self.bakedBuiltInDesktopShrink : Self.bakedGuestDesktopShrink
         fadeSourceIconIntoStill(wrapper: made.root, in: window)
-        LCNavLog("[LCNav] desktop-still: opaque, stood under the live blur at scale=%.3f source=%@ teardown=%@",
-                 transform.a, source, coverTeardownStarted ? "yes" : "release")
+        LCNavLog("[LCNav] desktop-still: opaque, stood under the live blur at scale=%.3f baked=%.3f source=%@ teardown=%@",
+                 transform.a, desktopStillBakedShrink ?? Self.bakedGuestDesktopShrink,
+                 source, coverTeardownStarted ? "yes" : "release")
     }
 
     /// The front app's icon, faded back into its place in
@@ -1203,7 +1223,9 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                      id ?? "unknown")
             return
         }
-        let shrink = Self.bakedDesktopShrink
+        let shrink = desktopStillBakedShrink
+            ?? (card.builtInID != nil ? Self.bakedBuiltInDesktopShrink
+                                      : Self.bakedGuestDesktopShrink)
         let centre = CGPoint(
             x: window.bounds.midX + (frame.midX - window.bounds.midX) * shrink,
             y: window.bounds.midY + (frame.midY - window.bounds.midY) * shrink)
@@ -2039,6 +2061,13 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     private var exitStackFrom: CGAffineTransform = .identity
     private var exitStackToX: CGFloat = 0
     private var exitStill: UIView?
+    /// Whether this exit's still may crossfade into the live
+    /// desktop over its last stretch: only where both the
+    /// still and the live root really stood in the window and
+    /// are being walked home together (see
+    /// `applyExitProgress`). The desktop's own door stands no
+    /// still, so it never fades anything.
+    private var exitStillCrossfades = false
     /// One desktop layer the exit walks home, from the rect it
     /// measurably stood at on the glass when the ground was
     /// tapped -- never from a record of where it was supposed
@@ -2127,7 +2156,12 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // the still changes nothing. The desktop's own door
         // stands no still and is never enlarged; the live root
         // still walks to the window plain.
-        let bakedShrink = Self.bakedDesktopShrink
+        // The number this still was stood under (guest 0.914,
+        // built-in 0.925; see the constants), never re-read
+        // off a stack the hand may have changed since.
+        let bakedShrink = desktopStillBakedShrink
+            ?? (cards.first?.builtInID != nil ? Self.bakedBuiltInDesktopShrink
+                                              : Self.bakedGuestDesktopShrink)
         let coverStill = desktopStill != nil
             && (coverTeardownStarted || quarantineCover != nil || sourceRect != nil)
         exitLayers = []
@@ -2188,10 +2222,14 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             measure(desktopRoot, "root", to: window.bounds)
         }
         exitStill = desktopStill
+        exitStill?.alpha = 1
+        exitStillCrossfades = exitStill != nil
+            && exitLayers.contains(where: { $0.name == "still" })
+            && exitLayers.contains(where: { $0.name == "root" })
         desktopShrinkHeld = false
         desktopShrinkTransform = nil
         desktopShrinkReleasing = true
-        desktopStill = nil; desktopStillRoot = nil; desktopStillWallpaper = nil; desktopStillTransform = nil
+        desktopStill = nil; desktopStillRoot = nil; desktopStillWallpaper = nil; desktopStillTransform = nil; desktopStillBakedShrink = nil
         exitBlurFrom = HomeWallpaperLayer.takeDesktopBlurForExit()
         exitFrozenFrom = frozenBackdrop?.alpha ?? 0
         exitShareFrom = 0
@@ -2205,15 +2243,16 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         }
         exitDone = completion
         exitBegan = CACurrentMediaTime()
-        LCNavLog("[LCNav] switcher exit: measured layers %.2fs blur=%.3f cardsTo=%.0f baked=%@ %@",
+        LCNavLog("[LCNav] switcher exit: measured layers %.2fs blur=%.3f cardsTo=%.0f crossfade=%@ baked=%@ %@",
                  duration, exitBlurFrom, exitStackToX,
+                 exitStillCrossfades ? "still-to-live" : "none",
                  coverStill && exitLayers.contains(where: { $0.name == "still" })
                      ? String(format: "%.3f", bakedShrink) : "none",
                  layerLog.joined(separator: " | "))
         // Progress nought on the glass first, in this breath:
         // the frame the tap commits is the frame the hand was
         // looking at, whatever the link's first tick timing.
-        applyExitProgress(0)
+        applyExitProgress(0, raw: 0)
         let link = CADisplayLink(target: self, selector: #selector(unifiedExitTick))
         link.add(to: .main, forMode: .common)
         exitLink = link
@@ -2222,7 +2261,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// One eased progress, every part in the same call: cards
     /// left, the still's desktop home, the blur's fraction,
     /// any share. None can be a frame ahead of another.
-    private func applyExitProgress(_ p: CGFloat) {
+    private func applyExitProgress(_ p: CGFloat, raw: CGFloat) {
         func mix(_ f: CGAffineTransform, _ t: CGAffineTransform) -> CGAffineTransform {
             CGAffineTransform(a: f.a + (t.a - f.a) * p, b: f.b + (t.b - f.b) * p,
                               c: f.c + (t.c - f.c) * p, d: f.d + (t.d - f.d) * p,
@@ -2260,13 +2299,44 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         HomeWallpaperLayer.showDesktopBlurExitFraction(exitBlurFrom * (1 - p))
         frozenBackdrop?.alpha = exitFrozenFrom * (1 - p)
         teardownSoftener?.alpha = exitShareFrom * (1 - p)
+        // The material, which no geometry can land. The
+        // 2026-12-20 guest recording, frame-measured: the
+        // exit stood settled, then the still swapped for the
+        // live desktop in one frame, and aligning the baked
+        // icons on the live ones did not lower the dock's
+        // difference at all -- an enlarged snapshot's glass
+        // is not the live glass refracting the wallpaper
+        // under it, and that pop stands on its own. So the
+        // still crossfades into the live desktop already
+        // standing under it, over the exit's last 0.14s
+        // only: the shared ease has spent most of its travel
+        // by then (about 95% home at the fade's middle, the
+        // baked dock within a point or so of the live one),
+        // and a smoothstep starts and ends the fade gently,
+        // so no second desktop ever stands beside the first
+        // at any strength the eye can catch -- the glass
+        // simply becomes live while the last of the blur
+        // clears, and the teardown removes a still already
+        // at nothing. One alpha on a view already standing,
+        // written by the link already running: no snapshot,
+        // no second blur, nothing resident. Only where both
+        // layers were measured home together; a still with
+        // no live root under it keeps the old hard swap,
+        // which at least never fades to a hole.
+        if exitStillCrossfades, let still = exitStill {
+            let fadeStart = exitDuration > 0
+                ? CGFloat(max(0, 1 - 0.14 / exitDuration)) : 0
+            let t = fadeStart < 1
+                ? min(max((raw - fadeStart) / (1 - fadeStart), 0), 1) : 1
+            still.alpha = 1 - t * t * (3 - 2 * t)
+        }
     }
 
     @objc private func unifiedExitTick() {
         let raw = min(max((CACurrentMediaTime() - exitBegan) / exitDuration, 0), 1)
         // Ease in and out, literally shared by all parts.
         let p = CGFloat(raw < 0.5 ? 2 * raw * raw : 1 - pow(-2 * raw + 2, 2) / 2)
-        applyExitProgress(p)
+        applyExitProgress(p, raw: CGFloat(raw))
         guard raw >= 1 else { return }
         exitLink?.invalidate(); exitLink = nil
         // The final transaction whole: the live root, untouched
@@ -2304,6 +2374,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         desktopStillRoot = nil
         desktopStillWallpaper = nil
         desktopStillTransform = nil
+        desktopStillBakedShrink = nil
         restoreQuarantine()
         for card in departing {
             card.releasePicture()

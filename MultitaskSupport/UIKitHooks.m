@@ -302,6 +302,19 @@ static void LCSceneApplyHold(FBScene *scene, UIMutableApplicationSceneSettings *
               scene, via, foreground, state.holdForeground,
               (unsigned long)deactivation,
               (unsigned long)(state.holdHasDeactivation ? state.holdDeactivationReasons : deactivation));
+        // The one door the parked scene exists to silence
+        // (lc_parkSceneVC): an activating updateSettings:
+        // forced under a BACKGROUND hold. It should no longer
+        // arrive on a trip home or into the cards at all, so
+        // if one still does, the log names who sent it -- the
+        // first eight frames, this case only, never per update
+        // and never under a foreground or deactivated hold.
+        if(!state.holdForeground && [via isEqualToString:@"updateSettings:"]) {
+            NSArray<NSString *> *stack = NSThread.callStackSymbols;
+            LCNavLogF(@"[LCNav] scene hold forced via=updateSettings: under background hold, caller:\n%@",
+                      [[stack subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)8, stack.count))]
+                          componentsJoinedByString:@"\n"]);
+        }
     }
 }
 

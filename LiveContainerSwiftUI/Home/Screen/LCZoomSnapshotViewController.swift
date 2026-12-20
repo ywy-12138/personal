@@ -524,6 +524,17 @@ final class LCZoomSnapshotViewController: UIViewController {
         switcherTeardownPending = true
         settlePoll?.cancel()
         settlePoll = nil
+        // The cards' hold and parking, before the cover hides:
+        // this door used to hide the cover on the gesture pause
+        // alone and let the teardown's cleanup take the
+        // background hold a spring-back later, which left the
+        // same one-turn activating updateSettings: standing
+        // between -- a video could play a beat while its
+        // picture shrank to the middle. The picture was copied
+        // in the guard above and the cover hides in this same
+        // turn, so nothing visible moves; the spring-back and
+        // the teardown are then appearances of an empty shell.
+        decorated.lc_holdGuestBackgroundForSwitcher()
         coverAncestor.viewIfLoaded?.isHidden = true
         HomeCrossPageClose.animate(picture: picture, from: rect, in: window)
         LCNavLog("[LCNav] guest cross-page close: picture shrinking to the middle, cover hidden")
