@@ -166,7 +166,12 @@ struct HomeIconCell: View {
                 button
                     .buttonStyle(HomeIconButtonStyle())
                     .contentShape(.contextMenuPreview, previewShape)
+                    // The icon keeps the desktop's dark environment, named
+                    // again inside; the system's menu follows Settings >
+                    // Appearance (see SystemAppearance).
+                    .environment(\.colorScheme, .dark)
                     .contextMenu { menuItems }
+                    .homeChosenColorScheme()
                     // Lets the icon be dragged out of its menu, which starts
                     // edit mode. UIKit draws nothing under the finger: the
                     // Home Screen's own lifted icon follows it, through
@@ -191,7 +196,9 @@ struct HomeIconCell: View {
                     .buttonStyle(HomeDockIconButtonStyle(isPressed: $isDockPressed))
                     .background { HomeDockIconProbe(calibrator: dockMenuCalibrator) }
                     .contentShape(.contextMenuPreview, previewShape)
+                    .environment(\.colorScheme, .dark)
                     .contextMenu { menuItems }
+                    .homeChosenColorScheme()
                     .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
             }
         }

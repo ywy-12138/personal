@@ -23,9 +23,11 @@ struct HomeSearchResult: View {
         .buttonStyle(HomeIconButtonStyle())
         .accessibilityLabel(app.displayName)
         .contentShape(.contextMenuPreview, HomeIconPreviewShape(iconSize: metrics.iconSize, cornerRadius: metrics.iconCornerRadius))
+        .environment(\.colorScheme, .dark)
         .contextMenu {
             HomeAppMenu(app: app, showsEditHomeScreen: false)
         }
+        .homeChosenColorScheme()
     }
 
     private var item: HomeItem {

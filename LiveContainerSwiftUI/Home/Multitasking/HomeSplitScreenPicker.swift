@@ -8,7 +8,12 @@ import SwiftUI
 /// The second half of an iPhone's split screen while it waits for its app:
 /// the apps that can open there, in the Home Screen's order, on a panel
 /// shaped like the app it waits for, over the black the split screen is
-/// drawn on. The first app's window covers the first half. Picking an app
+/// drawn on. The panel is a system surface, not desktop: its background,
+/// title, close button and the apps' names are dynamic system colours and
+/// follow Settings > Appearance (it stood in the desktop's dark
+/// environment, in a window forced dark, so Light never reached it). The
+/// black behind it stays black in either, as the split's gap and its white
+/// divider do -- that ground was chosen as it stands. The first app's window covers the first half. Picking an app
 /// opens it beside the first; the close button ends the split screen, and
 /// the first app fills the screen again.
 struct HomeSplitScreenPicker: View {
@@ -62,6 +67,7 @@ struct HomeSplitScreenPicker: View {
             .accessibilityAddTraits(.isModal)
         }
         .frame(width: size.width, height: size.height)
+        .homeChosenColorScheme()
     }
 
     /// The title, centered, with the close button on the leading side, as

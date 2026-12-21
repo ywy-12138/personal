@@ -40,8 +40,19 @@ final class SettingsGraphicIcons {
             return
         }
         requested.insert(key)
-        let image = await Task.detached(priority: .userInitiated) {
-            UIImage.graphicIcon(ofType: key.type, size: key.size, dark: false)
+        let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            // A type may name spellings to try in order, separated
+            // by "|", where the system's own name for a row is not
+            // certain (Multitasking): the first the system actually
+            // draws wins, a placeholder answers nil and falls
+            // through, and none at all leaves the row its symbol
+            // tile. Asked once per size, then cached as before.
+            for type in key.type.split(separator: "|") {
+                if let image = UIImage.graphicIcon(ofType: String(type), size: key.size, dark: false) {
+                    return image
+                }
+            }
+            return nil
         }.value
         if let image {
             icons[key] = image

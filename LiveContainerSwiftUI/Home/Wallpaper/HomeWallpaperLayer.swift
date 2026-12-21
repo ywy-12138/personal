@@ -160,6 +160,13 @@ final class HomeWallpaperLayer {
         folderDimmingView.isUserInteractionEnabled = false
         folderDimmingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
+        // Dark in either appearance, exactly as it stood while the main
+        // window was forced dark: that window follows Settings >
+        // Appearance now (for the system menus and the split screen), and
+        // an ultra-thin material left to the window would turn light in
+        // Light and change the one blur the zoom, the pause and the cards
+        // were tuned against, which nobody asked to move.
+        desktopBlurView.overrideUserInterfaceStyle = .dark
         desktopBlurView.isUserInteractionEnabled = false
         desktopBlurView.accessibilityElementsHidden = true
         desktopBlurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]

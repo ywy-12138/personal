@@ -7,7 +7,7 @@ import SwiftUI
 import UIKit
 
 /// Settings > Advanced: LiveContainer's power-user settings, with the pages
-/// it already had. Tweaks and Multitask; the JIT enabler and the 32-bit
+/// it already had. Tweaks; the JIT enabler and the 32-bit
 /// emulator; Don't Sign New Apps; whether guest apps switch apps and open
 /// links without asking; the frame on icons made by Add to Home Screen; and
 /// the JIT-less diagnosis. zContainer's version sits at the bottom, and five
@@ -46,17 +46,6 @@ struct AdvancedSettingsView: View {
                         Text("lc.tabView.tweaks".loc)
                     }
                 }
-            }
-
-            Section {
-                NavigationLink {
-                    LCMultitaskSettingView()
-                        .settingsPageMargins()
-                } label: {
-                    Text("lc.appBanner.multitask".loc)
-                }
-            } footer: {
-                Text("lc.settings.multitaskDesc".loc)
             }
 
             Section {

@@ -41,6 +41,15 @@ struct SettingsRootSections: View {
             }
         }
 
+        // Its own section, between Wallpaper and Apps, as asked:
+        // multitasking is a top-level page now, not a row of
+        // Advanced.
+        Section {
+            SettingsPageLink(page: .multitasking) {
+                SettingsRow(page: .multitasking)
+            }
+        }
+
         Section {
             SettingsPageLink(page: .apps) {
                 SettingsRow(page: .apps)

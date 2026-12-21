@@ -65,14 +65,17 @@ enum LCAppearance {
     /// in automatic the window carries no override, so
     /// colorScheme IS the system appearance there.
     static func isDarkIcon(modeRawValue: Int, systemIsDark: Bool) -> Bool {
-        switch LCAppearanceMode(rawValue: modeRawValue) ?? .automatic {
-        case .light:
-            return false
-        case .dark:
-            return true
-        case .automatic:
-            return systemIsDark
-        }
+        // The mode is not consulted any more. Settings > Appearance
+        // writes ZCAppearance and SystemAppearance gives it to every
+        // scene as a system trait, so the colour scheme a view reads --
+        // and the scene trait the caller below reads -- already IS the
+        // choice, Automatic included. LCAppearanceMode has had no
+        // writer since that change, and a value an older build left in
+        // the app group must not hold the multitask dock's and the split
+        // picker's icons in an appearance nobody chose. The parameter
+        // stays for its callers, whose @AppStorage of the old key is
+        // simply never written again.
+        systemIsDark
     }
 
     /// Whether guest/desktop icons should use their
@@ -95,9 +98,9 @@ enum LCAppearance {
 
     /// Formerly stamped the stored mode onto every window. Since the
     /// old-zc desktop transplant (§57) SystemAppearance gives the
-    /// choice to every scene through trait overrides, and
-    /// HomeWindowAppearance owns the main window's override (dark
-    /// over the wallpaper), so stamping windows here would fight
-    /// both. Kept as a no-op for its callers in SceneDelegate.
+    /// choice to every scene through trait overrides, and since
+    /// 2026-12-21 no window carries an override of ours at all, so
+    /// stamping windows here would fight the scene. Kept as a no-op
+    /// for its callers in SceneDelegate.
     static func applyToAllWindows() {}
 }

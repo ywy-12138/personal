@@ -42,9 +42,11 @@ struct HomeWidgetCell: View {
         content(shown: shown)
             .contentShape(shape)
             .contentShape(.contextMenuPreview, shape)
+        .environment(\.colorScheme, .dark)
         .contextMenu {
             HomeIconMenu(item: item, app: nil)
         }
+        .homeChosenColorScheme()
         // Carry a widget straight out of its long-press menu too; the drop
         // delegate drives the lifted widget copy.
         .onDrag {

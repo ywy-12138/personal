@@ -11,7 +11,6 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
     @AppStorage("LCLaunchInMultitaskMode") var launchInMultitaskMode = false
     @AppStorage("LCLaunchMultitaskMaximized") var launchMultitaskMaximized = false
-    @AppStorage("LCMultitaskBottomWindowBar", store: LCUtils.appGroupUserDefault) var bottomWindowBar = false
     @AppStorage("LCAutoEndPiP", store: LCUtils.appGroupUserDefault) var autoEndPiP = false
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
@@ -21,7 +20,22 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCDockEarLength", store: LCUtils.appGroupUserDefault) var dockEarLength: Double = 96
     @AppStorage("LCDockEarWidth", store: LCUtils.appGroupUserDefault) var dockEarWidth: Double = 14
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
-    
+
+    init() {
+        // The bottom window bar is gone for good -- its runtime
+        // went when the window bar itself became the traffic-light
+        // capsule (DecoratedAppSceneViewController: "There is no
+        // window bar"), and this page's switch was the last reader
+        // of the key. Drop a value an older build left in the app
+        // group so nothing stale can be read back if the name is
+        // ever reused. One defaults look-up when the page is made,
+        // nothing standing.
+        let defaults = LCUtils.appGroupUserDefault
+        if defaults.object(forKey: "LCMultitaskBottomWindowBar") != nil {
+            defaults.removeObject(forKey: "LCMultitaskBottomWindowBar")
+        }
+    }
+
     var body: some View {
         List {
             Section {
@@ -56,9 +70,6 @@ struct LCMultitaskSettingView: View {
                         Toggle(isOn: $restartTerminatedApp) {
                             Text("lc.settings.restartTerminatedApp".loc)
                         }
-                    }
-                    Toggle(isOn: $bottomWindowBar) {
-                        Text("lc.settings.bottomWindowBar".loc)
                     }
                     Toggle(isOn: $redirectURLToHost) {
                         Text("lc.settings.redirectURLToHost".loc)

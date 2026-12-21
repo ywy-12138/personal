@@ -135,11 +135,13 @@ struct HomeFolderCell: View {
             // view tree doesn't change when edit mode starts. A conditional
             // wrapper rebuilt the folder's glass on entering edit mode and
             // made its edges flash. Menu items are empty while editing.
+            .environment(\.colorScheme, .dark)
             .contextMenu {
                 if !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
                     HomeIconMenu(item: item, app: nil)
                 }
             }
+            .homeChosenColorScheme()
             // A folder can be carried straight out of its long-press menu, as
             // an app icon can; the Home Screen's drop delegate drives the
             // lifted folder copy.

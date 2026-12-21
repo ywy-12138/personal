@@ -19,6 +19,11 @@ struct HomeIconLabel: View {
     var dot: HomeIconDot? = nil
 
     @Environment(WallpaperStore.self) private var wallpaper
+    /// Dark wherever the desktop draws this -- its environment is dark
+    /// whatever the appearance, so the name stays white over the wallpaper
+    /// as on iOS. Light only on a light system surface, the split screen's
+    /// panel in Light, where white would not read at all.
+    @Environment(\.colorScheme) private var colorScheme
 
     /// The dot's width and the gap it keeps from the name: what it
     /// hangs into, on the name's left.
@@ -64,11 +69,11 @@ struct HomeIconLabel: View {
     private var name: some View {
         Text(verbatim: title)
             .font(.system(size: HomeDesign.labelFontSize, weight: HomeDesign.labelWeight))
-            .foregroundStyle(HomeDesign.labelColor)
+            .foregroundStyle(colorScheme == .dark ? HomeDesign.labelColor : Color.primary)
             .lineLimit(1)
             .truncationMode(.tail)
             // Only once the wallpaper, the halo or a photo, has loaded: on the
             // black shown until then it would cost drawing for nothing.
-            .shadow(color: wallpaper.image == nil ? .clear : HomeDesign.labelShadow, radius: HomeDesign.labelShadowRadius, y: 0.5)
+            .shadow(color: wallpaper.image == nil || colorScheme != .dark ? .clear : HomeDesign.labelShadow, radius: HomeDesign.labelShadowRadius, y: 0.5)
     }
 }

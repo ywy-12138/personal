@@ -17,6 +17,8 @@ extension SettingsPage {
             "zc.settings.appearance".loc
         case .wallpaper:
             "zc.settings.wallpaper".loc
+        case .multitasking:
+            "lc.appBanner.multitask".loc
         case .apps, .app:
             "lc.tabView.apps".loc
         case .advanced:
@@ -41,6 +43,21 @@ extension SettingsPage {
             ("sun.max.fill", .blue, "com.apple.graphic-icon.display")
         case .wallpaper:
             ("camera.macro", .cyan, "com.apple.graphic-icon.wallpaper")
+        case .multitasking:
+            // The iPad Settings app's Multitasking & Gestures row.
+            // Its graphic-icon type is not published anywhere we
+            // could verify, and an iPhone may not declare the
+            // iPad-only type at all, so the plausible spellings are
+            // tried in order (SettingsGraphicIcons); a type the
+            // system has none for answers placeholder, which the
+            // loader already refuses, and the row then draws the
+            // overlapping-windows symbol on gray instead. No Apple
+            // artwork is carried either way: the system draws its
+            // own icon, or we draw a symbol.
+            ("rectangle.on.rectangle", .gray,
+             "com.apple.graphic-icon.multitasking"
+             + "|com.apple.graphic-icon.multitasking-and-gestures"
+             + "|com.apple.graphic-icon.multitasking-gestures")
         case .apps:
             // The Settings app's Apps row: a grid of colored squares, which
             // IconServices names after the Home Screen.

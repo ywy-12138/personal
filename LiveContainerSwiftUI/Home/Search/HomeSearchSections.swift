@@ -156,9 +156,11 @@ struct HomeSearchAppRow: View {
         }
         .accessibilityLabel(app.displayName)
         .contentShape(.contextMenuPreview, .rect(cornerRadius: metrics.iconCornerRadius))
+        .environment(\.colorScheme, .dark)
         .contextMenu {
             HomeAppMenu(app: app, showsEditHomeScreen: false)
         }
+        .homeChosenColorScheme()
     }
 
     private func open() {

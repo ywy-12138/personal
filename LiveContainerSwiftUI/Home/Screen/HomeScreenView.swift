@@ -15,7 +15,6 @@ struct HomeScreenView: View {
     @Environment(HomeScreenModel.self) private var model
     @Environment(HomeRouter.self) private var router
     @Environment(AppLaunchCoordinator.self) private var coordinator
-    @Environment(OnboardingModel.self) private var onboarding
     @Environment(WallpaperStore.self) private var wallpaper
     @Environment(SystemAppearance.self) private var system
     /// Whether the photo is up in the window under the Home Screen, which it
@@ -140,15 +139,23 @@ struct HomeScreenView: View {
         // Edit mode's buttons take the status bar's place, and an open folder
         // blurs it away with the rest of the Home Screen, as on iOS.
         .homeStatusBarHidden(model.isEditing || model.isFolderShown)
-        // The window stays dark while a Settings/App Settings zoom is open
-        // too: flipping the override mid-transition re-rendered the source
-        // icon in the other style and flashed the window black as the screen
-        // slid back. Those presented screens carry their own
-        // preferredColorScheme (HomePresentedScreenView). Only the modal
-        // sheets that are not zoom transitions hand the window back.
-        .background {
-            HomeWindowAppearance(isDark: !(model.isAddingWidget || model.isCustomizing || onboarding.coversHomeScreen))
-        }
+        // No override on the window at all: it stood dark here until
+        // 2026-12-21 for a white status bar over the wallpaper, and a
+        // window's override outranks the scene trait SystemAppearance
+        // gives the chosen appearance to, so every system menu presented
+        // in this window -- an icon's long-press menu, the window
+        // controls' -- and the split screen's dynamic colours stayed dark
+        // in Light. The scene's trait answers for the whole window now,
+        // the sheets that used to be handed it back included, and nothing
+        // flips mid-transition either: the override that re-rendered the
+        // zoom's source icon and flashed the window black when it changed
+        // is gone whole, not merely held still. Only the SwiftUI
+        // environment above stays dark, for the desktop's own drawing
+        // over the wallpaper; menus and the split panel step out of it
+        // with `homeChosenColorScheme()`. The status bar is the one thing
+        // the window's darkness also bought: SwiftUI still reads this
+        // view's dark environment, and the device test says whether that
+        // alone keeps it white in Light.
         .homePresentations(zoomNamespace: zoomNamespace)
         .homeRouting(router, onRoute: model.handle)
         .onReceive(model.appsPublisher, perform: model.syncApps)

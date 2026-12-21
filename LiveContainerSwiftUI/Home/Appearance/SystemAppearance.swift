@@ -6,10 +6,20 @@
 import SwiftUI
 
 /// Whether zContainer is in Dark Mode: as iOS is, or as chosen in Settings >
-/// Appearance, which this gives every one of zContainer's scenes. The Home
-/// Screen keeps its own window dark whatever the setting, so the window's
-/// appearance can't tell; the scene's still follows the system and the
-/// choice, and this follows the scene.
+/// Appearance, which this gives every one of zContainer's scenes through the
+/// system's own trait overrides -- Automatic removes the override whole, so
+/// iOS itself answers. No window carries an override of ours any more (the
+/// main window stood dark over the wallpaper until 2026-12-21, which is
+/// exactly why every system menu presented in it -- an icon's long-press
+/// menu, the window controls' menu -- and every dynamic colour and material
+/// in it, the split screen's included, stayed dark whatever was chosen:
+/// a window's override outranks its scene's trait). So the scene's trait is
+/// now the one answer every window, menu and material follows, and this
+/// follows the scene for the SwiftUI that must ask. The Home Screen's own
+/// drawing still stands in a dark SwiftUI environment over the wallpaper
+/// (HomeScreenView); `homeChosenColorScheme()` below is how a surface
+/// inside that environment -- a system menu, the split screen's panel --
+/// steps back out to the chosen appearance.
 @MainActor
 @Observable
 final class SystemAppearance {
@@ -82,5 +92,34 @@ final class SystemAppearance {
         if isDark != self.isDark {
             self.isDark = isDark
         }
+    }
+}
+
+/// The chosen appearance, put back over a view standing inside the Home
+/// Screen's dark SwiftUI environment. The window and scene already carry
+/// the choice as a system trait, which is what UIKit's menus, materials
+/// and dynamic colours read; this only stops the dark environment around
+/// the desktop from telling SwiftUI otherwise, so the two never disagree.
+/// A menu's own content keeps the desktop's dark environment by naming it
+/// again inside, closer to the icon than this stands -- the icon, its white
+/// name and its glass draw exactly as they did, and only the menu the
+/// system presents follows the choice, as on the iPhone's Home Screen.
+/// Cost: one environment value, redrawn only when the choice or iOS
+/// changes it; no timer, no link, nothing resident.
+private struct HomeChosenColorScheme: ViewModifier {
+    @Environment(SystemAppearance.self) private var system: SystemAppearance?
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content.environment(\.colorScheme, system.map { $0.isDark ? ColorScheme.dark : .light } ?? colorScheme)
+    }
+}
+
+extension View {
+    /// Follows Settings > Appearance -- Light, Dark, or iOS itself on
+    /// Automatic -- rather than the dark environment the Home Screen draws
+    /// in. See `HomeChosenColorScheme`.
+    func homeChosenColorScheme() -> some View {
+        modifier(HomeChosenColorScheme())
     }
 }

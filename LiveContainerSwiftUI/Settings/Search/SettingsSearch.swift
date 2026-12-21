@@ -36,7 +36,7 @@ enum SettingsSearch {
     /// Everything search can find.
     @MainActor
     private static func items(apps: [LCAppModel]) -> [SettingsSearchItem] {
-        var pages: [SettingsPage] = [.zeus, .general, .appearance, .wallpaper, .apps, .advanced]
+        var pages: [SettingsPage] = [.zeus, .general, .appearance, .wallpaper, .multitasking, .apps, .advanced]
         // Source management is a primary-container page.
         if DataManager.shared.model.multiLCStatus != 2 {
             pages.insert(.sourceManagement, at: pages.count - 1)
@@ -90,6 +90,13 @@ enum SettingsSearch {
                 "zc.settings.wallpaper.dim",
                 "zc.settings.wallpaper.useDefault",
             ]
+        case .multitasking:
+            [
+                "lc.settings.multitaskMode",
+                "lc.settings.autoLaunchInMultitaskMode",
+                "lc.settings.launchMultitaskMaximized",
+                "lc.settings.quickBar",
+            ]
         case .apps:
             [
                 "lc.appList.hiddenApps",
@@ -97,7 +104,6 @@ enum SettingsSearch {
         case .advanced:
             [
                 "lc.tabView.tweaks",
-                "lc.appBanner.multitask",
                 "zc.settings.advanced.jit",
                 "zc.settings.advanced.emulator",
                 "lc.settings.dontSign",

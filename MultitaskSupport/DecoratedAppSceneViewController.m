@@ -72,20 +72,22 @@ static const CGSize LCLightsButtonHitSize = {32, 44};
 // colour -- a touch further than the 35% that read as nothing on
 // device, still short of washed out.
 static const CGFloat LCTrafficPressLightAlpha = 0.42;
-// The top band's menu lift, ours because a control menu has no
-// platter to lift with (see LCLightsMenuButton): the real capsule
-// grows about its own centre by about what the plain interaction
-// grows its copy elsewhere -- a touch more closed, where 41x22 at
-// the expanded scale barely reads -- and the menu's clear anchor
-// is a thin strip standing this far under the GROWN capsule, so
-// no placement the system picks for it (morphing out of the
-// anchor, or hanging under it with a gap of its own) can reach
-// back over the buttons.
+// The capsule menu's lift, ours because a control menu has no
+// platter to lift with (see LCLightsMenuButton), and the same in
+// every window state -- full screen, either split half, a small
+// window wherever it stands: the real capsule grows about its
+// own centre by about what a plain interaction grew its copy --
+// a touch more closed, where 41x22 at the expanded scale barely
+// reads -- and the menu's clear anchor is a thin strip standing
+// this far clear of the GROWN capsule, under it or over it by
+// where the menu fits, so a menu morphing out of the strip
+// toward the room it was given cannot reach back over the
+// buttons.
 static const CGFloat LCLightsMenuLiftScaleExpanded = 1.12;
 static const CGFloat LCLightsMenuLiftScaleClosed = 1.18;
 // And how far past that resting grown size the capsule first
 // swells before shrinking back onto it, the glass rebound the
-// plain interaction's lifted copy has everywhere else. A spring
+// plain interaction's lifted copy had. A spring
 // aimed straight at the grown size cannot show it here: the whole
 // travel is 0.12 (0.18 closed), so a damping that settles in one
 // breath overshoots by about two percent of that -- a tenth of a
@@ -105,7 +107,7 @@ static const CGFloat LCLightsMenuLiftScaleClosed = 1.18;
 // capsule stands in. The swell lands 0.19 seconds in and the
 // shrink back takes the remaining 0.29 -- long enough that the
 // rebound is still travelling as the finger that pressed lifts
-// off a capsule it half covers, about the plain interaction's
+// off a capsule it half covers, about a plain interaction's
 // own lift; one keyframe animation on the scale
 // and one on the shadow, nothing per frame.
 static const CGFloat LCLightsMenuLiftPeakScaleExpanded = 1.20;
@@ -426,105 +428,81 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 }
 @end
 
-/// The capsule's menu when the capsule stands in the top
-/// safe-area band: a system control menu, which has no lifted
-/// copy for the system to move.
+/// The capsule's menu, in every window state: a system
+/// control menu, which has no lifted copy for the system to
+/// move. It began as the top safe-area band's path alone and,
+/// once it read right there on device, took over the small
+/// window and the bottom half too, so one press, one lift and
+/// one menu serve the capsule wherever it stands.
 ///
-/// What moved was never the anchor. Full screen (the top split
-/// half, a small window dragged to the very top) the capsule
-/// deliberately stands in the unsafe band -- expanded, its top
-/// a few points under the status bar's height, well above the
-/// safe area's top (see layoutTrafficLightsAnimated:) -- and a
-/// plain UIContextMenuInteraction lays its lifted copy out
-/// inside the safe area with padding of its own, so the copy
-/// and the menu under it dropped a status bar's worth on the
-/// long press. That layout has no public opt-out, and the ways
-/// of talking it out of the clamp do not hold: a targeted
-/// preview is laid out by the same platter, a target rect above
-/// the clamp is clamped to the same minimum, padding inside
-/// the preview is clamped with it, and a copy drawn above its
-/// own legal rect leaves the menu hanging a clamp's width
-/// below the lights. additionalSafeAreaInsets is the
-/// presenting controller's, while the menu is presented by the
-/// system in its own controller over the same window, whose
-/// safe area is the screen's. A window of our own inherits
-/// that same screen safe area wherever its frame stands (an
-/// offset window moves the band and the capsule together), and
-/// in any case a context menu interaction cannot be presented
-/// programmatically, so a proxy in another window would have
-/// to take the capsule's touches from the start -- taps, press
-/// lights and all -- to ever be long-pressed. Cancelling the
-/// clamp after the fact was tried three ways (a display link
-/// feeding the platter's presentation centre back as a
-/// transform, the same with a frame of velocity, and the
-/// measured travel handed to the presentation's own animator
-/// with a copied-animation path behind it) and on device the
-/// menu went down and then up every time, further the last
-/// time: a correction sampled or installed against an
-/// animation the system owns is only as exact as the frame it
-/// lands in, and that frame is not ours to know.
+/// Why no plain UIContextMenuInteraction anywhere: full screen
+/// (the top split half, a small window dragged to the very
+/// top) the capsule deliberately stands in the unsafe band,
+/// and a plain interaction lays its lifted copy out inside
+/// the safe area with padding of its own, so the copy and the
+/// menu under it dropped a status bar's worth on the long
+/// press; a bottom half or a low small window is relocated
+/// the other way, up, so its menu fits under the copy. That
+/// layout has no public opt-out, and cancelling the clamp
+/// after the fact was tried three ways and on device the menu
+/// went down and then up every time: a correction sampled or
+/// installed against an animation the system owns is only as
+/// exact as the frame it lands in, and that frame is not ours
+/// to know.
 ///
-/// So in the band there is no platter at all. UIKit's own
-/// contract for UIControl menus is that they do not display
-/// previews: the same UIMenu -- title, actions, the scale
-/// slider's custom element -- is presented as this button's
-/// primary action, anchored to the button's rect, and the
-/// capsule itself is never copied or relaid out by the system,
-/// so there is nothing of the system's to drop and nothing to
-/// walk back on dismissal. What the band was missing against
-/// the small window -- the capsule growing under the finger,
+/// UIKit's own contract for UIControl menus is that they do
+/// not display previews: the same UIMenu -- title, actions,
+/// the scale slider's custom element -- is presented as this
+/// button's primary action, anchored to the button's rect,
+/// and the capsule itself is never copied or relaid out by
+/// the system. What a control menu is missing against a
+/// plain interaction -- the capsule growing under the finger,
 /// and a menu clear of the buttons -- is put back on our side
 /// of the presentation, where the geometry is ours to know
-/// before the first frame rather than sampled out of an
-/// animation the system owns: the real capsule springs up
-/// about its own centre with a shadow as the press lands (see
-/// liftLightsCapsuleForTopBandMenu), and this button is not
-/// the capsule's frame any more. Standing over the capsule it
-/// was measured on device to let the menu cover part of the
+/// before the first frame: the real capsule swells and
+/// rebounds about its own centre with a shadow as the press
+/// lands (see liftLightsCapsuleForMenu), and this button is
+/// not the capsule's frame. Standing over the capsule it was
+/// measured on device to let the menu cover part of the
 /// buttons -- a control menu in the current system morphs out
-/// of its control rather than hanging wholly under it, and a
-/// source half in the unsafe band is not placed from the rect
-/// it was handed in any case. So the anchor is a thin clear
-/// strip wholly below the grown capsule: morph out of it or
-/// hang under it, the menu's top starts at or under the
-/// strip -- where the safe area has a say at all it can only
-/// push a strip this low further down -- never over a
-/// button, and the strip being thin keeps the two placements
-/// a few points apart instead of a capsule's height. The
-/// menu's own rect is still the system's to place and is
-/// placed before it is shown, with the screen's lower half
-/// free below it (the band test in
-/// lightsCapsuleStandsInTopMenuBand), so whatever place it
-/// gets is the place its first frame already stands in.
+/// of its control rather than hanging wholly beside it. So
+/// the anchor is a thin clear strip wholly clear of the grown
+/// capsule, on the side the menu fits (see
+/// lightsCapsuleLongPressed:): under it where the menu fits
+/// below, over it where it only fits above, the larger room
+/// where it fits neither and the system scrolls it. Which
+/// side is ours to pick only by where the strip stands --
+/// UIKit has no public say in a control menu's direction --
+/// so the strip is sorted from the menu's own estimated
+/// height against the safe area on both sides, never from the
+/// capsule's half of the screen alone. The menu's own rect is
+/// still the system's to place, placed before it is shown,
+/// so whatever place it gets is the place its first frame
+/// already stands in; sideways it likewise keeps itself on
+/// screen, and the strip is clamped on screen to begin with.
 /// The button is clear, draws nothing, takes no touches and
 /// exists only while its menu is up. A hand-drawn menu was
-/// the alternative and
-/// the worse one: the glass, the rows, the slider's
-/// presentation and the dismissal would all be ours to keep
-/// matching the system's, for a placement this already has.
+/// the alternative and the worse one: the glass, the rows,
+/// the slider's presentation and the dismissal would all be
+/// ours to keep matching the system's.
 ///
-/// The trade, in the band only: the lift is our spring on the
-/// real capsule rather than the system's platter, there is no
-/// dimming behind the menu (a dim of ours could only cover
-/// this window, a bright-edged rectangle in a split half or a
-/// small window at the top, for a look the grown capsule and
-/// the glass menu already carry), and the finger that
-/// long-pressed
-/// cannot slide into the menu to pick, since its touch was
-/// the capsule's -- it lifts and taps, as with any button's
-/// menu. Everywhere else the capsule keeps the plain
-/// interaction whole, lift and all: a small window standing
-/// clear and the bottom half never meet this class. Nothing
-/// runs per frame and nothing is resident between menus; one
-/// clear button and the system's own presentation are the
-/// whole cost.
+/// The trade, accepted on device in the band first: the lift
+/// is our keyframes on the real capsule rather than the
+/// system's platter, there is no dimming behind the menu (a
+/// dim of ours could only cover this window, a bright-edged
+/// rectangle in a split half or a small window, for a look
+/// the grown capsule and the glass menu already carry), and
+/// the finger that long-pressed cannot slide into the menu to
+/// pick, since its touch was the capsule's -- it lifts and
+/// taps, as with any button's menu. Nothing runs per frame
+/// and nothing is resident between menus; one clear button
+/// and the system's own presentation are the whole cost.
 ///
 /// UIControl is its own interaction's delegate, and its
 /// contract is that subclasses override the display callbacks
 /// and call super, which is how the window learns this menu
-/// came up and went away -- the same two moments the plain
-/// interaction reports, so the controls are held and released
-/// identically on both paths.
+/// came up and went away, so the controls are held for
+/// exactly the menu's life.
 @interface LCLightsMenuButton : UIButton
 @property(nonatomic, copy) void (^menuWillDisplay)(void);
 @property(nonatomic, copy) void (^menuWillEnd)(id<UIContextMenuInteractionAnimating> animator);
@@ -542,7 +520,7 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 }
 @end
 
-@interface DecoratedAppSceneViewController() <UIContextMenuInteractionDelegate, UIGestureRecognizerDelegate>
+@interface DecoratedAppSceneViewController() <UIGestureRecognizerDelegate>
 @property(nonatomic) NSArray* activatedVerticalConstraints;
 @property(nonatomic, readwrite) NSString* dataUUID;
 @property(nonatomic) int pid;
@@ -722,17 +700,15 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// must not collapse the controls under it.
 @property(nonatomic) BOOL lightsMenuUp;
 /// The long press that opens the capsule's menu as a system
-/// control menu while the capsule stands in the top safe-area
-/// band, where a plain interaction's lifted copy would be
-/// clamped down the screen (see LCLightsMenuButton). It only
-/// ever begins in that band; anywhere else the plain
-/// interaction has the press whole.
+/// control menu, wherever the capsule stands (see
+/// LCLightsMenuButton). The one recognition of the press:
+/// no plain interaction stands beside it any more.
 @property(nonatomic) UILongPressGestureRecognizer *lightsMenuLongPress;
-/// That menu's clear anchor strip, under the grown capsule
+/// That menu's clear anchor strip, clear of the grown capsule
 /// for exactly as long as its menu is up, nil otherwise.
 @property(nonatomic) LCLightsMenuButton *lightsMenuButton;
 /// Whether the capsule stands grown for that menu (see
-/// liftLightsCapsuleForTopBandMenu). Layout reads it: a frame
+/// liftLightsCapsuleForMenu). Layout reads it: a frame
 /// is never written or compared through the lift's transform.
 @property(nonatomic) BOOL lightsMenuLifted;
 /// Split-screen linkage: while this window fills the screen
@@ -1091,26 +1067,24 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.lightsTapGesture = lightsTap;
     [lightsView addGestureRecognizer:lightsTap];
     // A long press shows the window menu, as in zContainer; there
-    // is no separate chevron button any more. Two recognitions
-    // of the one press, sorted by where the capsule stands when
-    // the finger lands: the plain interaction everywhere the
-    // system leaves its lifted copy alone, and in the top
-    // safe-area band -- where that copy would be clamped down
-    // the screen -- this long press, which opens the same menu
-    // as a control menu with no copy to move (see
-    // LCLightsMenuButton). The interaction is handed no
-    // configuration in the band and this recognizer begins
-    // nowhere else, so exactly one of them ever has a press.
-    // Cancelling touches on recognition is the default and is
-    // wanted: the button under the finger is cancelled, its
-    // press light goes home, and no tap lands when the finger
-    // lifts, exactly as the interaction's own press behaves.
-    [lightsView addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
+    // is no separate chevron button any more. One recognition
+    // of the press in every window state: this long press,
+    // which opens the menu as a system control menu with no
+    // lifted copy for the system to clamp or relocate (see
+    // LCLightsMenuButton), full screen, in either split half
+    // and in a small window wherever it stands. Cancelling
+    // touches on recognition is the default and is wanted:
+    // the button under the finger is cancelled, its press
+    // light goes home, and no tap lands when the finger
+    // lifts, exactly as a plain interaction's press behaved.
+    // A tap is over long before this begins, so the closed
+    // capsule's expand, a dot's press light and its bounce
+    // are never touched by it.
     UILongPressGestureRecognizer *lightsMenuLongPress =
         [[UILongPressGestureRecognizer alloc] initWithTarget:self
                                                       action:@selector(lightsCapsuleLongPressed:)];
-    // The interaction's own pace, near enough that the band's
-    // menu is not a slower press than the small window's.
+    // A plain interaction's own pace, near enough, and the
+    // pace the top band's menu was accepted at.
     lightsMenuLongPress.minimumPressDuration = 0.4;
     lightsMenuLongPress.allowableMovement = 12;
     lightsMenuLongPress.delegate = self;
@@ -1220,6 +1194,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 - (void)dealloc {
     self.lightsTimerGeneration++;
+    // The menu's anchor can stand in the window itself (a strip
+    // over the capsule is outside this view), so a window going
+    // away under its own menu must not leave it there.
+    LCLightsMenuButton *lightsMenuButton = self.lightsMenuButton;
+    if (lightsMenuButton) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [lightsMenuButton removeFromSuperview];
+        });
+    }
     if (self.isListeningForGuestTouches) {
         self.isListeningForGuestTouches = NO;
         notify_cancel(self.guestTouchNotifyToken);
@@ -1342,62 +1325,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 }
 
 /// The window menu itself, built fresh for the press that
-/// opens it -- the one menu both paths present, so the band's
-/// control menu and the plain interaction's can never drift
-/// apart in title, rows or slider.
+/// opens it, in every window state the same title, rows and
+/// slider.
 - (UIMenu *)windowMenu {
     NSString *title = [NSString stringWithFormat:@"%@ (PID: %d)", self.title ?: @"", self.pid];
     return [UIMenu menuWithTitle:title children:[self windowMenuElements]];
 }
 
-/// Whether the capsule stands where a plain interaction's
-/// lifted copy would be clamped: in or just under the unsafe
-/// top band (the system's padding around the copy reaches a
-/// little below the safe area's top, so a capsule merely
-/// clear of the band is still pushed), with the screen's
-/// lower half free below it, where the menu provably opens
-/// under the capsule and fits. Full screen, the top split
-/// half and a small window dragged to the very top are in; a
-/// small window standing clear, the bottom half, and every
-/// place the system relocates a copy so its menu fits at all
-/// are out, and keep the plain interaction untouched. Read
-/// from the capsule's standing frame at the press, never
-/// cached: the same window crosses the line by being
-/// maximized, snapped or dragged, and each press is sorted
-/// by where it actually stands.
-- (BOOL)lightsCapsuleStandsInTopMenuBand {
-    UIWindow *window = self.lightsView.window;
-    if (!window || self.lightsView.bounds.size.width < 1) return NO;
-    CGRect rect = [self.lightsView convertRect:self.lightsView.bounds toView:window];
-    return CGRectGetMinY(rect) < window.safeAreaInsets.top + 24
-        && CGRectGetMaxY(rect) <= window.bounds.size.height * 0.45;
-}
-
-- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
-    // In the top band this interaction is handed nothing, so
-    // no copy of the capsule is ever lifted for the system to
-    // clamp down the screen; the capsule's own long press
-    // opens the same menu there instead (see
-    // LCLightsMenuButton). Anywhere else, the menu as always.
-    if ([self lightsCapsuleStandsInTopMenuBand]) return nil;
-    __weak typeof(self) weakSelf = self;
-    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu * _Nullable(NSArray<UIMenuElement *> * _Nonnull suggestedActions) {
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf) return [UIMenu menuWithChildren:@[]];
-        return [strongSelf windowMenu];
-    }];
-}
-
-/// The capsule lifts as itself while its menu is up.
-- (UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configuration:(UIContextMenuConfiguration *)configuration highlightPreviewForItemWithIdentifier:(id<NSCopying>)identifier {
-    UIView *capsule = interaction.view;
-    UIPreviewParameters *parameters = [UIPreviewParameters new];
-    parameters.visiblePath = [UIBezierPath bezierPathWithRoundedRect:capsule.bounds cornerRadius:capsule.bounds.size.height / 2];
-    return [[UITargetedPreview alloc] initWithView:capsule parameters:parameters];
-}
-
-/// Either menu is coming up: the controls are held exactly
-/// the same way, whichever path presented it.
+/// The menu is coming up: the controls are held for its
+/// life, in every window state the same way.
 - (void)lightsMenuWillDisplay {
     // Using the menu is interacting with the controls: no timed
     // first-open collapse while it is up.
@@ -1411,43 +1347,34 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self raiseWindowForTouch];
 }
 
-- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionAnimating>)animator {
-    [self lightsMenuWillDisplay];
-}
+#pragma mark - The capsule's control menu
 
-- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willEndForConfiguration:(UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionAnimating>)animator {
-    // Nothing to re-arm: expanded controls stay until something
-    // else is touched, menu or no menu.
-    self.lightsMenuUp = NO;
-}
-
-#pragma mark - The capsule's menu in the top band
-
-/// The band's long press begins nowhere else, so outside the
-/// band it can neither take a press from the plain interaction
-/// nor cancel a button's touch on its way to failing.
+/// The long press begins wherever the capsule stands -- it
+/// is the press's one recognition now -- but never under a
+/// menu already up, or one still dismissing with its anchor
+/// standing, which would lift a capsule still settling.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if (gestureRecognizer != self.lightsMenuLongPress) return YES;
     return !self.lightsMenuUp && !self.lightsMenuButton
-        && [self lightsCapsuleStandsInTopMenuBand];
+        && self.lightsView.window != nil;
 }
 
-/// And in the band nothing may keep it from beginning: the
-/// interaction's own recognizer is handed no configuration
-/// there, but the order the system asks in is not documented,
-/// and a recognizer that began first would ordinarily fail
-/// this one -- a long press that did nothing at all. Running
-/// beside it costs nothing, since in the band it presents
-/// nothing and outside the band this one never begins. The
-/// closed capsule's expand tap is the one exception: it must
-/// still lose to the long press, or lifting the finger that
-/// opened the menu would expand the capsule under it.
+/// And nothing beside it may keep it from beginning: the
+/// order the system asks recognizers in is not documented,
+/// and a recognizer that began first -- an edge strip's, a
+/// drag's -- would ordinarily fail this one, a long press
+/// that did nothing at all. Running beside them costs
+/// nothing, since a finger still enough for this press is
+/// travelling for none of them. The closed capsule's expand
+/// tap is the one exception: it must still lose to the long
+/// press, or lifting the finger that opened the menu would
+/// expand the capsule under it.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     return gestureRecognizer == self.lightsMenuLongPress
         && otherGestureRecognizer != self.lightsTapGesture;
 }
 
-/// How far the capsule grows for the band's menu, by state.
+/// How far the capsule grows for its menu, by state.
 - (CGFloat)lightsMenuLiftScale {
     return self.lightsExpanded ? LCLightsMenuLiftScaleExpanded : LCLightsMenuLiftScaleClosed;
 }
@@ -1471,8 +1398,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                                    cornerRadius:self.lightsView.bounds.size.height / 2].CGPath;
 }
 
-/// The capsule grows as the band's press lands, as the plain
-/// interaction grows its copy everywhere else: at the haptic,
+/// The capsule grows as the press lands, wherever it
+/// stands, as a plain interaction grew its copy: at the haptic,
 /// not on the way to it, so a tap, a button's press light and
 /// the closed capsule's expand are never touched by this. It
 /// swells past its grown size and shrinks back onto it, the
@@ -1489,7 +1416,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// real capsule; nothing runs per frame, no snapshot or second
 /// blur is taken, and nothing is left resident once it is
 /// lowered.
-- (void)liftLightsCapsuleForTopBandMenu {
+- (void)liftLightsCapsuleForMenu {
     if (!self.lightsView || self.lightsMenuLifted) return;
     self.lightsMenuLifted = YES;
     // The dot under the finger unlights as it lifts, as under
@@ -1551,7 +1478,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// layoutTrafficLightsAnimated:); the completion
 /// writes identity once more, so an animator that never ran
 /// its animations cannot leave the capsule grown.
-- (void)lowerLightsCapsuleFromTopBandMenuWithAnimator:(id<UIContextMenuInteractionAnimating>)animator {
+- (void)lowerLightsCapsuleFromMenuWithAnimator:(id<UIContextMenuInteractionAnimating>)animator {
     if (!self.lightsMenuLifted) return;
     self.lightsMenuLifted = NO;
     CALayer *layer = self.lightsView.layer;
@@ -1602,42 +1529,111 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
 }
 
-/// The band's long press landed: the capsule grows where it
-/// stands and the same menu comes up under it, as a system
-/// control menu anchored to a thin clear strip below the
-/// grown capsule, so nothing of the system's is lifted,
-/// clamped or moved (see LCLightsMenuButton for why, and for
-/// the trade).
+/// About how tall this menu stands, for sorting which side
+/// of the capsule its anchor strip goes on and nothing else:
+/// the title, a row an action (both at the reader's text
+/// size, as the system lays them out), the scale slider's
+/// fixed custom view (its label, 40 of slider, its padding),
+/// and the menu's own padding. Built from the menu actually
+/// being presented, so a split half's extra row and a
+/// terminated app's one row sort themselves. An estimate is
+/// all UIKit leaves us: a control menu's direction has no
+/// public say and its rect is the system's, so the strip is
+/// placed where this height fits and the log below says what
+/// was sorted, for the device to judge.
+- (CGFloat)lightsMenuEstimatedHeight:(UIMenu *)menu {
+    UIFontMetrics *metrics = [UIFontMetrics defaultMetrics];
+    CGFloat height = [metrics scaledValueForValue:34] + 16;
+    for (UIMenuElement *element in menu.children) {
+        height += [element isKindOfClass:UICustomViewMenuElement.class]
+            ? 76 : [metrics scaledValueForValue:44];
+    }
+    return height;
+}
+
+/// The long press landed, wherever the capsule stands: it
+/// grows where it stands and the same menu comes up clear of
+/// it, as a system control menu anchored to a thin clear
+/// strip, so nothing of the system's is lifted, clamped or
+/// relocated (see LCLightsMenuButton).
+///
+/// The strip's side is the whole of the direction handling,
+/// because it is the whole of what UIKit gives us: a control
+/// menu morphs out of its control toward the room it has --
+/// down from the strip where it fits below, up from it where
+/// it does not -- and no public API names a direction. So
+/// the strip stands the accepted 12 points under the grown
+/// capsule where the menu's estimated height fits in the
+/// safe area below it (full screen, the top half, a small
+/// window high or in the middle with room -- geometry
+/// identical to the accepted top-band path), 12 points over
+/// it where the menu only fits above (the bottom half, a
+/// small window low), and on the larger side where it fits
+/// neither (landscape, a very large text size), where the
+/// system scrolls it in the room there is. Sorting by the
+/// menu's height against both sides, not by the capsule's
+/// half of the screen, is what keeps a menu that fits below
+/// from being sent above and the other way round; the one
+/// band no strip can promise is a capsule so near the middle
+/// that the menu fits below a strip over it but not below a
+/// strip under it, where the system's own choice decides --
+/// the log line carries the estimate and both rooms, so a
+/// screenshot of that case says exactly how it chose.
+/// Sideways the strip keeps the capsule's x and width,
+/// clamped on screen (a narrow small window flush right can
+/// stand its capsule past the edge); the system keeps the
+/// menu itself on screen from there.
 - (void)lightsCapsuleLongPressed:(UILongPressGestureRecognizer *)sender {
     if (sender.state != UIGestureRecognizerStateBegan) return;
-    if (self.lightsMenuUp || self.lightsMenuButton || !self.lightsView.window) return;
+    UIWindow *window = self.lightsView.window;
+    if (self.lightsMenuUp || self.lightsMenuButton || !window) return;
     // The controls must not shrink on the first-open timer in
     // the beat between the press and the menu standing.
     [self cancelLightsAutoDismiss];
-    // The press the interaction would have answered with its
-    // own haptic; a menu asked for from code gets none.
+    // The press a plain interaction would have answered with
+    // its own haptic; a menu asked for from code gets none.
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
 
-    // Sorted before the lift, from the resting frame: the
-    // strip stands under where the grown capsule's underside
-    // will be, at the capsule's own x and width, so the menu
-    // keeps the horizontal place it always had. A window too
-    // short to hold the strip under the capsule (a small one
-    // resized to almost nothing at the very top) keeps it
-    // inside its bounds instead -- a source clipped wholly
-    // out of its window is a menu the system may decline, and
-    // a menu a few points high beats no menu.
-    CGRect capsule = self.lightsView.frame;
+    // Sorted before the lift, from the resting frame, in the
+    // window's points: a small window's capsule is only
+    // placed on the screen by its window's frame, and the
+    // safe area the menu must fit is the screen's.
+    UIMenu *menu = [self windowMenu];
+    CGRect capsule = [self.view convertRect:self.lightsView.frame toView:window];
     CGFloat liftScale = [self lightsMenuLiftScale];
-    CGFloat grownBottom = CGRectGetMidY(capsule) + CGRectGetHeight(capsule) * liftScale / 2;
-    CGFloat anchorY = MIN(grownBottom + LCLightsMenuAnchorGap,
-                          MAX(CGRectGetHeight(self.view.bounds) - LCLightsMenuAnchorHeight,
-                              CGRectGetMinY(capsule)));
-    CGRect anchor = CGRectMake(CGRectGetMinX(capsule), anchorY,
+    CGFloat grownHalf = CGRectGetHeight(capsule) * liftScale / 2;
+    CGFloat grownTop = CGRectGetMidY(capsule) - grownHalf;
+    CGFloat grownBottom = CGRectGetMidY(capsule) + grownHalf;
+    CGFloat belowY = grownBottom + LCLightsMenuAnchorGap;
+    CGFloat aboveY = grownTop - LCLightsMenuAnchorGap - LCLightsMenuAnchorHeight;
+    UIEdgeInsets safe = window.safeAreaInsets;
+    CGFloat safeTop = safe.top + 8;
+    CGFloat safeBottom = CGRectGetHeight(window.bounds) - safe.bottom - 8;
+    CGFloat roomBelow = safeBottom - belowY;
+    CGFloat roomAbove = (aboveY + LCLightsMenuAnchorHeight) - safeTop;
+    CGFloat estimated = [self lightsMenuEstimatedHeight:menu];
+    BOOL menuBelow = roomBelow >= estimated
+        || (roomAbove < estimated && roomBelow >= roomAbove);
+    CGRect anchor = CGRectMake(CGRectGetMinX(capsule),
+                               menuBelow ? belowY : aboveY,
                                CGRectGetWidth(capsule), LCLightsMenuAnchorHeight);
-    [self liftLightsCapsuleForTopBandMenu];
+    anchor.origin.x = MIN(MAX(anchor.origin.x, 8),
+                          MAX(8, CGRectGetWidth(window.bounds) - 8 - CGRectGetWidth(anchor)));
+    anchor.origin.y = MIN(MAX(anchor.origin.y, 0),
+                          MAX(0, CGRectGetHeight(window.bounds) - LCLightsMenuAnchorHeight));
+    // In this view where the strip stands inside it -- full
+    // screen and every menu under a capsule with a window
+    // under it, exactly as the accepted path stood it. A
+    // strip over the capsule is over the window's own top
+    // edge too (the capsule stands a few points inside it),
+    // and this view masks to its bounds, so that strip stands
+    // in the window itself: clear, touchless, and taken back
+    // on every way out below and in dealloc.
+    CGRect anchorInView = [self.view convertRect:anchor fromView:window];
+    BOOL anchorInOwnView = CGRectContainsRect(self.view.bounds, anchorInView);
+    [self liftLightsCapsuleForMenu];
     LCLightsMenuButton *button = [LCLightsMenuButton buttonWithType:UIButtonTypeCustom];
-    button.frame = anchor;
+    button.frame = anchorInOwnView ? anchorInView : anchor;
     // Clear and touchless, but neither hidden nor faded: it is
     // only the rect the menu hangs off, and a source the system
     // considers off screen is a menu it may decline to present.
@@ -1646,41 +1642,54 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     button.isAccessibilityElement = NO;
     button.contextMenuInteractionEnabled = YES;
     button.showsMenuAsPrimaryAction = YES;
-    button.menu = [self windowMenu];
+    // A menu opening upward is otherwise listed in reverse,
+    // first row nearest the capsule and the slider at the
+    // top; the capsule's menu reads the same way in every
+    // window state instead. Downward this changes nothing.
+    if (@available(iOS 16.0, *)) {
+        button.preferredMenuElementOrder = UIContextMenuConfigurationElementOrderFixed;
+    }
+    button.menu = menu;
     __weak typeof(self) weakSelf = self;
     button.menuWillDisplay = ^{
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
-        // The resting capsule, the grown underside and the
-        // strip, in the window's own points: if the menu ever
-        // stands over a button again, this line and a
-        // screenshot say by how much the system placed it
-        // above its anchor, instead of the next round guessing.
-        LCNavLogF(@"[LCNav] lights menu: control menu up in the top band, capsule %.0f,%.0f %.0fx%.0f scale %.2f grownBottom %.0f anchor %.0f,%.0f %.0fx%.0f safeTop %.0f expanded=%@",
+        // The capsule, the strip and the sorting, in the
+        // window's own points: if the menu ever stands over a
+        // button, this line and a screenshot say which side
+        // the system chose against what room, instead of the
+        // next round guessing.
+        LCNavLogF(@"[LCNav] lights menu: control menu up %@, capsule %.0f,%.0f %.0fx%.0f scale %.2f grown %.0f..%.0f anchor %.0f,%.0f %.0fx%.0f inOwnView=%@ estimated %.0f roomBelow %.0f roomAbove %.0f safeTop %.0f maximized=%@ slot=%ld expanded=%@",
+                  menuBelow ? @"below" : @"above",
                   capsule.origin.x, capsule.origin.y,
                   capsule.size.width, capsule.size.height,
-                  liftScale, grownBottom,
+                  liftScale, grownTop, grownBottom,
                   anchor.origin.x, anchor.origin.y,
                   anchor.size.width, anchor.size.height,
+                  anchorInOwnView ? @"yes" : @"no",
+                  estimated, roomBelow, roomAbove,
                   strongSelf.lightsView.window.safeAreaInsets.top,
+                  strongSelf.isMaximized ? @"yes" : @"no",
+                  (long)strongSelf.snapSlot,
                   strongSelf.lightsExpanded ? @"yes" : @"no");
         [strongSelf lightsMenuWillDisplay];
     };
     button.menuWillEnd = ^(id<UIContextMenuInteractionAnimating> animator) {
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
-        // Nothing to re-arm, as on the plain path. The capsule
-        // settles in the dismissal's own timing, whichever way
-        // the menu went -- a row that moves the window included:
-        // layout through the move never meets the transform
-        // (see layoutTrafficLightsAnimated:), and this lands it
+        // Nothing to re-arm: expanded controls stay until
+        // something else is touched. The capsule settles in
+        // the dismissal's own timing, whichever way the menu
+        // went -- a row that moves the window included: layout
+        // through the move never meets the transform (see
+        // layoutTrafficLightsAnimated:), and this lands it
         // identity either way.
         strongSelf.lightsMenuUp = NO;
-        [strongSelf lowerLightsCapsuleFromTopBandMenuWithAnimator:animator];
+        [strongSelf lowerLightsCapsuleFromMenuWithAnimator:animator];
         // The anchor outlives the dismissal it is anchoring,
-        // then goes: between menus nothing of this stands in
-        // the window, so no snapshot, layout pass or hit test
-        // ever meets it.
+        // then goes, from this view or the window alike:
+        // between menus nothing of this stands anywhere, so
+        // no snapshot, layout pass or hit test ever meets it.
         LCLightsMenuButton *ending = strongSelf.lightsMenuButton;
         void (^removeAnchor)(void) = ^{
             typeof(self) owner = weakSelf;
@@ -1694,25 +1703,26 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
     };
     self.lightsMenuButton = button;
-    [self.view addSubview:button];
+    [(anchorInOwnView ? self.view : (UIView *)window) addSubview:button];
     // The one public way to ask a control for its menu: its
     // primary action is the menu, set above.
     [button performPrimaryAction];
     // A presentation the system declined reports neither
     // callback, and a clear button left standing would refuse
-    // every later long press in the band (the guard above).
-    // One delayed look per menu, not a timer: a menu that came
-    // up, or came up and already went, is left alone.
+    // every later long press (the guard above). One delayed
+    // look per menu, not a timer: a menu that came up, or came
+    // up and already went, is left alone.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.lightsMenuButton != button || strongSelf.lightsMenuUp) return;
         LCNavLogF(@"[LCNav] lights menu: control menu never displayed, anchor taken back");
-        [strongSelf lowerLightsCapsuleFromTopBandMenuWithAnimator:nil];
+        [strongSelf lowerLightsCapsuleFromMenuWithAnimator:nil];
         strongSelf.lightsMenuButton = nil;
         [button removeFromSuperview];
     });
 }
+
 
 #pragma mark - Traffic-light capsule
 
