@@ -103,8 +103,9 @@ extension HomeScreenModel {
         launchZoomContinuation = nil
     }
 
-    /// An icon's frame on screen, when it shows on the page in view, in the
-    /// dock, or on the open folder's page showing.
+    /// An icon's frame on screen, when it shows on the page in view -- a
+    /// closed large folder's direct icon among them -- in the dock, or on
+    /// the open folder's page showing.
     func iconFrame(of item: HomeItem) -> CGRect? {
         guard let metrics else {
             return nil
@@ -127,13 +128,65 @@ extension HomeScreenModel {
             let center = metrics.dockIconCenter(at: index, in: contents)
             return CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size)
         case .folder(let id, let index)?:
-            guard id == openFolderID, isFolderShown, index / HomeFolder.iconsPerPage == (folderPage ?? 0) else {
+            // The open folder's panel owns its icons, on the page
+            // of it showing, exactly as before.
+            if id == openFolderID {
+                guard isFolderShown, index / HomeFolder.iconsPerPage == (folderPage ?? 0) else {
+                    return nil
+                }
+                return metrics.iconFrame(around: folderIconCenter(at: index, metrics: metrics))
+            }
+            // Closed, a large tile's direct icon stands on the
+            // desktop in its own right: the place its full-screen
+            // zoom is noted from and its small window's genie
+            // pours out of and back into, as a plain icon's frame
+            // is. Without it the tap noted no source at all, so
+            // full screen got no cover and no edge swipes, and a
+            // small window faded up where it stood. A cluster's
+            // small icons and a 1x1 folder answer nil here, as
+            // they always did: tapping them opens the folder.
+            guard let direct = directTileIcon(folderID: id, index: index),
+                  direct.page == (self.page ?? 0) else {
                 return nil
             }
-            return metrics.iconFrame(around: folderIconCenter(at: index, metrics: metrics))
+            return direct.frame
         case nil:
             return nil
         }
+    }
+
+    /// Where a closed large, wide or tall folder's direct icon
+    /// stands: its page, and its frame on that page. The places
+    /// are the tile's own table (`HomeFolderPlaces`, the very
+    /// one the tile draws from, over the icons it draws), so
+    /// the rule needs no second telling: a nine of nine is nine
+    /// direct icons, a tenth turns the ninth place into a
+    /// cluster that only opens the folder, and a wide, tall or
+    /// four tile is direct exactly where its table says. Nil
+    /// for a cluster place, an icon the tile has no place for,
+    /// an icon-sized folder, or a folder on no page. The tile
+    /// is the layout's resting frame, the one the page draws it
+    /// at; a resize in hand is never asked, since its taps are
+    /// refused while the corner is held. Cost: a few rects of
+    /// arithmetic when asked -- a tap, a close, a card still --
+    /// nothing standing, no snapshot, no timer.
+    func directTileIcon(folderID: String, index: Int) -> (page: Int, frame: CGRect)? {
+        guard let metrics,
+              let folder = layout.folders[folderID],
+              folder.resolvedShape != .icon,
+              case .page(let page, let place)? = layout.slot(of: .folder(folderID)),
+              let tile = layout.itemFrame(ofPage: page, index: place, on: metrics) else {
+            return nil
+        }
+        let table = HomeFolderPlaces(shape: folder.resolvedShape, style: folder.layoutStyle, tileSize: tile.size)
+        let places = table.places(count: min(folder.items.count, HomeFolder.tileIcons))
+        guard places.indices.contains(index), !places[index].opensFolder else {
+            return nil
+        }
+        let rect = places[index].rect
+        let frame = CGRect(x: tile.minX + rect.minX, y: tile.minY + rect.minY,
+                           width: rect.width, height: rect.height)
+        return (page: page, frame: frame)
     }
 
     private func centeredIconFrame() -> CGRect {

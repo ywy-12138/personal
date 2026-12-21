@@ -88,6 +88,10 @@ struct HomeFolderCell: View {
     let isOnScreen: Bool
     /// Whether the icons show in their dark versions.
     let darkModeIcon: Bool
+    /// The namespace a direct icon is the source of its screen's
+    /// zoom in, the pages' own, so a large tile's icon opens
+    /// and closes through the very cover a plain icon does.
+    let zoomNamespace: Namespace.ID
 
     @Environment(HomeScreenModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -289,6 +293,7 @@ struct HomeFolderCell: View {
             ForEach(drawn) { icon in
                 artwork(icon.item, size: icon.rect.width)
                     .frame(width: icon.rect.width, height: icon.rect.height)
+                    .modifier(zoomSource(for: icon))
                     .contentShape(.rect)
                     .onTapGesture {
                         if icon.opensFolder {
@@ -411,6 +416,37 @@ struct HomeFolderCell: View {
             height: from.height + (to.height - from.height) * progress
         )
     }
+    /// The zoom source a drawn icon carries, under its own item
+    /// id -- the id a tap notes for the guest cover and the id
+    /// Settings' screen names, so the cover grows out of this
+    /// very artwork and the system hides it while the cover
+    /// stands, glass and neighbours left where they are. Only a
+    /// direct place carries one: a cluster's small icons, an
+    /// icon fading into the last place and a 1x1 folder's minis
+    /// all open the folder and zoom from nowhere. The tile
+    /// steps aside whole while its folder is open in any state,
+    /// since the panel's own icons are in the hierarchy from
+    /// the moment `openFolderID` is set until it clears, and
+    /// two sources under one id is the system's to guess at;
+    /// the dock's recents take it the same way a plain icon
+    /// yields to them (`HomeIconCell.zoomSourceNamespace`).
+    /// Corner at the artwork's own share, as the mini icon
+    /// clips itself, so the zoom's snapshot comes back with
+    /// this icon's corners and not a page icon's.
+    private func zoomSource(for icon: DrawnIcon) -> HomeZoomSource {
+        var folderID: String? = nil
+        if case .folder(let id) = item {
+            folderID = id
+        }
+        let isDirect: Bool = !icon.opensFolder && !icon.isLeaving && icon.opacity > 0.99
+        let owns: Bool = isDirect && folderID != nil
+            && model.openFolderID != folderID
+            && model.zoomsFromRecent != icon.item
+        let namespace: Namespace.ID? = owns ? zoomNamespace : nil
+        let radius: Double = icon.rect.width * HomeDesign.iconCornerFraction
+        return HomeZoomSource(id: icon.item.id, namespace: namespace, cornerRadius: radius)
+    }
+
     @ViewBuilder
     private func artwork(_ item: HomeItem, size: Double) -> some View {
         HomeFolderMiniIcon(item: item, size: size, darkModeIcon: darkModeIcon)

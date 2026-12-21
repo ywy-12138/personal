@@ -48,18 +48,28 @@ extension HomeScreenModel {
     /// Whether an icon, by its item id, stands on the page
     /// showing — the cross-page close's one question (see
     /// `HomeCrossPageClose`). The dock and its recents count:
-    /// they show on every page. Nil for an icon in a folder
-    /// (open or not, its zoom source is the folder's business,
-    /// not a page's), an id no page holds, or text that names
-    /// no item: only a plain false — on another page, whole —
-    /// takes a close away from the system zoom.
+    /// they show on every page. A closed large folder's direct
+    /// icon answers by its tile's page, as a plain icon does --
+    /// it is a real zoom source on that page now, so a close
+    /// from another page takes the upper-third shrink (and a
+    /// small window's genie the same landing, through the
+    /// bridge) instead of the system flying it into a tile
+    /// nobody can see. Nil for the open folder's icons (the
+    /// panel is the folder's business, not a page's), a
+    /// cluster's or a 1x1 folder's, an id no page holds, or
+    /// text that names no item: only a plain false — on another
+    /// page, whole — takes a close away from the system zoom.
     func iconIsOnShowingPage(_ id: String) -> Bool? {
         guard let item = HomeItem(id: id) else { return nil }
         if layout.dock.contains(item) || dockRecents.contains(item) {
             return true
         }
-        if layout.folders.values.contains(where: { $0.items.contains(item) }) {
-            return nil
+        if case .folder(let folderID, let index)? = layout.slot(of: item) {
+            guard folderID != openFolderID,
+                  let direct = directTileIcon(folderID: folderID, index: index) else {
+                return nil
+            }
+            return direct.page == (page ?? 0)
         }
         guard let holding = layout.pages.firstIndex(where: { $0.contains(item) })
         else { return nil }
@@ -70,15 +80,26 @@ extension HomeScreenModel {
     /// the switcher's still to fade that icon back into its
     /// place under the blur. Only a place that can be sworn
     /// to: the page showing or the dock, through the same
-    /// `iconFrame(of:)` an opening zooms out of. Nil across
-    /// pages, in a folder (open or not -- the still may hold
-    /// no folder panel to put it in), in the dock's recents,
-    /// or for an id no item answers to, and nil means no
-    /// icon is stood anywhere rather than one guessed at.
+    /// `iconFrame(of:)` an opening zooms out of. A closed
+    /// large folder's direct icon on the page showing is one
+    /// of those places now -- the system hid it under its
+    /// cover, so the still has its hole in the tile to fade
+    /// it back into. Nil across pages, for the open folder's
+    /// icons (the still may hold no folder panel to put one
+    /// in), a cluster's or a 1x1 folder's, in the dock's
+    /// recents, or for an id no item answers to, and nil
+    /// means no icon is stood anywhere rather than one
+    /// guessed at.
     func desktopIconFrame(_ id: String) -> CGRect? {
-        guard let item = HomeItem(id: id),
-              !layout.folders.values.contains(where: { $0.items.contains(item) })
-        else { return nil }
+        guard let item = HomeItem(id: id) else { return nil }
+        if case .folder(let folderID, let index)? = layout.slot(of: item) {
+            guard folderID != openFolderID,
+                  let direct = directTileIcon(folderID: folderID, index: index),
+                  direct.page == (page ?? 0) else {
+                return nil
+            }
+            return direct.frame
+        }
         return iconFrame(of: item)
     }
 

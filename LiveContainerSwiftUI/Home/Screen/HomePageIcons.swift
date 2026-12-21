@@ -73,7 +73,8 @@ struct HomePageIcons: View {
                         metrics: metrics,
                         isLifted: placement.isLifted,
                         isOnScreen: placement.slot.page == currentPage,
-                        darkModeIcon: darkModeIcon
+                        darkModeIcon: darkModeIcon,
+                        zoomNamespace: zoomNamespace
                     )
                     .position(center)
                     .zIndex(live == nil ? 0 : 1)
