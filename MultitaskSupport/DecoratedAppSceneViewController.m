@@ -83,6 +83,35 @@ static const CGFloat LCTrafficPressLightAlpha = 0.42;
 // back over the buttons.
 static const CGFloat LCLightsMenuLiftScaleExpanded = 1.12;
 static const CGFloat LCLightsMenuLiftScaleClosed = 1.18;
+// And how far past that resting grown size the capsule first
+// swells before shrinking back onto it, the glass rebound the
+// plain interaction's lifted copy has everywhere else. A spring
+// aimed straight at the grown size cannot show it here: the whole
+// travel is 0.12 (0.18 closed), so a damping that settles in one
+// breath overshoots by about two percent of that -- a tenth of a
+// point, growth only, as it read on device -- and a damping loose
+// enough to overshoot visibly would wobble through several
+// crossings. So the peak is named outright, two thirds of the
+// travel again past the target in both states: expanded 80x32
+// peaks at 96x38.4 and rebounds 6.4 points of width onto 89.6,
+// closed 41x22 peaks at 53.3x28.6 and rebounds 4.9 onto 48.4.
+// The peak's underside stands only some 1.3 points under the
+// grown capsule's in either state, so of the anchor's 12-point
+// gap below it some 10.7 remain at the fattest frame -- the menu
+// hangs off that strip and the rebound never reaches it, which is
+// why the anchor is still sorted from the resting grown size and
+// not moved for the peak. Sideways and up the peak takes at most
+// 8 and 3.3 points more than rest, inside every window the
+// capsule stands in. The swell lands 0.19 seconds in and the
+// shrink back takes the remaining 0.29 -- long enough that the
+// rebound is still travelling as the finger that pressed lifts
+// off a capsule it half covers, about the plain interaction's
+// own lift; one keyframe animation on the scale
+// and one on the shadow, nothing per frame.
+static const CGFloat LCLightsMenuLiftPeakScaleExpanded = 1.20;
+static const CGFloat LCLightsMenuLiftPeakScaleClosed = 1.30;
+static const NSTimeInterval LCLightsMenuLiftDuration = 0.48;
+static const CGFloat LCLightsMenuLiftPeakShare = 0.40;
 static const CGFloat LCLightsMenuAnchorGap = 12;
 static const CGFloat LCLightsMenuAnchorHeight = 4;
 static const CGFloat LCWindowCornerRadius = 28;
@@ -1423,6 +1452,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     return self.lightsExpanded ? LCLightsMenuLiftScaleExpanded : LCLightsMenuLiftScaleClosed;
 }
 
+/// And the peak it swells to first, before the rebound onto that
+/// size (see the constants above for the geometry).
+- (CGFloat)lightsMenuLiftPeakScale {
+    return self.lightsExpanded ? LCLightsMenuLiftPeakScaleExpanded : LCLightsMenuLiftPeakScaleClosed;
+}
+
 /// The grown capsule, written in one place: the scale about its
 /// centre (a transform, so the glass, dots and glyphs grow as
 /// the one real capsule, live, with no snapshot and no second
@@ -1439,9 +1474,21 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// The capsule grows as the band's press lands, as the plain
 /// interaction grows its copy everywhere else: at the haptic,
 /// not on the way to it, so a tap, a button's press light and
-/// the closed capsule's expand are never touched by this. One
-/// spring and one shadow fade, both bounded; nothing runs per
-/// frame and nothing is left resident once it is lowered.
+/// the closed capsule's expand are never touched by this. It
+/// swells past its grown size and shrinks back onto it, the
+/// glass rebound of a lifted copy, rather than growing straight
+/// there: the peak is a named keyframe because no one spring
+/// aimed at so short a travel can overshoot visibly without
+/// wobbling (see the constants above). The swell eases out --
+/// quick off the press, slowing into the peak -- and the rebound
+/// eases both ways, leaving the peak gently and landing on the
+/// grown size without a second crossing, as the dots' own pop is
+/// timed. The shadow deepens a touch past its resting weight at
+/// the same peak, so the capsule reads lifted highest where it
+/// stands fattest. Two bounded keyframe animations on the one
+/// real capsule; nothing runs per frame, no snapshot or second
+/// blur is taken, and nothing is left resident once it is
+/// lowered.
 - (void)liftLightsCapsuleForTopBandMenu {
     if (!self.lightsView || self.lightsMenuLifted) return;
     self.lightsMenuLifted = YES;
@@ -1459,15 +1506,34 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         layer.shadowOpacity = 0.22;
         return;
     }
-    CABasicAnimation *shadow = [CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
-    shadow.fromValue = @(layer.shadowOpacity);
-    shadow.toValue = @0.22;
-    shadow.duration = 0.3;
+    // The grown capsule is the model from the first frame -- the
+    // anchor, the layout that holds the transform out of itself
+    // and every way out already speak that size -- and the
+    // keyframes carry only the trip there, rest to peak to grown.
+    // Both animations share their times and curves, so the shadow
+    // cannot peak beside the capsule it belongs to. Rest is where
+    // the capsule provably stands: a menu up, or one still
+    // dismissing with its anchor standing, refuses the press that
+    // would lift it again.
+    [self applyLightsMenuLift];
     layer.shadowOpacity = 0.22;
+    NSArray<NSNumber *> *keyTimes = @[@0.0, @(LCLightsMenuLiftPeakShare), @1.0];
+    NSArray<CAMediaTimingFunction *> *curves = @[
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]
+    ];
+    CAKeyframeAnimation *lift = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    lift.values = @[@1.0, @([self lightsMenuLiftPeakScale]), @([self lightsMenuLiftScale])];
+    lift.keyTimes = keyTimes;
+    lift.timingFunctions = curves;
+    lift.duration = LCLightsMenuLiftDuration;
+    [layer addAnimation:lift forKey:@"lcLightsMenuLift"];
+    CAKeyframeAnimation *shadow = [CAKeyframeAnimation animationWithKeyPath:@"shadowOpacity"];
+    shadow.values = @[@0.0, @0.26, @0.22];
+    shadow.keyTimes = keyTimes;
+    shadow.timingFunctions = curves;
+    shadow.duration = LCLightsMenuLiftDuration;
     [layer addAnimation:shadow forKey:@"lcLightsMenuShadow"];
-    [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                     animations:^{ [self applyLightsMenuLift]; } completion:nil];
 }
 
 /// And home again, on every way out: the menu ending (a row
@@ -1475,7 +1541,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// away) hands over the system's own dismissal animator, so
 /// the capsule settles in the menu's own timing instead of
 /// beside it; a presentation the system declined has no
-/// animator and gets the same spring the lift used. The state
+/// animator and gets a plain settling spring. No rebound is
+/// drawn on the way home: the menu's own dismissal is the motion
+/// there, a row may be moving the window under it, and a capsule
+/// bouncing on a clock of ours beside either would read as a
+/// second animation rather than the glass settling. The state
 /// is cleared before either runs, and layout holds the
 /// transform out of itself for as long as one stands (see
 /// layoutTrafficLightsAnimated:); the completion
@@ -1485,8 +1555,27 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (!self.lightsMenuLifted) return;
     self.lightsMenuLifted = NO;
     CALayer *layer = self.lightsView.layer;
+    // A menu gone inside the lift's own 0.48 seconds -- a quick
+    // tap outside, a presentation taken away -- finds the capsule
+    // still travelling, perhaps at its peak. The keyframes come
+    // off and the model is put where the glass actually stands,
+    // scale and shadow alike, before the dismissal is handed
+    // anything: left on, they would override the settle until
+    // they ended and then snap; taken off bare, the capsule would
+    // jump to its grown size first. The transform is only ever a
+    // uniform scale here, so its first term is that scale. Settled
+    // already, no animation stands and nothing is written.
+    CALayer *presentation = layer.presentationLayer;
+    CGFloat shadowFrom = presentation ? presentation.shadowOpacity : layer.shadowOpacity;
+    if ([layer animationForKey:@"lcLightsMenuLift"]) {
+        CGFloat standing = presentation ? presentation.transform.m11 : 0;
+        [layer removeAnimationForKey:@"lcLightsMenuLift"];
+        if (standing > 0) {
+            self.lightsView.transform = CGAffineTransformMakeScale(standing, standing);
+        }
+    }
     CABasicAnimation *shadow = [CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
-    shadow.fromValue = @(layer.shadowOpacity);
+    shadow.fromValue = @(shadowFrom);
     shadow.toValue = @0;
     shadow.duration = 0.25;
     layer.shadowOpacity = 0;

@@ -1009,6 +1009,14 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// A card is growing into its app: no second tap, drag or
     /// ground tap may answer meanwhile.
     private var isOpeningCard = false
+    /// The opening card's growth, beside the live app it no
+    /// longer waits for (see `grow`): landed, fast-forwarded
+    /// by the hand's first touch on that app, and the one
+    /// thing waiting on the landing (an untouched dissolve
+    /// whose grace ran out first). Reset at every tap.
+    private var openingGrowthDone = false
+    private var openingFastForwarded = false
+    private var openingGrowthDoneWork: (() -> Void)?
     /// Stood off the left edge under a desktop drag, not yet the
     /// switcher: no blur, no touches, the desktop unmoved.
     var isPeeking = false
@@ -1349,7 +1357,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// window -- the cards' entrance pinned it there -- so
     /// the still can never land over a cover or the cards,
     /// which are a window above either way.
-    private func standDesktopStill() {
+    /// `sourceIconHidden` false is the desktop's own door at a
+    /// card's tap: no zoom hid any icon there, so no copy is
+    /// faded over one already in the picture.
+    private func standDesktopStill(sourceIconHidden: Bool = true) {
         guard desktopStill == nil,
               let root = desktopRoot, let window = desktopWindow,
               root.bounds.width > 8, window.bounds.width > 8 else {
@@ -1418,7 +1429,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // through, now, while it is certainly the front one.
         desktopStillBakedShrink = cards.first?.builtInID != nil
             ? Self.bakedBuiltInDesktopShrink : Self.bakedGuestDesktopShrink
-        fadeSourceIconIntoStill(wrapper: made.root, in: window)
+        if sourceIconHidden { fadeSourceIconIntoStill(wrapper: made.root, in: window) }
         LCNavLog("[LCNav] desktop-still: opaque, stood under the live blur at scale=%.3f baked=%.3f source=%@ teardown=%@",
                  transform.a, desktopStillBakedShrink ?? Self.bakedGuestDesktopShrink,
                  source, coverTeardownStarted ? "yes" : "release")
@@ -2978,14 +2989,51 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         }
     }
 
+    /// The opaque ground a card's live app can mount under at
+    /// the tap itself: the desktop still directly under the
+    /// one pinned live blur, both in the main window above
+    /// the root and its transition container, neither taking
+    /// a touch. A cover door stood that still at the release
+    /// already (it is what hid the teardown); the desktop's
+    /// door stands it now, one server snapshot of the desktop
+    /// exactly as the blur was sampling it, icons whole, so
+    /// the ground's pixels do not change -- only what can
+    /// change unseen under it does. False where no still can
+    /// stand: the open then keeps the old order whole, the
+    /// app raised only once the picture is the screen,
+    /// rather than a sharp app round a growing card.
+    private func standGroundForCardOpen() -> Bool {
+        if desktopStill == nil {
+            if desktopWindow == nil, let scene = view.window?.windowScene,
+               let main = scene.windows.first(where: {
+                   $0 !== view.window && $0.rootViewController != nil
+                       && $0.windowLevel == .normal && !$0.isHidden
+               }) {
+                desktopWindow = main
+                desktopRoot = main.rootViewController?.view
+            }
+            standDesktopStill(sourceIconHidden: coverTeardownStarted
+                              || quarantineCover != nil || sourceRect != nil)
+        }
+        guard let still = desktopStill, let window = desktopWindow else {
+            LCNavLog("[LCNav] card-handoff: NO opaque ground, live app waits for the growth (old order)")
+            return false
+        }
+        still.isHidden = false
+        HomeWallpaperLayer.reassertDesktopBlur()
+        _ = HomeWallpaperLayer.reassertStillUnderDesktopBlur(still, in: window)
+        return still.superview === window
+    }
+
     /// The card into its app, iOS's way, with what this can
     /// honestly reach: a copy of the card's own picture, stood
     /// exactly where the card stands on the glass this instant
     /// (presentation layers, so a card tapped mid-spring is met
     /// where it is), grown to the full screen while the rest of
     /// the stack and the card's name go, its corners squaring as
-    /// it grows. Only once the picture is the whole screen are
-    /// the lent pictures given back — the guest's cached picture
+    /// it grows, the real app mounting under the opaque
+    /// ground in parallel (`standGroundForCardOpen`). The lent
+    /// pictures are given back only at the teardown — the guest's cached picture
     /// is the very one its cover is about to install, and taking
     /// it back out of that cover afterwards is the flash this
     /// ordering exists to not have — and the real thing raised
@@ -3010,7 +3058,31 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         let start = card.pictureRect(in: view)
         guard start.width > 24, start.height > 24 else { return false }
         isOpeningCard = true
+        openingGrowthDone = false
+        openingFastForwarded = false
+        openingGrowthDoneWork = nil
         let tappedAt = Date()
+        // The opaque ground first, before anything moves: the
+        // live app mounts under it in parallel with the growth
+        // below (2026-12-21, run #86 on device: card tapped,
+        // app on the glass, swiped and nothing answered for a
+        // beat, Sources named). Read off the code that was not
+        // the passthrough failing -- the blur and still take no
+        // touches, the window's nil hit test is UIKit's door
+        // below -- it was the ORDER: the app was not even asked
+        // for until the 0.46 growth's completion, then the
+        // mount and its poll, so a hand landing in that whole
+        // stretch (the spring reads full screen well before
+        // its completion) was routed to this window's shield,
+        // and a touch is its first window's for its whole life:
+        // held and swiped, it could never reach the app, at
+        // any later clock. No grace or dissolve tuning can fix
+        // a touch that landed before the app existed; the app
+        // has to exist, hit-testable under the picture, from
+        // the tap. The still+blur ground is what makes that
+        // invisible -- cover, host and decoder all change
+        // under one opaque picture the eye already had.
+        let groundStood = standGroundForCardOpen()
         // The bar back while the card grows, on the growth's own
         // 0.46, as iOS brings it in over the app arriving -- not
         // at the handoff, where it would land whole on a screen
@@ -3124,6 +3196,24 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                 ? view.bounds.width + half + 64 - centre
                 : -half - 64 - centre
         }
+        // The real app, asked for once: now, under the ground,
+        // where a ground stood; at the growth's landing where
+        // none could (the old order, flash-free and slow).
+        // Stage work either way -- a cover still being torn
+        // down under the cards queues the mount behind it,
+        // the growth never waiting.
+        var handoffAsked = false
+        func askHandoff() {
+            guard !handoffAsked else { return }
+            handoffAsked = true
+            whenStageReady("grown card open") { [weak self] in
+                guard let self, self.isOpeningCard else { return }
+                self.handOffGrownCard(card, overlay: overlay,
+                                      growthShadow: growthShadow,
+                                      contentGrace: contentGrace, tappedAt: tappedAt,
+                                      then: openReal, settled: settled)
+            }
+        }
         UIView.animate(withDuration: 0.46, delay: 0,
                        usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
                        options: [.beginFromCurrentState]) {
@@ -3136,23 +3226,17 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             }
             card.setHeaderAlpha(0, icon: 0)
         } completion: { [weak self] _ in
-            guard let self else { return }
-            // The still is the whole screen; only the real
-            // app behind it waits, and only where a cover is
-            // still being torn down under the cards — the tap
-            // itself was answered the instant it landed, growth
-            // and all. Queued, the frozen still simply stands
-            // the teardown's remainder (bounded by its poll's
-            // deadline) instead of the tap being swallowed
-            // whole and asked for again.
-            self.whenStageReady("grown card open") { [weak self] in
-                guard let self, self.isOpeningCard else { return }
-                self.handOffGrownCard(card, overlay: overlay,
-                                      growthShadow: growthShadow,
-                                      contentGrace: contentGrace, tappedAt: tappedAt,
-                                      then: openReal, settled: settled)
-            }
+            // Interrupted by the hand's first touch, this
+            // completion is the fast-forward's to answer, not
+            // a landing: the picture is not the screen yet.
+            guard let self, self.isOpeningCard, !self.openingFastForwarded else { return }
+            self.openingGrowthDone = true
+            let work = self.openingGrowthDoneWork
+            self.openingGrowthDoneWork = nil
+            work?()
+            askHandoff()
         }
+        if groundStood { askHandoff() }
         return true
     }
 
@@ -3177,16 +3261,53 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // window or screen is on the glass (plus a beat for
         // its first frame), and a real failure puts the
         // switcher back exactly as it stood.
-        // The still is the whole rectangle now, corners and
-        // all, so the held desktop shrink goes back unseen
-        // before the real screen is presented over the root:
-        // no cover is ever raised over a root we transformed,
-        // and its icon geometry is the ordinary one.
-        self.releaseDesktopShrink(duration: nil)
+        // The live root back to full size unseen, under the
+        // opaque still (whose picture keeps the shrink the
+        // eye has): no cover is ever raised over a root we
+        // transformed, and its icon geometry is the ordinary
+        // one. NOT `releaseDesktopShrink` any more -- that
+        // took the still down with it, right when the still
+        // became the shield the app mounts behind. A failed
+        // open re-arms the shrink from the still's own
+        // transform below, exactly as it did.
+        desktopShrinkHeld = false
+        desktopShrinkTransform = nil
+        desktopRoot?.transform = .identity
+        LCNavLog("[LCNav] card-handoff: mounting live app %.2fs after tap, growth %@, ground %@",
+                 Date().timeIntervalSince(tappedAt),
+                 openingGrowthDone ? "landed" : "running",
+                 desktopStill != nil ? "opaque still+blur" : "NONE (old order)")
         openReal()
         let began = Date()
         var retries = 0
         var dissolveStarted = false
+        var groundDisplacedLogged = false
+        // The ground kept where it was stood until the dissolve:
+        // a presentation can add its container, and the blur's
+        // own placement ticks bring only the blur to the front,
+        // which could leave a sharp cover between still and
+        // blur -- blurred app where the desktop was, or worse.
+        // Blur front, still directly under it, checked on the
+        // poll's own 16ms clock and moved only where something
+        // actually displaced it (logged once, so one device log
+        // says whether UIKit ever does). Bounded by this
+        // handoff; nothing per frame past it, no new layer.
+        func guardGround() {
+            guard !dissolveStarted, self.isOpeningCard,
+                  let still = self.desktopStill, let window = self.desktopWindow
+            else { return }
+            HomeWallpaperLayer.reassertDesktopBlur()
+            if HomeWallpaperLayer.reassertStillUnderDesktopBlur(still, in: window)
+                || still.isHidden {
+                still.isHidden = false
+                if !groundDisplacedLogged {
+                    groundDisplacedLogged = true
+                    LCNavLog("[LCNav] card-handoff: ground displaced by the mount, put back under the blur")
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { guardGround() }
+        }
+        guardGround()
         // The still let go over the live app, once, whichever
         // asks first: its grace running out untouched, or the
         // hand's first touch on the app under it. Never a
@@ -3231,7 +3352,20 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         func dissolveStill(_ reason: String, duration: TimeInterval) {
             guard !dissolveStarted, self.isOpeningCard else { return }
             dissolveStarted = true
+            self.openingGrowthDoneWork = nil
             (self.view.window as? HomeAppSwitcherWindow)?.onLiveAppTouch = nil
+            // The ground out whole in this same breath, while
+            // the picture is still the opaque screen: left
+            // standing it would be the desktop between still
+            // and app, and the dissolve would reveal IT.
+            // Only ever reached with the picture full screen
+            // (landed, or fast-forwarded there by the touch).
+            self.desktopStill?.removeFromSuperview()
+            self.desktopStill = nil
+            self.desktopStillRoot = nil
+            self.desktopStillWallpaper = nil
+            self.desktopStillTransform = nil
+            self.desktopStillBakedShrink = nil
             HomeWallpaperLayer.setDesktopBlur(false, duration: 0)
             growthShadow.removeFromSuperview()
             self.teardownSoftener?.removeFromSuperview()
@@ -3273,54 +3407,93 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                     // decoder), and dissolves on the clock it
                     // always did -- untouched.
                     //
-                    // What goes now is only the WAIT, 2026-12-21
-                    // on device: card tapped, app on the glass,
-                    // swiped at once and held -- nothing moved
-                    // until the finger lifted and tried again.
-                    // The shield stood from the tap until this
-                    // window went down whole (growth 0.46, the
-                    // mount, the grace, the 0.22 dissolve: some
-                    // 0.9s built-in, 1.1s guest), and a touch
-                    // UIKit has routed to one window is that
-                    // window's for its whole life, so a swipe
-                    // begun anywhere in the grace or the
-                    // dissolve could not be handed to the app
-                    // afterwards however long it was held. From
-                    // this frame -- the live app proven standing
-                    // under the still, a guest unhidden in its
-                    // cover with its strips in, a built-in
-                    // appeared -- the window passes every touch
-                    // through to it (`HomeAppSwitcherWindow`),
-                    // and the first touch starts the dissolve
-                    // instead of scrolling under a frozen
-                    // picture. Said plainly, the ceiling that
-                    // remains: a touch begun during the 0.46
-                    // growth itself is still this window's,
-                    // because the app is not mounted yet and
-                    // cannot be -- raised under a card not yet
-                    // the whole screen, its cover would stand
-                    // sharp round the growing still where the
-                    // blurred desktop was, corners first, the
-                    // flash the growth's ordering exists to not
-                    // have. The hand is answered from the frame
-                    // the app exists, not a grace and a dissolve
-                    // after it. Cost: nothing per frame and no
-                    // timer past this handoff -- one hit-test
-                    // answer per touch down, for under a second.
+                    // Touches from this frame, growth running or
+                    // not: the live app proven standing under
+                    // the ground -- a guest unhidden with its
+                    // strips in, a built-in appeared -- so this
+                    // window passes every touch through to it
+                    // (`HomeAppSwitcherWindow`; still, blur and
+                    // picture take none). Run #86 had this same
+                    // passthrough and the hand still waited,
+                    // because the mount it waited on started
+                    // only at the growth's completion; mounted
+                    // at the tap, the dead stretch is the mount
+                    // alone (logged below), and a finger landing
+                    // after it is the app's for its whole life,
+                    // scroll and edge strip alike. The ceiling,
+                    // plainly: a touch begun inside that mount
+                    // stretch itself (or behind a cover teardown
+                    // still queued) is still this window's --
+                    // UIKit never re-routes a touch, and no code
+                    // here can hand it on. It is now the mount's
+                    // length, not the animation's.
+                    //
+                    // The first touch mid-growth fast-forwards
+                    // the picture to the screen (0.14s, from the
+                    // glass as it stands, neighbours and shadow
+                    // on the same clock, corners' model already
+                    // square) and only then dissolves: the touch
+                    // is already scrolling the app, so the eye
+                    // is brought to it at once instead of being
+                    // held on a frozen card for the spring's
+                    // remainder, and the ground never goes from
+                    // round a card not yet whole. Landed, it
+                    // dissolves straight away, as before.
+                    func firstTouch() {
+                        guard self.isOpeningCard, !dissolveStarted else { return }
+                        LCNavLog("[LCNav] card-handoff: first touch %.2fs after tap, growth %@",
+                                 Date().timeIntervalSince(tappedAt),
+                                 self.openingGrowthDone ? "landed" : "running, fast-forwarding")
+                        if self.openingGrowthDone {
+                            dissolveStill("first touch", duration: 0.16)
+                            return
+                        }
+                        guard !self.openingFastForwarded else { return }
+                        self.openingFastForwarded = true
+                        overlay.layer.removeAnimation(forKey: "lcCardCorners")
+                        growthShadow.layer.removeAnimation(forKey: "lcCardCorners")
+                        UIView.animate(withDuration: 0.14, delay: 0,
+                                       options: [.curveEaseOut, .beginFromCurrentState]) {
+                            overlay.transform = .identity
+                            overlay.alpha = 1
+                            growthShadow.transform = .identity
+                            growthShadow.alpha = 1
+                            for other in self.cards where other !== card {
+                                other.applyCardTransform()
+                            }
+                            card.setHeaderAlpha(0, icon: 0)
+                        } completion: { _ in
+                            self.openingGrowthDone = true
+                            dissolveStill("first touch mid-growth", duration: 0.12)
+                        }
+                    }
                     if let window = self.view.window as? HomeAppSwitcherWindow {
                         window.onLiveAppTouch = {
                             // A runloop on, never inside the hit
                             // test routing this very touch.
-                            DispatchQueue.main.async {
-                                dissolveStill("first touch", duration: 0.16)
-                            }
+                            DispatchQueue.main.async { firstTouch() }
                         }
                         window.passesTouchesToLiveApp = true
                     }
-                    LCNavLog("[LCNav] card-handoff: touches live %.2fs after tap (mount %.2fs), still stands its grace unless touched",
-                             Date().timeIntervalSince(tappedAt), elapsed)
+                    LCNavLog("[LCNav] card-handoff: touches live %.2fs after tap (mount %.2fs, growth %@), still stands its grace unless touched",
+                             Date().timeIntervalSince(tappedAt), elapsed,
+                             self.openingGrowthDone ? "landed" : "running")
+                    // Untouched: the later of the grace (the
+                    // decoder's black stretch, from the live
+                    // window standing, unchanged) and the
+                    // growth's landing. Mounted at the tap the
+                    // two now overlap, so an untouched guest
+                    // dissolves about when its card lands, not
+                    // a grace after it.
                     DispatchQueue.main.asyncAfter(deadline: .now() + contentGrace) {
-                        dissolveStill("grace", duration: 0.22)
+                        guard self.isOpeningCard, !dissolveStarted else { return }
+                        if self.openingGrowthDone {
+                            dissolveStill("grace", duration: 0.22)
+                        } else if !self.openingFastForwarded {
+                            self.openingGrowthDoneWork = {
+                                dissolveStill("grace, at the landing", duration: 0.22)
+                            }
+                        }
                     }
                 } else if (elapsed > 0.45 && retries < 1) || (elapsed > 1.0 && retries < 2) {
                     retries += 1

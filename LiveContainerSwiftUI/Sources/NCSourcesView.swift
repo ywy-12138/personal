@@ -50,10 +50,11 @@ struct NCSourcesRoute: Hashable {
 /// What this does not claim: the third level (one version's page
 /// under the detail, still pushed with the destination form — a
 /// screen left there reopens at the detail, as Settings' third
-/// level reopens at its second), the detail's own insides (its
-/// scroll, expanded notes) and the list's scroll are
-/// still the graph's, and the search bar reopens with its text in
-/// place rather than raised and focused. The page and the list under
+/// level reopens at its second) and the detail's expanded notes
+/// are still the graph's, and the search bar reopens with its text in
+/// place rather than raised and focused. The list's and the detail's
+/// scroll are data too, kept beside this store in
+/// `HomeBuiltInScreenKeepAlive`. The page and the list under
 /// it are what survive.
 ///
 /// Memory only, no timer, no observer standing.

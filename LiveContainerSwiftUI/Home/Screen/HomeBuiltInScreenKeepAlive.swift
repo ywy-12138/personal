@@ -77,10 +77,11 @@
 //  its graph, the graph taken out of the window stands that
 //  state at its root, and `setViewControllers` over the mirror
 //  is reconciled back to root at the next SwiftUI update. The
-//  kept controller still earns its place — scroll, search text
-//  and the rest of a screen already opened, where the graph does
-//  survive — but where Settings stands is no longer asked of
-//  it: the second level is a typed path held outside the
+//  kept controller still earns its place — the rest of a screen
+//  already opened, where the graph does survive — but neither
+//  where Settings stands nor how far down it was left is asked
+//  of it any more (the scroll is data here too, 2026-12-21,
+//  see `keptScrollOffsets`). The second level is a typed path held outside the
 //  hierarchy whole (`SettingsNavigationStore`, frozen from the
 //  cover starting to leave to its next full arrival, cleared
 //  only with the card), handed to the stack before its first
@@ -158,6 +159,44 @@ enum HomeBuiltInScreenKeepAlive {
     private static var arrivalStartedAt: [String: Date] = [:]
     private static var firstArrivalPending: Set<String> = []
     private static var pushReadyAt: [String: Date] = [:]
+    /// How far down each page was left, by screen id then page
+    /// key (see `scrollPages`): the distance from the page's
+    /// top, `contentOffset.y + adjustedContentInset.top`, so a
+    /// large title or a safe area that stands differently at
+    /// the next open cannot shift the place. This is the one
+    /// part of "left is left" the stores never carried (device,
+    /// 2026-12-21: a second level scrolled down, home by the
+    /// right edge, and the icon and the card alike reopened it
+    /// at the top). The path survived because it is data handed
+    /// back; the scroll was only ever the parked graph's, and a
+    /// graph parked in no window is rebuilt at its top exactly
+    /// as it was rebuilt at its root. So the scroll is data
+    /// too, taken as the cover starts to leave and stood back
+    /// on the way in, cleared only with the card. A few numbers
+    /// for the run of the app: no timer, no polling, no
+    /// observer standing -- the restore rides the arrival's
+    /// own events and ends with its settling.
+    private static var keptScrollOffsets: [String: [String: CGFloat]] = [:]
+    /// The page keys this arrival still owes a place, by screen
+    /// id. Armed at the attach and at will-appear, answered on
+    /// every layout pass until the settling, because nobody
+    /// can say which pass SwiftUI rebuilds the page in, or
+    /// whether it stands its own top back over an offset set
+    /// before the graph was whole. A page the hand grabs
+    /// mid-arrival is dropped from here at once: the hand owns
+    /// a scroll it is holding, never this.
+    private static var pendingScrollRestore: [String: Set<String>] = [:]
+    /// Whether this leaving's scroll was already taken at
+    /// will-disappear, while the graph was certainly whole, so
+    /// the parking fallback can never overwrite it with a
+    /// graph SwiftUI has already stood back at its top.
+    private static var scrollCapturedThisLeaving: Set<String> = []
+    /// Page keys whose restore has been logged this arrival,
+    /// and a reentrancy floor: standing an offset can make a
+    /// lazy list materialise and lay out again inside the very
+    /// layout pass that asked.
+    private static var scrollRestoreLogged: [String: Set<String>] = [:]
+    private static var isApplyingScrollRestore = false
 
     static func noteEntry(_ entry: String) {
         nextEntry = entry
@@ -228,6 +267,14 @@ enum HomeBuiltInScreenKeepAlive {
         firstArrivalPending.remove(id)
         pushReadyAt[id] = nil
         arrivalStartedAt[id] = nil
+        // The scroll goes with the card too, before the guard
+        // for the stores' reason: a screen started over stands
+        // at level 1 AND at its top, never level 1 half way down
+        // a page from before the swipe.
+        keptScrollOffsets[id] = nil
+        pendingScrollRestore[id] = nil
+        scrollRestoreLogged[id] = nil
+        scrollCapturedThisLeaving.remove(id)
         guard let kept = controllers.removeValue(forKey: id) else { return }
         kept.willMove(toParent: nil)
         kept.view.removeFromSuperview()
@@ -274,6 +321,20 @@ enum HomeBuiltInScreenKeepAlive {
         kept.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.view.addSubview(kept.view)
         kept.didMove(toParent: container)
+        // The scroll owed, armed and first answered here, before
+        // the cover is seen: one layout pass (the work the
+        // presentation was about to do anyway) so a graph that
+        // rebuilds off-window already stands where it was left
+        // in the zoom's first frame, never at its top with a jump
+        // after. A graph that only rebuilds in the window is
+        // answered by the container's layout passes instead,
+        // still inside the zoom, while the screen is icon-small
+        // to half grown. Nothing owed, nothing paid.
+        armScrollRestore(id: id)
+        if pendingScrollRestore[id]?.isEmpty == false {
+            kept.view.layoutIfNeeded()
+            applyScrollRestore(id: id)
+        }
         noteOpening(id: id)
     }
 
@@ -286,6 +347,15 @@ enum HomeBuiltInScreenKeepAlive {
             LCNavLog("[LCNav] keepalive park skipped id=%@: not this cover's screen any more", id)
             return
         }
+        // A cover taken down without a will-disappear (the
+        // switcher's pause dismantling it outright) still owes
+        // its scroll, taken here while the screen is this
+        // cover's. A leaving already captured is never re-taken:
+        // by now SwiftUI may have stood the graph back at its top.
+        if !scrollCapturedThisLeaving.contains(id) {
+            captureScroll(id: id)
+        }
+        pendingScrollRestore[id] = nil
         parking.addChild(kept)
         kept.view.removeFromSuperview()
         kept.didMove(toParent: parking)
@@ -415,6 +485,225 @@ enum HomeBuiltInScreenKeepAlive {
                      nav?.viewControllers.count ?? -1,
                      nav?.transitionCoordinator != nil ? "RUNNING" : "none")
         }
+    }
+
+    // MARK: The scroll each page was left at
+
+    /// The pages whose scroll is kept, as the store says the
+    /// screen stands: the root, and the typed second level over
+    /// it, each by its place in the navigation stack and a key
+    /// naming the page itself. Past the second level nothing is
+    /// kept, on the stores' own terms: a third level is not in
+    /// the path and does not reopen, so its scroll must never be
+    /// stood onto the second level it lands on -- which is why
+    /// the pages are taken by stack index, never "the top one".
+    /// Sources' list is keyed by the segment, source and search
+    /// it was left under, so a place is only ever stood back
+    /// onto the very list it was taken from; the search text is
+    /// in the key and, as everywhere, never in the log (the
+    /// label is what the log says).
+    private static func scrollPages(id: String) -> [(index: Int, key: String, label: String)] {
+        if id == "settings" {
+            var pages = [(index: 0, key: "root", label: "root")]
+            if let page = SettingsNavigationStore.shared.path.first {
+                pages.append((index: 1,
+                              key: "page:\(String(describing: page))",
+                              label: String(describing: page)))
+            }
+            return pages
+        }
+        let store = SourcesNavigationStore.shared
+        var pages = [(index: 0,
+                      key: "list:\(store.segment):\(store.selectedSource ?? ""):\(store.query)",
+                      label: "list segment=\(store.segment)")]
+        if let route = store.path.first {
+            pages.append((index: 1,
+                          key: "detail:\(route.bundleID):\(route.sourceAddress ?? "")",
+                          label: "detail \(route.bundleID)"))
+        }
+        return pages
+    }
+
+    /// One page's main vertical scroll: the largest scroll view
+    /// standing at least half the page each way. Every page here
+    /// is one such thing whole -- a SwiftUI `List` is a
+    /// collection view, a `ScrollView` a scroll view, which is
+    /// the whole of why this is said in UIKit once instead of
+    /// page by page in SwiftUI (and `scrollPosition`'s offset
+    /// form is iOS 18 against this app's 17.5). Half the page
+    /// each way is what leaves the rest out: the screenshots'
+    /// and chips' horizontal strips are short, the Apps alphabet
+    /// index is narrow, a text view is neither. Hidden subtrees
+    /// are not walked; the page's own view is, whatever the
+    /// navigation controller has made of a covered root.
+    private static func mainScrollView(in page: UIView) -> UIScrollView? {
+        var best: UIScrollView?
+        func walk(_ view: UIView) {
+            for subview in view.subviews where !subview.isHidden {
+                if let scroll = subview as? UIScrollView,
+                   !(scroll is UITextView),
+                   scroll.isScrollEnabled,
+                   scroll.bounds.width >= page.bounds.width / 2,
+                   scroll.bounds.height >= page.bounds.height / 2 {
+                    if scroll.bounds.width * scroll.bounds.height
+                        > (best.map { $0.bounds.width * $0.bounds.height } ?? 0) {
+                        best = scroll
+                    }
+                    // Never inside a page-sized scroll: what stands
+                    // in its cells (a screenshots strip, a text
+                    // field) is not the page's place, and not walking
+                    // a list's cells is what keeps this cheap on
+                    // every layout pass of an arrival.
+                    continue
+                }
+                walk(subview)
+            }
+        }
+        guard !page.bounds.isEmpty else { return nil }
+        walk(page)
+        return best
+    }
+
+    /// The screen's page controllers by stack index, where the
+    /// stack really stands that deep and the page's view was
+    /// ever loaded. A stack SwiftUI has not rebuilt yet simply
+    /// has no second level to answer this pass; the next layout
+    /// asks again.
+    private static func scrollView(id: String, index: Int) -> UIScrollView? {
+        guard let kept = controllers[id],
+              let nav = navigationController(of: kept),
+              nav.viewControllers.indices.contains(index),
+              let page = nav.viewControllers[index].viewIfLoaded
+        else { return nil }
+        return mainScrollView(in: page)
+    }
+
+    /// The cover starting to leave (or being dismantled without
+    /// one): each kept page's distance from its top, taken while
+    /// the graph is whole. A page left at its top keeps nothing
+    /// -- the top is what a rebuilt graph does unaided -- and a
+    /// page whose scroll cannot be found keeps whatever it had,
+    /// never a made-up top. Pages not in the stack are untouched:
+    /// their places are only ever answered when the store says
+    /// the screen stands on them again, and standing there means
+    /// this leaving captured them fresh first.
+    static func captureScroll(id: String) {
+        scrollCapturedThisLeaving.insert(id)
+        for page in scrollPages(id: id) {
+            guard let scroll = scrollView(id: id, index: page.index) else {
+                LCNavLog("[LCNav] keepalive scroll capture id=%@ page=%@ NO scroll view found",
+                         id, page.label)
+                continue
+            }
+            let distance = scroll.contentOffset.y + scroll.adjustedContentInset.top
+            if distance > 0.5 {
+                keptScrollOffsets[id, default: [:]][page.key] = distance
+            } else {
+                keptScrollOffsets[id]?[page.key] = nil
+            }
+            LCNavLog("[LCNav] keepalive scroll captured id=%@ page=%@ distance=%.0f content=%.0f",
+                     id, page.label, distance, scroll.contentSize.height)
+        }
+    }
+
+    /// This arrival owes the places of the pages the store says
+    /// it stands on, where a place was kept. Said at the attach
+    /// and again at will-appear (a dismissal taken back arrives
+    /// without an attach; its offsets never moved, so the answer
+    /// is a no-op). A fresh push after the settling is never
+    /// owed anything: the pending set ends with the arrival, so
+    /// a page opened by hand opens at its top as it should.
+    static func armScrollRestore(id: String) {
+        // Arriving is not leaving, whatever will-disappear a
+        // taken-back dismissal or a sheet went through: the next
+        // dismantle without one must be free to capture fresh.
+        scrollCapturedThisLeaving.remove(id)
+        let owed = Set(scrollPages(id: id).map { $0.key }
+            .filter { keptScrollOffsets[id]?[$0] != nil })
+        guard !owed.isEmpty else { return }
+        if pendingScrollRestore[id]?.isEmpty != false {
+            scrollRestoreLogged[id] = []
+        }
+        pendingScrollRestore[id] = owed
+    }
+
+    /// Stand every owed page back where it was left, clamped to
+    /// what its content now allows. Called on the arrival's own
+    /// events only -- the attach, each layout pass, did-appear,
+    /// the settling -- and a no-op the moment nothing is owed or
+    /// every page already stands right, so a layout pass in
+    /// ordinary use pays one dictionary look. Re-answered rather
+    /// than once-and-done because the passes disagree about what
+    /// is true: off-window the insets are not the window's, a
+    /// lazy list's content may not stand whole yet, and SwiftUI
+    /// rebuilding the graph may stand its top back over an early
+    /// answer. The distance kept is against the top inset, so
+    /// each pass simply says the same place in that pass's terms,
+    /// and the settling is the last word. Content that came back
+    /// shorter (a source refreshed, apps gone) clamps to its new
+    /// bottom rather than standing past it; content that changed
+    /// shape at the same height keeps the distance, which may no
+    /// longer be the same row -- the ceiling of an offset, said
+    /// plainly, where a row anchor would need every page's ids.
+    static func applyScrollRestore(id: String) {
+        guard let owed = pendingScrollRestore[id], !owed.isEmpty,
+              !isApplyingScrollRestore else { return }
+        isApplyingScrollRestore = true
+        defer { isApplyingScrollRestore = false }
+        for page in scrollPages(id: id) where owed.contains(page.key) {
+            guard let kept = keptScrollOffsets[id]?[page.key],
+                  let scroll = scrollView(id: id, index: page.index),
+                  scroll.bounds.height > 0
+            else { continue }
+            // A covered root the stack rebuilt but never laid out
+            // (the list under a detail): asked once a pass, so its
+            // place can be stood back before the hand backs out to
+            // it, not only the page on the glass.
+            if scroll.contentSize.height <= 0 { scroll.layoutIfNeeded() }
+            guard scroll.contentSize.height > 0 else { continue }
+            // The hand grabbed it mid-arrival: theirs, from here.
+            if scroll.isTracking || scroll.isDragging {
+                pendingScrollRestore[id]?.remove(page.key)
+                LCNavLog("[LCNav] keepalive scroll restore id=%@ page=%@ dropped: the hand has it",
+                         id, page.label)
+                continue
+            }
+            let inset = scroll.adjustedContentInset
+            let furthest = max(0, scroll.contentSize.height + inset.top + inset.bottom
+                                  - scroll.bounds.height)
+            let wanted = min(kept, furthest)
+            let standing = scroll.contentOffset.y + inset.top
+            guard abs(standing - wanted) > 0.5 else { continue }
+            scroll.contentOffset = CGPoint(x: scroll.contentOffset.x,
+                                           y: wanted - inset.top)
+            if scrollRestoreLogged[id]?.contains(page.key) != true {
+                scrollRestoreLogged[id, default: []].insert(page.key)
+                LCNavLog("[LCNav] keepalive scroll restored id=%@ page=%@ distance=%.0f kept=%.0f content=%.0f inWindow=%@",
+                         id, page.label, wanted, kept, scroll.contentSize.height,
+                         scroll.window != nil ? "yes" : "no")
+            }
+        }
+    }
+
+    /// The settling: the last answer, then the arrival owes
+    /// nothing more -- before the store is unfrozen, so a push
+    /// queued on the way in slides a fresh page in at its top
+    /// and can never inherit a place. The log says where each
+    /// owed page really stands now, which is the line that
+    /// convicts whatever is left if a page still comes back at
+    /// its top (no scroll view, content too short at the
+    /// settling, or a graph that moved after it).
+    static func finishScrollRestore(id: String) {
+        guard let owed = pendingScrollRestore[id], !owed.isEmpty else { return }
+        applyScrollRestore(id: id)
+        for page in scrollPages(id: id) where owed.contains(page.key) {
+            let scroll = scrollView(id: id, index: page.index)
+            LCNavLog("[LCNav] keepalive scroll settled id=%@ page=%@ kept=%.0f standing=%.0f content=%.0f",
+                     id, page.label, keptScrollOffsets[id]?[page.key] ?? -1,
+                     scroll.map { $0.contentOffset.y + $0.adjustedContentInset.top } ?? -1,
+                     scroll?.contentSize.height ?? -1)
+        }
+        pendingScrollRestore[id] = nil
     }
 
     /// Where the screen is opening, for the log: the typed path
@@ -601,6 +890,11 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         for child in children where child.view.frame != view.bounds {
             child.view.frame = view.bounds
         }
+        // The pages' places, answered in the pass that just laid
+        // them out -- before the frame is drawn, so a graph
+        // rebuilt in the window is never seen at its top first.
+        // A dictionary look when nothing is owed.
+        HomeBuiltInScreenKeepAlive.applyScrollRestore(id: id)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -612,6 +906,9 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         // deserves the same queue as one tapped during the zoom.
         if id == "settings" { SettingsNavigationStore.shared.freeze(arriving: true) }
         if id == "sources" { SourcesNavigationStore.shared.freeze(arriving: true) }
+        // Armed here too, not only at the attach: a dismissal
+        // taken back arrives without one.
+        HomeBuiltInScreenKeepAlive.armScrollRestore(id: id)
         registerTransitionIfNeeded()
     }
 
@@ -627,6 +924,7 @@ private final class HomeBuiltInContainerViewController: UIViewController {
                  id, coverCoordinator != nil ? "standing" : "none",
                  transitionPending ? "yes" : "no", animated ? "yes" : "no")
         if coverCoordinator == nil { transitionPending = false }
+        HomeBuiltInScreenKeepAlive.applyScrollRestore(id: id)
         settleIfReady()
     }
 
@@ -672,6 +970,9 @@ private final class HomeBuiltInContainerViewController: UIViewController {
             guard let self, self.arrivalGeneration == generation,
                   self.viewIfLoaded?.window != nil else { return }
             self.view.layoutIfNeeded()
+            // The scroll's last answer, before the unfreeze below
+            // can replay a queued push over it.
+            HomeBuiltInScreenKeepAlive.finishScrollRestore(id: self.id)
             HomeBuiltInScreenKeepAlive.noteArrival(id: self.id, in: self)
             if self.id == "settings" { SettingsNavigationStore.shared.unfreeze() }
             if self.id == "sources" { SourcesNavigationStore.shared.unfreeze() }
@@ -684,6 +985,9 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         // with the leaving (the store's own terms), this arrival
         // voided so nothing queued on the runloop can settle a
         // screen on its way out.
+        // The scroll first of all, while the graph is certainly
+        // whole and standing where the hand left it.
+        HomeBuiltInScreenKeepAlive.captureScroll(id: id)
         arrivalGeneration += 1
         hasAppeared = false
         transitionPending = false
