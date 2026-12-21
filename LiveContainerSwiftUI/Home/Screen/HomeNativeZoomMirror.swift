@@ -1833,11 +1833,15 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// one light tap, nothing on the glass moved, the picture
     /// still the finger's whole. The cards are for the release
     /// — let go still armed and the picture springs from where
-    /// the hand held it to its card; pull back inside the
-    /// disarming line first and the pause is taken back, the
-    /// swipe simply the accepted one again. (The cards rising
-    /// at the pause itself, picture growing and stack spreading
-    /// under a finger still down, is what the device refused.)
+    /// the hand held it to its card. Two hands take the pause
+    /// back first, as iOS's own gesture reads them: pulling
+    /// back inside the disarming line, and carrying on across
+    /// plainly — a flick or a long haul past where the pause
+    /// armed, let go still meaning home (see
+    /// `holdTakenBackBySwipe`). Either way the swipe is simply
+    /// the accepted one again. (The cards rising at the pause
+    /// itself, picture growing and stack spreading under a
+    /// finger still down, is what the device refused.)
     private var holdArmed = false
     /// The scale the hand last held while armed, kept apart from
     /// `currentScale`: UIKit may move this recognizer's state on
@@ -1845,6 +1849,26 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// `currentScale` back to 1, but the cards must still start
     /// from the picture the hand was actually holding.
     private var armedScale: CGFloat = 1
+    /// Where the pause armed, outward travel and all: the one
+    /// mark a hand carrying on across is measured from, never
+    /// the rim — a pause taken deep and let go from rest is
+    /// past every absolute closing line and is still the cards,
+    /// so only what the hand did AFTER the haptic may take the
+    /// pause back. Written in `fireHold`, read only while
+    /// `holdArmed` stands, so no exit has to clear it.
+    private var armedTravel: CGFloat = 0
+    /// The ordinary release's closing line, named once because
+    /// two readers must never drift apart: the release itself,
+    /// and the armed pause asking whether the hand that carried
+    /// on would really close there. A pause may only be taken
+    /// back into a close this line already commits — never into
+    /// a spring-back nobody asked for.
+    private static let commitDeepShare: CGFloat = 0.30
+    private static let commitFlickTravel: CGFloat = 36
+    /// Pinch velocity, negative closing, as `currentVelocity`
+    /// carries it: about 520 points a second of finger on a
+    /// 402-point phone, through the 1.4 shrink.
+    private static let commitFlickVelocity: CGFloat = -1.8
 
     /// Never the entrance (`acceptsWindowEdges` is the mirror's
     /// `entranceInProgress`, mirrored in), and only while somebody
@@ -1877,9 +1901,13 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         if holdArmed {
             // Still the finger's picture, however far it travels
-            // now; only pulling back inside the disarming line
-            // takes the pause back. No new dwell while armed, so
-            // no second tap in the hand for one pause.
+            // now; pulling back inside the disarming line takes
+            // the pause back here, and a hand carrying on across
+            // is judged once, where it lets go — not mid-drag,
+            // where taking the blur and the bar back and then
+            // dwelling again could flicker both and tap twice
+            // for one hand. No new dwell while armed, so no
+            // second tap in the hand for one pause either way.
             // 10, not 24: only a hand plainly back on the rim it
             // came from takes the pause back. 24 was inside the
             // drift of a hand that paused just past the 40-point
@@ -2002,6 +2030,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             ? startPoint.x - latestPoint.x : latestPoint.x - startPoint.x
         holdArmed = true
         armedScale = currentScale
+        armedTravel = travel
         onHoldArmedMoved?(currentScale, heldRect())
         HomeAppSwitcher.pauseArmedHaptic()
         // The ground blurs from the haptic itself, not from the
@@ -2021,6 +2050,82 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f; picture still the finger's",
                  diagnosticLabel, startEdge == .left ? "left" : "right",
                  travel, currentScale)
+    }
+
+    /// The pause armed, and then the hand carried on across
+    /// anyway — iOS's own reading, asked once where the finger
+    /// leaves: a swipe that pauses and then flicks or hauls on
+    /// home goes home, into its icon, and only a hand that lets
+    /// go from the pause (from rest, or after a slow small
+    /// adjustment) gets the cards. Before this, an armed
+    /// release was the cards whatever the hand did after the
+    /// haptic, which is what the device refused (2026-12-21).
+    ///
+    /// Measured from `armedTravel`, never the rim, and gated
+    /// whole by the ordinary closing line:
+    /// - a flick: at least 24 points past the pause AND the
+    ///   ordinary flick velocity itself (`commitFlickVelocity`,
+    ///   about 520 points a second on a 402 phone). 24 is past
+    ///   the dwell's own 16-point still radius and a lifting
+    ///   finger's roll, so letting go briskly from the pause
+    ///   cannot read as swiping on; a real flick across is
+    ///   several times it at several times the speed.
+    /// - a haul: 16% of the width past the pause (about 64
+    ///   points on that phone, twice the arming travel), at
+    ///   any speed — a hand that dragged that much further and
+    ///   let go meant the desktop, however slowly it got there,
+    ///   while the slow tens of points of settling after a
+    ///   haptic stay the cards.
+    /// - and either way the release must stand where the
+    ///   ordinary line already closes (deep, or flick travel at
+    ///   flick velocity), read with the ordinary release's own
+    ///   numbers: the same width, the same last-60ms samples
+    ///   with the release point in, the same formula. The
+    ///   samples are copied, not touched, so the ordinary
+    ///   release below re-reads them and finds exactly this
+    ///   velocity — a pause taken back here can only land in
+    ///   its close (icon, or the cross-page shrink where the
+    ///   icon is not on this page), never a spring-back.
+    /// A pause taken deep is the case the relative mark exists
+    /// for: armed at 180 and let go from rest, delta nothing,
+    /// the cards, although every absolute line says deep.
+    /// Judged at the lift alone, on purpose: nothing per frame,
+    /// no timer, no link, and the blur and status bar the
+    /// haptic moved are never flickered mid-drag or dwelt over
+    /// twice. A cancelled touch or a reset never asks this —
+    /// the system taking the finger is not a hand meaning home,
+    /// and those doors keep the cards exactly as before.
+    /// One line per armed lift, cards or home, so one device
+    /// log convicts a threshold that read a hand wrong.
+    private func holdTakenBackBySwipe(edge: LCEdgeSide, point: CGPoint,
+                                      timestamp: TimeInterval,
+                                      travel: CGFloat) -> Bool {
+        guard hasBegun, let window else { return false }
+        let width = max(window.bounds.width, 320)
+        let outward: CGFloat = edge == .left ? 1 : -1
+        var velocity = currentVelocity
+        var windowSamples = samples
+        windowSamples.append((timestamp, point))
+        windowSamples.removeAll { timestamp - $0.time > 0.06 }
+        if let last = windowSamples.last, let first = windowSamples.first,
+           last.time - first.time > 0.008 {
+            let dt = CGFloat(last.time - first.time)
+            velocity = -((outward * (last.point.x - first.point.x) / dt) / width)
+                * shrinkPerWidth
+        }
+        let delta = travel - armedTravel
+        let closes = travel >= width * Self.commitDeepShare
+            || (travel >= Self.commitFlickTravel
+                && velocity <= Self.commitFlickVelocity)
+        let flick = delta >= 24 && velocity <= Self.commitFlickVelocity
+        let haul = delta >= width * 0.16
+        let goesHome = closes && (flick || haul)
+        LCNavLog("[LCNav] %@ hold release edge=%@ armedTravel=%.0f travel=%.0f delta=%.0f v=%.2f closes=%@ decision=%@",
+                 diagnosticLabel, edge == .left ? "left" : "right",
+                 armedTravel, travel, delta, velocity,
+                 closes ? "yes" : "no",
+                 goesHome ? (flick ? "home-flick" : "home-haul") : "cards")
+        return goesHome
     }
 
     /// Let go still armed: now the cards. The switcher is asked
@@ -2672,12 +2777,14 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             return
         }
         if holdArmed {
-            // The release point read for one question only — did
-            // the hand plainly pull back to the rim in a final
-            // frame no moved event carried — never into the
-            // geometry: the cards start from the last frame the
-            // hand actually held. Anything else, a still lift or
-            // a slight drift either way, is the cards. A refusal
+            // The release point read for two questions only —
+            // did the hand plainly pull back to the rim in a
+            // final frame no moved event carried, or carry on
+            // across past the pause meaning home (see
+            // `holdTakenBackBySwipe`) — never into the geometry:
+            // the cards start from the last frame the hand
+            // actually held. Anything else, a still lift or a
+            // slight drift either way, is the cards. A refusal
             // falls through to the ordinary release below, whole.
             if let edge = startEdge, let point = point(of: touch) {
                 let travel = edge == .left ? point.x - startPoint.x : startPoint.x - point.x
@@ -2687,6 +2794,24 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     HomeAppSwitcher.cancelPrewarmedWindow()
                     LCNavLog("[LCNav] %@ hold cancelled at release: back on the rim travel=%.0f",
                              diagnosticLabel, travel)
+                } else if holdTakenBackBySwipe(edge: edge, point: point,
+                                               timestamp: touch.timestamp,
+                                               travel: travel) {
+                    // Home, through the ordinary release below,
+                    // whole — its close is guaranteed by the gate
+                    // that just read its own line. The warmed
+                    // window goes and the status bar the haptic
+                    // faded comes back with it (the one door,
+                    // `cancelPrewarmedWindow`); the blur is NOT
+                    // restored here, because that close fades it
+                    // out on the dismissal's own clock a breath
+                    // later, and asking it up or down first could
+                    // only restart or shorten that fade. The
+                    // held rect the owner noted while armed is
+                    // simply never asked for — the next pause
+                    // overwrites it where it arms.
+                    holdArmed = false
+                    HomeAppSwitcher.cancelPrewarmedWindow()
                 }
             }
             if commitHoldOnRelease(source: "ended") {
@@ -2763,9 +2888,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // after the finger left only delayed the ended by
                 // up to a quarter second while the system watched a
                 // parked recognizer, and fast swipes sprang back.
-                let deep = travel >= width * 0.30
+                let deep = travel >= width * Self.commitDeepShare
                 let committed = deep
-                    || (travel >= 36 && currentVelocity <= -1.8)
+                    || (travel >= Self.commitFlickTravel
+                        && currentVelocity <= Self.commitFlickVelocity)
                 if committed {
                     outcome = deep ? .deepClose : .flickClose
                     // Home for good: the blurred desktop clears

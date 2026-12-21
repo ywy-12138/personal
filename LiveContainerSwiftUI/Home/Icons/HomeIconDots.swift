@@ -13,6 +13,14 @@
 //  closes, or stops being a small window (full screen, a split
 //  half — those carry no dot).
 //
+//  A folder says the same for what it holds. A 1x1 folder carries
+//  one dot before its name, as an app does; a wide, tall or large
+//  tile has no names to stand before, so each place carries a
+//  small dot centred under its icon instead — and the cluster
+//  place, the 2x2 of small icons a tile's last place turns into,
+//  one dot under the whole cluster for everything gathered in
+//  it, the icons past its four small ones included.
+//
 
 import SwiftUI
 
@@ -37,6 +45,27 @@ enum HomeIconDot {
             Color(red: 0.36, green: 0.80, blue: 0.99)
         case .smallWindowOpen:
             Color(red: 0.19, green: 0.82, blue: 0.35)
+        }
+    }
+
+    /// The side of the small dot a folder tile stands under an
+    /// icon: the shortcut bar's white open-window dot exactly
+    /// (`MultitaskDockView`, 4 points), as asked — a name's 8
+    /// would not fit the glass between a tile's rows.
+    static let underIconSize = 4.0
+
+    /// Which dot wins when one place speaks for several apps — a
+    /// folder's name, a cluster. The green first: it is the state
+    /// of this minute, and the one the folder dot was asked for.
+    /// Then the yellow over the blue: an app never opened at all
+    /// says more than one only not opened since its update.
+    /// Nothing is lost for good either way — opening or closing
+    /// what won uncovers the next dot still standing.
+    var rank: Int {
+        switch self {
+        case .smallWindowOpen: 2
+        case .newApp: 1
+        case .updated: 0
         }
     }
 }
@@ -94,6 +123,40 @@ final class HomeIconDotStore {
             return nil
         }
         return mark == .newApp ? .newApp : .updated
+    }
+
+    /// The one dot for a run of a folder's items — the whole
+    /// folder before a 1x1 folder's name, one place's icon or
+    /// everything in its cluster on a larger tile — or nil when
+    /// none of them has anything to say. Settings and Sources
+    /// carry no dot, and an app being signed is passed over, as
+    /// its own icon passes its dot over while the pie is saying
+    /// it. Reading the marks and the open windows here is what
+    /// redraws the folder when a dot changes; the walk is the
+    /// folder's own items, only on a redraw that was happening
+    /// anyway — no polling, nothing kept per folder.
+    func dot(among items: [HomeItem], apps: [String: LCAppModel]) -> HomeIconDot? {
+        // Read both whatever the walk finds: a folder does not
+        // observe the apps inside it, so were every one of them
+        // passed over — all being signed — without the store being
+        // read, nothing would redraw the folder when the mark the
+        // install leaves arrives.
+        _ = marks
+        _ = smallWindowContainers
+        var best: HomeIconDot? = nil
+        for item in items {
+            guard case .app(let key) = item, let app = apps[key],
+                  !app.isSigningInProgress, let dot = dot(for: app) else {
+                continue
+            }
+            if dot == .smallWindowOpen {
+                return dot
+            }
+            if dot.rank > (best?.rank ?? -1) {
+                best = dot
+            }
+        }
+        return best
     }
 
     // MARK: - Marks

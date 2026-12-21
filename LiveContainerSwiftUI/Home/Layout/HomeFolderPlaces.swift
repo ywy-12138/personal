@@ -38,6 +38,13 @@ struct HomeFolderPlaces {
     struct Place {
         let rect: CGRect
         let opensFolder: Bool
+        /// The whole place this icon stands in: its own rect for an
+        /// icon drawn large, and the last place entire for one of a
+        /// cluster's small icons — which is where the tile centres
+        /// the cluster's status dot, under the 2x2 as one place
+        /// rather than under whichever small icons happen to show
+        /// (a cluster of two fills only its top row).
+        let cell: CGRect
     }
 
     /// The folder's shape, and for a large one the layout its icons follow.
@@ -55,7 +62,7 @@ struct HomeFolderPlaces {
         switch shape {
         case .icon:
             return smallRects().prefix(min(count, HomeFolderMetrics.columns * HomeFolderMetrics.columns))
-                .map { Place(rect: $0, opensFolder: false) }
+                .map { Place(rect: $0, opensFolder: false, cell: $0) }
         case .wide, .tall:
             // Fixed three places along the long side, preserving their size
             // regardless of count: 1–2 icons show in place(s) 1/(2) with the
@@ -66,11 +73,11 @@ struct HomeFolderPlaces {
                 return []
             }
             if count <= 3 {
-                return cells.prefix(count).map { Place(rect: $0, opensFolder: false) }
+                return cells.prefix(count).map { Place(rect: $0, opensFolder: false, cell: $0) }
             }
-            var drawn = cells.prefix(2).map { Place(rect: $0, opensFolder: false) }
+            var drawn = cells.prefix(2).map { Place(rect: $0, opensFolder: false, cell: $0) }
             for index in 0..<min(count - 2, 4) {
-                drawn.append(Place(rect: clusterRect(in: cells[2], index: index), opensFolder: true))
+                drawn.append(Place(rect: clusterRect(in: cells[2], index: index), opensFolder: true, cell: cells[2]))
             }
             return drawn
         case .large:
@@ -80,22 +87,22 @@ struct HomeFolderPlaces {
                     return []
                 }
                 if count <= 9 {
-                    return cells.prefix(count).map { Place(rect: $0, opensFolder: false) }
+                    return cells.prefix(count).map { Place(rect: $0, opensFolder: false, cell: $0) }
                 }
                 // The ninth place holds the icons past the first eight.
-                var drawn = cells.prefix(8).map { Place(rect: $0, opensFolder: false) }
+                var drawn = cells.prefix(8).map { Place(rect: $0, opensFolder: false, cell: $0) }
                 for index in 0..<min(count - 8, 4) {
-                    drawn.append(Place(rect: clusterRect(in: cells[8], index: index), opensFolder: true))
+                    drawn.append(Place(rect: clusterRect(in: cells[8], index: index), opensFolder: true, cell: cells[8]))
                 }
                 return drawn
             }
             let geometry = HomeFolderTileGeometry(size: tileSize)
             if count <= 4 {
-                return (0..<count).map { Place(rect: geometry.quadrant($0), opensFolder: false) }
+                return (0..<count).map { Place(rect: geometry.quadrant($0), opensFolder: false, cell: geometry.quadrant($0)) }
             }
-            var drawn = (0..<3).map { Place(rect: geometry.quadrant($0), opensFolder: false) }
+            var drawn = (0..<3).map { Place(rect: geometry.quadrant($0), opensFolder: false, cell: geometry.quadrant($0)) }
             for index in 0..<min(count - 3, 4) {
-                drawn.append(Place(rect: clusterRect(in: geometry.quadrant(3), index: index), opensFolder: true))
+                drawn.append(Place(rect: clusterRect(in: geometry.quadrant(3), index: index), opensFolder: true, cell: geometry.quadrant(3)))
             }
             return drawn
         }

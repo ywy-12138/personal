@@ -21,12 +21,26 @@ struct HomeFolderIcon: View {
     /// open over the Home Screen; its name still shows underneath.
     var hidesTile = false
 
+    @Environment(HomeScreenModel.self) private var model
+
+    /// The status dots (HomeIconDots), read in the body so this
+    /// icon redraws when its folder's dot changes.
+    private let dotStore = HomeIconDotStore.shared
+
     var body: some View {
         VStack(spacing: HomeDesign.labelSpacing) {
             tile
                 .opacity(hidesTile ? 0 : 1)
             if showsLabel {
-                HomeIconLabel(title: folder?.name ?? "")
+                // The same one dot a 1x1 folder carries on the
+                // pages (`HomeFolderCell.nameDot`), so a folder
+                // found in search says what it holds too. The
+                // copies with no name — lifted, zooming — carry
+                // none, as they carry no name.
+                HomeIconLabel(
+                    title: folder?.name ?? "",
+                    dot: folder.flatMap { dotStore.dot(among: $0.items, apps: model.apps) }
+                )
             }
         }
     }

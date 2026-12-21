@@ -394,8 +394,9 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// so the capsule converts to the window exactly where it is
 /// drawn. What moves is the system's own platter layout, which
 /// has no public opt-out (no margins, anchor or clamp switch; a
-/// targeted preview is laid out by the same platter, and
-/// padding inside the preview is clamped with it -- the dock's
+/// targeted preview is laid out by the same platter, a target
+/// above the clamp is clamped to the same minimum, and padding
+/// inside the preview is clamped with it -- the dock's
 /// calibrator, HomeDockContextMenuCalibrator, has the whole
 /// story): the lifted copy is laid out inside the safe area
 /// with padding of its own around it. Full screen the capsule
@@ -403,40 +404,73 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// points under the status bar's height, well above the safe
 /// area's top (see layoutTrafficLightsAnimated:) -- so on the
 /// long press the system pushes the platter, and the menu under
-/// it, a status bar's worth down the screen: the menu arrives
-/// detached from the lights it belongs to. A small window's
+/// it, a status bar's worth down the screen. A small window's
 /// capsule ordinarily stands clear of the band and never moves,
 /// which is why only the maximized menu read wrong. Moving the
-/// capsule itself down to suit was ruled out -- where it stands
-/// is settled -- and a button menu would lose the lifted
-/// capsule, the title and the slider's own presentation.
+/// capsule itself down to suit was ruled out, a proxy preview
+/// drawn above its own legal rect would leave the menu hanging
+/// a clamp's width below the lights, and a button or hand-drawn
+/// menu would lose the lifted capsule, the title and the
+/// slider's own presentation.
 ///
-/// So, as the dock does for its icons, the presented menu is
-/// shifted back by measurement rather than by a guessed number
-/// of points: from the press, a display link finds the
-/// container the system presents the menu in and the platter
-/// inside it, and every frame sets the container's transform so
-/// the platter's centre -- read from the presentation layers,
-/// so it is where the platter is drawn this frame, mid-morph
-/// and all -- keeps the height the capsule had when the menu
-/// was asked for. The shift is aimed not at where the platter
-/// is measured but at where its own velocity puts it when
-/// this frame is displayed (the link's targetTimestamp):
-/// plain feedback is a frame behind the render, so the menu
-/// sagged by velocity-times-a-frame while the morph ran
-/// fastest and rose back as it slowed -- down, then up, once
-/// per entrance. A container or platter swapped mid-morph is
-/// likewise re-found in the same frame, the shift in force
-/// carried onto it, so no frame stands unheld either. The
-/// clamp is thus cancelled as it animates in, instead of the
-/// menu arriving low and then jumping up; the menu, in the same container, comes
-/// up with the platter and keeps its own spacing to it, so it
-/// stands against the lights; and on dismissal the shift walks
-/// itself back to nothing as the platter morphs into the
-/// capsule. The container is the view shifted because it is
-/// the one view the system is not animating, and its
-/// full-screen backdrop is shifted back by the same amount, so
-/// no undimmed strip opens at the bottom.
+/// The first two rounds here cancelled the clamp by feedback:
+/// a display link read the platter's presentation centre every
+/// frame and set the container's transform against it, the
+/// second round adding a frame of measured velocity. On device
+/// the menu still went down and then up, and by construction it
+/// had to: a correction sampled in a display-link callback is
+/// committed for a later render than the one sampled (the
+/// link's targetTimestamp is when the frame being prepared
+/// shows, not a promise that this callback's transaction makes
+/// that frame), the container's first frame can render before
+/// any callback has seen it, and a spring's velocity between
+/// the sampled frame and the shown one is not the velocity
+/// measured. No horizon fixes a loop whose delay is not known
+/// to the frame; it only changes the size of the dip.
+///
+/// So nothing is fed back any more. The clamp's whole travel is
+/// known the moment the system lays the menu out -- the
+/// platter's model centre against the capsule's, measured, not
+/// guessed -- and the counter-shift is handed to the very
+/// animation that carries the travel, so the render server
+/// interpolates the two together in every frame, including the
+/// first:
+///
+/// 1. In the delegate's willDisplay, an animations block is
+///    added to the system's own animator
+///    (UIContextMenuInteractionAnimating addAnimations:). It
+///    runs inside the presentation's animation context, after
+///    the container and platter are set up and before that
+///    transaction renders, so setting the container's
+///    transform to the measured shift there animates it with
+///    the morph's own duration, curve or spring, scrub and
+///    all. Dismissal is the same block in reverse.
+/// 2. Should that block run before the platter's model stands
+///    clamped (the order inside UIKit's presentation is not
+///    documented), a bounded display link -- detection only,
+///    never correction -- waits for the model to stand final
+///    and then copies the morph's own CAAnimation off the
+///    platter's layer chain (the position animation whose
+///    travel is the clamp, where one can be recognised) onto
+///    the container, key path and endpoints swapped for the
+///    counter-shift but begin time, duration, timing function
+///    or spring kept whole. Added a frame late it still
+///    evaluates at the morph's own clock, so from that frame
+///    on the two cancel exactly rather than approximately.
+/// 3. Only if neither can be had does the settled menu get the
+///    shift outright at the entrance's completion, logged as
+///    the fallback it is -- the menu at least stands against
+///    the lights, and the log says which path a device took.
+///
+/// The container is the view shifted because it is the one view
+/// the system is not animating, and its full-screen backdrop is
+/// shifted back by the same amount in the same animation, so no
+/// undimmed strip opens at the bottom. While the entrance runs
+/// the link also checks the container's model transform once a
+/// frame: a layout pass of the system's that reset it would
+/// otherwise land as a jump when the animation is removed, and
+/// writing the model back under a running animation changes
+/// nothing on the glass.
 ///
 /// Narrower than the dock's, on purpose. Only the height is
 /// held: the clamp that bites here is the top one, and the
@@ -449,36 +483,36 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// capsule anywhere else is left entirely to the system,
 /// including every place the system relocates a platter so its
 /// menu fits at all; pinning one of those could push the menu
-/// off the screen. The link also pauses once the entrance has
-/// settled and only runs again for the dismissal (the delegate
-/// says when that begins, which SwiftUI never told the dock),
-/// so it costs a second or so of frames per menu and nothing
-/// while the menu simply stands, slider and all.
+/// off the screen. The link pauses once the entrance completes
+/// and runs again only to see the dismissal's container leave,
+/// so it costs a second or so of hierarchy checks per menu and
+/// nothing while the menu simply stands, slider and all; the
+/// counter-shift itself is one render-server animation, no
+/// per-frame work at all.
 ///
 /// The private hierarchy is found by name where it can be and
 /// by shape where it cannot, in the dock's tiers, so a rename
-/// degrades rather than breaks. If nothing is found, or a
-/// frame asks for more shift than any top clamp could need,
+/// degrades rather than breaks. If nothing is found, or the
+/// model asks for more shift than any top clamp could need,
 /// nothing is touched and the menu is exactly the system's,
 /// clamp and all. Every outcome is written to the [LCNav] log,
 /// since none of this can be seen from anywhere but the device.
 @interface LCLightsMenuAnchor : NSObject
 /// The menu was asked for on this capsule (the long press
 /// recognised, before even the highlight lifts): record where
-/// the capsule stands and, if that is in the top band, watch
-/// from here, so the clamp is cancelled as it grows and never
-/// corrected in one jump after the fact.
+/// the capsule stands and, if that is in the top band, start
+/// looking for the system's container, so it is already known
+/// when the presentation begins.
 - (void)beginForCapsule:(UIView *)capsule;
-/// The menu itself is about to display: the entrance gets its
-/// time over (a highlight held a while must not spend it), and
-/// a watch that already gave up -- no container through the
-/// highlight -- starts again here rather than leave the menu
-/// clamped.
-- (void)menuWillDisplayForCapsule:(UIView *)capsule;
-/// The menu is going away: run again through the dismissal, so
-/// the shift walks back with the platter instead of landing
-/// the capsule a clamp's width high and jumping.
-- (void)menuWillEnd;
+/// The menu itself is about to display: the counter-shift is
+/// added to the system's own animator, and the detection link
+/// gets its time over as the second path.
+- (void)menuWillDisplayForCapsule:(UIView *)capsule
+                         animator:(id<UIContextMenuInteractionAnimating>)animator;
+/// The menu is going away: the shift is handed back inside the
+/// dismissal's own animator, so it walks back with the platter
+/// instead of landing the capsule a clamp's width high.
+- (void)menuWillEndWithAnimator:(id<UIContextMenuInteractionAnimating>)animator;
 /// Ends the watch now, restoring anything shifted.
 - (void)stop;
 @end
@@ -488,8 +522,11 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// down, the safe area and the system's padding end a little
 /// below that, and no phone or pad puts the two more than this
 /// far apart. Asked for more, the view measured is not the
-/// capsule's platter, and the frame is skipped.
+/// capsule's platter, and it is left alone.
 static const CGFloat LCLightsMenuMaximumShift = 88;
+/// The copied morph animation's key on the container and its
+/// backdrops, so cleanup can take exactly it back off.
+static NSString *const LCLightsMenuShiftKey = @"lcLightsMenuShift";
 
 @implementation LCLightsMenuAnchor {
     CADisplayLink *_displayLink;
@@ -500,6 +537,11 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
     CGPoint _targetCenter;
     CGSize _capsuleSize;
     CFTimeInterval _beganAt;
+    /// When willDisplay reported the menu, or 0 through the
+    /// highlight: before it, only an animation provably
+    /// carrying the clamp's own travel may be copied, since a
+    /// highlight's lift is not the menu's morph.
+    CFTimeInterval _menuDisplayAt;
     /// When the dismissal began, or 0 while the menu stands.
     CFTimeInterval _endingAt;
     __weak UIView *_container;
@@ -511,16 +553,9 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
     /// until cleanup.
     NSArray<UIView *> *_backdrops;
     NSArray<NSValue *> *_backdropBases;
+    /// The measured counter-shift, once installed by any path.
     CGFloat _appliedShiftY;
-    CGFloat _peakShiftY;
-    /// Last frame's unshifted platter centre and when it was
-    /// sampled: their difference is the morph's velocity, the
-    /// one number the prediction needs. Presentation layers
-    /// are exact interpolation, not noise, so it needs no
-    /// smoothing -- only refusing across a swap or a pause.
-    CGFloat _lastUnshiftedY;
-    CFTimeInterval _lastSampleAt;
-    BOOL _hasSample;
+    BOOL _installed;
     /// How many times a container left the window soon after
     /// appearing and was looked for again: the highlight's
     /// container being swapped for the menu's must not end the
@@ -528,6 +563,7 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
     NSInteger _containerLosses;
     BOOL _didLogMissing;
     BOOL _didLogWildShift;
+    BOOL _didLogReset;
 }
 
 - (void)beginForCapsule:(UIView *)capsule {
@@ -557,20 +593,38 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
               window.safeAreaInsets.top);
 }
 
-- (void)menuWillDisplayForCapsule:(UIView *)capsule {
-    if (!_displayLink) {
-        [self beginForCapsule:capsule];
-        return;
-    }
+- (void)menuWillDisplayForCapsule:(UIView *)capsule
+                         animator:(id<UIContextMenuInteractionAnimating>)animator {
+    if (!_displayLink) [self beginForCapsule:capsule];
+    if (!_displayLink) return;
     _beganAt = CACurrentMediaTime();
+    _menuDisplayAt = _beganAt;
     _endingAt = 0;
     _displayLink.paused = NO;
+    __weak typeof(self) weakSelf = self;
+    // Inside the presentation's own animation context: the one
+    // place a transform written now is carried by the morph
+    // itself, first frame included.
+    [animator addAnimations:^{
+        [weakSelf installInAnimatorBlock];
+    }];
+    [animator addCompletion:^{
+        [weakSelf entranceCompleted];
+    }];
 }
 
-- (void)menuWillEnd {
+- (void)menuWillEndWithAnimator:(id<UIContextMenuInteractionAnimating>)animator {
     if (!_displayLink || _endingAt) return;
     _endingAt = CACurrentMediaTime();
     _displayLink.paused = NO;
+    if (!_installed || !_container) return;
+    __weak typeof(self) weakSelf = self;
+    [animator addAnimations:^{
+        [weakSelf restoreInAnimatorBlock];
+    }];
+    [animator addCompletion:^{
+        [weakSelf stop];
+    }];
 }
 
 - (void)stop {
@@ -582,54 +636,287 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
     _backdrops = nil;
     _backdropBases = nil;
     _appliedShiftY = 0;
-    _peakShiftY = 0;
-    _hasSample = NO;
+    _installed = NO;
+    _menuDisplayAt = 0;
     _endingAt = 0;
     _containerLosses = 0;
     _didLogMissing = NO;
     _didLogWildShift = NO;
+    _didLogReset = NO;
 }
 
-- (void)step:(CADisplayLink *)link {
-    [self step:link mayResearch:YES];
-}
+#pragma mark - Installing the counter-shift
 
-- (void)step:(CADisplayLink *)link mayResearch:(BOOL)mayResearch {
-    CFTimeInterval now = CACurrentMediaTime();
+/// The system's container and the capsule's platter inside it,
+/// found if they are not known yet. A platter that left without
+/// its container -- the highlight's swapped for the menu's --
+/// is adopted again.
+- (BOOL)locateContainerAndPlatter {
     if (!_container) {
         UIView *found = [self findContainer];
-        if (found) {
-            _container = found;
-            _containerBase = found.transform;
-            _containerSeenAt = now;
-            // A replacement container starts held by the shift
-            // already in force, before its platter is even
-            // recognised: the frames a swap used to leave
-            // unshifted were the menu dropping, then being
-            // pulled back up once measurement resumed.
-            if (_appliedShiftY) [self applyShiftY:_appliedShiftY];
-            LCNavLogF(@"[LCNav] lights menu: container %@ frame %.0f,%.0f %.0fx%.0f in %@ window",
-                      NSStringFromClass(found.class), found.frame.origin.x, found.frame.origin.y,
-                      found.frame.size.width, found.frame.size.height,
-                      found.window == _sourceWindow ? @"source" : @"other");
-        } else if (now - _beganAt > 1.2) {
-            LCNavLogF(@"[LCNav] lights menu: no context-menu container found, system menu left alone");
-            [self stop];
-            return;
-        } else {
-            return;
-        }
-        // Found this frame: fall through and measure this frame
-        // too, rather than let the morph run a frame unheld.
+        if (!found) return NO;
+        _container = found;
+        _containerBase = found.transform;
+        _containerSeenAt = CACurrentMediaTime();
+        LCNavLogF(@"[LCNav] lights menu: container %@ frame %.0f,%.0f %.0fx%.0f in %@ window",
+                  NSStringFromClass(found.class), found.frame.origin.x, found.frame.origin.y,
+                  found.frame.size.width, found.frame.size.height,
+                  found.window == _sourceWindow ? @"source" : @"other");
     }
     UIWindow *window = _container.window;
-    if (!window) {
+    if (!window) return NO;
+    if (_platter && _platter.window != window) _platter = nil;
+    if (!_platter) [self adoptPlatterIn:_container window:window];
+    return _platter != nil;
+}
+
+/// The clamp's whole travel, as the counter-shift that undoes
+/// it: the capsule's recorded height against the platter's
+/// model centre -- where the morph is going, which is exactly
+/// what an animation's end point needs, however far the
+/// presentation has got. Any shift already on the container is
+/// taken back out, so the measure is the system's alone. NAN
+/// while there is nothing to measure.
+- (CGFloat)modelShiftY {
+    UIWindow *window = _container.window;
+    if (!window || !_platter) return NAN;
+    CGPoint center = [_platter convertPoint:CGPointMake(CGRectGetMidX(_platter.bounds),
+                                                         CGRectGetMidY(_platter.bounds))
+                                      toView:window];
+    CGFloat unshiftedY = center.y - (_container.transform.ty - _containerBase.ty);
+    return [self targetCenterIn:window].y - unshiftedY;
+}
+
+/// Whether a measured shift is a top clamp's, logging the one
+/// wild measure a menu may produce rather than acting on it.
+- (BOOL)shiftIsAClamp:(CGFloat)shiftY {
+    if (!isfinite(shiftY) || fabs(shiftY) < 0.5) return NO;
+    if (fabs(shiftY) > LCLightsMenuMaximumShift) {
+        if (!_didLogWildShift) {
+            _didLogWildShift = YES;
+            LCNavLogF(@"[LCNav] lights menu: model shift %.1f past any clamp, left alone", shiftY);
+        }
+        return NO;
+    }
+    return YES;
+}
+
+/// Path 1, inside the presentation animator's animations
+/// block. The transforms are written plainly -- no disabled
+/// actions -- so the animation context the block runs in
+/// carries them with the morph's own timing. If the container
+/// is not up yet, or the platter's model does not stand clamped
+/// yet, nothing is written and the detection link takes the
+/// second path; the log says which.
+- (void)installInAnimatorBlock {
+    if (_endingAt || !_displayLink) return;
+    if (![self locateContainerAndPlatter]) {
+        LCNavLogF(@"[LCNav] lights menu: animator block before any container/platter, link takes it");
+        return;
+    }
+    CGFloat shiftY = [self modelShiftY];
+    if (![self shiftIsAClamp:shiftY]) {
+        if (!_installed) {
+            LCNavLogF(@"[LCNav] lights menu: animator block with model shift %.1f, link takes it", shiftY);
+        }
+        return;
+    }
+    // Already installed through the highlight's own travel, the
+    // menu's layout may clamp a little further; the difference
+    // is written here too, so the morph carries it rather than
+    // the settled menu jumping it.
+    if (_installed && fabs(shiftY - _appliedShiftY) < 0.5) return;
+    if (!_backdrops.count) [self refreshBackdropsIn:_container window:_container.window];
+    // A copied animation still running from the highlight must
+    // not fight the animator's own.
+    [_container.layer removeAnimationForKey:LCLightsMenuShiftKey];
+    for (UIView *backdrop in _backdrops) {
+        [backdrop.layer removeAnimationForKey:LCLightsMenuShiftKey];
+    }
+    _container.transform = CGAffineTransformConcat(_containerBase,
+                                                   CGAffineTransformMakeTranslation(0, shiftY));
+    for (NSInteger index = 0; index < (NSInteger)_backdrops.count; index++) {
+        _backdrops[index].transform = CGAffineTransformConcat(_backdropBases[index].CGAffineTransformValue,
+                                                               CGAffineTransformMakeTranslation(0, -shiftY));
+    }
+    _appliedShiftY = shiftY;
+    _installed = YES;
+    LCNavLogF(@"[LCNav] lights menu: shift %.1f installed in the system animator, backdrops %ld",
+              shiftY, (long)_backdrops.count);
+}
+
+/// The dismissal animator's block: the transforms handed back
+/// plainly, so the dismissal carries the shift home with the
+/// platter. The copied animation of the second path, if one is
+/// somehow still running, is taken off first -- the animator's
+/// own animation is the one that must show.
+- (void)restoreInAnimatorBlock {
+    if (!_container) return;
+    [_container.layer removeAnimationForKey:LCLightsMenuShiftKey];
+    _container.transform = _containerBase;
+    for (NSInteger index = 0; index < (NSInteger)_backdrops.count; index++) {
+        [_backdrops[index].layer removeAnimationForKey:LCLightsMenuShiftKey];
+        _backdrops[index].transform = _backdropBases[index].CGAffineTransformValue;
+    }
+    _appliedShiftY = 0;
+    _installed = NO;
+    LCNavLogF(@"[LCNav] lights menu: shift handed back in the dismissal animator");
+}
+
+/// Path 2: the morph's own CAAnimation, copied onto the
+/// container and its backdrops with the counter-shift as its
+/// travel. Begin time, duration and curve or spring are the
+/// morph's, so the render server evaluates the two at one
+/// clock however late the copy was added. Before willDisplay
+/// only an animation whose own travel is the clamp may be
+/// copied -- a highlight's lift must not be mistaken for the
+/// menu's morph and lock in a partial shift.
+- (BOOL)installCopyingMorphAnimationForShift:(CGFloat)shiftY {
+    BOOL exactTravel = NO;
+    CABasicAnimation *source = [self morphAnimationForShift:shiftY exactTravel:&exactTravel];
+    if (!source || (!_menuDisplayAt && !exactTravel)) return NO;
+    if (!_backdrops.count) [self refreshBackdropsIn:_container window:_container.window];
+    // The model stands at the end, as the system's does; the
+    // copied animation is what shows on the way there.
+    [self applyShiftY:shiftY];
+    _installed = YES;
+    [self addCopyOf:source toLayer:_container.layer
+              fromY:_containerBase.ty toY:_containerBase.ty + shiftY];
+    for (NSInteger index = 0; index < (NSInteger)_backdrops.count; index++) {
+        CGFloat baseY = _backdropBases[index].CGAffineTransformValue.ty;
+        [self addCopyOf:source toLayer:_backdrops[index].layer fromY:baseY toY:baseY - shiftY];
+    }
+    LCNavLogF(@"[LCNav] lights menu: shift %.1f copied from %@ %@ begin %+.0fms dur %.2f%@, backdrops %ld",
+              shiftY, NSStringFromClass(source.class), source.keyPath,
+              source.beginTime ? (source.beginTime - CACurrentMediaTime()) * 1000 : 0,
+              source.duration, exactTravel ? @" exact travel" : @"", (long)_backdrops.count);
+    return YES;
+}
+
+- (void)addCopyOf:(CABasicAnimation *)source toLayer:(CALayer *)layer
+            fromY:(CGFloat)fromY toY:(CGFloat)toY {
+    CABasicAnimation *copy = [source copy];
+    copy.keyPath = @"transform.translation.y";
+    copy.fromValue = @(fromY);
+    copy.toValue = @(toY);
+    copy.byValue = nil;
+    copy.additive = NO;
+    copy.delegate = nil;
+    // Held at its start if the morph's clock has not reached it,
+    // gone when it ends: the model already stands shifted.
+    copy.fillMode = kCAFillModeBoth;
+    copy.removedOnCompletion = YES;
+    [layer addAnimation:copy forKey:LCLightsMenuShiftKey];
+}
+
+/// The animation carrying the morph, from the platter up to the
+/// container: the position animation whose vertical travel is
+/// the clamp itself where one can be recognised, then any
+/// position, transform or bounds animation of the chain -- one
+/// animation context made them all, so their clock is the
+/// morph's -- and only last an opacity fade, whose timing the
+/// system may keep shorter. Shadow and corner work is not the
+/// morph and is never taken.
+- (CABasicAnimation *)morphAnimationForShift:(CGFloat)shiftY exactTravel:(BOOL *)outExact {
+    CABasicAnimation *best = nil;
+    NSInteger bestScore = 0;
+    BOOL bestExact = NO;
+    for (UIView *view = _platter; view; view = view.superview) {
+        for (NSString *key in view.layer.animationKeys) {
+            if ([key isEqualToString:LCLightsMenuShiftKey]) continue;
+            CAAnimation *animation = [view.layer animationForKey:key];
+            if (![animation isKindOfClass:CABasicAnimation.class]) continue;
+            CABasicAnimation *basic = (CABasicAnimation *)animation;
+            NSString *keyPath = basic.keyPath ?: @"";
+            NSInteger score = 0;
+            BOOL exact = NO;
+            CGFloat travel;
+            if ([self yTravel:&travel ofAnimation:basic]) {
+                // The platter travels down the clamp; the shift
+                // that undoes it is that travel negated.
+                exact = fabs(travel + shiftY) < 2;
+                score = exact ? 1000 : 500;
+            } else if ([keyPath hasPrefix:@"position"] || [keyPath hasPrefix:@"transform"]) {
+                score = 300;
+            } else if ([keyPath hasPrefix:@"bounds"]) {
+                score = 200;
+            } else if ([keyPath isEqualToString:@"opacity"]) {
+                score = 50;
+            }
+            if (score > bestScore) {
+                best = basic;
+                bestScore = score;
+                bestExact = exact;
+            }
+        }
+        if (view == _container) break;
+    }
+    if (outExact) *outExact = bestExact;
+    return best;
+}
+
+/// An animation's vertical travel, where its key path and
+/// endpoints state one plainly.
+- (BOOL)yTravel:(CGFloat *)outTravel ofAnimation:(CABasicAnimation *)animation {
+    NSString *keyPath = animation.keyPath ?: @"";
+    if ([keyPath isEqualToString:@"position.y"]
+        || [keyPath isEqualToString:@"transform.translation.y"]) {
+        if (![animation.fromValue isKindOfClass:NSNumber.class]
+            || ![animation.toValue isKindOfClass:NSNumber.class]) return NO;
+        *outTravel = [animation.toValue doubleValue] - [animation.fromValue doubleValue];
+        return YES;
+    }
+    if ([keyPath isEqualToString:@"position"]) {
+        NSValue *from = animation.fromValue;
+        NSValue *to = animation.toValue;
+        if (![from isKindOfClass:NSValue.class] || ![to isKindOfClass:NSValue.class]
+            || strcmp(from.objCType, @encode(CGPoint)) || strcmp(to.objCType, @encode(CGPoint))) {
+            return NO;
+        }
+        *outTravel = to.CGPointValue.y - from.CGPointValue.y;
+        return YES;
+    }
+    return NO;
+}
+
+/// The entrance is over. Installed, the link sleeps until the
+/// dismissal; not installed by either synchronous path, the
+/// settled menu gets its measured shift outright rather than
+/// stand clamped for as long as it is up -- one jump, logged,
+/// where the old feedback at least ended in the same place.
+- (void)entranceCompleted {
+    if (!_displayLink || _endingAt) return;
+    if ([self locateContainerAndPlatter]) {
+        CGFloat shiftY = [self modelShiftY];
+        if ([self shiftIsAClamp:shiftY]
+            && (!_installed || fabs(shiftY - _appliedShiftY) > 1)) {
+            if (!_backdrops.count) [self refreshBackdropsIn:_container window:_container.window];
+            [self applyShiftY:shiftY];
+            _installed = YES;
+            LCNavLogF(@"[LCNav] lights menu: shift %.1f applied settled (no sync path, or a stale one)", shiftY);
+        }
+    }
+    if (_installed) {
+        _displayLink.paused = YES;
+        LCNavLogF(@"[LCNav] lights menu: entrance complete at shift %.1f, link asleep", _appliedShiftY);
+    }
+}
+
+#pragma mark - The detection link
+
+/// Detection only: find the container, wait for the model to
+/// stand clamped, install once, then watch for a swap, a reset
+/// model or the dismissal. It never writes a correction for a
+/// frame it sampled -- that was the dip.
+- (void)step:(CADisplayLink *)link {
+    CFTimeInterval now = CACurrentMediaTime();
+    if (_container && !_container.window) {
         // A container that leaves soon after appearing, with no
         // dismissal reported, may be the highlight's, swapped
         // for the menu's own; look again a couple of times, the
-        // search and the entrance given their time over. A
-        // reported dismissal, or a container that lived a
-        // while, is the menu going.
+        // search given its time over and any shift installed on
+        // the old one discarded with it. A reported dismissal,
+        // or a container that lived a while, is the menu going.
         if (!_endingAt && _containerLosses < 2 && now - _containerSeenAt < 2) {
             _containerLosses++;
             LCNavLogF(@"[LCNav] lights menu: container left after %dms, looking again",
@@ -639,109 +926,81 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
             _platter = nil;
             _backdrops = nil;
             _backdropBases = nil;
-            _hasSample = NO;
-            // _appliedShiftY stands: it is the clamp measured
-            // so far, and the replacement container is held by
-            // it the moment it is found. Look again this very
-            // frame rather than the next -- a frame unheld
-            // mid-morph is exactly the dip being fixed.
+            _appliedShiftY = 0;
+            _installed = NO;
             _beganAt = now;
-            if (mayResearch) [self step:link mayResearch:NO];
-            return;
-        }
-        LCNavLogF(@"[LCNav] lights menu: gone, peak shift %.1f, transforms restored", _peakShiftY);
-        [self stop];
-        return;
-    }
-    if (_endingAt && now - _endingAt > 2) {
-        // The dismissal reported but its container never left
-        // (kept for the next menu, say): hand it back unshifted
-        // rather than hold a link over it.
-        [self stop];
-        return;
-    }
-    if (!_platter) {
-        [self adoptPlatterIn:_container window:window];
-        if (!_platter) {
-            if (!_didLogMissing && now - _containerSeenAt > 0.5) {
-                _didLogMissing = YES;
-                LCNavLogF(@"[LCNav] lights menu: no platter recognised; hierarchy: %@",
-                          [self dump:_container]);
-            }
-            if (!_endingAt && now - _beganAt > 1.2) [self stop];
+        } else {
+            LCNavLogF(@"[LCNav] lights menu: gone, transforms restored");
+            [self stop];
             return;
         }
     }
-    CGPoint drawn;
-    if (_platter.window != window || ![self drawnCenter:&drawn of:_platter in:window]) {
-        // The platter left without the container -- the system
-        // swapping the highlight's for the menu's. Adopt its
-        // replacement this frame, not the next, so the shift
-        // never stands a frame stale mid-morph; nothing found
-        // near the capsule means the shift in force simply
-        // stands until one is.
-        _platter = nil;
-        _hasSample = NO;
-        [self adoptPlatterIn:_container window:window];
-        if (!_platter || ![self drawnCenter:&drawn of:_platter in:window]) return;
+    if (_endingAt) {
+        // The dismissal animator carries the shift home; the
+        // link only sees the container leave (above), or hands
+        // a container the system kept back unshifted.
+        if (!_container || now - _endingAt > 2) [self stop];
+        return;
     }
-    // Feedback from the transform the container actually has,
-    // not the one last applied: if the system's layout resets
-    // it, the applied shift would be added to the error it no
-    // longer cancels, doubling every frame. Read back, a reset
-    // is just an error to cancel again this frame. The base
-    // transform is identity in practice.
-    if (!_backdrops.count) [self refreshBackdropsIn:_container window:window];
-    CGFloat actual = _container.transform.ty - _containerBase.ty;
-    // Where the platter stands with our shift taken back out,
-    // and where its velocity puts it when this frame reaches
-    // the glass. Cancelling only the measured error left the
-    // correction a frame behind the render: the menu sagged
-    // in proportion to the morph's speed and rose back as it
-    // slowed. One frame of velocity removes that hump whole;
-    // the acceleration left over is a tenth of a point. A
-    // sample is refused across a swap, a pause (the settled
-    // link, the dismissal's first frame) or any interval no
-    // frame rate explains, and the prediction itself is
-    // bounded well under the clamp, so a wild frame can at
-    // worst leave the old plain feedback for one frame.
-    CGFloat unshiftedY = drawn.y - actual;
-    CGFloat predictedY = unshiftedY;
-    CFTimeInterval sampleAt = link.timestamp > 0 ? link.timestamp : now;
-    if (_hasSample) {
-        CFTimeInterval interval = sampleAt - _lastSampleAt;
-        if (interval > 0.001 && interval < 0.05) {
-            CGFloat velocity = (unshiftedY - _lastUnshiftedY) / interval;
-            CFTimeInterval horizon = link.targetTimestamp - now;
-            if (fabs(velocity) < 2000 && horizon > 0) {
-                CGFloat ahead = velocity * MIN(horizon, 0.04);
-                predictedY += MAX(-16, MIN(16, ahead));
-            }
+    if (_installed) {
+        if (!_container) {
+            [self stop];
+            return;
         }
-    }
-    _lastUnshiftedY = unshiftedY;
-    _lastSampleAt = sampleAt;
-    _hasSample = YES;
-    CGFloat shiftY = [self targetCenterIn:window].y - predictedY;
-    if (fabs(shiftY) > LCLightsMenuMaximumShift) {
-        // One wild frame -- the platter measured mid-swap --
-        // must not end the watch; the frame is skipped and the
-        // last good shift stays.
-        if (!_didLogWildShift) {
-            _didLogWildShift = YES;
-            LCNavLogF(@"[LCNav] lights menu: shift %.1f past any clamp, frame skipped drawn %.1f,%.1f",
-                      shiftY, drawn.x, drawn.y);
+        if (_container.window && !_backdrops.count) {
+            [self refreshBackdropsIn:_container window:_container.window];
+        }
+        // A layout pass of the system's that reset the model
+        // transform under the running animation would land as a
+        // jump the moment the animation is removed. Writing the
+        // model back changes nothing the animation shows.
+        if (fabs(_container.transform.ty - (_containerBase.ty + _appliedShiftY)) > 0.5) {
+            if (!_didLogReset) {
+                _didLogReset = YES;
+                LCNavLogF(@"[LCNav] lights menu: container model reset to %.1f, shift %.1f rewritten",
+                          _container.transform.ty, _appliedShiftY);
+            }
+            [self applyShiftY:_appliedShiftY];
+        }
+        if (now - _beganAt > 1.2) {
+            // The entrance's completion ordinarily sleeps the
+            // link first; this is the bound if it never came.
+            _displayLink.paused = YES;
+            LCNavLogF(@"[LCNav] lights menu: settled at shift %.1f, link asleep", _appliedShiftY);
         }
         return;
     }
-    if (fabs(shiftY - actual) > 0.01) [self applyShiftY:shiftY];
-    if (!_endingAt && now - _beganAt > 1.2) {
-        // The entrance has settled and nothing moves the menu
-        // while it stands -- not the slider, which is inside
-        // it. Sleep until the delegate reports the dismissal.
-        _displayLink.paused = YES;
-        LCNavLogF(@"[LCNav] lights menu: settled at shift %.1f, platter %.0fx%.0f",
-                  _appliedShiftY, _platter.bounds.size.width, _platter.bounds.size.height);
+    if (![self locateContainerAndPlatter]) {
+        if (_container && !_didLogMissing && now - _containerSeenAt > 0.5) {
+            _didLogMissing = YES;
+            LCNavLogF(@"[LCNav] lights menu: no platter recognised; hierarchy: %@",
+                      [self dump:_container]);
+        }
+        if (now - _beganAt > 1.2) {
+            LCNavLogF(@"[LCNav] lights menu: no context-menu container/platter found, system menu left alone");
+            [self stop];
+        }
+        return;
+    }
+    CGFloat shiftY = [self modelShiftY];
+    if (![self shiftIsAClamp:shiftY]) {
+        // The model does not stand clamped yet -- the highlight,
+        // or the presentation not laid out. A menu that never
+        // clamps at all is the system's to keep.
+        if (now - _beganAt > 1.2) [self stop];
+        return;
+    }
+    if ([self installCopyingMorphAnimationForShift:shiftY]) return;
+    // The model stands clamped but no animation of the morph's
+    // can be copied yet. The entrance's completion is the
+    // settled fallback; this bound only keeps a menu whose
+    // completion never came from standing clamped, and a press
+    // that never became a menu from holding the link.
+    if (_menuDisplayAt && now - _menuDisplayAt > 1.2) {
+        [self entranceCompleted];
+        if (!_installed) [self stop];
+    } else if (!_menuDisplayAt && now - _beganAt > 1.2) {
+        [self stop];
     }
 }
 
@@ -757,15 +1016,16 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
     }
     [CATransaction commit];
     _appliedShiftY = shiftY;
-    if (fabs(shiftY) > fabs(_peakShiftY)) _peakShiftY = shiftY;
 }
 
 - (void)restore {
     if (!_container && !_backdrops.count) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
+    [_container.layer removeAnimationForKey:LCLightsMenuShiftKey];
     _container.transform = _containerBase;
     for (NSInteger index = 0; index < (NSInteger)_backdrops.count; index++) {
+        [_backdrops[index].layer removeAnimationForKey:LCLightsMenuShiftKey];
         _backdrops[index].transform = _backdropBases[index].CGAffineTransformValue;
     }
     [CATransaction commit];
@@ -774,31 +1034,6 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
 - (CGPoint)targetCenterIn:(UIWindow *)window {
     if (!_sourceWindow || _sourceWindow == window) return _targetCenter;
     return [_sourceWindow convertPoint:_targetCenter toWindow:window];
-}
-
-/// Where a view's centre is drawn this frame, through the
-/// presentation layers: each layer's animated bounds, anchor,
-/// transform and position, from the view up to the window. The
-/// model layers would give where the morph is going, and
-/// shifting by that at once would start the platter a clamp's
-/// width above the capsule and let it sink into place.
-- (BOOL)drawnCenter:(CGPoint *)outCenter of:(UIView *)view in:(UIWindow *)window {
-    CALayer *first = view.layer.presentationLayer ?: view.layer;
-    CGPoint point = CGPointMake(CGRectGetMidX(first.bounds), CGRectGetMidY(first.bounds));
-    UIView *current = view;
-    while (current && current != window) {
-        CALayer *layer = current.layer.presentationLayer ?: current.layer;
-        CGRect bounds = layer.bounds;
-        CGPoint anchor = CGPointMake(CGRectGetMinX(bounds) + layer.anchorPoint.x * bounds.size.width,
-                                     CGRectGetMinY(bounds) + layer.anchorPoint.y * bounds.size.height);
-        CGPoint turned = CGPointApplyAffineTransform(CGPointMake(point.x - anchor.x, point.y - anchor.y),
-                                                     CATransform3DGetAffineTransform(layer.transform));
-        point = CGPointMake(turned.x + layer.position.x, turned.y + layer.position.y);
-        current = current.superview;
-    }
-    if (current != window) return NO;
-    *outCenter = point;
-    return YES;
 }
 
 // Finding the system's menu, in the dock calibrator's tiers:
@@ -917,7 +1152,6 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
     }
     if (!found) return;
     _platter = found;
-    _hasSample = NO;
     // On a second adoption the old backdrops still carry the
     // inverse shift; put them back before their transforms are
     // read as bases again, then re-apply the shift in force so
@@ -1795,10 +2029,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
     // The anchor starts here, at the press, not at willDisplay:
-    // by then the platter may already stand part-way to where
-    // the clamp puts it, and cancelling that in the first held
-    // frame would be a jump of its own. From the press the
-    // error is cancelled as it grows, a point or so a frame.
+    // the capsule's height is recorded before anything lifts,
+    // and the system's container is already known when the
+    // presentation begins, so the counter-shift can go into
+    // the presentation's own animator (see LCLightsMenuAnchor).
     // A press slid off the capsule ends the watch with the
     // interaction, having shifted nothing that stands.
     if (!self.lightsMenuAnchor) self.lightsMenuAnchor = [LCLightsMenuAnchor new];
@@ -1839,7 +2073,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // (see LCLightsMenuAnchor). The entrance gets its time
     // from here, however long the highlight was held.
     if (!self.lightsMenuAnchor) self.lightsMenuAnchor = [LCLightsMenuAnchor new];
-    [self.lightsMenuAnchor menuWillDisplayForCapsule:interaction.view];
+    [self.lightsMenuAnchor menuWillDisplayForCapsule:interaction.view animator:animator];
 }
 
 - (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willEndForConfiguration:(UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionAnimating>)animator {
@@ -1849,7 +2083,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // The anchor runs again through the dismissal, so its shift
     // walks back to nothing as the platter morphs into the
     // capsule instead of landing it high and jumping.
-    [self.lightsMenuAnchor menuWillEnd];
+    [self.lightsMenuAnchor menuWillEndWithAnimator:animator];
 }
 
 #pragma mark - Traffic-light capsule
