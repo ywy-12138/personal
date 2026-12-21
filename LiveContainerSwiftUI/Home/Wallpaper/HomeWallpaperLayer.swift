@@ -60,6 +60,15 @@ final class HomeWallpaperLayer {
     /// torn down under them cannot take it away with its
     /// transition container. Cleared when the blur goes.
     private var desktopBlurPinned = false
+    /// The switcher's own view, while a tapped card's ground
+    /// (opaque still + this one blur) stands at its back for
+    /// the length of one card open (see `moveDesktopGround`).
+    /// While it stands, placement moves nothing: the ground
+    /// is a window above every presentation the main window
+    /// can raise, and no follow-up clock may carry it back
+    /// into the race it was taken out of. Weak, and cleared
+    /// with the blur itself.
+    private weak var desktopBlurForeignHost: UIView?
     /// Stood clear (no effect) over the root from an edge
     /// swipe's first move, so the pause haptic animates an
     /// effect on a view already in the hierarchy a frame and
@@ -350,7 +359,15 @@ final class HomeWallpaperLayer {
     /// window instead. Moving is placement only: the effect is
     /// never touched here.
     private func placeDesktopBlur() {
-        guard desktopBlurWanted || desktopBlurWarmed, let window else { return }
+        // A foreign host whose window has gone (the switcher
+        // taken down by some door this layer never heard of)
+        // holds nothing: the ground is placeable again rather
+        // than stranded in a dead view for the next ask.
+        if let host = desktopBlurForeignHost, host.window == nil || host.window?.isHidden == true {
+            desktopBlurForeignHost = nil
+        }
+        guard desktopBlurForeignHost == nil,
+              desktopBlurWanted || desktopBlurWarmed, let window else { return }
         let root = window.rootViewController?.view
         var moved = false
         if desktopBlurPinned {
@@ -459,6 +476,73 @@ final class HomeWallpaperLayer {
         }
         window.insertSubview(still, belowSubview: desktopBlurView)
         return true
+    }
+
+    /// The whole ground -- the opaque still and this one
+    /// live blur directly over it -- moved to the BACK of
+    /// the switcher's own view, for one tapped card's open.
+    /// This is the card-tap flash's fix by construction,
+    /// not by timing (2026-12-21, runs #87/#88 on device:
+    /// the app's picture flashed round the growing card;
+    /// the 30fps recording holds no whole frame of it --
+    /// corners and video travel monotonically in all three
+    /// taps, the dissolve itself flat in the two whose still
+    /// was bright -- so the exposure lives between recorded
+    /// frames, at the glass's own rate). The ground used to
+    /// stand in the MAIN window, the very window SwiftUI
+    /// presents the cover into: its transition container is
+    /// inserted over still and blur both, on SwiftUI's and
+    /// UIKit's clocks, and no guard of ours can promise to
+    /// run between that insertion and the frame that
+    /// composites it -- #87's 16ms clock could not, and
+    /// #88's before-waiting observer ordered just ahead of
+    /// Core Animation's commit could not either, because a
+    /// presentation driven from a display link or from
+    /// inside the commit itself lands after any observer
+    /// ordered before it. The switcher's window stands a
+    /// level above the main one, so a ground at its back is
+    /// over the cover, the guest's remote scene, the traffic
+    /// lights and the root whatever order the system puts
+    /// them in, and under everything the switcher itself
+    /// shows (frozen picture, dimming share, cards) exactly
+    /// as it stood a window below -- same views, same
+    /// geometry, same effect fraction, so the move itself
+    /// changes no pixel. The animator is rebuilt at the
+    /// standing fraction in the same transaction, as every
+    /// reparent here already does; the blur goes on sampling
+    /// the still directly under it, now in its own window.
+    /// No new layer, no snapshot, no standing work: two
+    /// reparents at the tap, and the blur's ordinary exit
+    /// (or `returnDesktopGround` on a failed open) ends it.
+    /// False, nothing moved, where the blur stands nowhere.
+    @discardableResult
+    func moveDesktopGround(still: UIView, toBackOf host: UIView) -> Bool {
+        guard desktopBlurView.superview != nil else { return false }
+        desktopBlurPlacement?.cancel()
+        desktopBlurPlacement = nil
+        desktopBlurForeignHost = host
+        still.frame = host.bounds
+        desktopBlurView.frame = host.bounds
+        host.insertSubview(desktopBlurView, at: 0)
+        host.insertSubview(still, at: 0)
+        if desktopBlurAnimator != nil { rebuildDesktopBlurAnimator() }
+        LCNavLog("[LCNav] card-ground: still+blur at the back of the switcher window, fraction=%.3f",
+                 desktopBlurFraction)
+        return still.superview === host && desktopBlurView.superview === host
+    }
+
+    /// A failed card open puts the cards back, so the ground
+    /// goes back where the switcher keeps it: the blur
+    /// pinned at the main window's front, the still directly
+    /// under it. The one door out of the foreign host beside
+    /// the blur's own exit.
+    func returnDesktopGround(still: UIView?, to window: UIWindow) {
+        guard desktopBlurForeignHost != nil else { return }
+        desktopBlurForeignHost = nil
+        placeDesktopBlur()
+        if desktopBlurAnimator != nil { rebuildDesktopBlurAnimator() }
+        if let still { _ = reassertStillUnderDesktopBlur(still, in: window) }
+        LCNavLog("[LCNav] card-ground: returned to the main window (failed open)")
     }
 
     /// The desktop whole and OPAQUE, for the switcher's
@@ -646,6 +730,7 @@ final class HomeWallpaperLayer {
         desktopBlurAnimator?.stopAnimation(true)
         desktopBlurAnimator = nil
         desktopBlurFraction = 0
+        desktopBlurForeignHost = nil
         desktopBlurView.effect = nil
         desktopBlurView.removeFromSuperview()
     }
@@ -832,6 +917,15 @@ final class HomeWallpaperLayer {
     @discardableResult
     nonisolated static func reassertStillUnderDesktopBlur(_ still: UIView, in window: UIWindow) -> Bool {
         MainActor.assumeIsolated { shared.reassertStillUnderDesktopBlur(still, in: window) }
+    }
+
+    @discardableResult
+    nonisolated static func moveDesktopGround(still: UIView, toBackOf host: UIView) -> Bool {
+        MainActor.assumeIsolated { shared.moveDesktopGround(still: still, toBackOf: host) }
+    }
+
+    nonisolated static func returnDesktopGround(still: UIView?, to window: UIWindow) {
+        MainActor.assumeIsolated { shared.returnDesktopGround(still: still, to: window) }
     }
 
     nonisolated static func makeDesktopStill(root: UIView, rootTransform: CGAffineTransform,

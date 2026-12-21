@@ -21,6 +21,8 @@ struct SettingsIcon: View {
 
     /// Draws the same bundled artwork the Home Screen's Sources icon uses.
     static let bundledSourcesIcon = "zc.icon.appSources"
+    /// Draws the Multitasking tile below, in place of a graphic icon.
+    static let multitaskingIcon = "zc.icon.multitasking"
 
     @ScaledMetric private var size: Double
 
@@ -35,12 +37,15 @@ struct SettingsIcon: View {
 
     var body: some View {
         let isBundledSources = graphicIcon == Self.bundledSourcesIcon
-        let key = isBundledSources ? nil : graphicIcon.map { SettingsGraphicIcons.Key(type: $0, size: size) }
+        let isMultitasking = graphicIcon == Self.multitaskingIcon
+        let key = isBundledSources || isMultitasking ? nil : graphicIcon.map { SettingsGraphicIcons.Key(type: $0, size: size) }
 
         Group {
             if isBundledSources {
                 HomeSourcesArtwork(size: size, cornerRadius: size * SettingsDesign.iconCornerRatio)
                     .accessibilityHidden(true)
+            } else if isMultitasking {
+                multitaskingTile
             } else if let key, let image = SettingsGraphicIcons.shared.image(key) {
                 Image(uiImage: image)
                     .resizable()
@@ -83,5 +88,51 @@ struct SettingsIcon: View {
                     }
             }
             .accessibilityHidden(true)
+    }
+
+    /// Multitasking, as the iPad's Settings app draws its Multitasking &
+    /// Gestures row (Apple's iPadOS 27 support screenshot, measured): not
+    /// gray and not overlapping windows, but a blue tile carrying three
+    /// small white squares stacked at the left — the groups beside the
+    /// window — and one large empty window outlined in white at the right.
+    /// Drawn here rather than asked of the system: that row is iPad-only,
+    /// its graphic-icon type is not published, and the spellings run #88
+    /// guessed at answered on iPhone with a blank image that was not a
+    /// placeholder, so it was cached as the icon and the symbol tile under
+    /// it never showed — the row came out with no icon at all. Shapes
+    /// cannot answer blank, carry no Apple artwork, and cost no asset;
+    /// the blue is the measured one (#0088FF at the top to #007AFF), fixed
+    /// in both appearances, as the graphic icons beside it are drawn in
+    /// their light version in Dark Mode too.
+    private var multitaskingTile: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * SettingsDesign.iconCornerRatio)
+                .fill(LinearGradient(
+                    colors: [
+                        Color(red: 0, green: 0.533, blue: 1),
+                        Color(red: 0, green: 0.478, blue: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ))
+
+            // The three groups: squares a ninth of the tile, their centres
+            // a little under a fifth of it apart.
+            ForEach(-1...1, id: \.self) { row in
+                RoundedRectangle(cornerRadius: size * 0.028, style: .continuous)
+                    .fill(.white)
+                    .frame(width: size * 0.11, height: size * 0.11)
+                    .offset(x: -size * 0.31, y: Double(row) * size * 0.17)
+            }
+
+            // The window they sit beside: just under half the tile wide,
+            // a touch less tall, outlined and empty.
+            RoundedRectangle(cornerRadius: size * 0.085, style: .continuous)
+                .strokeBorder(.white, lineWidth: size * 0.047)
+                .frame(width: size * 0.47, height: size * 0.45)
+                .offset(x: size * 0.10)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }

@@ -44,20 +44,12 @@ extension SettingsPage {
         case .wallpaper:
             ("camera.macro", .cyan, "com.apple.graphic-icon.wallpaper")
         case .multitasking:
-            // The iPad Settings app's Multitasking & Gestures row.
-            // Its graphic-icon type is not published anywhere we
-            // could verify, and an iPhone may not declare the
-            // iPad-only type at all, so the plausible spellings are
-            // tried in order (SettingsGraphicIcons); a type the
-            // system has none for answers placeholder, which the
-            // loader already refuses, and the row then draws the
-            // overlapping-windows symbol on gray instead. No Apple
-            // artwork is carried either way: the system draws its
-            // own icon, or we draw a symbol.
-            ("rectangle.on.rectangle", .gray,
-             "com.apple.graphic-icon.multitasking"
-             + "|com.apple.graphic-icon.multitasking-and-gestures"
-             + "|com.apple.graphic-icon.multitasking-gestures")
+            // The iPad Settings app's Multitasking & Gestures row,
+            // drawn by SettingsIcon itself: the iPad-only graphic
+            // icon cannot be had on iPhone, and asking for it left
+            // the row blank (see there). The symbol and color are
+            // only what the tuple carries for every page.
+            ("rectangle.on.rectangle", .blue, SettingsIcon.multitaskingIcon)
         case .apps:
             // The Settings app's Apps row: a grid of colored squares, which
             // IconServices names after the Home Screen.

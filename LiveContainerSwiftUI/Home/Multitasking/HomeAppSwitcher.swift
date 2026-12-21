@@ -3022,7 +3022,18 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         still.isHidden = false
         HomeWallpaperLayer.reassertDesktopBlur()
         _ = HomeWallpaperLayer.reassertStillUnderDesktopBlur(still, in: window)
-        return still.superview === window
+        guard still.superview === window else { return false }
+        // And the whole ground into THIS window, at its back,
+        // before the app is asked for -- the tap flash taken
+        // out by construction (see `moveDesktopGround`): a
+        // level above the window the cover is presented into,
+        // no insertion order, display link or commit of the
+        // system's can put the live app round the growing
+        // card, and no guard of ours races it any more (#87's
+        // clock and #88's runloop observer are both gone).
+        // Where the move refuses, the old order whole: the
+        // app waits for the picture to be the screen.
+        return HomeWallpaperLayer.moveDesktopGround(still: still, toBackOf: view)
     }
 
     /// The card into its app, iOS's way, with what this can
@@ -3280,67 +3291,14 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         let began = Date()
         var retries = 0
         var dissolveStarted = false
-        var groundDisplacedLogged = false
-        // The ground kept where it was stood until the dissolve,
-        // guarded BEFORE the app is asked for and in the same
-        // frame anything moves it -- run #87's tap flash
-        // (2026-12-21, on device; the 30fps recording holds no
-        // whole-screen step, corners and picture travelling
-        // monotonically, so the exposure is shorter than a
-        // recorded frame). The cover is SwiftUI's: its
-        // container, carrying a full-screen picture of the
-        // app, is inserted into the main window runloops after
-        // `openReal`, on top of still and blur both. #87 put
-        // the ground back on a 16ms Dispatch clock, which on a
-        // 120Hz glass leaves that sharp full-screen picture
-        // standing round a card not yet grown for a frame or
-        // two -- the flash, and why the old order (app asked
-        // for only once the picture WAS the screen) never had
-        // it. A before-waiting runloop observer ordered just
-        // ahead of Core Animation's own commit (2000000) in that
-        // same pass, so a container inserted this runloop is
-        // put back under still+blur before any of it is
-        // composited: no frame is ever owed. Moved only where
-        // something actually displaced it (logged once);
-        // otherwise two index reads a runloop, bounded by
-        // this handoff and removed at the dissolve or the
-        // failure, no new layer, nothing resident past it.
-        var groundGuard: CFRunLoopObserver?
-        func stopGroundGuard() {
-            if let groundGuard {
-                CFRunLoopRemoveObserver(CFRunLoopGetMain(), groundGuard, .commonModes)
-                CFRunLoopObserverInvalidate(groundGuard)
-            }
-            groundGuard = nil
-        }
-        func guardGround() {
-            guard !dissolveStarted, self.isOpeningCard,
-                  let still = self.desktopStill, let window = self.desktopWindow
-            else { return }
-            let blur = HomeWallpaperLayer.quarantineExemptViews.last
-            if blur?.superview === window, window.subviews.last === blur,
-               still.superview === window, !still.isHidden,
-               window.subviews.dropLast().last === still {
-                return
-            }
-            HomeWallpaperLayer.reassertDesktopBlur()
-            _ = HomeWallpaperLayer.reassertStillUnderDesktopBlur(still, in: window)
-            still.isHidden = false
-            if !groundDisplacedLogged {
-                groundDisplacedLogged = true
-                LCNavLog("[LCNav] card-handoff: ground displaced by the mount %.3fs after tap, put back under the blur before commit",
-                         Date().timeIntervalSince(tappedAt))
-            }
-        }
-        if self.desktopStill != nil {
-            let observer = CFRunLoopObserverCreateWithHandler(
-                nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_999
-            ) { _, _ in guardGround() }
-            groundGuard = observer
-            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-        }
+        // No guard stands over the ground any more: it is at
+        // the back of this window, a level above the cover
+        // being presented (see `standGroundForCardOpen`), so
+        // the mount below is unseen whatever clock SwiftUI
+        // and UIKit insert it on. Where no ground could stand
+        // this only runs at the landing, the picture already
+        // the screen, as it always did.
         openReal()
-        guardGround()
         // The still let go over the live app, once, whichever
         // asks first: its grace running out untouched, or the
         // hand's first touch on the app under it. Never a
@@ -3385,7 +3343,6 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         func dissolveStill(_ reason: String, duration: TimeInterval) {
             guard !dissolveStarted, self.isOpeningCard else { return }
             dissolveStarted = true
-            stopGroundGuard()
             self.openingGrowthDoneWork = nil
             (self.view.window as? HomeAppSwitcherWindow)?.onLiveAppTouch = nil
             // The ground out whole in this same breath, while
@@ -3569,7 +3526,6 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                     openReal()
                     poll(after: 0.016)
                 } else if elapsed > 1.7 {
-                    stopGroundGuard()
                     LCNavLog("[LCNav] switcher card growth: open failed, cards restored")
                     // The cards stand again, so the bar the
                     // growth brought back goes again, on the
@@ -3577,6 +3533,12 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                     HomeAppSwitcher.setStatusBarHidden(true, duration: 0.30)
                     overlay.removeFromSuperview()
                     growthShadow.removeFromSuperview()
+                    // The ground back to the main window first:
+                    // the cards stand again over it there, and
+                    // every exit below reads it where it lives.
+                    if let window = self.desktopWindow {
+                        HomeWallpaperLayer.returnDesktopGround(still: self.desktopStill, to: window)
+                    }
                     card.restorePictureAfterGrowth()
                     // The cards stand again, so the desktop
                     // under them stands as the app left it.
