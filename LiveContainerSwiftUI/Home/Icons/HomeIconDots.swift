@@ -54,6 +54,13 @@ enum HomeIconDot {
     /// would not fit the glass between a tile's rows.
     static let underIconSize = 4.0
 
+    /// The one fade every dot comes and goes on — a name's, a
+    /// tile place's — so no dot anywhere pops while another
+    /// eases. The dots a folder's zoom carries are the one
+    /// exception: they ride the zoom itself, out as the panel
+    /// grows and back in as it shrinks (`HomeFolderZoom`).
+    static let fade = Animation.easeInOut(duration: 0.25)
+
     /// Which dot wins when one place speaks for several apps — a
     /// folder's name, a cluster. The green first: it is the state
     /// of this minute, and the one the folder dot was asked for.
@@ -219,5 +226,208 @@ final class HomeIconDotStore {
     func noteSmallWindowsOpen(_ containers: Set<String>) {
         guard containers != smallWindowContainers else { return }
         smallWindowContainers = containers
+    }
+}
+
+/// One place of a larger folder tile and the dot standing under
+/// it, when one does: an icon's own, or the cluster's for
+/// everything gathered in it. A place with nothing to say keeps
+/// its slot with no dot in it, rather than no slot at all, so the
+/// dot's view is already standing there when a dot arrives and
+/// can fade it in — a view born in the same update as its dot,
+/// above all in a transaction with its animations disabled (the
+/// one that lets a settled resize go), has no fade to ride and
+/// simply pops, which is what these dots did.
+struct HomeFolderTileDot: Identifiable {
+    /// The icon's item id, or the cluster's one name, so a slot
+    /// keeps its identity while its place moves.
+    let id: String
+    let dot: HomeIconDot?
+    /// Its centre on the tile, under its place's middle.
+    let center: CGPoint
+}
+
+/// The dot slots of a wide, tall or large tile, in one place so
+/// the tile itself and the zoom that opens the folder draw the
+/// very same dots in the very same places: the zoom takes them
+/// over the frame the tile hides, fades them out as the panel
+/// grows, back in as it shrinks, and hands them back standing
+/// exactly where the tile's own are, so neither hand-over shows.
+@MainActor
+enum HomeFolderTileDots {
+    /// The slots for `items` on a tile of `tileSize`, from the
+    /// same places table and the same count the icons are drawn
+    /// from — the places the folder will hold once icons flying
+    /// into it land included, when the caller counts them — so a
+    /// dot is always under the place its icon is showing in, and
+    /// an icon whose place turns into the cluster hands its dot
+    /// to the cluster's as the drop lands, rather than leaving
+    /// one under a place that is no longer its own. Each icon
+    /// drawn large carries its own; the cluster carries one for
+    /// everything from its first icon to the folder's last, the
+    /// icons past its four small ones and past the tile's twelve
+    /// included, since a small window running in there is still
+    /// in there. Settings and Sources carry none.
+    ///
+    /// `areDotsShown` is false while the tile's corner is dragged
+    /// or settling: the icons are then between their places, and
+    /// dots pinned to either shape's places would stand under the
+    /// wrong icons or on them. The slots stand anyway, empty, so
+    /// the dots fade out as the drag starts and back in once the
+    /// tile is at rest — and no dot is even looked up on the
+    /// frames the finger is moving.
+    static func slots(
+        items: [HomeItem],
+        apps: [String: LCAppModel],
+        shape: HomeFolderShape,
+        style: HomeFolderStyle,
+        tileSize: CGSize,
+        placeCount: Int,
+        areDotsShown: Bool
+    ) -> [HomeFolderTileDot] {
+        guard shape != .icon, !items.isEmpty else {
+            return []
+        }
+        let table = HomeFolderPlaces(shape: shape, style: style, tileSize: tileSize)
+        let places: [HomeFolderPlaces.Place] = table.places(count: placeCount)
+        // The places entire, in order: the icons drawn large, then
+        // the cluster as the one place it is.
+        var cells: [CGRect] = places.filter { !$0.opensFolder }.map(\.cell)
+        let clusterStart: Int? = places.firstIndex { $0.opensFolder }
+        if let clusterStart {
+            cells.append(places[clusterStart].cell)
+        }
+        guard !cells.isEmpty else {
+            return []
+        }
+        // How far below its place a dot's centre stands, one
+        // distance for the whole tile so its rows agree: the
+        // shortcut bar's own — its 4-point white dot hangs 3 clear
+        // of the icon, centre 5 below — wherever the glass has the
+        // room, and half the tightest glass below any place where
+        // it has not. A tall tile's rows stand barely 4 apart and
+        // a nine's about 8, so there the dot centres itself in the
+        // gap instead of covering the icon below; the tile's own
+        // bottom counts as a floor too, so no dot is ever clipped
+        // away by the glass's edge.
+        let tightest: Double = cells.map { room(below: $0, among: cells, tileHeight: tileSize.height) }.min() ?? 0
+        let drop: Double = min(5.0, tightest / 2)
+        let store = HomeIconDotStore.shared
+
+        var slots: [HomeFolderTileDot] = []
+        for (index, place) in places.enumerated() where !place.opensFolder {
+            // A place an icon still flying in will take has no icon
+            // of the folder's yet; its slot arrives with the drop.
+            guard items.indices.contains(index) else {
+                continue
+            }
+            slots.append(HomeFolderTileDot(
+                id: items[index].id,
+                dot: areDotsShown ? store.dot(among: [items[index]], apps: apps) : nil,
+                center: CGPoint(x: place.cell.midX, y: place.cell.maxY + drop)
+            ))
+        }
+        if let clusterStart, items.indices.contains(clusterStart) {
+            let cell: CGRect = places[clusterStart].cell
+            slots.append(HomeFolderTileDot(
+                id: "folder-cluster",
+                dot: areDotsShown ? store.dot(among: Array(items[clusterStart...]), apps: apps) : nil,
+                center: CGPoint(x: cell.midX, y: cell.maxY + drop)
+            ))
+        }
+        return slots
+    }
+
+    /// The glass below `cell` before the next place under it, or
+    /// the tile's own bottom edge.
+    private static func room(below cell: CGRect, among cells: [CGRect], tileHeight: Double) -> Double {
+        var floor: Double = tileHeight
+        for other in cells
+        where other.minY >= cell.maxY - 0.5 && other.minX < cell.maxX && other.maxX > cell.minX {
+            floor = min(floor, other.minY)
+        }
+        return max(floor - cell.maxY, 0)
+    }
+}
+
+/// The small circle itself, as a tile place carries it and as the
+/// folder's zoom carries the same one, so the two never differ.
+struct HomeUnderIconDotCircle: View {
+    let dot: HomeIconDot
+
+    var body: some View {
+        Circle()
+            .fill(dot.color)
+            .frame(width: HomeIconDot.underIconSize, height: HomeIconDot.underIconSize)
+            // A hair of shade, as the shortcut bar's dot gets from
+            // its icon's shadow, so the yellow still reads on pale
+            // glass.
+            .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A tile place's dot, fading in, out and from one colour to the
+/// next on the name dots' own fade (`HomeIconDot.fade`).
+///
+/// The fade is this view's own state, turned with `withAnimation`
+/// when the dot arrives, goes or changes, not a transition or an
+/// `.animation(value:)` on the update that brought the change:
+/// those ride that update's transaction, and the updates that
+/// matter here carry none — a settled resize is let go with its
+/// animations disabled outright, so the dots coming back at rest
+/// popped, and a slot born with its dot already standing (a page
+/// first built, a shape first taken) has no change to animate at
+/// all. State turned after the update, in a transaction of its
+/// own, fades the same way however the change arrived. One
+/// 4-point circle's opacity for a quarter of a second, on the
+/// change only: no timer, nothing running between, and a slot
+/// with no dot draws a clear 4 points and costs its place only.
+struct HomeFadingUnderIconDot: View {
+    /// The dot this place carries now, or nil.
+    let dot: HomeIconDot?
+
+    /// The dot whose colour is drawn: kept after the dot goes, so
+    /// it fades out in its own colour rather than snapping to
+    /// clear or to whatever comes next.
+    @State private var drawn: HomeIconDot?
+    @State private var opacity = 0.0
+
+    var body: some View {
+        Group {
+            if let drawn {
+                HomeUnderIconDotCircle(dot: drawn)
+            } else {
+                Color.clear
+                    .frame(width: HomeIconDot.underIconSize, height: HomeIconDot.underIconSize)
+            }
+        }
+        .opacity(opacity)
+        // Standing already when the slot is born — the desktop
+        // first drawn, a page first built — it fades in just the
+        // same, from the nothing this view starts as.
+        .onAppear { follow(dot) }
+        .onChange(of: dot) { _, new in follow(new) }
+    }
+
+    /// Brings the drawn dot to `new` on the one fade: in from
+    /// nothing, out in the colour it stands in, or across from
+    /// one colour to the next — a small window closing over a
+    /// mark still standing uncovers the yellow or blue, and the
+    /// green eases into it rather than trading places in a frame.
+    private func follow(_ new: HomeIconDot?) {
+        guard let new else {
+            withAnimation(HomeIconDot.fade) { opacity = 0 }
+            return
+        }
+        // Nothing drawn yet: take the colour first, unanimated,
+        // so only the opacity has anywhere to travel.
+        if drawn == nil {
+            drawn = new
+        }
+        withAnimation(HomeIconDot.fade) {
+            drawn = new
+            opacity = 1
+        }
     }
 }

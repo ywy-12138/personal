@@ -14,6 +14,10 @@ import SwiftUI
 struct HomeFolderZoom: View {
     /// The icons of the folder's page showing, at most nine.
     let items: [HomeItem]
+    /// Everything the folder holds, for the dots under its tile's
+    /// places: the cluster's speaks for the icons past the page
+    /// showing too, so the page alone cannot say it.
+    let folderItems: [HomeItem]
     /// The folder's icon on screen, where the icons come from and go back to.
     let iconFrame: CGRect
     /// Whether the icons are out on the panel, rather than small on the icon.
@@ -38,7 +42,12 @@ struct HomeFolderZoom: View {
     var totalCount: Int?
 
     @Environment(HomeScreenModel.self) private var model
+    @Environment(AppLaunchCoordinator.self) private var installCoordinator
     @Environment(\.prefersDarkAppIcons) private var darkModeIcon
+
+    /// The status dots (HomeIconDots), read in the body so the
+    /// copies here say what the tile and the panel say.
+    private let dotStore = HomeIconDotStore.shared
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -56,7 +65,18 @@ struct HomeFolderZoom: View {
                 )
                 VStack(spacing: HomeDesign.labelSpacing) {
                     HomeIconContent(item: item, app: app(for: item), metrics: metrics, showsLabel: false, darkModeIcon: darkModeIcon)
-                    HomeIconLabel(title: model.title(of: item))
+                    // The name's dot with it, the panel's very own
+                    // (`labelDot`): left off here, the dot was the
+                    // one thing on the panel with no copy zooming,
+                    // so it popped into being the frame the settled
+                    // panel took over — and popped away again as
+                    // the folder closed. Carried here it fades in
+                    // and out with the name it stands before, on
+                    // the zoom itself, and the hand-over either
+                    // way has nothing left to show. A long name
+                    // keeps the dot's room through the zoom too,
+                    // so its truncation no longer jumps at rest.
+                    HomeIconLabel(title: model.title(of: item), dot: labelDot(for: item))
                         .opacity(isOut ? 1 : 0)
                 }
                 .frame(width: metrics.cellWidth, height: metrics.cellHeight, alignment: .top)
@@ -75,6 +95,32 @@ struct HomeFolderZoom: View {
                 // Laid out like an icon with its name, so its center sits below
                 // the icon's, as the panel's icons do.
                 .position(x: center.x, y: center.y - metrics.iconSize / 2 + metrics.cellHeight / 2)
+            }
+
+            // The dots under a larger tile's places, the tile's
+            // own slots in the tile's own places
+            // (`HomeFolderTileDots`): the tile hides the frame
+            // this appears and comes back the frame this goes,
+            // neither with an animation, so dots drawn only on
+            // the tile vanished at the tap and popped back as
+            // the panel landed in it. Standing here instead they
+            // are taken over exactly as they stood, fade out on
+            // the zoom as the panel grows — the names' dots
+            // fading in above them say it from there — fade back
+            // in as it shrinks, and are handed back standing
+            // where the tile's own already are. Plain circles,
+            // not the tile's fading slots: their opacity is the
+            // zoom's to turn, and a fade of their own on top
+            // would dim the very frame they are taken over.
+            // Over the icons, as on the tile, where they stand
+            // in the glass below each place and cover none.
+            ForEach(tileDots) { slot in
+                if let dot = slot.dot {
+                    HomeUnderIconDotCircle(dot: dot)
+                        .position(x: iconFrame.minX + slot.center.x,
+                                  y: iconFrame.minY + slot.center.y)
+                        .opacity(isOut ? 0 : 1)
+                }
             }
         }
         .frame(width: metrics.size.width, height: metrics.size.height, alignment: .topLeading)
@@ -105,6 +151,49 @@ struct HomeFolderZoom: View {
             ?? places.last?.rect
             ?? CGRect(origin: .zero, size: iconFrame.size)
         return (rect, true)
+    }
+
+    /// The dot slots of the tile this folder zooms out of, at the
+    /// tile's own size and count, or none for an icon's folder,
+    /// whose one dot stands before its name on the desktop and
+    /// stays there under the backdrop. Counted as the resting
+    /// tile counts them: no icon is flying into a folder being
+    /// opened, and one dragged out of it hides this whole view.
+    private var tileDots: [HomeFolderTileDot] {
+        HomeFolderTileDots.slots(
+            items: folderItems,
+            apps: model.apps,
+            shape: shape,
+            style: style,
+            tileSize: iconFrame.size,
+            placeCount: min(folderItems.count, HomeFolder.tileIcons),
+            areDotsShown: true
+        )
+    }
+
+    /// The dot the panel stands before this icon's name, or nil —
+    /// the panel's rule entire (`HomeAppIcon`, and the updating
+    /// rename `HomeIconCell` gives an app for the whole job), so
+    /// the copy zooming and the icon it hands over to never
+    /// disagree: none for Settings or Sources, none while the
+    /// app is being signed, and none while an update is being
+    /// done to it, whose panel name is "Updating..." and carries
+    /// no dot. The coordinator is asked only of an app that has
+    /// a dot to lose, so an ordinary folder reads nothing of the
+    /// install queue at all.
+    private func labelDot(for item: HomeItem) -> HomeIconDot? {
+        guard let app = app(for: item), let dot = dotStore.dot(for: app),
+              !app.isSigningInProgress else {
+            return nil
+        }
+        if let job = installCoordinator.downloadJob(for: app.bundleIdentifier), job.isUpdate {
+            return nil
+        }
+        if installCoordinator.isInstalling,
+           installCoordinator.activeSourceBundleID == app.bundleIdentifier {
+            return nil
+        }
+        return dot
     }
 
     private func app(for item: HomeItem) -> LCAppModel? {

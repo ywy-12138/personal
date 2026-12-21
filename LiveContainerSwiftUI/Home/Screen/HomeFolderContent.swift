@@ -101,6 +101,7 @@ struct HomeFolderContent: View {
 
             HomeFolderZoom(
                 items: pageItems,
+                folderItems: folder.items,
                 iconFrame: icon,
                 isOut: isShown,
                 metrics: metrics,

@@ -354,7 +354,7 @@ enum HomeAppSwitcher {
         // centred and on top, the peek's cards no less than the
         // committed ones.
         let shown = present(entries: entries, frozenBackdrop: nil,
-                            locksInteraction: false, sourceRect: nil, peek: peek)
+                            coverStanding: false, sourceRect: nil, peek: peek)
         if !peek {
             LCNavLog("[LCNav] switcher desktop show: cards=%d centred=newest shown=%@",
                      entries.count, shown ? "yes" : "no")
@@ -376,10 +376,17 @@ enum HomeAppSwitcher {
     /// there is no other app to centre. `frozenBackdrop` is the screen as the pause
     /// found it, static under the blur: the cancelled dismissal
     /// springs back and the cover is torn down under these cards,
-    /// and a live blur would show both moving. Touches are shielded
-    /// until `enableInteraction`, which that teardown's completion
-    /// calls — a card tapped over a cover still standing would
-    /// bring its window forward into a presentation half gone.
+    /// and a live blur would show both moving. The hand is NOT
+    /// shielded while that cover stands (2026-12-21: the shield
+    /// stood for the whole spring-back settle poll, up to its
+    /// 0.9s deadline, and cards already on the glass answered
+    /// nothing — "要等一会儿滑动或者点击才有反应"). Gestures are
+    /// live from the entrance's first frame; only what touches
+    /// the stage — opening the real app, closing a killed one,
+    /// leaving for the desktop — queues behind
+    /// `enableInteraction`, which that teardown's completion
+    /// calls, since a window brought forward over a cover still
+    /// standing lands in a presentation half gone.
     ///
     /// False, with nothing put up, when the cards are already up,
     /// when `front` has no card to stand in (dead, or lost by the
@@ -404,17 +411,18 @@ enum HomeAppSwitcher {
         // cards then stand it in front, as these do.
         noteCardOpened(guestUUID: entry.guestUUID, builtInID: nil)
         let shown = present(entries: entries, frozenBackdrop: frozenBackdrop,
-                            locksInteraction: true, sourceRect: sourceRect,
+                            coverStanding: true, sourceRect: sourceRect,
                             centredIndex: 1)
-        LCNavLog("[LCNav] switcher hold show: cards=%d centred=%d shown=%@ shielded=yes",
+        LCNavLog("[LCNav] switcher hold show: cards=%d centred=%d shown=%@ coverStanding=yes",
                  entries.count, min(1, entries.count - 1), shown ? "yes" : "no")
         return shown
     }
 
     /// The cards from inside a built-in (Settings/Sources), the
     /// guest door's twin: that built-in named in front, the frozen
-    /// screen under the blur, touches shielded until
-    /// `enableInteraction`, and the front card starting exactly
+    /// screen under the blur, the hand live at once and only
+    /// stage work queued behind `enableInteraction` (the guest
+    /// door's rule), and the front card starting exactly
     /// where the hand held the shrunken screen (`sourceRect`) so
     /// it travels continuously into its place instead of taking
     /// the desktop's in-from-the-left entrance over a screen the
@@ -435,9 +443,9 @@ enum HomeAppSwitcher {
         entries.append(entry)
         noteCardOpened(guestUUID: nil, builtInID: id)
         let shown = present(entries: entries, frozenBackdrop: frozenBackdrop,
-                            locksInteraction: true, sourceRect: sourceRect,
+                            coverStanding: true, sourceRect: sourceRect,
                             centredIndex: 1)
-        LCNavLog("[LCNav] switcher built-in hold show: cards=%d centred=%d shown=%@ shielded=yes",
+        LCNavLog("[LCNav] switcher built-in hold show: cards=%d centred=%d shown=%@ coverStanding=yes",
                  entries.count, min(1, entries.count - 1), shown ? "yes" : "no")
         return shown
     }
@@ -579,8 +587,9 @@ enum HomeAppSwitcher {
     }
 
     /// The cover under the cards is gone and the stage is as a tap
-    /// expects it: the shield comes off. A switcher already down, or
-    /// never shielded, makes this nothing.
+    /// expects it: whatever the hand already asked of the stage
+    /// while it stood runs now, in the order it was asked. A
+    /// switcher already down makes this nothing.
     static func enableInteraction() {
         // The cover gone and the root given back wherever the
         // system put it: the same blur layer back over it.
@@ -596,7 +605,7 @@ enum HomeAppSwitcher {
         // once. The still goes back directly under the blur in
         // this same breath, above the root, every time.
         controller?.restandStillUnderBlur()
-        controller?.setInteractionLocked(false)
+        controller?.noteStageReady()
     }
 
     /// The window landed early, empty. Frame-measured
@@ -662,7 +671,7 @@ enum HomeAppSwitcher {
     /// from the newest card: the desktop's 0, an app's 1. The
     /// controller clamps it to the cards there are.
     private static func present(entries: [HomeAppSwitcherViewController.Entry],
-                                frozenBackdrop: UIView?, locksInteraction: Bool,
+                                frozenBackdrop: UIView?, coverStanding: Bool,
                                 sourceRect: CGRect?, peek: Bool = false,
                                 centredIndex: Int = 0) -> Bool {
         guard window == nil, !entries.isEmpty,
@@ -674,7 +683,7 @@ enum HomeAppSwitcher {
 
         let controller = HomeAppSwitcherViewController(entries: entries,
                                                        frozenBackdrop: frozenBackdrop,
-                                                       locksInteraction: locksInteraction,
+                                                       coverStanding: coverStanding,
                                                        sourceRect: sourceRect,
                                                        centredIndex: centredIndex)
         // The pause's already-landed window where one stands
@@ -908,15 +917,37 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     // same instance, material and dim the whole way, so nothing
     // here can swap it, stack on it or change its tone. This
     // window stays clear over it, as run #47's did.
-    /// Every touch, swallowed, while a cover is being torn down
-    /// under the cards. A shield rather than interaction switched
-    /// off: a disabled window hands its touches to whatever stands
-    /// under it, which here is a cover mid-spring-back with live
-    /// edge strips in it. The finger that paused is not stolen by
-    /// it — that touch was routed to its strip long before — it
-    /// simply has to lift before the cards answer.
+    /// Every touch, swallowed, only once the hand has committed
+    /// — a card growing into its app, or the ground tapped for
+    /// home — so no second answer lands on a switcher already
+    /// leaving. Never for a cover merely standing under the
+    /// cards: that was the dead beat after every entrance from
+    /// an app, the spring-back's whole settle poll (asked every
+    /// 80ms, deadline 0.9s, plus the teardown) with the cards
+    /// settled on the glass and answering nothing. A shield
+    /// rather than interaction switched off: a disabled window
+    /// hands its touches to whatever stands under it.
     private let touchShield = UIView()
-    private var isInteractionLocked: Bool
+    /// A hidden cover is still springing back / being torn down
+    /// under the cards. The cards themselves — the stack pan, a
+    /// card under the finger, its flight up, a tapped card's
+    /// growth — never wait on it; only work that touches the
+    /// stage does (`whenStageReady`), because the front window
+    /// is still the cover's child and a fresh presentation over
+    /// it is dropped or lands half gone.
+    private var coverStillStanding: Bool
+    /// Stage work the hand asked for while the cover stood, in
+    /// the order asked — a killed card's close before the open
+    /// tapped after it. Bounded by the teardown polls' own
+    /// deadlines, drained whole by `noteStageReady`; no timer,
+    /// no link, nothing resident past the cards.
+    private var stageWaiters: [() -> Void] = []
+    /// The ground tapped, or an open with no growth to show:
+    /// committed, possibly queued, and no further hand answers.
+    private var handCommitted = false
+    /// When these cards were raised, for the log line that says
+    /// how long the stage actually took.
+    private let raisedAt = Date()
     private var metrics: Metrics?
     private var laidOutSize: CGSize = .zero
     /// The stack's one number: 0 with the newest card centred,
@@ -1720,9 +1751,18 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // frames after the cover is really gone -- bounded,
         // never resident.
         // Never fight a release or a card opening, and never
-        // outlive ~3s even if a cover refuses to leave.
+        // outlive ~3s even if a cover refuses to leave. A card
+        // tapped while the cover still stands is not that fight,
+        // though (2026-12-21, gestures live from the entrance):
+        // its growth is pictures in this window alone, the real
+        // open queued behind the teardown, and killing the link
+        // for it would stop the quarantine pass mid-teardown —
+        // the cover or the system's copy free to show under a
+        // card not yet full screen. The link yields to an opening
+        // only once the stage is the opening's.
         shrinkGuardTicks += 1
-        if desktopShrinkReleasing || isOpeningCard || shrinkGuardTicks > 180 {
+        if desktopShrinkReleasing || (isOpeningCard && !coverStillStanding)
+            || shrinkGuardTicks > 180 {
             quarantineLink?.invalidate(); quarantineLink = nil; return
         }
         holdDesktopShrink()
@@ -1836,7 +1876,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// quickly, the ground never darker than the system had
     /// it a frame earlier but for the instant the two overlap
     /// if a teardown takes a turn (a built-in's SwiftUI close
-    /// may). Only a shielded entrance ever had a cover over
+    /// may). Only an entrance over a standing cover ever had one over
     /// the desktop; the desktop's own door darkens nothing,
     /// and a peek, a refusal or a swipe home never reaches
     /// here. Under the stack, so no card is dimmed.
@@ -1850,7 +1890,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // door that never quarantined keeps the old share,
         // and even there nothing is flushed ahead of the
         // teardown it belongs to.
-        guard isInteractionLocked, teardownSoftener == nil, !dimmingAlreadyTravelled,
+        guard coverStillStanding, teardownSoftener == nil, !dimmingAlreadyTravelled,
               !dimmingSearched, isViewLoaded else { return }
         let softener = UIView(frame: view.bounds)
         softener.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1899,14 +1939,14 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         } completion: { _ in then() }
     }
 
-    init(entries: [Entry], frozenBackdrop: UIView?, locksInteraction: Bool,
+    init(entries: [Entry], frozenBackdrop: UIView?, coverStanding: Bool,
          sourceRect: CGRect?, centredIndex: Int = 0) {
         // Entries arrive last-opened last; the stack reads the
         // other way, newest in front.
         let ordered: [Entry] = Array(entries.reversed())
         cards = ordered.map { entry in HomeAppSwitcherCard(entry) }
         self.frozenBackdrop = frozenBackdrop
-        isInteractionLocked = locksInteraction
+        coverStillStanding = coverStanding
         self.sourceRect = sourceRect
         // Where the stack comes to rest, in the stack's own one
         // number and on a card exactly -- never between two, so
@@ -1926,9 +1966,51 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         super.init(nibName: nil, bundle: nil)
     }
 
-    func setInteractionLocked(_ locked: Bool) {
-        isInteractionLocked = locked
-        if isViewLoaded { touchShield.isHidden = !locked }
+    /// The shield stands exactly while the hand is committed,
+    /// never while a cover merely stands.
+    private func updateTouchShield() {
+        if isViewLoaded { touchShield.isHidden = !(isOpeningCard || handCommitted) }
+    }
+
+    /// Work that touches the stage, now where no cover stands,
+    /// else queued behind its teardown — the gesture that asked
+    /// for it has already been answered on the glass either way.
+    private func whenStageReady(_ label: String, _ work: @escaping () -> Void) {
+        guard coverStillStanding else { work(); return }
+        stageWaiters.append(work)
+        LCNavLog("[LCNav] switcher stage-wait: %@ queued behind cover teardown (%.2fs in, %d waiting)",
+                 label, Date().timeIntervalSince(raisedAt), stageWaiters.count)
+    }
+
+    /// A committed hand with no growth to show — the ground
+    /// tapped, a small window's restore: shielded from here so
+    /// nothing answers twice, its stage work now or queued.
+    /// Said plainly: queued, the cards stand still for the
+    /// teardown's remainder rather than leaving over a cover
+    /// still springing back (the unified exit walks a desktop
+    /// shrink and still that only exist once it is gone, and
+    /// starting it early is the entrance flash returning) —
+    /// but the tap is honoured without being asked for again,
+    /// where the shield used to swallow it whole.
+    private func commitToStage(_ label: String, _ work: @escaping () -> Void) {
+        handCommitted = true
+        updateTouchShield()
+        whenStageReady(label, work)
+    }
+
+    /// The cover is gone (`HomeAppSwitcher.enableInteraction`):
+    /// the queued stage work runs in the order the hand asked
+    /// for it. The gestures were never waiting — this only
+    /// releases what they committed.
+    func noteStageReady() {
+        let wasStanding = coverStillStanding
+        coverStillStanding = false
+        let waiting = stageWaiters
+        stageWaiters = []
+        LCNavLog("[LCNav] switcher stage ready: cover was %@, %.2fs after cards raised, %d queued action(s) running",
+                 wasStanding ? "standing" : "never standing",
+                 Date().timeIntervalSince(raisedAt), waiting.count)
+        for work in waiting { work() }
     }
 
     @available(*, unavailable)
@@ -1981,7 +2063,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         touchShield.frame = view.bounds
         touchShield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         touchShield.backgroundColor = .clear
-        touchShield.isHidden = !isInteractionLocked
+        touchShield.isHidden = true
         view.addSubview(touchShield)
         // Whole at once, never faded up: from an edge pause the
         // frozen picture has to cover the spring-back from the
@@ -2178,6 +2260,8 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     func beginEntrance() {
         guard entrancePrepared, !entranceBegun else { return }
         entranceBegun = true
+        LCNavLog("[LCNav] switcher gestures live: entrance begun, cover %@, stack/swipe/tap answer now",
+                 coverStillStanding ? "still standing (stage work queues)" : "none")
         // The ground, taken over without a seam: the very layer
         // the pause haptic raised, pinned to the front of the
         // main window so the cover's teardown under the cards
@@ -2713,6 +2797,9 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     @objc private func stackPanned(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
         case .began:
+            // A committed hand is shielded at touch-down; a pan
+            // somehow already recognised answers nothing more.
+            guard !isOpeningCard, !handCommitted else { return }
             // Less the travel recognition already spent, or the
             // curve — steep where a card leaves — would jump the
             // stack by that much on the first changed frame.
@@ -2759,11 +2846,17 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// gone whole, animated, so the picture shrinks into its icon
     /// in the open rather than under a fading switcher.
     @objc private func groundTapped() {
-        let zoomWindow = DecoratedAppSceneViewController.lc_zoomPresentedWindow()
-        LCNavLog("[LCNav] switcher ground tapped: zoom window behind=%@",
-                 zoomWindow != nil ? "yes, closing it home" : "no, desktop already")
-        HomeAppSwitcher.dismiss(animated: true) {
-            zoomWindow?.lc_closeFullScreenWithZoom(animated: true, completion: {})
+        guard !isOpeningCard, !handCommitted else { return }
+        // Read at execution, never at the tap: queued behind a
+        // cover's teardown, the zoom window standing at the tap
+        // is that very cover, home and gone by the time this runs.
+        commitToStage("ground tap home") {
+            let zoomWindow = DecoratedAppSceneViewController.lc_zoomPresentedWindow()
+            LCNavLog("[LCNav] switcher ground tapped: zoom window behind=%@",
+                     zoomWindow != nil ? "yes, closing it home" : "no, desktop already")
+            HomeAppSwitcher.dismiss(animated: true) {
+                zoomWindow?.lc_closeFullScreenWithZoom(animated: true, completion: {})
+            }
         }
     }
 
@@ -2779,7 +2872,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// nothing back and launches nothing fresh: the desktop is simply
     /// there, its icon the way in, as after any dead window's tap here.
     private func open(_ card: HomeAppSwitcherCard) {
-        guard !isOpeningCard else { return }
+        guard !isOpeningCard, !handCommitted else { return }
         // Opened by this tap, so the newest card from here: the
         // desktop's cards centre it, and a pause inside it
         // centres the app this one was chosen over.
@@ -2798,8 +2891,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                     settled: { HomeAppSwitcher.builtInOnScreen.contains(id) }) {
                 return
             }
-            HomeAppSwitcher.dismiss(animated: false) {
-                HomeAppSwitcher.builtInOpener?(id, false)
+            commitToStage("built-in card open, no growth") {
+                HomeAppSwitcher.dismiss(animated: false) {
+                    HomeAppSwitcher.builtInOpener?(id, false)
+                }
             }
             return
         }
@@ -2826,8 +2921,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
            }) {
             return
         }
-        HomeAppSwitcher.dismiss(animated: false) {
-            _ = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: uuid, from: nil)
+        commitToStage("small/split card restore") {
+            HomeAppSwitcher.dismiss(animated: false) {
+                _ = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: uuid, from: nil)
+            }
         }
     }
 
@@ -2870,8 +2967,11 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // fades it away again there.
         HomeAppSwitcher.setStatusBarHidden(false, duration: 0.46)
         // The shield, not interaction off: a disabled view hands
-        // its touches to the app opening underneath.
-        touchShield.isHidden = false
+        // its touches to the app opening underneath. It stands
+        // for the committed growth alone (`updateTouchShield`),
+        // and the teardown landing mid-growth cannot take it
+        // down — `noteStageReady` never touches it.
+        updateTouchShield()
 
         // The full screen, scaled down onto the card: one
         // transform to animate to identity, the picture at its
@@ -2986,170 +3086,196 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             card.setHeaderAlpha(0, icon: 0)
         } completion: { [weak self] _ in
             guard let self else { return }
-            // The picture is the screen, and the cards stand
-            // whole behind it until the real thing is proven up.
-            // Tearing them down first and dropping the still at a
-            // deadline was the failure on device: a presentation
-            // SwiftUI delayed or dropped (a cover still settling
-            // under the cards, a fixed 0.38s for a built-in)
-            // left nothing but the desktop. Now the open is
-            // retried twice, the still goes only once the real
-            // window or screen is on the glass (plus a beat for
-            // its first frame), and a real failure puts the
-            // switcher back exactly as it stood.
-            // The still is the whole rectangle now, corners and
-            // all, so the held desktop shrink goes back unseen
-            // before the real screen is presented over the root:
-            // no cover is ever raised over a root we transformed,
-            // and its icon geometry is the ordinary one.
-            self.releaseDesktopShrink(duration: nil)
-            openReal()
-            let began = Date()
-            var retries = 0
-            func poll() {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
-                    guard let self, self.isOpeningCard else { return }
-                    let elapsed = Date().timeIntervalSince(began)
-                    if settled?() == true {
-                        // In a window is NOT rendered. Frame-proven
-                        // 2026-12-20 (the recording abe78f2 was
-                        // built from, re-read): the handoff frame
-                        // itself cut to a guest whose UI stood but
-                        // whose video layer was BLACK, for three
-                        // recorded frames, then the picture came
-                        // back -- the decoder re-presenting after
-                        // the foreground diff. abe78f2 polished
-                        // corners and REMOVED 0.12s of wait, so it
-                        // handed over earlier into that same black
-                        // stretch: the flash could not change.
-                        // The still now stands over the whole
-                        // resume: `contentGrace` past the live
-                        // window standing (0.38s guest -- the black
-                        // stretch measured ~0.25s from the window
-                        // showing; 0.06s built-in, no remote
-                        // decoder), rechecked, and only then let
-                        // go in one short 0.12s dissolve with its
-                        // shadow, so the traffic lights the still
-                        // never carried and a video a beat further
-                        // on arrive as a fade, never a one-frame
-                        // cut. Under the still is the real app
-                        // whole (neighbours off the glass, chosen
-                        // picture hidden), so the dissolve shows
-                        // one app becoming live, no desktop, no
-                        // cards. Said plainly: the still is frozen
-                        // that grace longer; that is the price of
-                        // not showing the guest's black frame, and
-                        // no host-side signal reports a remote
-                        // video layer's first real frame.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + contentGrace) {
-                            guard self.isOpeningCard else { return }
-                            guard settled?() == true else { poll(); return }
-                            // Blur off while the still is still the
-                            // whole opaque screen, so the dissolve
-                            // can only reveal the sharp live app,
-                            // wherever the pinned layer stood.
-                            HomeWallpaperLayer.setDesktopBlur(false, duration: 0)
-                            // The black shadow view OUT, whole,
-                            // while the still is still opaque over
-                            // it -- never dissolved with it. That
-                            // was the tap flash, exact in the
-                            // frames: a still at alpha a over a
-                            // full-screen black at alpha a over
-                            // the live app composes to 1-a+a*a of
-                            // the picture where still and app
-                            // agree, 0.75 at the middle, and the
-                            // recording dips to 0.749 from the
-                            // guest and 0.752 from Settings for
-                            // two or three frames, whole screen,
-                            // no black video layer anywhere in
-                            // it. With nothing between still and
-                            // app the dissolve is a plain cross-
-                            // fade: where they agree nothing
-                            // moves at all, and what changed
-                            // while the app was away fades.
-                            growthShadow.removeFromSuperview()
-                            self.teardownSoftener?.removeFromSuperview()
-                            self.teardownSoftener = nil
-                            self.frozenBackdrop?.isHidden = true
-                            LCNavLog("[LCNav] card-handoff: grace=%.2fs elapsed=%.2fs, dissolving still over live app",
-                                     contentGrace, Date().timeIntervalSince(began))
-                            // 0.22 eased both ways, not 0.12
-                            // eased out (2026-12-20, run #59:
-                            // better, still an occasional
-                            // flash). Ease-out spent most of the
-                            // still in its first frames, so a
-                            // decoder a beat later than the
-                            // grace, or a screen that moved
-                            // while away, still cut through in
-                            // two or three frames. The grace is
-                            // untouched -- the app is no later
-                            // coming live, it only arrives over
-                            // a longer, edgeless cross-fade, and
-                            // where still and app agree a plain
-                            // cross-fade shows nothing at any
-                            // length. The ceiling stands: no
-                            // host signal reports a remote video
-                            // layer's first real frame, so a
-                            // decoder later than grace and fade
-                            // together can still show its black.
-                            UIView.animate(withDuration: 0.22, delay: 0,
-                                           options: [.curveEaseInOut, .beginFromCurrentState]) {
-                                overlay.alpha = 0
-                            } completion: { _ in
-                                CATransaction.begin()
-                                CATransaction.setDisableActions(true)
-                                HomeAppSwitcher.dismiss(animated: false)
-                                CATransaction.commit()
-                            }
-                        }
-                    } else if (elapsed > 0.45 && retries < 1) || (elapsed > 1.0 && retries < 2) {
-                        retries += 1
-                        LCNavLog("[LCNav] switcher card growth: not up yet, retry %d", retries)
-                        openReal()
-                        poll()
-                    } else if elapsed > 1.7 {
-                        LCNavLog("[LCNav] switcher card growth: open failed, cards restored")
-                        // The cards stand again, so the bar the
-                        // growth brought back goes again, on the
-                        // stack's return below.
-                        HomeAppSwitcher.setStatusBarHidden(true, duration: 0.30)
-                        overlay.removeFromSuperview()
-                        growthShadow.removeFromSuperview()
-                        card.restorePictureAfterGrowth()
-                        // The cards stand again, so the desktop
-                        // under them stands as the app left it.
-                        self.holdDesktopShrink()
-                        self.isOpeningCard = false
-                        self.touchShield.isHidden = !self.isInteractionLocked
-                        // The neighbours back in from whichever
-                        // edge they left by: only their exit
-                        // offset ever moved, so the stack they
-                        // return to is the stack as it stood.
-                        for other in self.cards { other.exitOffsetX = 0 }
-                        UIView.animate(withDuration: 0.30, delay: 0,
-                                       usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
-                                       options: [.beginFromCurrentState]) {
-                            for other in self.cards { other.alpha = 1 }
-                            // The stack whole, so the chosen card's
-                            // header comes back at exactly the
-                            // alphas the stack had it at.
-                            self.layoutStack()
-                        }
-                    } else {
-                        poll()
-                    }
-                }
+            // The still is the whole screen; only the real
+            // app behind it waits, and only where a cover is
+            // still being torn down under the cards — the tap
+            // itself was answered the instant it landed, growth
+            // and all. Queued, the frozen still simply stands
+            // the teardown's remainder (bounded by its poll's
+            // deadline) instead of the tap being swallowed
+            // whole and asked for again.
+            self.whenStageReady("grown card open") { [weak self] in
+                guard let self, self.isOpeningCard else { return }
+                self.handOffGrownCard(card, overlay: overlay,
+                                      growthShadow: growthShadow,
+                                      contentGrace: contentGrace,
+                                      then: openReal, settled: settled)
             }
-            // No beat before asking: the still standing frozen
-            // at the full screen is itself what the eye catches
-            // (a paused video, then life), and the old 0.12s
-            // here plus the poll's own beats held it some 0.3s
-            // after landing for nothing -- the real window is
-            // still rechecked standing under the still before
-            // the handoff, which is the part that matters.
-            poll()
         }
         return true
+    }
+
+    /// A grown card's still handed over to the real app, run
+    /// only once the stage is ready (`whenStageReady`): no cover
+    /// standing under the cards, so the presentation this raises
+    /// is never the dropped or half-gone one the old shield
+    /// existed to prevent.
+    private func handOffGrownCard(_ card: HomeAppSwitcherCard, overlay: UIView,
+                                  growthShadow: UIView, contentGrace: TimeInterval,
+                                  then openReal: @escaping () -> Void,
+                                  settled: (() -> Bool)?) {
+        // The picture is the screen, and the cards stand
+        // whole behind it until the real thing is proven up.
+        // Tearing them down first and dropping the still at a
+        // deadline was the failure on device: a presentation
+        // SwiftUI delayed or dropped (a cover still settling
+        // under the cards, a fixed 0.38s for a built-in)
+        // left nothing but the desktop. Now the open is
+        // retried twice, the still goes only once the real
+        // window or screen is on the glass (plus a beat for
+        // its first frame), and a real failure puts the
+        // switcher back exactly as it stood.
+        // The still is the whole rectangle now, corners and
+        // all, so the held desktop shrink goes back unseen
+        // before the real screen is presented over the root:
+        // no cover is ever raised over a root we transformed,
+        // and its icon geometry is the ordinary one.
+        self.releaseDesktopShrink(duration: nil)
+        openReal()
+        let began = Date()
+        var retries = 0
+        func poll() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+                guard let self, self.isOpeningCard else { return }
+                let elapsed = Date().timeIntervalSince(began)
+                if settled?() == true {
+                    // In a window is NOT rendered. Frame-proven
+                    // 2026-12-20 (the recording abe78f2 was
+                    // built from, re-read): the handoff frame
+                    // itself cut to a guest whose UI stood but
+                    // whose video layer was BLACK, for three
+                    // recorded frames, then the picture came
+                    // back -- the decoder re-presenting after
+                    // the foreground diff. abe78f2 polished
+                    // corners and REMOVED 0.12s of wait, so it
+                    // handed over earlier into that same black
+                    // stretch: the flash could not change.
+                    // The still now stands over the whole
+                    // resume: `contentGrace` past the live
+                    // window standing (0.38s guest -- the black
+                    // stretch measured ~0.25s from the window
+                    // showing; 0.06s built-in, no remote
+                    // decoder), rechecked, and only then let
+                    // go in one short 0.12s dissolve with its
+                    // shadow, so the traffic lights the still
+                    // never carried and a video a beat further
+                    // on arrive as a fade, never a one-frame
+                    // cut. Under the still is the real app
+                    // whole (neighbours off the glass, chosen
+                    // picture hidden), so the dissolve shows
+                    // one app becoming live, no desktop, no
+                    // cards. Said plainly: the still is frozen
+                    // that grace longer; that is the price of
+                    // not showing the guest's black frame, and
+                    // no host-side signal reports a remote
+                    // video layer's first real frame.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + contentGrace) {
+                        guard self.isOpeningCard else { return }
+                        guard settled?() == true else { poll(); return }
+                        // Blur off while the still is still the
+                        // whole opaque screen, so the dissolve
+                        // can only reveal the sharp live app,
+                        // wherever the pinned layer stood.
+                        HomeWallpaperLayer.setDesktopBlur(false, duration: 0)
+                        // The black shadow view OUT, whole,
+                        // while the still is still opaque over
+                        // it -- never dissolved with it. That
+                        // was the tap flash, exact in the
+                        // frames: a still at alpha a over a
+                        // full-screen black at alpha a over
+                        // the live app composes to 1-a+a*a of
+                        // the picture where still and app
+                        // agree, 0.75 at the middle, and the
+                        // recording dips to 0.749 from the
+                        // guest and 0.752 from Settings for
+                        // two or three frames, whole screen,
+                        // no black video layer anywhere in
+                        // it. With nothing between still and
+                        // app the dissolve is a plain cross-
+                        // fade: where they agree nothing
+                        // moves at all, and what changed
+                        // while the app was away fades.
+                        growthShadow.removeFromSuperview()
+                        self.teardownSoftener?.removeFromSuperview()
+                        self.teardownSoftener = nil
+                        self.frozenBackdrop?.isHidden = true
+                        LCNavLog("[LCNav] card-handoff: grace=%.2fs elapsed=%.2fs, dissolving still over live app",
+                                 contentGrace, Date().timeIntervalSince(began))
+                        // 0.22 eased both ways, not 0.12
+                        // eased out (2026-12-20, run #59:
+                        // better, still an occasional
+                        // flash). Ease-out spent most of the
+                        // still in its first frames, so a
+                        // decoder a beat later than the
+                        // grace, or a screen that moved
+                        // while away, still cut through in
+                        // two or three frames. The grace is
+                        // untouched -- the app is no later
+                        // coming live, it only arrives over
+                        // a longer, edgeless cross-fade, and
+                        // where still and app agree a plain
+                        // cross-fade shows nothing at any
+                        // length. The ceiling stands: no
+                        // host signal reports a remote video
+                        // layer's first real frame, so a
+                        // decoder later than grace and fade
+                        // together can still show its black.
+                        UIView.animate(withDuration: 0.22, delay: 0,
+                                       options: [.curveEaseInOut, .beginFromCurrentState]) {
+                            overlay.alpha = 0
+                        } completion: { _ in
+                            CATransaction.begin()
+                            CATransaction.setDisableActions(true)
+                            HomeAppSwitcher.dismiss(animated: false)
+                            CATransaction.commit()
+                        }
+                    }
+                } else if (elapsed > 0.45 && retries < 1) || (elapsed > 1.0 && retries < 2) {
+                    retries += 1
+                    LCNavLog("[LCNav] switcher card growth: not up yet, retry %d", retries)
+                    openReal()
+                    poll()
+                } else if elapsed > 1.7 {
+                    LCNavLog("[LCNav] switcher card growth: open failed, cards restored")
+                    // The cards stand again, so the bar the
+                    // growth brought back goes again, on the
+                    // stack's return below.
+                    HomeAppSwitcher.setStatusBarHidden(true, duration: 0.30)
+                    overlay.removeFromSuperview()
+                    growthShadow.removeFromSuperview()
+                    card.restorePictureAfterGrowth()
+                    // The cards stand again, so the desktop
+                    // under them stands as the app left it.
+                    self.holdDesktopShrink()
+                    self.isOpeningCard = false
+                    self.updateTouchShield()
+                    // The neighbours back in from whichever
+                    // edge they left by: only their exit
+                    // offset ever moved, so the stack they
+                    // return to is the stack as it stood.
+                    for other in self.cards { other.exitOffsetX = 0 }
+                    UIView.animate(withDuration: 0.30, delay: 0,
+                                   usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
+                                   options: [.beginFromCurrentState]) {
+                        for other in self.cards { other.alpha = 1 }
+                        // The stack whole, so the chosen card's
+                        // header comes back at exactly the
+                        // alphas the stack had it at.
+                        self.layoutStack()
+                    }
+                } else {
+                    poll()
+                }
+            }
+        }
+        // No beat before asking: the still standing frozen
+        // at the full screen is itself what the eye catches
+        // (a paused video, then life), and the old 0.12s
+        // here plus the poll's own beats held it some 0.3s
+        // after landing for nothing -- the real window is
+        // still rechecked standing under the still before
+        // the handoff, which is the part that matters.
+        poll()
     }
 
     /// A card swiped up: out of the stack at once, the rest sliding
@@ -3160,7 +3286,8 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// card mid-flight. The last card gone is the switcher gone,
     /// as on iOS.
     private func swipeAway(_ card: HomeAppSwitcherCard) {
-        guard let index = cards.firstIndex(where: { $0 === card }) else { return }
+        guard !isOpeningCard, !handCommitted,
+              let index = cards.firstIndex(where: { $0 === card }) else { return }
         let centred = min(max(Int((drag / Self.dragPerCard).rounded()), 0), cards.count - 1)
         cards.remove(at: index)
         departing.append(card)
@@ -3198,9 +3325,20 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             self.departing.remove(at: gone)
             card.releasePicture()
             card.removeFromSuperview()
-            card.closeCard()
-            if self.cards.isEmpty {
-                HomeAppSwitcher.dismiss(animated: true)
+            // The card flew the instant the hand threw it,
+            // entrance or not; only the close waits where a
+            // cover still stands — the front app killed there
+            // is still that cover's child, and the red dot's
+            // close over its spring-back would fight the
+            // teardown already on its way home. Queued in
+            // order, so a card tapped next opens after this
+            // one has closed. The last card gone leaves the
+            // blur standing the teardown's remainder, then
+            // goes, rather than exiting over the cover.
+            let last = self.cards.isEmpty
+            self.whenStageReady(last ? "last card close + home" : "killed card close") {
+                card.closeCard()
+                if last { HomeAppSwitcher.dismiss(animated: true) }
             }
         }
     }
@@ -3600,6 +3738,18 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     @objc private func swiped(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: self)
         switch gesture.state {
+        case .began:
+            // The finger wins whole, as the stack pan's does: an
+            // entrance or snap still running would keep the
+            // presentation headed where it was going while the
+            // finger writes the model, and the card would not
+            // move under the hand until that spring landed —
+            // the dead beat again, one layer down. The model is
+            // the settled stack place, so a card grabbed early
+            // in its entrance steps there first; by the time a
+            // hand can reach it the spring is most of the way.
+            layer.removeAllAnimations()
+            applyCardTransform()
         case .changed:
             swipeY = translation.y < 0 ? translation.y : min(translation.y * 0.28, 56)
             applyCardTransform()

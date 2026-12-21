@@ -120,17 +120,6 @@ struct HomeFolderCell: View {
         }
     }
 
-    /// A status dot standing under one place of a larger tile: an
-    /// icon's own, or the cluster's for everything gathered in it.
-    private struct TileDot: Identifiable {
-        /// The icon's item id, or the cluster's one name, so a dot
-        /// keeps its identity while its place moves.
-        let id: String
-        let dot: HomeIconDot
-        /// Its centre on the tile, under its place's middle.
-        let center: CGPoint
-    }
-
     var body: some View {
         let shown = tileSize
         let radius = cornerRadius(of: shown)
@@ -298,7 +287,7 @@ struct HomeFolderCell: View {
     /// behind them, and the cluster, open the folder.
     private func tile(shown: CGSize, radius: Double) -> some View {
         let drawn = drawnItems
-        let dots: [TileDot] = tileDots
+        let dots: [HomeFolderTileDot] = tileDots
 
         return ZStack(alignment: .topLeading) {
             // The glass itself takes the taps no icon covers, and opens the
@@ -336,27 +325,30 @@ struct HomeFolderCell: View {
             // never on an icon, and takes no touches, so the icons
             // and the glass keep every tap they had. Inside the tile,
             // so they jiggle with it, hide with it while the folder is
-            // open, and are clipped by its corners like the rest.
-            // Only a dot arriving, going or changing colour animates
-            // here, on the name dots' own fade; a dot that stays
-            // itself while its place moves rides that change's own
-            // transaction with the icons instead.
+            // open — the zoom carries the same dots meanwhile, fading
+            // them out as the panel grows and back in as it shrinks —
+            // and are clipped by its corners like the rest. Every
+            // place keeps its slot, dot or no dot, and the slot fades
+            // its own dot in, out and across colours
+            // (`HomeFadingUnderIconDot`): the transition and the
+            // `.animation(value:)` that stood here rode the
+            // transaction of whatever update changed the dots, and
+            // the updates that matter carry none — a settled resize
+            // is let go with its animations disabled — so the dots
+            // popped. No animation stands over the layer any more,
+            // so a slot's centre always rides the icons' own
+            // transaction exactly, never a fade of its own; the
+            // transition is left for a slot itself going — an icon's
+            // place turning into the cluster as a drop lands — which
+            // does happen inside an animation.
             ZStack(alignment: .topLeading) {
-                ForEach(dots) { standing in
-                    Circle()
-                        .fill(standing.dot.color)
-                        .frame(width: HomeIconDot.underIconSize, height: HomeIconDot.underIconSize)
-                        // A hair of shade, as the shortcut bar's dot
-                        // gets from its icon's shadow, so the yellow
-                        // still reads on pale glass.
-                        .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
-                        .position(standing.center)
-                        .accessibilityHidden(true)
+                ForEach(dots) { slot in
+                    HomeFadingUnderIconDot(dot: slot.dot)
+                        .position(slot.center)
                         .transition(.opacity)
                 }
             }
             .frame(width: shown.width, height: shown.height, alignment: .topLeading)
-            .animation(.easeInOut(duration: 0.25), value: dots.map { "\($0.id):\($0.dot.rank)" })
             .allowsHitTesting(false)
         }
         .frame(width: shown.width, height: shown.height, alignment: .topLeading)
@@ -478,94 +470,30 @@ struct HomeFolderCell: View {
         return dotStore.dot(among: folder.items, apps: model.apps)
     }
 
-    /// The status dots under a wide, tall or large tile's places,
-    /// from the same places table and the same count `drawnItems`
-    /// draws the icons from — the places the folder will hold once
-    /// icons flying into it land included — so a dot is always
-    /// under the place its icon is showing in, and an icon whose
-    /// place turns into the cluster hands its dot to the cluster's
-    /// as the drop lands, rather than leaving one under a place
-    /// that is no longer its own. Each icon drawn
-    /// large carries its own; the cluster carries one for
-    /// everything from its first icon to the folder's last, the
-    /// icons past its four small ones and past the tile's twelve
-    /// included, since a small window running in there is still
-    /// in there. Settings and Sources carry none.
-    ///
-    /// None while the corner is dragged or the tile is settling:
-    /// the icons are then between their places, and dots pinned to
-    /// either shape's places would stand under the wrong icons or
-    /// on them. They come back, faded in, once the tile is at rest
-    /// — the one change that brings them, no timer.
-    private var tileDots: [TileDot] {
+    /// The status dot slots under a wide, tall or large tile's
+    /// places (`HomeFolderTileDots`, which the folder's zoom
+    /// draws the same dots from), counted as `drawnItems` counts
+    /// the icons — the ones still flying into this folder
+    /// included — so a dot is always under the place its icon is
+    /// showing in. The dots themselves stand only at rest: while
+    /// the corner is dragged or the tile is settling the slots
+    /// stand empty, so the dots fade out as the drag starts and
+    /// back in once the tile has come to rest, however that rest
+    /// is handed over.
+    private var tileDots: [HomeFolderTileDot] {
         let shown = model.folderShapeProgress(item)
-        guard shown.shape != .icon, shown.progress >= 1,
-              model.folderResize?.item != item,
-              let folder, !folder.items.isEmpty else {
+        guard shown.shape != .icon, let folder else {
             return []
         }
-        let items: [HomeItem] = folder.items
-        let table = HomeFolderPlaces(shape: shown.shape, style: folder.layoutStyle, tileSize: tileSize)
-        let placeCount: Int = min(items.count, HomeFolder.tileIcons) + droppingInCount
-        let places: [HomeFolderPlaces.Place] = table.places(count: placeCount)
-        // The places entire, in order: the icons drawn large, then
-        // the cluster as the one place it is.
-        var cells: [CGRect] = places.filter { !$0.opensFolder }.map(\.cell)
-        let clusterStart: Int? = places.firstIndex { $0.opensFolder }
-        if let clusterStart {
-            cells.append(places[clusterStart].cell)
-        }
-        guard !cells.isEmpty else {
-            return []
-        }
-        // How far below its place a dot's centre stands, one
-        // distance for the whole tile so its rows agree: the
-        // shortcut bar's own — its 4-point white dot hangs 3 clear
-        // of the icon, centre 5 below — wherever the glass has the
-        // room, and half the tightest glass below any place where
-        // it has not. A tall tile's rows stand barely 4 apart and
-        // a nine's about 8, so there the dot centres itself in the
-        // gap instead of covering the icon below; the tile's own
-        // bottom counts as a floor too, so no dot is ever clipped
-        // away by the glass's edge.
-        let tightest: Double = cells.map { room(below: $0, among: cells) }.min() ?? 0
-        let drop: Double = min(5.0, tightest / 2)
-
-        var dots: [TileDot] = []
-        for (index, place) in places.enumerated() where !place.opensFolder {
-            // A place an icon still flying in will take has no icon
-            // of the folder's yet; its dot arrives with the drop.
-            guard items.indices.contains(index),
-                  let dot = dotStore.dot(among: [items[index]], apps: model.apps) else {
-                continue
-            }
-            dots.append(TileDot(
-                id: items[index].id,
-                dot: dot,
-                center: CGPoint(x: place.cell.midX, y: place.cell.maxY + drop)
-            ))
-        }
-        if let clusterStart, items.indices.contains(clusterStart),
-           let dot = dotStore.dot(among: Array(items[clusterStart...]), apps: model.apps) {
-            let cell: CGRect = places[clusterStart].cell
-            dots.append(TileDot(
-                id: "folder-cluster",
-                dot: dot,
-                center: CGPoint(x: cell.midX, y: cell.maxY + drop)
-            ))
-        }
-        return dots
-    }
-
-    /// The glass below `cell` before the next place under it, or
-    /// the tile's own bottom edge.
-    private func room(below cell: CGRect, among cells: [CGRect]) -> Double {
-        var floor: Double = tileSize.height
-        for other in cells
-        where other.minY >= cell.maxY - 0.5 && other.minX < cell.maxX && other.maxX > cell.minX {
-            floor = min(floor, other.minY)
-        }
-        return max(floor - cell.maxY, 0)
+        return HomeFolderTileDots.slots(
+            items: folder.items,
+            apps: model.apps,
+            shape: shown.shape,
+            style: folder.layoutStyle,
+            tileSize: tileSize,
+            placeCount: min(folder.items.count, HomeFolder.tileIcons) + droppingInCount,
+            areDotsShown: shown.progress >= 1 && model.folderResize?.item != item
+        )
     }
 
     private func smallRects(in side: Double) -> [CGRect] {

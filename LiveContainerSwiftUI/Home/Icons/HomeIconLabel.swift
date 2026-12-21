@@ -58,7 +58,7 @@ struct HomeIconLabel: View {
             // or takes it — no timer, nothing running between. A
             // long name's truncation eases with it, its centre
             // still; a short name does not move at all.
-            .animation(.easeInOut(duration: 0.25), value: dot)
+            .animation(HomeIconDot.fade, value: dot)
     }
 
     private var name: some View {
