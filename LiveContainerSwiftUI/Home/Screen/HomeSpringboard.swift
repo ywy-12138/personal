@@ -141,39 +141,53 @@ struct HomeSpringboard: View {
         HomeAppSwitcher.desktopIconFrame = { [weak model] id in
             MainActor.assumeIsolated { model?.desktopIconFrame(id) }
         }
-        HomeAppSwitcher.builtInOpener = { [weak model] id, unanimated in
-            Task { @MainActor in
-                guard let model else { return }
-                guard model.presentedScreen == nil,
-                      LCZoomCoverState.shared.cover == nil else {
-                    LCNavLog("[LCNav] built-in card open dropped id=%@: a cover stands", id)
-                    return
+        // Raised in the caller's own breath where the caller is
+        // the main thread, which every switcher door is: the
+        // Task hop this used to take cost a runloop or more of
+        // a grown card's still standing frozen over nothing,
+        // and since 2026-12-21 that mount is the whole of the
+        // wait before the hand can scroll the screen it tapped
+        // into (the handoff passes touches through the frame
+        // the screen appears). Off the main thread, should a
+        // door ever ask from there, the hop stands.
+        let openBuiltIn: @MainActor (String, Bool) -> Void = { [weak model] id, unanimated in
+            guard let model else { return }
+            guard model.presentedScreen == nil,
+                  LCZoomCoverState.shared.cover == nil else {
+                LCNavLog("[LCNav] built-in card open dropped id=%@: a cover stands", id)
+                return
+            }
+            LCNavLog("[LCNav] built-in card open id=%@ unanimated=%@",
+                     id, unanimated ? "yes" : "no")
+            // The same cover and the same kept screen the icon
+            // opens; this only names the door in its log.
+            HomeBuiltInScreenKeepAlive.noteEntry("card")
+            let raise = {
+                switch id {
+                case "settings": model.open(.settings)
+                case "sources": model.open(.sources)
+                default: break
                 }
-                LCNavLog("[LCNav] built-in card open id=%@ unanimated=%@",
-                         id, unanimated ? "yes" : "no")
-                // The same cover and the same kept screen the icon
-                // opens; this only names the door in its log.
-                HomeBuiltInScreenKeepAlive.noteEntry("card")
-                let raise = {
-                    switch id {
-                    case "settings": model.open(.settings)
-                    case "sources": model.open(.sources)
-                    default: break
-                    }
-                }
-                if unanimated {
-                    // Under a card already grown to the full screen:
-                    // the icon zoom would be a second entrance
-                    // underneath the first, so the screen simply
-                    // stands, and the switcher's still goes once it
-                    // does. The same transaction the unanimated
-                    // close under the cards takes.
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) { raise() }
-                } else {
-                    raise()
-                }
+            }
+            if unanimated {
+                // Under a card already grown to the full screen:
+                // the icon zoom would be a second entrance
+                // underneath the first, so the screen simply
+                // stands, and the switcher's still goes once it
+                // does. The same transaction the unanimated
+                // close under the cards takes.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { raise() }
+            } else {
+                raise()
+            }
+        }
+        HomeAppSwitcher.builtInOpener = { id, unanimated in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { openBuiltIn(id, unanimated) }
+            } else {
+                Task { @MainActor in openBuiltIn(id, unanimated) }
             }
         }
     }

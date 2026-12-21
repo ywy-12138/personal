@@ -72,6 +72,19 @@ static const CGSize LCLightsButtonHitSize = {32, 44};
 // colour -- a touch further than the 35% that read as nothing on
 // device, still short of washed out.
 static const CGFloat LCTrafficPressLightAlpha = 0.42;
+// The top band's menu lift, ours because a control menu has no
+// platter to lift with (see LCLightsMenuButton): the real capsule
+// grows about its own centre by about what the plain interaction
+// grows its copy elsewhere -- a touch more closed, where 41x22 at
+// the expanded scale barely reads -- and the menu's clear anchor
+// is a thin strip standing this far under the GROWN capsule, so
+// no placement the system picks for it (morphing out of the
+// anchor, or hanging under it with a gap of its own) can reach
+// back over the buttons.
+static const CGFloat LCLightsMenuLiftScaleExpanded = 1.12;
+static const CGFloat LCLightsMenuLiftScaleClosed = 1.18;
+static const CGFloat LCLightsMenuAnchorGap = 12;
+static const CGFloat LCLightsMenuAnchorHeight = 4;
 static const CGFloat LCWindowCornerRadius = 28;
 
 /// This screen's own corner radius, as iOS gives it (the same key the
@@ -427,26 +440,47 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// previews: the same UIMenu -- title, actions, the scale
 /// slider's custom element -- is presented as this button's
 /// primary action, anchored to the button's rect, and the
-/// capsule itself is never lifted, copied or relaid out, so
-/// there is nothing to drop and nothing to walk back on
-/// dismissal. The menu's own rect is the system's to place
-/// and is placed before it is shown -- under the capsule,
-/// with the screen's lower half free below it (the band test
-/// in lightsCapsuleStandsInTopMenuBand), at most a few points
-/// lower than the capsule alone would put it where the safe
-/// area asks -- so whatever place it gets is the place its
-/// first frame already stands in, growing in as a system
-/// menu does rather than travelling there and back.
+/// capsule itself is never copied or relaid out by the system,
+/// so there is nothing of the system's to drop and nothing to
+/// walk back on dismissal. What the band was missing against
+/// the small window -- the capsule growing under the finger,
+/// and a menu clear of the buttons -- is put back on our side
+/// of the presentation, where the geometry is ours to know
+/// before the first frame rather than sampled out of an
+/// animation the system owns: the real capsule springs up
+/// about its own centre with a shadow as the press lands (see
+/// liftLightsCapsuleForTopBandMenu), and this button is not
+/// the capsule's frame any more. Standing over the capsule it
+/// was measured on device to let the menu cover part of the
+/// buttons -- a control menu in the current system morphs out
+/// of its control rather than hanging wholly under it, and a
+/// source half in the unsafe band is not placed from the rect
+/// it was handed in any case. So the anchor is a thin clear
+/// strip wholly below the grown capsule: morph out of it or
+/// hang under it, the menu's top starts at or under the
+/// strip -- where the safe area has a say at all it can only
+/// push a strip this low further down -- never over a
+/// button, and the strip being thin keeps the two placements
+/// a few points apart instead of a capsule's height. The
+/// menu's own rect is still the system's to place and is
+/// placed before it is shown, with the screen's lower half
+/// free below it (the band test in
+/// lightsCapsuleStandsInTopMenuBand), so whatever place it
+/// gets is the place its first frame already stands in.
 /// The button is clear, draws nothing, takes no touches and
-/// exists only while its menu is up, standing exactly over
-/// the capsule's frame so the menu hangs off the capsule the
-/// finger is on. A hand-drawn menu was the alternative and
+/// exists only while its menu is up. A hand-drawn menu was
+/// the alternative and
 /// the worse one: the glass, the rows, the slider's
 /// presentation and the dismissal would all be ours to keep
 /// matching the system's, for a placement this already has.
 ///
-/// The trade, in the band only: no lifted capsule and no
-/// dimming behind the menu, and the finger that long-pressed
+/// The trade, in the band only: the lift is our spring on the
+/// real capsule rather than the system's platter, there is no
+/// dimming behind the menu (a dim of ours could only cover
+/// this window, a bright-edged rectangle in a split half or a
+/// small window at the top, for a look the grown capsule and
+/// the glass menu already carry), and the finger that
+/// long-pressed
 /// cannot slide into the menu to pick, since its touch was
 /// the capsule's -- it lifts and taps, as with any button's
 /// menu. Everywhere else the capsule keeps the plain
@@ -665,9 +699,13 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// ever begins in that band; anywhere else the plain
 /// interaction has the press whole.
 @property(nonatomic) UILongPressGestureRecognizer *lightsMenuLongPress;
-/// That menu's clear anchor button, over the capsule's frame
+/// That menu's clear anchor strip, under the grown capsule
 /// for exactly as long as its menu is up, nil otherwise.
 @property(nonatomic) LCLightsMenuButton *lightsMenuButton;
+/// Whether the capsule stands grown for that menu (see
+/// liftLightsCapsuleForTopBandMenu). Layout reads it: a frame
+/// is never written or compared through the lift's transform.
+@property(nonatomic) BOOL lightsMenuLifted;
 /// Split-screen linkage: while this window fills the screen
 /// because its split partner closed, minimized or shrank to a
 /// small window, the partner's container — so the partner coming
@@ -730,6 +768,7 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 - (void)bounceTrafficLightAtIndex:(NSInteger)index;
 - (void)performTrafficLightActionAtIndex:(NSInteger)index;
 - (void)layoutTrafficLightsAnimated:(BOOL)animated;
+- (void)lc_layoutTrafficLightsAnimated:(BOOL)animated;
 - (void)setLightsExpanded:(BOOL)expanded animated:(BOOL)animated;
 - (void)updateLightsVisibility;
 - (void)dismissLights;
@@ -1379,10 +1418,107 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         && otherGestureRecognizer != self.lightsTapGesture;
 }
 
-/// The band's long press landed: the same menu, as a system
-/// control menu anchored to a clear button standing exactly
-/// over the capsule, so nothing is lifted and nothing moves
-/// (see LCLightsMenuButton for why, and for the trade).
+/// How far the capsule grows for the band's menu, by state.
+- (CGFloat)lightsMenuLiftScale {
+    return self.lightsExpanded ? LCLightsMenuLiftScaleExpanded : LCLightsMenuLiftScaleClosed;
+}
+
+/// The grown capsule, written in one place: the scale about its
+/// centre (a transform, so the glass, dots and glyphs grow as
+/// the one real capsule, live, with no snapshot and no second
+/// blur) and the shadow's path at the bounds it now has.
+- (void)applyLightsMenuLift {
+    if (!self.lightsView) return;
+    CGFloat scale = [self lightsMenuLiftScale];
+    self.lightsView.transform = CGAffineTransformMakeScale(scale, scale);
+    self.lightsView.layer.shadowPath =
+        [UIBezierPath bezierPathWithRoundedRect:self.lightsView.bounds
+                                   cornerRadius:self.lightsView.bounds.size.height / 2].CGPath;
+}
+
+/// The capsule grows as the band's press lands, as the plain
+/// interaction grows its copy everywhere else: at the haptic,
+/// not on the way to it, so a tap, a button's press light and
+/// the closed capsule's expand are never touched by this. One
+/// spring and one shadow fade, both bounded; nothing runs per
+/// frame and nothing is left resident once it is lowered.
+- (void)liftLightsCapsuleForTopBandMenu {
+    if (!self.lightsView || self.lightsMenuLifted) return;
+    self.lightsMenuLifted = YES;
+    // The dot under the finger unlights as it lifts, as under
+    // the interaction's own copy; the tap's fade is a different
+    // path and is left alone by the clear, as always.
+    [self clearTrafficLightPressHighlights];
+    [self.view bringSubviewToFront:self.lightsView];
+    CALayer *layer = self.lightsView.layer;
+    layer.shadowColor = UIColor.blackColor.CGColor;
+    layer.shadowOffset = CGSizeMake(0, 6);
+    layer.shadowRadius = 12;
+    if (UIAccessibilityIsReduceMotionEnabled()) {
+        [self applyLightsMenuLift];
+        layer.shadowOpacity = 0.22;
+        return;
+    }
+    CABasicAnimation *shadow = [CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
+    shadow.fromValue = @(layer.shadowOpacity);
+    shadow.toValue = @0.22;
+    shadow.duration = 0.3;
+    layer.shadowOpacity = 0.22;
+    [layer addAnimation:shadow forKey:@"lcLightsMenuShadow"];
+    [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ [self applyLightsMenuLift]; } completion:nil];
+}
+
+/// And home again, on every way out: the menu ending (a row
+/// picked, a tap outside, rotation taking the presentation
+/// away) hands over the system's own dismissal animator, so
+/// the capsule settles in the menu's own timing instead of
+/// beside it; a presentation the system declined has no
+/// animator and gets the same spring the lift used. The state
+/// is cleared before either runs, and layout holds the
+/// transform out of itself for as long as one stands (see
+/// layoutTrafficLightsAnimated:); the completion
+/// writes identity once more, so an animator that never ran
+/// its animations cannot leave the capsule grown.
+- (void)lowerLightsCapsuleFromTopBandMenuWithAnimator:(id<UIContextMenuInteractionAnimating>)animator {
+    if (!self.lightsMenuLifted) return;
+    self.lightsMenuLifted = NO;
+    CALayer *layer = self.lightsView.layer;
+    CABasicAnimation *shadow = [CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
+    shadow.fromValue = @(layer.shadowOpacity);
+    shadow.toValue = @0;
+    shadow.duration = 0.25;
+    layer.shadowOpacity = 0;
+    [layer addAnimation:shadow forKey:@"lcLightsMenuShadow"];
+    __weak typeof(self) weakSelf = self;
+    void (^changes)(void) = ^{ weakSelf.lightsView.transform = CGAffineTransformIdentity; };
+    void (^finish)(void) = ^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.lightsMenuLifted) return;
+        strongSelf.lightsView.transform = CGAffineTransformIdentity;
+        strongSelf.lightsView.layer.shadowPath = NULL;
+    };
+    if (animator && !UIAccessibilityIsReduceMotionEnabled()) {
+        [animator addAnimations:changes];
+        [animator addCompletion:finish];
+    } else if (UIAccessibilityIsReduceMotionEnabled()) {
+        changes();
+        finish();
+    } else {
+        [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:changes
+                         completion:^(BOOL finished) { finish(); }];
+    }
+}
+
+/// The band's long press landed: the capsule grows where it
+/// stands and the same menu comes up under it, as a system
+/// control menu anchored to a thin clear strip below the
+/// grown capsule, so nothing of the system's is lifted,
+/// clamped or moved (see LCLightsMenuButton for why, and for
+/// the trade).
 - (void)lightsCapsuleLongPressed:(UILongPressGestureRecognizer *)sender {
     if (sender.state != UIGestureRecognizerStateBegan) return;
     if (self.lightsMenuUp || self.lightsMenuButton || !self.lightsView.window) return;
@@ -1393,8 +1529,26 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // own haptic; a menu asked for from code gets none.
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
 
+    // Sorted before the lift, from the resting frame: the
+    // strip stands under where the grown capsule's underside
+    // will be, at the capsule's own x and width, so the menu
+    // keeps the horizontal place it always had. A window too
+    // short to hold the strip under the capsule (a small one
+    // resized to almost nothing at the very top) keeps it
+    // inside its bounds instead -- a source clipped wholly
+    // out of its window is a menu the system may decline, and
+    // a menu a few points high beats no menu.
+    CGRect capsule = self.lightsView.frame;
+    CGFloat liftScale = [self lightsMenuLiftScale];
+    CGFloat grownBottom = CGRectGetMidY(capsule) + CGRectGetHeight(capsule) * liftScale / 2;
+    CGFloat anchorY = MIN(grownBottom + LCLightsMenuAnchorGap,
+                          MAX(CGRectGetHeight(self.view.bounds) - LCLightsMenuAnchorHeight,
+                              CGRectGetMinY(capsule)));
+    CGRect anchor = CGRectMake(CGRectGetMinX(capsule), anchorY,
+                               CGRectGetWidth(capsule), LCLightsMenuAnchorHeight);
+    [self liftLightsCapsuleForTopBandMenu];
     LCLightsMenuButton *button = [LCLightsMenuButton buttonWithType:UIButtonTypeCustom];
-    button.frame = self.lightsView.frame;
+    button.frame = anchor;
     // Clear and touchless, but neither hidden nor faded: it is
     // only the rect the menu hangs off, and a source the system
     // considers off screen is a menu it may decline to present.
@@ -1408,17 +1562,32 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     button.menuWillDisplay = ^{
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
-        LCNavLogF(@"[LCNav] lights menu: control menu up in the top band, capsule %.0f,%.0f %.0fx%.0f safeTop %.0f",
-                  strongSelf.lightsView.frame.origin.x, strongSelf.lightsView.frame.origin.y,
-                  strongSelf.lightsView.frame.size.width, strongSelf.lightsView.frame.size.height,
-                  strongSelf.lightsView.window.safeAreaInsets.top);
+        // The resting capsule, the grown underside and the
+        // strip, in the window's own points: if the menu ever
+        // stands over a button again, this line and a
+        // screenshot say by how much the system placed it
+        // above its anchor, instead of the next round guessing.
+        LCNavLogF(@"[LCNav] lights menu: control menu up in the top band, capsule %.0f,%.0f %.0fx%.0f scale %.2f grownBottom %.0f anchor %.0f,%.0f %.0fx%.0f safeTop %.0f expanded=%@",
+                  capsule.origin.x, capsule.origin.y,
+                  capsule.size.width, capsule.size.height,
+                  liftScale, grownBottom,
+                  anchor.origin.x, anchor.origin.y,
+                  anchor.size.width, anchor.size.height,
+                  strongSelf.lightsView.window.safeAreaInsets.top,
+                  strongSelf.lightsExpanded ? @"yes" : @"no");
         [strongSelf lightsMenuWillDisplay];
     };
     button.menuWillEnd = ^(id<UIContextMenuInteractionAnimating> animator) {
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
-        // Nothing to re-arm, as on the plain path.
+        // Nothing to re-arm, as on the plain path. The capsule
+        // settles in the dismissal's own timing, whichever way
+        // the menu went -- a row that moves the window included:
+        // layout through the move never meets the transform
+        // (see layoutTrafficLightsAnimated:), and this lands it
+        // identity either way.
         strongSelf.lightsMenuUp = NO;
+        [strongSelf lowerLightsCapsuleFromTopBandMenuWithAnimator:animator];
         // The anchor outlives the dismissal it is anchoring,
         // then goes: between menus nothing of this stands in
         // the window, so no snapshot, layout pass or hit test
@@ -1450,6 +1619,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.lightsMenuButton != button || strongSelf.lightsMenuUp) return;
         LCNavLogF(@"[LCNav] lights menu: control menu never displayed, anchor taken back");
+        [strongSelf lowerLightsCapsuleFromTopBandMenuWithAnimator:nil];
         strongSelf.lightsMenuButton = nil;
         [button removeFromSuperview];
     });
@@ -1686,7 +1856,38 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // halves use the same x; the bottom half's y is not
 // stepped down (no status bar above it). The small
 // window's own origin (12, 10) is untouched.
+/// The capsule's layout, with the band menu's lift held out of
+/// it: while the capsule stands grown, its frame is the grown
+/// bounding rect, and comparing or writing a frame through
+/// that transform is how a layout pass under the menu -- the
+/// slider's scene sync, a row moving the window, rotation --
+/// would leave it the wrong size in the wrong place. So the
+/// transform comes off, the resting capsule is laid out
+/// exactly as always, and the lift goes back on at the bounds
+/// it now has. Not lifted, this is the layout and nothing
+/// else, which is every pass but the ones under that one menu.
 - (void)layoutTrafficLightsAnimated:(BOOL)animated {
+    if (!self.lightsView) return;
+    // Judged by the transform itself, not the flag: between
+    // the menu ending and the system's animator running the
+    // settle we handed it, the flag is already down while the
+    // capsule still stands grown, and a row that moves the
+    // window lays out in exactly that beat.
+    CGAffineTransform lift = self.lightsView.transform;
+    if (CGAffineTransformIsIdentity(lift)) {
+        [self lc_layoutTrafficLightsAnimated:animated];
+        return;
+    }
+    self.lightsView.transform = CGAffineTransformIdentity;
+    [self lc_layoutTrafficLightsAnimated:animated];
+    if (self.lightsMenuLifted) {
+        [self applyLightsMenuLift];
+    } else {
+        self.lightsView.transform = lift;
+    }
+}
+
+- (void)lc_layoutTrafficLightsAnimated:(BOOL)animated {
     if (!self.lightsView) return;
     BOOL expanded = self.lightsExpanded;
     CGSize capsuleSize = expanded ? CGSizeMake(80, 32) : CGSizeMake(41, 22);
