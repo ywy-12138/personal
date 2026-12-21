@@ -10,6 +10,62 @@ import Darwin
 
 enum LCEdgeSide { case left, right }
 
+/// Settings > Appearance > Adjust System Animation. The picture,
+/// its corners and its flight into the icon are drawn by iOS's own
+/// zoom either way; all this holds is the input the driver below
+/// feeds that zoom while the finger is down — how fast the screen
+/// shrinks per screen-width of travel, how small it may get, and
+/// how far from the rim a deep pull parks it. Off, the proven
+/// values stand exactly as they did before the sliders existed,
+/// the rim margin a share of the width and all. Read once where a
+/// touch lands, never per frame.
+enum HomeZoomAnimationSettings {
+    static let enabledKey = "LCZoomAnimationCustomEnabled"
+    static let shrinkKey = "LCZoomAnimationShrinkPerWidth"
+    static let minimumScaleKey = "LCZoomAnimationMinimumScale"
+    static let marginKey = "LCZoomAnimationMarginPoints"
+
+    static let defaultShrinkPerWidth: CGFloat = 1.4
+    static let defaultMinimumScale: CGFloat = 0.22
+    /// What the margin slider opens at: the default share below
+    /// on a 402-point phone, near enough.
+    static let defaultMarginPoints: CGFloat = 8
+    static let shrinkRange: ClosedRange<CGFloat> = 0.9...1.8
+    static let minimumScaleRange: ClosedRange<CGFloat> = 0.15...0.45
+    static let marginRange: ClosedRange<CGFloat> = 0...40
+
+    struct Tuning {
+        var shrinkPerWidth: CGFloat
+        var minimumScale: CGFloat
+        /// Nil is the default share of the width, so the switch
+        /// off is the accepted geometry on every glass, not one
+        /// phone's points carried to another.
+        var marginPoints: CGFloat?
+
+        func margin(width: CGFloat) -> CGFloat {
+            marginPoints ?? width * 0.02
+        }
+    }
+
+    static let defaults = Tuning(shrinkPerWidth: defaultShrinkPerWidth,
+                                 minimumScale: defaultMinimumScale,
+                                 marginPoints: nil)
+
+    static var tuning: Tuning {
+        let store = UserDefaults.standard
+        guard store.bool(forKey: enabledKey) else { return defaults }
+        func value(_ key: String, _ fallback: CGFloat,
+                   _ range: ClosedRange<CGFloat>) -> CGFloat {
+            guard let stored = store.object(forKey: key) as? Double else { return fallback }
+            return min(max(CGFloat(stored), range.lowerBound), range.upperBound)
+        }
+        return Tuning(
+            shrinkPerWidth: value(shrinkKey, defaultShrinkPerWidth, shrinkRange),
+            minimumScale: value(minimumScaleKey, defaultMinimumScale, minimumScaleRange),
+            marginPoints: value(marginKey, defaultMarginPoints, marginRange))
+    }
+}
+
 /// The one decision a release makes, said once by the driver
 /// and obeyed by everyone after it. There used to be only a
 /// progress number, and the owner re-judged it: a short fast
@@ -1723,7 +1779,21 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// the fitted room), the far edge only gives back 0.4 of the travel,
     /// and a short pull (under ~15% of the width, scale >0.79) still
     /// springs back.
-    private let shrinkPerWidth: CGFloat = 1.4
+    /// The tuning this touch rides, read where it lands (see
+    /// `HomeZoomAnimationSettings`): a slider moved mid-swipe
+    /// could only make the picture jump under the finger.
+    private var zoomTuning = HomeZoomAnimationSettings.defaults
+    private var shrinkPerWidth: CGFloat { zoomTuning.shrinkPerWidth }
+
+    /// A pinch velocity as the commit lines were tuned against
+    /// it, through the default shrink. The hand that closes is
+    /// the same hand whatever the slider says, so slowing the
+    /// shrink must not quietly demand a harder flick; what the
+    /// system is handed stays the real velocity of the picture
+    /// it is actually holding.
+    private func decisionVelocity(_ velocity: CGFloat) -> CGFloat {
+        velocity * HomeZoomAnimationSettings.defaultShrinkPerWidth / shrinkPerWidth
+    }
     private var hasBegun = false
     private var currentTranslation: CGPoint = .zero
     /// The native pinch-dismiss targets, also called directly with the
@@ -2116,8 +2186,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let delta = travel - armedTravel
         let closes = travel >= width * Self.commitDeepShare
             || (travel >= Self.commitFlickTravel
-                && velocity <= Self.commitFlickVelocity)
-        let flick = delta >= 24 && velocity <= Self.commitFlickVelocity
+                && decisionVelocity(velocity) <= Self.commitFlickVelocity)
+        let flick = delta >= 24 && decisionVelocity(velocity) <= Self.commitFlickVelocity
         let haul = delta >= width * 0.16
         let goesHome = closes && (flick || haul)
         LCNavLog("[LCNav] %@ hold release edge=%@ armedTravel=%.0f travel=%.0f delta=%.0f v=%.2f closes=%@ decision=%@",
@@ -2285,6 +2355,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             return
         }
         guard let window else { return }
+        zoomTuning = HomeZoomAnimationSettings.tuning
         guard isTrackingEnabled else {
             // The entrance is still running. The strip has claimed the
             // touch, so nothing else gets it either; it simply does not
@@ -2602,7 +2673,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // Constant, modest shrink: the screen follows the finger through the
         // translation, and the pivot adds a steady fraction of opposite-side
         // drift for the whole swipe.
-        currentScale = max(0.22, 1 - travel / width * shrinkPerWidth)
+        currentScale = max(zoomTuning.minimumScale, 1 - travel / width * shrinkPerWidth)
         // The system applies the shrink around the pivot and then adds the
         // translation. Left unbounded, translation + pivot push the whole
         // screen off the display halfway through a long swipe, which also
@@ -2752,7 +2823,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private func fittedTranslation(dx: CGFloat, dy: CGFloat, scale: CGFloat,
                                    anchorX: CGFloat, anchorY: CGFloat,
                                    width: CGFloat, height: CGFloat) -> CGPoint {
-        let marginX = width * 0.02
+        let marginX = zoomTuning.margin(width: width)
         let minX = marginX - anchorX * (1 - scale)
         let maxX = (width - anchorX) * (1 - scale) - marginX
         let x = minX <= maxX ? min(max(dx, minX), maxX) : (minX + maxX) / 2
@@ -2867,7 +2938,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                                                          y: (last.point.y - first.point.y) / dt)
                     releaseVelocity = currentVelocity
                 }
-                currentScale = max(0.22, 1 - travel / width * shrinkPerWidth)
+                currentScale = max(zoomTuning.minimumScale, 1 - travel / width * shrinkPerWidth)
                 currentTranslation = fittedTranslation(
                     dx: dx, dy: dy, scale: currentScale,
                     anchorX: anchorX(for: edge, width: width),
@@ -2891,7 +2962,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 let deep = travel >= width * Self.commitDeepShare
                 let committed = deep
                     || (travel >= Self.commitFlickTravel
-                        && currentVelocity <= Self.commitFlickVelocity)
+                        && decisionVelocity(currentVelocity) <= Self.commitFlickVelocity)
                 if committed {
                     outcome = deep ? .deepClose : .flickClose
                     // Home for good: the blurred desktop clears

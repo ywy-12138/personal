@@ -30,6 +30,18 @@ struct AppearanceSettingsView: View {
     /// switcher's ground is blurred either way.
     @AppStorage(HomeWallpaperLayer.zoomBlurKey) private var zoomBackdropBlur = true
 
+    /// The system zoom's input while an edge swipe is down, where
+    /// the switch below allows (see `HomeZoomAnimationSettings`).
+    /// Off until turned on, and off is the defaults whole, so the
+    /// sliders can be left wherever they were tried.
+    @AppStorage(HomeZoomAnimationSettings.enabledKey) private var customZoomAnimation = false
+    @AppStorage(HomeZoomAnimationSettings.shrinkKey)
+    private var zoomShrink = Double(HomeZoomAnimationSettings.defaultShrinkPerWidth)
+    @AppStorage(HomeZoomAnimationSettings.minimumScaleKey)
+    private var zoomMinimumScale = Double(HomeZoomAnimationSettings.defaultMinimumScale)
+    @AppStorage(HomeZoomAnimationSettings.marginKey)
+    private var zoomMargin = Double(HomeZoomAnimationSettings.defaultMarginPoints)
+
     var body: some View {
         List {
             Section {
@@ -59,8 +71,57 @@ struct AppearanceSettingsView: View {
                 }
             }
 
+            Section {
+                Toggle("zc.settings.appearance.zoomAnimation".loc, isOn: $customZoomAnimation)
+                if customZoomAnimation {
+                    zoomSlider("zc.settings.appearance.zoomShrink".loc,
+                               value: $zoomShrink,
+                               in: Double(HomeZoomAnimationSettings.shrinkRange.lowerBound)
+                                   ...Double(HomeZoomAnimationSettings.shrinkRange.upperBound),
+                               step: 0.05,
+                               reading: String(format: "%.2f×", zoomShrink))
+                    zoomSlider("zc.settings.appearance.zoomMinimum".loc,
+                               value: $zoomMinimumScale,
+                               in: Double(HomeZoomAnimationSettings.minimumScaleRange.lowerBound)
+                                   ...Double(HomeZoomAnimationSettings.minimumScaleRange.upperBound),
+                               step: 0.01,
+                               reading: "\(Int((zoomMinimumScale * 100).rounded()))%")
+                    zoomSlider("zc.settings.appearance.zoomMargin".loc,
+                               value: $zoomMargin,
+                               in: Double(HomeZoomAnimationSettings.marginRange.lowerBound)
+                                   ...Double(HomeZoomAnimationSettings.marginRange.upperBound),
+                               step: 1,
+                               reading: "\(Int(zoomMargin.rounded()))pt")
+                }
+            } footer: {
+                Text("zc.settings.appearance.zoomAnimationFooter".loc)
+            }
+
         }
+        .animation(.easeInOut(duration: 0.25), value: customZoomAnimation)
         .navigationTitle("zc.settings.appearance".loc)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// One of the zoom sliders, its reading beside its name, as
+    /// the multitask bar's size sliders stand.
+    private func zoomSlider(_ title: String, value: Binding<Double>,
+                            in range: ClosedRange<Double>, step: Double,
+                            reading: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(title)
+                    .foregroundColor(.primary)
+                Spacer()
+                Text(reading)
+                    .foregroundColor(.secondary)
+                    .font(.caption)
+            }
+            Slider(value: value, in: range, step: step) {
+                Text(title)
+            }
+            .tint(.accentColor)
+        }
+        .padding(.vertical, 4)
     }
 }

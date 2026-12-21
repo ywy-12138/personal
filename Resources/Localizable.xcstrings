@@ -38096,6 +38096,96 @@
         }
       }
     },
+    "zc.settings.appearance.zoomAnimation": {
+      "comment": "Settings > Appearance: switch that reveals sliders for the system zoom's input during an edge swipe.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adjust System Animation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "调整系统动画"
+          }
+        }
+      }
+    },
+    "zc.settings.appearance.zoomAnimationFooter": {
+      "comment": "Settings > Appearance: footer under the Adjust System Animation switch.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The opening and closing animation is always iOS's own zoom. These sliders only change what the edge swipe feeds it while your finger is down. Turned off, the defaults apply: 1.40x, 22%, and a small margin from the edge."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开与返回的动画始终是 iOS 系统 zoom，滑块只改变手指边缘滑动时喂给它的参数。关闭时使用默认值：1.40×、22%、靠边留一小段距离。"
+          }
+        }
+      }
+    },
+    "zc.settings.appearance.zoomShrink": {
+      "comment": "Settings > Appearance: slider for how fast the screen shrinks per screen-width of edge-swipe travel.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shrink Speed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缩小速度"
+          }
+        }
+      }
+    },
+    "zc.settings.appearance.zoomMinimum": {
+      "comment": "Settings > Appearance: slider for the smallest the screen may shrink during an edge swipe.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimum Size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最小大小"
+          }
+        }
+      }
+    },
+    "zc.settings.appearance.zoomMargin": {
+      "comment": "Settings > Appearance: slider for how far from the screen edge a deep edge swipe parks the shrunken screen.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Distance From Edge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "靠边距离"
+          }
+        }
+      }
+    },
     "zc.settings.appearance.homeButtonInApps": {
       "comment": "Settings > Appearance: switch that shows the Home button over the apps zContainer opens.",
       "extractionState": "manual",
