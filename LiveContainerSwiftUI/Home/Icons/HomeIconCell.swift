@@ -82,6 +82,11 @@ struct HomeIconCell: View {
     private var icon: some View {
         let isMergeTarget = !isRecent && model.drag?.mergeTarget == item
         let isFormingGhost = model.folderFormationGhosts.contains { $0.item == item }
+        // Read once, for the wobble below and for the minus badge's hold:
+        // `.held` is exactly the one icon a closing menu lifted, from the
+        // tap on Edit Home Screen until the system hands it back.
+        let jiggleRamp: HomeJiggleRamp = model.jiggleRamp(for: item, isRecent: isRecent)
+        let isBadgeHeldForHandBack: Bool = jiggleRamp == .held
         let button = Button(action: open) {
             HomeIconContent(
                 item: item,
@@ -238,14 +243,39 @@ struct HomeIconCell: View {
                                                               cornerRadius: metrics.iconCornerRadius))
             }
         }
+        // The one badge that waits: the icon whose menu Edit Home Screen
+        // was picked from. This overlay is outside the `contextMenu`
+        // above, so the system neither lifts nor hides it with the icon
+        // -- shown as edit mode starts, it faded in at the icon's place
+        // while the platter was still morphing back over it, and the
+        // platter is the system's own container, presented above
+        // everything here, so no order inside the cell can put the badge
+        // over it:
+        // the part of the badge overlapping the icon read as the badge
+        // slipped under the icon, then back on top as the platter left.
+        // So it is held with the icon's wobble, on the same hand-back
+        // the closing menu's watch already reports (see
+        // `beginEditingAfterMenu`) -- no second timer or poll -- and
+        // fades in on top of the icon the system has just handed back,
+        // which is the first moment anything here can be over it. Every
+        // other badge, and this one in edit mode started any other way,
+        // arrives exactly as before.
         .overlay(alignment: .topLeading) {
-            if model.isEditing && model.isRemovable(item) && !isLifted {
-                HomeMinusBadge(title: title, action: requestRemoval)
-                    .scaleEffect(contentScale)
-                    .position(x: iconLeft + HomeDesign.minusBadgeInset * contentScale, y: HomeDesign.minusBadgeInset * contentScale)
+            Group {
+                if model.isEditing && model.isRemovable(item) && !isLifted && !isBadgeHeldForHandBack {
+                    HomeMinusBadge(title: title, action: requestRemoval)
+                        .scaleEffect(contentScale)
+                        .position(x: iconLeft + HomeDesign.minusBadgeInset * contentScale, y: HomeDesign.minusBadgeInset * contentScale)
+                }
             }
+            // The hand-back is a plain state change in the watch, with no
+            // animation of its own, so the badge's fade is asked for
+            // here, on the hold alone: the same mode change the rest of
+            // the screen's badges arrived with, and nothing else in the
+            // cell is animated by it.
+            .animation(HomeDesign.modeChange, value: isBadgeHeldForHandBack)
         }
-        .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted, seed: jiggleSeed, anchor: iconAnchor, ramp: model.jiggleRamp(for: item, isRecent: isRecent))
+        .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted, seed: jiggleSeed, anchor: iconAnchor, ramp: jiggleRamp)
         // An open folder's icon hides, but its desktop name stays put; the
         // folder's tile only hides its own artwork in HomeFolderIcon.
         .opacity(isLifted || isFormingGhost ? 0 : 1)

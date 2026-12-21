@@ -319,6 +319,23 @@ struct HomeFolderCell: View {
         .accessibilityHidden(true)
     }
 
+    /// How many icons are on their way into this folder right now: the
+    /// dragged ones let go over it and still flying to their places on its
+    /// tile, or none at any other time -- while they are only held over it,
+    /// while a new folder is forming elsewhere, and once the drop has been
+    /// committed and the folder holds them itself. Icons the folder already
+    /// holds don't count, as `folderDropPlaces` counts the places those
+    /// same icons land in, so the tile and the flight agree on the count.
+    private var droppingInCount: Int {
+        guard model.isDroppingIntoFolder, let drag: HomeDrag = model.drag,
+              drag.mergeTarget == item else {
+            return 0
+        }
+        let held: [HomeItem] = folder?.items ?? []
+        let incoming: [HomeItem] = drag.items
+        return incoming.count(where: { (candidate: HomeItem) -> Bool in !held.contains(candidate) })
+    }
+
     /// The icons the tile draws, with the places they take at the shape it's
     /// at: an icon's three by three grid while it's small, as its icon shows
     /// them, and the places of a wide, tall or large tile once it has grown.
@@ -336,9 +353,24 @@ struct HomeFolderCell: View {
         let small = smallRects(in: side)
         // The places the tile holds at the shape it is, from the same table
         // the zoom that opens it uses, so its icons leave and come back to
-        // the places they were showing in.
+        // the places they were showing in. While icons are flying into this
+        // folder the places are the ones the folder will hold once they land,
+        // not the ones it holds yet: only the icons already here are drawn
+        // below (the lifted copies draw the ones on their way in), so an
+        // icon whose place turns into a cluster -- a wide or tall tile's
+        // third as a fourth icon lands beside it, a large nine's ninth as a
+        // tenth does, a large four's fourth as a fifth does -- shrinks into
+        // that cluster's first slot at the same time, rather than staying
+        // large under the incoming icon and jumping small when the drop is
+        // committed. `isDroppingIntoFolder` is set inside the drop's own
+        // `withAnimation(HomeDesign.drop)`, so the rect change rides that
+        // very transaction: no second animation, timer or state, and the
+        // incoming icons' flight and landing are untouched. A count that
+        // crosses no such threshold leaves every place here exactly as it
+        // was, so an ordinary drop into a folder changes nothing.
         let table = HomeFolderPlaces(shape: shown.shape, style: folder?.layoutStyle ?? .four, tileSize: tileSize)
-        let places = table.places(count: items.count)
+        let placeCount: Int = items.count + droppingInCount
+        let places: [HomeFolderPlaces.Place] = table.places(count: placeCount)
         var drawn: [DrawnIcon] = []
 
         for (index, item) in items.enumerated() {

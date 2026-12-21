@@ -419,9 +419,17 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// the platter's centre -- read from the presentation layers,
 /// so it is where the platter is drawn this frame, mid-morph
 /// and all -- keeps the height the capsule had when the menu
-/// was asked for. The clamp is thus cancelled as it animates
-/// in, a point or so a frame, instead of the menu arriving low
-/// and then jumping up; the menu, in the same container, comes
+/// was asked for. The shift is aimed not at where the platter
+/// is measured but at where its own velocity puts it when
+/// this frame is displayed (the link's targetTimestamp):
+/// plain feedback is a frame behind the render, so the menu
+/// sagged by velocity-times-a-frame while the morph ran
+/// fastest and rose back as it slowed -- down, then up, once
+/// per entrance. A container or platter swapped mid-morph is
+/// likewise re-found in the same frame, the shift in force
+/// carried onto it, so no frame stands unheld either. The
+/// clamp is thus cancelled as it animates in, instead of the
+/// menu arriving low and then jumping up; the menu, in the same container, comes
 /// up with the platter and keeps its own spacing to it, so it
 /// stands against the lights; and on dismissal the shift walks
 /// itself back to nothing as the platter morphs into the
@@ -505,6 +513,14 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
     NSArray<NSValue *> *_backdropBases;
     CGFloat _appliedShiftY;
     CGFloat _peakShiftY;
+    /// Last frame's unshifted platter centre and when it was
+    /// sampled: their difference is the morph's velocity, the
+    /// one number the prediction needs. Presentation layers
+    /// are exact interpolation, not noise, so it needs no
+    /// smoothing -- only refusing across a swap or a pause.
+    CGFloat _lastUnshiftedY;
+    CFTimeInterval _lastSampleAt;
+    BOOL _hasSample;
     /// How many times a container left the window soon after
     /// appearing and was looked for again: the highlight's
     /// container being swapped for the menu's must not end the
@@ -567,6 +583,7 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
     _backdropBases = nil;
     _appliedShiftY = 0;
     _peakShiftY = 0;
+    _hasSample = NO;
     _endingAt = 0;
     _containerLosses = 0;
     _didLogMissing = NO;
@@ -574,6 +591,10 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
 }
 
 - (void)step:(CADisplayLink *)link {
+    [self step:link mayResearch:YES];
+}
+
+- (void)step:(CADisplayLink *)link mayResearch:(BOOL)mayResearch {
     CFTimeInterval now = CACurrentMediaTime();
     if (!_container) {
         UIView *found = [self findContainer];
@@ -581,6 +602,12 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
             _container = found;
             _containerBase = found.transform;
             _containerSeenAt = now;
+            // A replacement container starts held by the shift
+            // already in force, before its platter is even
+            // recognised: the frames a swap used to leave
+            // unshifted were the menu dropping, then being
+            // pulled back up once measurement resumed.
+            if (_appliedShiftY) [self applyShiftY:_appliedShiftY];
             LCNavLogF(@"[LCNav] lights menu: container %@ frame %.0f,%.0f %.0fx%.0f in %@ window",
                       NSStringFromClass(found.class), found.frame.origin.x, found.frame.origin.y,
                       found.frame.size.width, found.frame.size.height,
@@ -612,8 +639,14 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
             _platter = nil;
             _backdrops = nil;
             _backdropBases = nil;
-            _appliedShiftY = 0;
+            _hasSample = NO;
+            // _appliedShiftY stands: it is the clamp measured
+            // so far, and the replacement container is held by
+            // it the moment it is found. Look again this very
+            // frame rather than the next -- a frame unheld
+            // mid-morph is exactly the dip being fixed.
             _beganAt = now;
+            if (mayResearch) [self step:link mayResearch:NO];
             return;
         }
         LCNavLogF(@"[LCNav] lights menu: gone, peak shift %.1f, transforms restored", _peakShiftY);
@@ -642,10 +675,15 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
     CGPoint drawn;
     if (_platter.window != window || ![self drawnCenter:&drawn of:_platter in:window]) {
         // The platter left without the container -- the system
-        // swapping the highlight's for the menu's. Look again:
-        // nothing found near the capsule means nothing shifted.
+        // swapping the highlight's for the menu's. Adopt its
+        // replacement this frame, not the next, so the shift
+        // never stands a frame stale mid-morph; nothing found
+        // near the capsule means the shift in force simply
+        // stands until one is.
         _platter = nil;
-        return;
+        _hasSample = NO;
+        [self adoptPlatterIn:_container window:window];
+        if (!_platter || ![self drawnCenter:&drawn of:_platter in:window]) return;
     }
     // Feedback from the transform the container actually has,
     // not the one last applied: if the system's layout resets
@@ -655,7 +693,36 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
     // transform is identity in practice.
     if (!_backdrops.count) [self refreshBackdropsIn:_container window:window];
     CGFloat actual = _container.transform.ty - _containerBase.ty;
-    CGFloat shiftY = actual + [self targetCenterIn:window].y - drawn.y;
+    // Where the platter stands with our shift taken back out,
+    // and where its velocity puts it when this frame reaches
+    // the glass. Cancelling only the measured error left the
+    // correction a frame behind the render: the menu sagged
+    // in proportion to the morph's speed and rose back as it
+    // slowed. One frame of velocity removes that hump whole;
+    // the acceleration left over is a tenth of a point. A
+    // sample is refused across a swap, a pause (the settled
+    // link, the dismissal's first frame) or any interval no
+    // frame rate explains, and the prediction itself is
+    // bounded well under the clamp, so a wild frame can at
+    // worst leave the old plain feedback for one frame.
+    CGFloat unshiftedY = drawn.y - actual;
+    CGFloat predictedY = unshiftedY;
+    CFTimeInterval sampleAt = link.timestamp > 0 ? link.timestamp : now;
+    if (_hasSample) {
+        CFTimeInterval interval = sampleAt - _lastSampleAt;
+        if (interval > 0.001 && interval < 0.05) {
+            CGFloat velocity = (unshiftedY - _lastUnshiftedY) / interval;
+            CFTimeInterval horizon = link.targetTimestamp - now;
+            if (fabs(velocity) < 2000 && horizon > 0) {
+                CGFloat ahead = velocity * MIN(horizon, 0.04);
+                predictedY += MAX(-16, MIN(16, ahead));
+            }
+        }
+    }
+    _lastUnshiftedY = unshiftedY;
+    _lastSampleAt = sampleAt;
+    _hasSample = YES;
+    CGFloat shiftY = [self targetCenterIn:window].y - predictedY;
     if (fabs(shiftY) > LCLightsMenuMaximumShift) {
         // One wild frame -- the platter measured mid-swap --
         // must not end the watch; the frame is skipped and the
@@ -850,6 +917,7 @@ static const CGFloat LCLightsMenuMaximumShift = 88;
     }
     if (!found) return;
     _platter = found;
+    _hasSample = NO;
     // On a second adoption the old backdrops still carry the
     // inverse shift; put them back before their transforms are
     // read as bases again, then re-apply the shift in force so
