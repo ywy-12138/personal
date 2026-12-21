@@ -20,30 +20,14 @@ struct HomeJiggle: ViewModifier {
     var strength = 1.0
     /// The point it tilts around: its icon's center, or a widget's.
     var anchor = UnitPoint.center
-    /// When the wobble started growing from nothing, as a reference date
-    /// interval, or nil for full strength at once. See
-    /// `HomeDesign.jiggleRampDuration`.
-    var rampStart: TimeInterval?
-
-    /// How much of the wobble shows at `time`: nothing at the ramp's
-    /// start, all of it once the ramp is over, eased at both ends in
-    /// between so neither the start nor the arrival has a corner in it.
-    /// Worked out from the same clock as the wobble itself, inside the
-    /// timeline that already redraws every frame while it jiggles, so the
-    /// ramp costs no timer, no state and nothing at all once it is over.
-    private func amplitude(at time: TimeInterval) -> Double {
-        guard let rampStart else { return 1 }
-        let progress = (time - rampStart) / HomeDesign.jiggleRampDuration
-        guard progress > 0 else { return 0 }
-        guard progress < 1 else { return 1 }
-        return progress * progress * (3 - 2 * progress)
-    }
+    /// How much of the wobble may show yet; see `HomeJiggleRamp`.
+    var ramp = HomeJiggleRamp.full
 
     func body(content: Content) -> some View {
         TimelineView(.animation(minimumInterval: nil, paused: !isActive)) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
             let motion = isActive
-                ? HomeJiggleMotion(time: time, seed: seed, strength: strength, amplitude: amplitude(at: time))
+                ? HomeJiggleMotion(time: time, seed: seed, strength: strength, amplitude: ramp.amplitude(at: time))
                 : .rest
             // Only the motion's own change back to rest animates, not every
             // step while it jiggles, nor anything else in the icon.
@@ -108,11 +92,53 @@ struct HomeJiggleMotion: Equatable {
     }
 }
 
+/// How much of an icon's wobble may show yet. The wobble is worked out
+/// from the clock, so an icon switched into it at full strength jumps in
+/// one frame to whatever tilt that moment holds; growing it from nothing
+/// is what keeps that jump out of edit mode started under a closing menu
+/// (see `HomeDesign.jiggleRampDuration`). The icon whose menu it was
+/// needs one step more: the system hides it while its platter is up and
+/// only hands it back, level, as the platter lands, so a ramp started
+/// with the rest of the screen runs unseen underneath and the icon is
+/// revealed already at full wobble -- the same one-frame jump, that
+/// icon's alone. It is held level instead, and its ramp starts at the
+/// hand-back, so what is revealed is exactly what the platter landed.
+enum HomeJiggleRamp: Equatable {
+    /// The whole wobble, as edit mode started any other way has it, and
+    /// as a ramp long over amounts to.
+    case full
+    /// Nothing yet: the icon stands level, waiting for the system to
+    /// hand it back from its closing menu.
+    case held
+    /// Growing from nothing since this reference date interval.
+    case growing(from: TimeInterval)
+
+    /// How much of the wobble shows at `time`: nothing at the ramp's
+    /// start, all of it once the ramp is over, eased at both ends in
+    /// between so neither the start nor the arrival has a corner in it.
+    /// Worked out from the same clock as the wobble itself, inside the
+    /// timeline that already redraws every frame while it jiggles, so the
+    /// ramp costs no timer, no state and nothing at all once it is over.
+    func amplitude(at time: TimeInterval) -> Double {
+        switch self {
+        case .full:
+            return 1
+        case .held:
+            return 0
+        case .growing(let start):
+            let progress = (time - start) / HomeDesign.jiggleRampDuration
+            guard progress > 0 else { return 0 }
+            guard progress < 1 else { return 1 }
+            return progress * progress * (3 - 2 * progress)
+        }
+    }
+}
+
 extension View {
     /// Makes the view jiggle like a Home Screen icon in edit mode while
     /// `isActive` is true, tilting around `anchor`.
     func homeJiggle(isActive: Bool, seed: Int, strength: Double = 1, anchor: UnitPoint = .center,
-                    rampStart: TimeInterval? = nil) -> some View {
-        modifier(HomeJiggle(isActive: isActive, seed: seed, strength: strength, anchor: anchor, rampStart: rampStart))
+                    ramp: HomeJiggleRamp = .full) -> some View {
+        modifier(HomeJiggle(isActive: isActive, seed: seed, strength: strength, anchor: anchor, ramp: ramp))
     }
 }

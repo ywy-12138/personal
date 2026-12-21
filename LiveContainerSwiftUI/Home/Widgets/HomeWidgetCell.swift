@@ -85,7 +85,7 @@ struct HomeWidgetCell: View {
             isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted && !isResizing,
             seed: jiggleSeed,
             strength: HomeWidgetDesign.jiggleStrength(widget.size),
-            rampStart: model.jiggleRampStart
+            ramp: model.jiggleRamp(for: item)
         )
         .opacity(isLifted ? 0 : 1)
         .animation(nil, value: isLifted)

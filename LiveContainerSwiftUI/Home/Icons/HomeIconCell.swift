@@ -245,7 +245,7 @@ struct HomeIconCell: View {
                     .position(x: iconLeft + HomeDesign.minusBadgeInset * contentScale, y: HomeDesign.minusBadgeInset * contentScale)
             }
         }
-        .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted, seed: jiggleSeed, anchor: iconAnchor, rampStart: model.jiggleRampStart)
+        .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted, seed: jiggleSeed, anchor: iconAnchor, ramp: model.jiggleRamp(for: item, isRecent: isRecent))
         // An open folder's icon hides, but its desktop name stays put; the
         // folder's tile only hides its own artwork in HomeFolderIcon.
         .opacity(isLifted || isFormingGhost ? 0 : 1)

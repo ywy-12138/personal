@@ -122,6 +122,20 @@ final class HomeScreenModel {
     /// started under a closing menu sets it; once the ramp is over it
     /// simply means full strength, so nothing has to clear it.
     var jiggleRampStart: TimeInterval?
+    /// The icon whose long-press menu Edit Home Screen was picked from,
+    /// while that menu is closing or its own ramp is still growing, and
+    /// whether the menu was its place among the dock's recent apps rather
+    /// than its own icon -- the two show the same item, and only the one
+    /// the system lifted is hidden under the platter. The system hands
+    /// that icon back level only as the platter lands, well after the
+    /// rest of the screen started growing its wobble, so it is held level
+    /// and grows its own from the hand-back (`menuJiggleRampStart`, nil
+    /// until then); see `HomeJiggleRamp`. Cleared when edit mode ends, so
+    /// a hold the closing menu outlived can never still an icon in a
+    /// later edit mode.
+    var menuJiggleItem: HomeItem?
+    var menuJiggleIsRecent = false
+    var menuJiggleRampStart: TimeInterval?
     /// Which Edit Home Screen the background watch belongs to, so an old
     /// one finishing late cannot release a newer menu's actions.
     @ObservationIgnored var menuEditToken = 0

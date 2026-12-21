@@ -18,6 +18,11 @@ struct HomeAppMenu: View {
     /// Whether it's the menu of a recent app in the iPad's dock, whose
     /// settings zoom out of its place there.
     var isRecent = false
+    /// The icon this menu was lifted from, so Edit Home Screen knows which
+    /// icon the system is hiding under the platter and can hold its wobble
+    /// level until the hand-back. Nil where the menu has no Edit Home
+    /// Screen, as in search.
+    var homeItem: HomeItem?
 
     @Environment(HomeScreenModel.self) private var model
     @Environment(\.prefersDarkAppIcons) private var darkModeIcon
@@ -71,7 +76,9 @@ struct HomeAppMenu: View {
 
         Section {
             if showsEditHomeScreen {
-                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
+                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
+                    model.beginEditingAfterMenu(item: homeItem, isRecent: isRecent)
+                }
             }
             if !app.uiIsShared {
                 Button("zc.home.removeApp".loc, systemImage: "minus.circle", role: .destructive, action: requestRemoval)

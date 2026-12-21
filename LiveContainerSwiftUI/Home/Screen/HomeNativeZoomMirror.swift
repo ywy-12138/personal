@@ -833,6 +833,9 @@ final class HomeNativeZoomMirror {
         // window, touches not cancelled in the view, nothing delayed.
         gesture.cancelsTouchesInView = false
         gesture.delaysTouchesBegan = false
+        // Named, so the section index's veto bypass can answer for
+        // this one recognizer and no other (see `AppsSectionIndexEdge`).
+        gesture.name = AppsSectionIndexEdge.driverRecognizerName
         gesture.delegate = gestureDelegate
         gesture.isTrackingEnabled = edgeInteractionEnabled
         gesture.diagnosticLabel = diagnosticLabel
@@ -1640,9 +1643,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// This touch landed on the right rim of Settings > Apps while
     /// the system's section index of letters stood there (see
     /// `AppsSectionIndexEdge`): the rim was claimed wider for it,
-    /// and `touchesMoved` asks it for the ordinary angle, with inboard slop
-    /// before beginning, so a tap on a letter or a scrub down the
-    /// letters is the index's alone.
+    /// its hit chain may not veto this driver, and
+    /// `touchesMoved` asks it for the ordinary page's angle
+    /// alone, so a tap on a letter or a scrub down the letters
+    /// is the index's, and a swipe across is the driver's.
     private var startOverSectionIndex = false
     /// The letters are showing, and this is Settings' own driver:
     /// named as well as counted, so a Settings kept alive for the
@@ -1686,6 +1690,14 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private var indexDiagMaxInboard: CGFloat = 0
     private var indexDiagDyAtMax: CGFloat = 0
     private var indexDiagMoves = 0
+    /// What this index touch landed on, and the chain recognizers
+    /// stopped when it plainly came across (see
+    /// `AppsSectionIndexEdge`): restored whole in `clearTracking`,
+    /// the one door every exit of a touch already goes through —
+    /// ended, cancelled, reset, abandoned, cards — so no path can
+    /// leave the list's own recognizers off.
+    private weak var indexHitView: UIView?
+    private var indexStoppedRecognizers: [UIGestureRecognizer] = []
 
     private func logSectionIndexRefusal(_ how: String) {
         guard startOverSectionIndex, !hasBegun else { return }
@@ -1751,6 +1763,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private func clearTracking() {
         trackedTouch = nil
         samples.removeAll()
+        // The letters' chain back exactly as it stood, whichever
+        // exit this was; only what we stopped, never a recognizer
+        // that was already off.
+        for recognizer in indexStoppedRecognizers { recognizer.isEnabled = true }
+        indexStoppedRecognizers = []
+        indexHitView = nil
     }
 
     // MARK: The hold that opens the app switcher
@@ -2225,6 +2243,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         reportedPoint = point
         hasLocation = true
         startOverSectionIndex = false
+        indexHitView = nil
         indexDiagMaxInboard = 0
         indexDiagDyAtMax = 0
         indexDiagMoves = 0
@@ -2266,7 +2285,30 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // marked, so only a swipe across ever
                 // takes it from the index (see `AppsSectionIndexEdge`).
                 startEdge = .right
+                // The wide rim above is the letters' witnesses';
+                // the arbitration bypass is wider on purpose — any
+                // Settings right edge while the typed path says
+                // Apps — so a counter left at zero by a parked
+                // hierarchy, or a depth read off some other stack
+                // in this window, cannot leave the fix unentered,
+                // which is how earlier rounds changed nothing on
+                // device. An app's settings pushed over Apps gets
+                // it too, harmlessly: the gate is the ordinary
+                // page's own, and the chain is only stopped once a
+                // hand has plainly come across, then restored.
                 startOverSectionIndex = appsSectionIndexShowing
+                    || (diagnosticLabel == "settings"
+                        && SettingsNavigationStore.shared.path.last == .apps)
+                if startOverSectionIndex, let hitView = touch.view {
+                    indexHitView = hitView
+                    // Before this touch can be arbitrated: the hit
+                    // chain may not veto this driver (see
+                    // `AppsSectionIndexEdge`). Once per class; the
+                    // chain line says who was already driving.
+                    AppsSectionIndexEdge.allowDriverToBegin(over: hitView)
+                    LCNavLog("[LCNav] apps index touch-down chain: %@",
+                             AppsSectionIndexEdge.describedChain(over: hitView))
+                }
             } else {
                 return
             }
@@ -2365,22 +2407,22 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // scroll on this very rim, and a scrub down the
             // letters is that scroll: its dy grows by hundreds
             // while its inboard drift stays a thumb's few points,
-            // so the same angle refuses it whole. What the index
-            // keeps over an ordinary page is only slop, and only
-            // inboard: the outermost 18 points -- the glass rim a
-            // swipe home starts on, inboard of nothing the
-            // letters need a tap from -- are the driver's on the
-            // ordinary terms entire (3 points), the rest of the
-            // claimed 54 asks 8, so a letter tapped or pressed
-            // with a settling thumb never begins a shrink. Last,
-            // the arc's rescue: 28 points plainly inboard at
-            // better than 0.55 of the vertical is a hand coming
-            // across however it started -- a scrub that drifted
-            // 28 inboard has travelled far past 51 down the
-            // letters by then and still refuses. A tap moves
-            // none of these; the index is never touched, delayed
-            // or required to fail, so its scrub and haptics stay
-            // the system's while any of this is being decided.
+            // so the same angle refuses it whole. The inboard
+            // slop this page used to ask on top (8 points, 3 on
+            // the outermost 18) is gone: it was the last way this
+            // rim differed from an ordinary page's in the hand,
+            // and the audit that found the veto and the failure
+            // requirement (see `AppsSectionIndexEdge`) left it
+            // with nothing to protect — a letter tapped moves
+            // less than the ordinary 3, exactly as a row tapped
+            // at any other rim does. What stays is the arc's
+            // rescue: 28 points plainly inboard at better than
+            // 0.55 of the vertical is a hand coming across however
+            // it started -- a scrub that drifted 28 inboard has
+            // travelled far past 51 down the letters by then and
+            // still refuses. Until one of these is true the index
+            // is never touched, delayed or required to fail, so
+            // its scrub and haptics stay the system's whole.
             if startOverSectionIndex {
                 if !hasBegun {
                     indexDiagMoves += 1
@@ -2389,8 +2431,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                         indexDiagDyAtMax = dy
                     }
                 }
-                let slop: CGFloat = startPoint.x >= width - 18 ? 3 : 8
-                isHorizontal = (dx < -slop && abs(dx) > abs(dy) * 0.8)
+                isHorizontal = (dx < -3 && abs(dx) > abs(dy) * 0.8)
                     || (dx < -28 && abs(dx) > abs(dy) * 0.55)
             } else {
                 isHorizontal = dx < -3 && abs(dx) > abs(dy) * 0.8
@@ -2517,7 +2558,28 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // event changes nothing in the hierarchy, exactly as
             // Settings' began never has, and there is nothing left
             // to flush or to disguise.
+            if startOverSectionIndex, let indexHitView {
+                // The hand has plainly come across, and only now:
+                // the letters' chain stopped for the rest of this
+                // touch, so a failure requirement held by any of
+                // it cannot keep this driver in `.possible`, and
+                // the list stops scrubbing under the picture (see
+                // `AppsSectionIndexEdge`). Restored in
+                // `clearTracking`, every exit alike.
+                indexStoppedRecognizers = AppsSectionIndexEdge.stopCompetingRecognizers(
+                    over: indexHitView, driver: self,
+                    systemPinch: systemPinch, event: event)
+            }
             if state == .possible { state = .began }
+            if startOverSectionIndex {
+                // The line that convicts whatever is left: began
+                // (1) is the swipe working, failed (5) a veto
+                // still standing somewhere, possible (0) a
+                // requirement still holding — never again a
+                // driver silently `hasBegun` over a dead state.
+                LCNavLog("[LCNav] apps index driver state after began=%d moves=%d maxInboard=%.0f",
+                         state.rawValue, indexDiagMoves, indexDiagMaxInboard)
+            }
         } else if state == .began || state == .changed {
             state = .changed
         }

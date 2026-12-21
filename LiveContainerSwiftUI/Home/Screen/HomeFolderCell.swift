@@ -186,7 +186,7 @@ struct HomeFolderCell: View {
             .homeJiggle(
                 isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted,
                 seed: jiggleSeed,
-                rampStart: model.jiggleRampStart
+                ramp: model.jiggleRamp(for: item)
             )
             .opacity(isLifted ? 0 : 1)
             .animation(nil, value: isLifted)

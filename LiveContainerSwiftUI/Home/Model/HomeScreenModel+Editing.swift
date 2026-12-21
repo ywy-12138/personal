@@ -43,10 +43,31 @@ extension HomeScreenModel {
     /// committed and its actions fading (`HomeDesign.menuEditDelay`), the
     /// ramp (`HomeDesign.jiggleRampDuration`) removes the snap at any
     /// point in the close, and the container is still watched, but only
-    /// in the background and only to know when the menus may go empty:
-    /// changing a closing menu crashes UIKit, so their actions are kept
-    /// until it has really gone.
-    func beginEditingAfterMenu() {
+    /// in the background, to know when the menus may go empty -- changing
+    /// a closing menu crashes UIKit, so their actions are kept until it
+    /// has really gone -- and when the pressed icon is handed back.
+    ///
+    /// The one icon the shared ramp cannot cover is `item`, the one whose
+    /// menu it was. The system hides it for as long as its platter is up
+    /// and hands it back level only as the platter lands -- after the
+    /// ramp the rest of the screen grew through is most or all of the way
+    /// over -- so its ramp ran unseen and it was revealed in one frame at
+    /// whatever full-strength tilt that moment held, its name and badge
+    /// with it, against a platter that had landed level: one hard shake,
+    /// that icon's alone, and then the ordinary wobble. Nothing about the
+    /// timing was wrong for the icons that could be seen, so nothing is
+    /// slowed down: that icon alone is held level (`HomeJiggleRamp.held`,
+    /// which is also exactly what the platter is landing on, badge and
+    /// all) and the background watch already running below starts its
+    /// own ramp when the watch sees the container gone, which is the
+    /// hand-back as far as anything outside the system can tell: the
+    /// platter is the container's, so the icon cannot be the system's
+    /// to hide once the container is out of the window, hidden or faded
+    /// away. A container the system lingers over after revealing the
+    /// icon would leave it level that much longer, to the watch's cap at
+    /// the worst; the log below says which it was on the device. No
+    /// second timer or poll exists for this.
+    func beginEditingAfterMenu(item: HomeItem?, isRecent: Bool = false) {
         guard !isEditing else {
             return
         }
@@ -62,6 +83,12 @@ extension HomeScreenModel {
         // it: the actions anyone sees do not change at any point in the
         // close, which is the whole of what UIKit asks.
         keepsClosingMenuActions = true
+        // Held from the tap, not from edit mode starting: the icon must
+        // never have a frame of wobble for the platter to land against,
+        // whatever order the updates below arrive in.
+        menuJiggleItem = item
+        menuJiggleIsRecent = isRecent
+        menuJiggleRampStart = nil
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: HomeDesign.menuEditDelay)
             guard let self, token == menuEditToken else {
@@ -70,16 +97,30 @@ extension HomeScreenModel {
             jiggleRampStart = Date().timeIntervalSinceReferenceDate
             beginEditing()
             let editingAt = Int((CACurrentMediaTime() - tappedAt) * 1000)
-            // The background watch: nothing on screen waits for it. A
-            // look every 32ms, only until the container leaves or about
-            // a second and a half has passed since the tap, so a container
-            // the system keeps can never hold the menus' actions for good.
+            // The background watch: nothing on screen waits for it but
+            // the pressed icon's own wobble, which is the point. A look
+            // every 32ms, only until the container leaves or about a
+            // second and a half has passed since the tap, so a container
+            // the system keeps can never hold the menus' actions -- or
+            // that icon level -- for good. A container kept in the window
+            // but hidden or faded to nothing is drawing no platter just
+            // the same, so it counts as gone rather than holding the
+            // icon still to the cap. The fade is read from the
+            // presentation layer, never the model: a fade the system
+            // animates puts the model at nothing the moment the close
+            // begins, and taking that for the hand-back would start the
+            // ramp under a platter still landing, which is the fault
+            // itself. What is drawn is what counts.
+            func containerIsGone(_ container: UIView) -> Bool {
+                container.window == nil || container.isHidden
+                    || (container.layer.presentation() ?? container.layer).opacity < 0.01
+            }
             var containerGoneAt: Int?
             if let container {
-                while container.window != nil, CACurrentMediaTime() - tappedAt < 1.6 {
+                while !containerIsGone(container), CACurrentMediaTime() - tappedAt < 1.6 {
                     try? await Task.sleep(for: .milliseconds(32))
                 }
-                if container.window == nil {
+                if containerIsGone(container) {
                     containerGoneAt = Int((CACurrentMediaTime() - tappedAt) * 1000)
                 }
             } else {
@@ -92,15 +133,25 @@ extension HomeScreenModel {
             guard token == menuEditToken else {
                 return
             }
+            // The hand-back, or the cap or fixed hold standing in for one
+            // that could not be watched: the pressed icon grows its
+            // wobble from the level it was revealed at, over the same
+            // ramp the rest of the screen used. Only while its hold is
+            // still the one in force -- edit mode ending clears it, and
+            // a late watch must not still or restart anything then.
+            if menuJiggleItem == item, item != nil {
+                menuJiggleRampStart = Date().timeIntervalSinceReferenceDate
+            }
             keepsClosingMenuActions = false
             // The numbers the next round would otherwise have to guess at:
             // when edit mode actually started, and when the container the
             // old code waited for really left -- the difference is exactly
             // the slowness that was reported.
-            LCNavLog("[LCNav] edit-after-menu: editing at %dms, jiggle ramp %.2fs, container %@, menu actions released at %dms",
+            LCNavLog("[LCNav] edit-after-menu: editing at %dms, jiggle ramp %.2fs, container %@, pressed icon %@ held level until now and ramping from level, menu actions released at %dms",
                      editingAt, HomeDesign.jiggleRampDuration,
                      containerGoneAt.map { "gone at \($0)ms" }
                          ?? (container == nil ? "not found" : "still in window at the cap"),
+                     item?.id ?? "unknown",
                      Int((CACurrentMediaTime() - tappedAt) * 1000))
         }
     }
@@ -129,6 +180,19 @@ extension HomeScreenModel {
             }
         }
         return nil
+    }
+
+    /// How much of `item`'s wobble may show yet: the screen's shared ramp
+    /// for every icon but the one a closing menu lifted, which is held
+    /// level until the system hands it back and grows its own from there
+    /// (see `beginEditingAfterMenu`). A recent app and the app's own icon
+    /// are the same item in two places, so which place the menu came from
+    /// is part of the match; the other place wobbles with the screen.
+    func jiggleRamp(for item: HomeItem, isRecent: Bool = false) -> HomeJiggleRamp {
+        if item == menuJiggleItem, isRecent == menuJiggleIsRecent {
+            return menuJiggleRampStart.map { HomeJiggleRamp.growing(from: $0) } ?? .held
+        }
+        return jiggleRampStart.map { HomeJiggleRamp.growing(from: $0) } ?? .full
     }
 
     /// Ends edit mode, as Done or a tap on the wallpaper do. An icon still
@@ -189,6 +253,12 @@ extension HomeScreenModel {
         if let openFolderID {
             finishRenaming(openFolderID)
         }
+        // The pressed icon's hold ends with edit mode whatever the closing
+        // menu's watch still has to say, so it can never stand an icon
+        // still in a later edit mode; the watch itself goes on, since the
+        // menus' actions are still its to release.
+        menuJiggleItem = nil
+        menuJiggleRampStart = nil
         withAnimation(HomeDesign.modeChange) {
             isEditing = false
         }

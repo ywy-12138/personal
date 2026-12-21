@@ -27,7 +27,7 @@ struct HomeIconMenu: View {
             switch item {
             case .app:
                 if let app {
-                    HomeAppMenu(app: app, showsEditHomeScreen: true, isRecent: isRecent)
+                    HomeAppMenu(app: app, showsEditHomeScreen: true, isRecent: isRecent, homeItem: item)
                 }
             case .folder(let id):
                 if model.isFourPlaceFolder(item) {
@@ -46,13 +46,19 @@ struct HomeIconMenu: View {
                 Button("zc.home.dissolveFolder".loc, systemImage: "rectangle.split.2x2") {
                     model.requestRemoval(of: item)
                 }
-                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
+                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
+                    model.beginEditingAfterMenu(item: item, isRecent: isRecent)
+                }
             case .settings, .sources:
-                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
+                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
+                    model.beginEditingAfterMenu(item: item, isRecent: isRecent)
+                }
             case .blank:
                 EmptyView()
             case .widget:
-                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
+                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
+                    model.beginEditingAfterMenu(item: item, isRecent: isRecent)
+                }
                 Button("zc.widget.remove".loc, systemImage: "minus.circle", role: .destructive) {
                     model.requestRemoval(of: item)
                 }
