@@ -1,5 +1,9 @@
 name: Xcode - Build
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 on: 
   push:
   pull_request:
@@ -13,7 +17,8 @@ on:
 jobs:
   build:
     name: Build using xcodebuild command
-    runs-on: macos-15
+    runs-on: macos-26
+    timeout-minutes: 30
     env:
       scheme: LiveContainer
       ipa: personal.ipa
