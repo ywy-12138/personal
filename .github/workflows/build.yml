@@ -17,7 +17,7 @@ on:
 jobs:
   build:
     name: Build using xcodebuild command
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     env:
       scheme: LiveContainer
