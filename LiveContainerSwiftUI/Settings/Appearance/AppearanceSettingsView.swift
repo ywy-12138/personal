@@ -76,21 +76,21 @@ struct AppearanceSettingsView: View {
                 if customZoomAnimation {
                     zoomSlider("zc.settings.appearance.zoomShrink".loc,
                                value: $zoomShrink,
-                               in: Double(HomeZoomAnimationSettings.shrinkRange.lowerBound)
-                                   ...Double(HomeZoomAnimationSettings.shrinkRange.upperBound),
+                               in: (Double(HomeZoomAnimationSettings.shrinkRange.lowerBound)
+                                                          ...Double(HomeZoomAnimationSettings.shrinkRange.upperBound)),
                                step: 0.05,
                                reading: String(format: "%.2f×", zoomShrink))
                     zoomSlider("zc.settings.appearance.zoomMinimum".loc,
                                value: $zoomMinimumScale,
-                               in: Double(HomeZoomAnimationSettings.minimumScaleRange.lowerBound)
-                                   ...Double(HomeZoomAnimationSettings.minimumScaleRange.upperBound),
+                               in: (Double(HomeZoomAnimationSettings.minimumScaleRange.lowerBound)
+                                   ...Double(HomeZoomAnimationSettings.minimumScaleRange.upperBound)),
                                step: 0.01,
                                reading: "\(Int((zoomMinimumScale * 100).rounded()))%")
                     zoomSlider("zc.settings.appearance.zoomMargin".loc,
                                value: $zoomMargin,
-                               in: Double(HomeZoomAnimationSettings.marginRange.lowerBound)
-                                   ...Double(HomeZoomAnimationSettings.marginRange.upperBound),
-                               step: 1,
+                               in: (Double(HomeZoomAnimationSettings.marginRange.lowerBound)
+                                   ...Double(HomeZoomAnimationSettings.marginRange.upperBound)),
+                             step: 1,
                                reading: "\(Int(zoomMargin.rounded()))pt")
                 }
             } footer: {
