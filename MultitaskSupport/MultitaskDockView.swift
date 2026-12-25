@@ -844,7 +844,7 @@ class AppInfoProvider {
                 // asked (its shared instance sets up an audio session, which
                 // the plain entrance also only reaches for a hidden window).
                 let inPiP = (targetView.isHidden || targetView.alpha < 0.1)
-                    && decorated.map { PiPManager.shared!.isPiP(withDecoratedVC: $0) } == true
+                    && decorated.map { PiPManager.shared?.isPiP(withDecoratedVC: $0) } == true
                 if #available(iOS 18.0, *),
                    let decoratedVC = decorated,
                    decoratedVC.isMaximized, !inPiP,
@@ -911,8 +911,8 @@ class AppInfoProvider {
             view.layer.removeAllAnimations()
             view.isHidden = true
             view.transform = .identity
-            let pipManager = PiPManager.shared!
-            if let decoratedVC, pipManager.isPiP(withDecoratedVC: decoratedVC) {
+            if let decoratedVC, let pipManager = PiPManager.shared,
+               pipManager.isPiP(withDecoratedVC: decoratedVC) {
                 bringViewToFront(view, in: window)
                 pipManager.stopPiP()
                 return

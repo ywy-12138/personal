@@ -107,15 +107,25 @@ static const CGFloat ResizeHandleWindowCornerRadius = 28.0;
     self.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
     Class pillClass = ResizeGrabberPillClass();
     if (pillClass) {
-        id settings = [NSClassFromString(@"MTLumaDodgePillSettings") sharedInstance];
-        _pill = (UIView<LCLumaDodgePill> *)[(id<LCLumaDodgePill>)[pillClass alloc] initWithFrame:CGRectZero settings:settings graphicsQuality:ResizeGrabberGraphicsQualityLow];
-        [_pill setStyle:ResizeGrabberStyleThin];
-        if ([_pill respondsToSelector:@selector(setBackgroundLumninanceObserver:)]) {
-            [_pill setBackgroundLumninanceObserver:self];
+        // Private MaterialKit view, created for every window and
+        // only visible in a small one: a changed initializer or
+        // style setter in a point release must fall back to the
+        // drawn arc below, not crash the window open.
+        @try {
+            id settings = [NSClassFromString(@"MTLumaDodgePillSettings") sharedInstance];
+            _pill = (UIView<LCLumaDodgePill> *)[(id<LCLumaDodgePill>)[pillClass alloc] initWithFrame:CGRectZero settings:settings graphicsQuality:ResizeGrabberGraphicsQualityLow];
+            [_pill setStyle:ResizeGrabberStyleThin];
+            if ([_pill respondsToSelector:@selector(setBackgroundLumninanceObserver:)]) {
+                [_pill setBackgroundLumninanceObserver:self];
+            }
+            _pill.userInteractionEnabled = NO;
+            [self addSubview:_pill];
+        } @catch (NSException *exception) {
+            [_pill removeFromSuperview];
+            _pill = nil;
         }
-        _pill.userInteractionEnabled = NO;
-        [self addSubview:_pill];
-    } else {
+    }
+    if (!_pill) {
         // Without the material, a gray stroke along the same curve.
         _arcLayer = [CAShapeLayer layer];
         _arcLayer.fillColor = nil;
@@ -153,7 +163,10 @@ static const CGFloat ResizeHandleWindowCornerRadius = 28.0;
     CGFloat side = 0;
     UIBezierPath *path = [ResizeHandleView grabberPathForCornerRadius:ResizeHandleWindowCornerRadius side:&side];
     _side = side;
-    [_pill setCustomPillShapePath:path animated:NO];
+    @try {
+        [_pill setCustomPillShapePath:path animated:NO];
+    } @catch (NSException *exception) {
+    }
     _arcLayer.path = path.CGPath;
     [self setNeedsLayout];
 }
@@ -168,8 +181,13 @@ static const CGFloat ResizeHandleWindowCornerRadius = 28.0;
 /// As SpringBoard's grabber: white over dark, black over light, gray while
 /// it can't tell.
 - (void)lumaDodgePillDidDetectBackgroundLuminanceChange:(UIView<LCLumaDodgePill> *)pill {
-    NSInteger luminance = [pill backgroundLuminance];
-    [pill setStyle:luminance == ResizeGrabberLuminanceLight ? ResizeGrabberStyleBlack : luminance == ResizeGrabberLuminanceDark ? ResizeGrabberStyleWhite : ResizeGrabberStyleGray];
+    if (![pill respondsToSelector:@selector(backgroundLuminance)]
+        || ![pill respondsToSelector:@selector(setStyle:)]) return;
+    @try {
+        NSInteger luminance = [pill backgroundLuminance];
+        [pill setStyle:luminance == ResizeGrabberLuminanceLight ? ResizeGrabberStyleBlack : luminance == ResizeGrabberLuminanceDark ? ResizeGrabberStyleWhite : ResizeGrabberStyleGray];
+    } @catch (NSException *exception) {
+    }
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {

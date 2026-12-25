@@ -93,6 +93,13 @@ private enum UIKitListMargins {
             return nil
         }
         let side = side(width: width, in: window)
+        // A probe that measured nothing (or a window that is not the
+        // page's own) must not be handed on: a zero content margin
+        // stretches the inset grouped cards edge to edge and reads
+        // as a plain list. Nil keeps SwiftUI's own margins instead.
+        guard side >= 8, side < width / 4 else {
+            return nil
+        }
         return (side + underSidebar(width: width, in: window), side)
     }
 
@@ -118,7 +125,12 @@ private enum UIKitListMargins {
         list.layoutIfNeeded()
         let side = max(Double(list.layoutMargins.left - window.safeAreaInsets.left), 0)
         list.removeFromSuperview()
-        sides[width] = side
+        // Only a plausible measurement is kept for the width; a failed
+        // probe is asked again on the next page instead of standing
+        // for the whole run.
+        if side >= 8, side < width / 4 {
+            sides[width] = side
+        }
         return side
     }
 

@@ -361,6 +361,11 @@ struct NCSourcesView: View {
                 NCSourceManageView()
             }
         }
+        // As in Settings: the pushed app/version pages and the manage
+        // sheet name their inset grouped cards rather than trusting
+        // the automatic style (plain on iOS 27.3.1). The Downloads
+        // segment names .plain itself, closer in, and keeps it.
+        .listStyle(.insetGrouped)
     }
 
     // MARK: - Segments / chips

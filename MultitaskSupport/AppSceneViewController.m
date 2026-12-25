@@ -79,6 +79,9 @@
     // init extension
     NSError* error = nil;
     _extension = [NSExtension extensionWithIdentifier:LCUtils.liveProcessBundleIdentifier error:&error];
+    if(!_extension && !error) {
+        error = [NSError errorWithDomain:@"LiveProcess" code:3 userInfo:@{NSLocalizedDescriptionKey: @"LiveProcess extension not found"}];
+    }
     if(error) {
         [delegate appSceneVC:self didInitializeWithError:error];
         return nil;
@@ -87,10 +90,13 @@
     
     NSExtensionItem *item = [NSExtensionItem new];
     NSMutableArray* bookmarks = [NSMutableArray array];
+    // A nil value in a dictionary literal is an instant crash
+    // before the window even stands; blank strings fail later
+    // and visibly instead.
     NSMutableDictionary *userInfo = @{
-        @"hostUrlScheme": NSUserDefaults.lcAppUrlScheme,
-        @"selected": _bundleId,
-        @"selectedContainer": _dataUUID,
+        @"hostUrlScheme": NSUserDefaults.lcAppUrlScheme ?: @"",
+        @"selected": _bundleId ?: @"",
+        @"selectedContainer": _dataUUID ?: @"",
         @"bookmarks": bookmarks,
         @"lcHomePath": NSHomeDirectory(),
     }.mutableCopy;
@@ -117,7 +123,9 @@
     }
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"LCSharePrivateDataWithLiveProcess"]) {
         NSData* bookmarkData = [docURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
-        [bookmarks addObject:bookmarkData];
+        if(bookmarkData) {
+            [bookmarks addObject:bookmarkData];
+        }
     } else {
         bool isSharedApp = false;
         NSBundle* bundle = [LCSharedUtils findBundleWithBundleId:bundleId isSharedAppOut:&isSharedApp];
@@ -125,12 +133,18 @@
         if (!isSharedApp) {
             NSURL *dataURL = [docURL URLByAppendingPathComponent:[NSString stringWithFormat:@"Data/Application/%@", dataUUID]];
             NSURL *tweaksURL = [docURL URLByAppendingPathComponent:@"Tweaks"];
-            [bookmarks addObject:[bundle.bundleURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0]];
+            NSData* bundleBookmark = [bundle.bundleURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
+            if(bundleBookmark) {
+                [bookmarks addObject:bundleBookmark];
+            }
             NSData* containerBookmark = [dataURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
             if(containerBookmark) {
                 [bookmarks addObject:containerBookmark];
             }
-            [bookmarks addObject:[tweaksURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0]];
+            NSData* tweaksBookmark = [tweaksURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
+            if(tweaksBookmark) {
+                [bookmarks addObject:tweaksBookmark];
+            }
         }
     }
     item.userInfo = userInfo;
@@ -162,17 +176,29 @@
 }
 
 - (void)setUpAppPresenter {
+    LCNavLogF(@"[LCNav] small-window audit: setUpAppPresenter begin pid=%d bundleId=%@", self.pid, self.bundleId ?: @"(nil)");
     RBSProcessPredicate* predicate = [PrivClass(RBSProcessPredicate) predicateMatchingIdentifier:@(self.pid)];
     FBProcessManager *manager = [PrivClass(FBProcessManager) sharedInstance];
     // At this point, the process is spawned and we're ready to create a scene to render in our app
     RBSProcessHandle* processHandle = [PrivClass(RBSProcessHandle) handleForPredicate:predicate error:nil];
+    if(!processHandle || !processHandle.identity) {
+        // No identity to host a scene for: report it the way a
+        // failed launch is reported instead of handing nil to
+        // the hosting configuration, where it can only assert.
+        LCNavLogF(@"[LCNav] small-window audit: setUpAppPresenter NO processHandle/identity pid=%d bundleId=%@", self.pid, self.bundleId ?: @"(nil)");
+        NSError *error = [NSError errorWithDomain:@"LiveProcess" code:4 userInfo:@{NSLocalizedDescriptionKey: @"Failed to start app. Guest process not found"}];
+        [self.delegate appSceneVC:self didInitializeWithError:error];
+        return;
+    }
     [manager registerProcessForAuditToken:processHandle.auditToken];
     UIApplicationSceneSpecification *specification = [UIApplicationSceneSpecification specification];
     
     void (^updateSceneSettings)(id) = ^void(UIMutableApplicationSceneSettings *settings) {
         settings.canShowAlerts = YES;
         [self applyCornerRadiusConfigurationToSettings:settings];
-        settings.displayConfiguration = UIScreen.mainScreen.displayConfiguration;
+        if([settings respondsToSelector:@selector(setDisplayConfiguration:)]) {
+            settings.displayConfiguration = UIScreen.mainScreen.displayConfiguration;
+        }
         settings.foreground = YES;
         //settings.interruptionPolicy = 2; // reconnect
         settings.level = 1;
@@ -180,7 +206,8 @@
         settings.statusBarDisabled = !self.isNativeWindow;
         //settings.previewMaximumSize =
         //settings.deviceOrientationEventsEnabled = YES;
-        if(!self.usesHostingControllerAPI) {
+        if(!self.usesHostingControllerAPI
+           && [settings respondsToSelector:@selector(setSafeAreaInsetsPortrait:)]) {
             settings.safeAreaInsetsPortrait = self.view.safeAreaInsets;
         }
     };
@@ -195,15 +222,38 @@
         config.sceneSpecification = specification;
         if (@available(iOS 27.0, *)) {} else {
             // on 27 manually adding this is not need, also setAdditionalExtensions: doesn't exist for some reason
-            config.additionalExtensions = [NSOrderedSet orderedSetWithArray:@[
-                PrivClass(_UISceneHostingEventDeferringExtension),
-            ]];
+            Class deferringExtension = PrivClass(_UISceneHostingEventDeferringExtension);
+            if(deferringExtension && [config respondsToSelector:@selector(setAdditionalExtensions:)]) {
+                config.additionalExtensions = [NSOrderedSet orderedSetWithArray:@[deferringExtension]];
+            }
         }
         self.hostingController = [[_UISceneHostingController alloc] initWithAdvancedConfiguration:config];
+        LCNavLogF(@"[LCNav] small-window audit: hostingController=%@ sceneVC=%@ bundleId=%@",
+                  self.hostingController ? @"yes" : @"NO",
+                  self.hostingController.sceneViewController ? @"yes" : @"NO",
+                  self.bundleId ?: @"(nil)");
         /// !! do NOT use self.hostingController.sceneView here as it breaks keyboard focus on iOS 26 below. I have no idea why this happens even though both return the same object. Maybe sceneView didn't initialize its ViewController properly?
         self.contentView = self.hostingController.sceneViewController.view;
-        // _scenePresenter was a property in 26, but made only ivar in 27
-        self.presenter = [self.contentView valueForKey:@"_scenePresenter"];
+        // _scenePresenter was a property in 26, but made only ivar in 27.
+        // KVC on a private ivar a point release renames throws
+        // NSUnknownKeyException -- the window dies the instant it
+        // opens, small or full. Guarded: no presenter degrades
+        // (no scene pinning/keyboard deferring), it does not crash.
+        self.presenter = nil;
+        for(NSString *key in @[@"_scenePresenter", @"scenePresenter"]) {
+            @try {
+                id candidate = [self.contentView valueForKey:key];
+                if(candidate) {
+                    self.presenter = candidate;
+                    break;
+                }
+            } @catch (NSException *exception) {
+            }
+        }
+        LCNavLogF(@"[LCNav] small-window audit: presenter=%@ contentView=%@ bundleId=%@",
+                  self.presenter ? NSStringFromClass(self.presenter.class) : @"NO",
+                  self.contentView ? NSStringFromClass(self.contentView.class) : @"NO",
+                  self.bundleId ?: @"(nil)");
         self.sceneID = self.presenter.identifier;
         FBScene *scene = self.presenter.scene;
         [scene configureParameters:^(FBSMutableSceneParameters *parameters) {
@@ -212,28 +262,47 @@
         }];
         
         /// Fix keyboard focus by setting up event deferring extension. Previously we worked around it by changing identifier, but that broke other things
-        _UISceneEventDeferringHostComponent *deferringComponent = self.hostingController._eventDeferringComponent;
-        NSAssert(deferringComponent, @"Unexpectedly nil _UISceneEventDeferringHostComponent");
-        if (@available(iOS 27.0, *)) { // _UIKeyboardArbiterUsesDeferringGraph()
+        _UISceneEventDeferringHostComponent *deferringComponent = nil;
+        if([self.hostingController respondsToSelector:@selector(_eventDeferringComponent)]) {
+            deferringComponent = self.hostingController._eventDeferringComponent;
+        }
+        // Was an NSAssert: in a build without NS_BLOCK_ASSERTIONS
+        // a nil component here is a crash on window open, and
+        // even with assertions off the KVC below is the risk.
+        // Keyboard focus degrades without it; the window stands.
+        LCNavLogF(@"[LCNav] small-window audit: deferringComponent=%@ bundleId=%@",
+                  deferringComponent ? NSStringFromClass(deferringComponent.class) : @"NO",
+                  self.bundleId ?: @"(nil)");
+        if (deferringComponent) { if (@available(iOS 27.0, *)) { // _UIKeyboardArbiterUsesDeferringGraph()
             /// UIKitCore`__85-[_UIRemoteViewControllerSceneHostingImpl _viewServiceHostSessionDidConnectToClient:]_block_invoke
             /// iOS 27 requires setting up _UISceneEventDeferringHostComponent for keyboard focus to work
             
             /// Replicate these methods since they are made private
             /// -[_UISceneEventDeferringHostComponent setFirstResponderTrackingSelectionPath:]:
-            [deferringComponent setValue:self forKey:@"_firstResponderTrackingSelectionPath"];
+            @try {
+                [deferringComponent setValue:self forKey:@"_firstResponderTrackingSelectionPath"];
+            } @catch (NSException *exception) {
+                LCNavLogF(@"[LCNav] small-window audit: _firstResponderTrackingSelectionPath KVC refused: %@", exception.reason ?: @"");
+            }
             // if (!deferringComponent->_flags.clientIsInChain) return;
             /// -[_UISceneEventDeferringHostComponent becomeFirstResponderIfNecessary]:
             // if (deferringComponent->_flags.maintainHostFirstResponderWhenClientWantsKeyboard)
             
-            deferringComponent.grantBehavior = 2;
-            deferringComponent.selectionRequestBehavior = 2;
-        }
+            if([deferringComponent respondsToSelector:@selector(setGrantBehavior:)]) {
+                deferringComponent.grantBehavior = 2;
+            }
+            if([deferringComponent respondsToSelector:@selector(setSelectionRequestBehavior:)]) {
+                deferringComponent.selectionRequestBehavior = 2;
+            }
+        } }
         /// UIKitCore`-[_UISceneHostingController createSceneWithConfiguration:]
         /// Lower iOS uses _UISceneHostingEventDeferringExtension, no further setup needed
         
         // Now it's time to get the initial settings from decorated VC
         [self.delegate appSceneVCWillActivateScene:self];
-        [self addChildViewController:self.hostingController.sceneViewController];
+        if(self.hostingController.sceneViewController) {
+            [self addChildViewController:self.hostingController.sceneViewController];
+        }
         
         // For new API, let FBSSceneObserver send host scene events instead of NSExtensionContext
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
@@ -259,9 +328,15 @@
         [self.presenter activate];
         
         self.contentView = [[UIView alloc] init];
-        [self.contentView addSubview:self.presenter.presentationView];
+        if(self.presenter.presentationView) {
+            [self.contentView addSubview:self.presenter.presentationView];
+        }
     }
-    [self.view addSubview:_contentView];
+    if(_contentView) {
+        [self.view addSubview:_contentView];
+    } else {
+        LCNavLogF(@"[LCNav] small-window audit: setUpAppPresenter NO contentView bundleId=%@", self.bundleId ?: @"(nil)");
+    }
     // The scene was just configured with the stored radii
     // above; the view and content view clip to the same
     // corners from the first frame.
@@ -286,7 +361,17 @@
     self.contentView.layer.anchorPoint = CGPointMake(0, 0);
     self.contentView.layer.position = CGPointMake(0, 0);
     
-    [self.view.window.windowScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
+    UIScene *hostScene = self.view.window.windowScene;
+    if(hostScene && self.sceneID
+       && [hostScene respondsToSelector:@selector(_registerSettingsDiffActionArray:forKey:)]) {
+        [hostScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
+    } else {
+        LCNavLogF(@"[LCNav] small-window audit: settings-diff NOT registered hostScene=%@ sceneID=%@ responds=%@ bundleId=%@",
+                  hostScene ? @"yes" : @"NO", self.sceneID ?: @"(nil)",
+                  [hostScene respondsToSelector:@selector(_registerSettingsDiffActionArray:forKey:)] ? @"yes" : @"NO",
+                  self.bundleId ?: @"(nil)");
+    }
+    LCNavLogF(@"[LCNav] small-window audit: setUpAppPresenter done bundleId=%@", self.bundleId ?: @"(nil)");
 }
 
 /// Clips this controller's view and the scene's content
@@ -463,6 +548,18 @@
         frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
     }
     
+    if (!isfinite(frame.origin.x) || !isfinite(frame.origin.y)
+        || !isfinite(frame.size.width) || !isfinite(frame.size.height)
+        || frame.size.width < 0 || frame.size.height < 0) {
+        // An inf/NaN frame written to a view/layer is an
+        // exception, and the settings that produced it (a bad
+        // scale ratio, a renamed inset key) must not take the
+        // window down with it.
+        LCNavLogF(@"[LCNav] small-window audit: updateSettings refused non-finite frame %.0f,%.0f %.0fx%.0f bundleId=%@",
+                  frame.origin.x, frame.origin.y, frame.size.width, frame.size.height,
+                  self.bundleId ?: @"(nil)");
+        return;
+    }
     if (self.contentView) {
         BOOL isiOS26 = NO;
         if(@available(iOS 19.0, *)) { if(@available(iOS 27.0, *)) {} else isiOS26 = YES; }
@@ -556,8 +653,10 @@
 - (void)viewDidMoveToWindow:(UIWindow *)newWindow shouldAppearOrDisappear:(BOOL)appear {
     [super viewDidMoveToWindow:newWindow shouldAppearOrDisappear:appear];
     if(!newWindow) {
-        if(self.sceneID) {
-            [self.view.window.windowScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
+        UIScene *hostScene = self.view.window.windowScene;
+        if(self.sceneID && hostScene
+           && [hostScene respondsToSelector:@selector(_unregisterSettingsDiffActionArrayForKey:)]) {
+            [hostScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
         }
         self.delegate = nil;
     }

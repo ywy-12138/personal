@@ -117,6 +117,9 @@ struct LCAppSettingsView: View {
             }
             
             Section {
+                // Plain, as it stood: this List lives inside a Form
+                // section, so the inset grouped style Settings pins
+                // on its pages must not card it inside the card.
                 List{
                     ForEach(model.uiContainers.indices, id:\.self) { i in
                         NavigationLink {
@@ -127,6 +130,7 @@ struct LCAppSettingsView: View {
                         }
                     }
                 }
+                .listStyle(.plain)
                 if(model.uiContainers.count < SharedModel.keychainAccessGroupCount) {
                     Button {
                         Task{ await createFolder() }

@@ -14,6 +14,18 @@ struct SettingsPageView: View {
     @EnvironmentObject private var sharedModel: SharedModel
 
     var body: some View {
+        // The inset grouped cards are named, not left to the automatic
+        // style: on iOS 27.3.1 a pushed page's List resolved automatic
+        // as plain -- full-width dark rows, no rounded cards -- while
+        // the root list (no settingsPageMargins, large title) still
+        // resolved inset grouped. The environment carries into every
+        // page pushed or presented from here (General/Appearance/
+        // Wallpaper/Multitasking/Apps/Advanced/Source Management,
+        // Zeus, an app's page, and their own deeper links and picker
+        // pages); a List naming its own style closer in still wins.
+        // Forms (Keep Alive, an app's settings, About, storage...)
+        // are pinned grouped for the same reason.
+        Group {
         switch page {
         case .zeus, .attention:
             NContainerPage()
@@ -45,5 +57,8 @@ struct SettingsPageView: View {
                 AppsSettingsView()
             }
         }
+        }
+        .listStyle(.insetGrouped)
+        .formStyle(.grouped)
     }
 }

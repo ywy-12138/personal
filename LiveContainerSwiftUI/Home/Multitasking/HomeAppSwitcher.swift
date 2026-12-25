@@ -2147,24 +2147,30 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// leaving to the right. Behind the centre it is the demo's
     /// exponential whole, refitted to a 402-point phone and read
     /// in its own 50-point step whatever the finger's step is —
-    /// at rest the newest card a touch right of centre, the one
-    /// behind peeking out some 60 points to its left, the rest
-    /// crowded to a rim, exactly the stack that stood before.
-    /// Leaving, the exponential is what threw the card off the
-    /// finger, so there the card travels with the finger one to
-    /// one at the centre plus a gentle square that lands it,
-    /// one card on, at the 285 points the exponential put it —
-    /// wholly past the centred card, as before, reached at
-    /// under two and a half times the finger at the very end
-    /// instead of ten. Coming back from the right rides the
-    /// same line in reverse, so it settles onto the finger
-    /// instead of arriving ahead of it.
+    /// at rest the centred card exactly on the screen's centre
+    /// (its frame is already centred; this offset is 0 there),
+    /// the one behind peeking out some 60 points to its left,
+    /// the rest crowded to a rim. The demo's own constant put
+    /// the centred card 10.1 points right of centre — a single
+    /// card no less — so the curve is read from its value at
+    /// the centre instead: every card, at every drag, stands
+    /// that same 10.1 points left of where it stood, the
+    /// stack's shape, spacing and finger travel untouched,
+    /// only its middle now the screen's. Leaving, the
+    /// exponential is what threw the card off the finger, so
+    /// there the card travels with the finger one to one at
+    /// the centre plus a gentle square that lands it, one
+    /// card on, 275 points right of the centred card, reached
+    /// at under two and a half times the finger at the very
+    /// end instead of ten. Coming back from the right rides
+    /// the same line in reverse, so it settles onto the
+    /// finger instead of arriving ahead of it.
     private static func stackOffset(index: Int, drag: CGFloat) -> CGFloat {
         let place = drag / dragPerCard - CGFloat(index)
         if place <= 0 {
-            return curveX(150 + place * 50) - 72
+            return curveX(150 + place * 50) - curveX(150)
         }
-        return curveX(150) - 72 + dragPerCard * place + 115 * place * place
+        return dragPerCard * place + 115 * place * place
     }
 
     /// In front at full size, a touch smaller the further behind,
