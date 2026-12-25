@@ -24,12 +24,12 @@ enum HomeZoomAnimationSettings {
     static let shrinkKey = "LCZoomAnimationShrinkPerWidth"
     static let minimumScaleKey = "LCZoomAnimationMinimumScale"
     static let marginKey = "LCZoomAnimationMarginPoints"
+    static let allowOffscreenKey = "LCZoomAnimationAllowOffscreen"
+    static let defaultsVersionKey = "LCZoomAnimationDefaultsVersion"
 
-    static let defaultShrinkPerWidth: CGFloat = 1.4
-    static let defaultMinimumScale: CGFloat = 0.22
-    /// What the margin slider opens at: the default share below
-    /// on a 402-point phone, near enough.
-    static let defaultMarginPoints: CGFloat = 8
+    static let defaultShrinkPerWidth: CGFloat = 1.0
+    static let defaultMinimumScale: CGFloat = 0.30
+    static let defaultMarginPoints: CGFloat = 5
     static let shrinkRange: ClosedRange<CGFloat> = 0.9...1.8
     static let minimumScaleRange: ClosedRange<CGFloat> = 0.15...0.45
     static let marginRange: ClosedRange<CGFloat> = 0...40
@@ -37,21 +37,38 @@ enum HomeZoomAnimationSettings {
     struct Tuning {
         var shrinkPerWidth: CGFloat
         var minimumScale: CGFloat
-        /// Nil is the default share of the width, so the switch
-        /// off is the accepted geometry on every glass, not one
-        /// phone's points carried to another.
-        var marginPoints: CGFloat?
+        var marginPoints: CGFloat
+        /// On, a deep pull may carry the shrunken screen past
+        /// the far rim; the starting side stays parked at
+        /// `marginPoints`, so the margin slider keeps its
+        /// meaning either way.
+        var allowOffscreen: Bool
 
         func margin(width: CGFloat) -> CGFloat {
-            marginPoints ?? width * 0.02
+            marginPoints
         }
     }
 
     static let defaults = Tuning(shrinkPerWidth: defaultShrinkPerWidth,
                                  minimumScale: defaultMinimumScale,
-                                 marginPoints: nil)
+                                 marginPoints: defaultMarginPoints,
+                                 allowOffscreen: false)
+
+    /// The defaults changed once (1.40/22%/edge share to
+    /// 1.00/30%/5pt): values stored under the old defaults
+    /// are dropped once so the sliders open at the new
+    /// defaults; the switch itself is kept.
+    static func migrateIfNeeded() {
+        let store = UserDefaults.standard
+        guard store.integer(forKey: defaultsVersionKey) < 2 else { return }
+        store.removeObject(forKey: shrinkKey)
+        store.removeObject(forKey: minimumScaleKey)
+        store.removeObject(forKey: marginKey)
+        store.set(2, forKey: defaultsVersionKey)
+    }
 
     static var tuning: Tuning {
+        migrateIfNeeded()
         let store = UserDefaults.standard
         guard store.bool(forKey: enabledKey) else { return defaults }
         func value(_ key: String, _ fallback: CGFloat,
@@ -62,7 +79,8 @@ enum HomeZoomAnimationSettings {
         return Tuning(
             shrinkPerWidth: value(shrinkKey, defaultShrinkPerWidth, shrinkRange),
             minimumScale: value(minimumScaleKey, defaultMinimumScale, minimumScaleRange),
-            marginPoints: value(marginKey, defaultMarginPoints, marginRange))
+            marginPoints: value(marginKey, defaultMarginPoints, marginRange),
+            allowOffscreen: store.bool(forKey: allowOffscreenKey))
     }
 }
 
@@ -1949,8 +1967,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private static let commitFlickTravel: CGFloat = 36
     /// Pinch velocity, negative closing, as `currentVelocity`
     /// carries it: about 520 points a second of finger on a
-    /// 402-point phone, through the 1.4 shrink.
-    private static let commitFlickVelocity: CGFloat = -1.8
+    /// 402-point phone, through the 1.0 default shrink (the
+    /// same hand the old -1.8 named through 1.4).
+    private static let commitFlickVelocity: CGFloat = -1.29
 
     /// Never the entrance (`acceptsWindowEdges` is the mirror's
     /// `entranceInProgress`, mirrored in), and only while somebody
@@ -2838,7 +2857,17 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let marginX = zoomTuning.margin(width: width)
         let minX = marginX - anchorX * (1 - scale)
         let maxX = (width - anchorX) * (1 - scale) - marginX
-        let x = minX <= maxX ? min(max(dx, minX), maxX) : (minX + maxX) / 2
+        let x: CGFloat
+        if zoomTuning.allowOffscreen {
+            // Only the far side is let go: the screen may
+            // slide out past the rim it is heading for,
+            // while the starting side stays parked at the
+            // margin, so pulling back past the start still
+            // cannot carry it out the wrong way.
+            x = anchorX <= width / 2 ? max(dx, minX) : min(dx, maxX)
+        } else {
+            x = minX <= maxX ? min(max(dx, minX), maxX) : (minX + maxX) / 2
+        }
         let minY = -anchorY * (1 - scale)
         let maxY = (height - anchorY) * (1 - scale)
         let y = min(max(dy, minY), maxY)

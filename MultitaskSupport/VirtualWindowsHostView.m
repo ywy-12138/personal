@@ -391,8 +391,22 @@ static const CGFloat LCSplitDetentReach = 0.05;
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView* hitView = [super hitTest:point withEvent:event];
     if (hitView == self) {
-        self.shouldForwardTapAction = NO;
+        // Nobody claimed it -- but a point over a visible
+        // window is that window's ground, never the
+        // desktop's: a long press there used to fall
+        // through to an icon's menu under the small
+        // window. Only ground no window covers is let
+        // through to the desktop.
         hitView = nil;
+        for (UIView *windowView in [self.subviews reverseObjectEnumerator]) {
+            if (!windowView.hidden && windowView.alpha >= 0.01
+                && windowView.userInteractionEnabled
+                && CGRectContainsPoint(windowView.frame, point)) {
+                hitView = windowView;
+                break;
+            }
+        }
+        self.shouldForwardTapAction = hitView != nil;
     } else {
         self.shouldForwardTapAction = YES;
     }

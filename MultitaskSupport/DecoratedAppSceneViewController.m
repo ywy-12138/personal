@@ -281,7 +281,17 @@ static CGFloat LCSplitRatio = 0.5;
         && CGRectContainsPoint([self resizeGrabArea], point)) {
         return self.resizeHandle;
     }
-    return [super hitTest:point withEvent:event];
+    UIView *hit = [super hitTest:point withEvent:event];
+    // Nobody inside claimed it (the guest scene defers its
+    // touches past host hit-testing): the window itself
+    // claims its own ground, so a long press in a small
+    // window cannot fall through to a desktop icon's menu
+    // underneath. Outside the window nothing changes.
+    if (!hit && !self.hidden && self.alpha >= 0.01 && self.userInteractionEnabled
+        && CGRectContainsPoint(self.bounds, point)) {
+        return self;
+    }
+    return hit;
 }
 @end
 
@@ -1086,6 +1096,14 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // pace the top band's menu was accepted at.
     lightsMenuLongPress.minimumPressDuration = 0.4;
     lightsMenuLongPress.allowableMovement = 12;
+    // Never hold the button's own touch back: with the
+    // defaults the press light and pop waited for this
+    // recognizer to fail, which read as a half-beat lag on
+    // every dot. Press-down lands at once; recognition at
+    // 0.4 still cancels the button touch, so no tap fires
+    // when the finger lifts off the menu.
+    lightsMenuLongPress.delaysTouchesBegan = NO;
+    lightsMenuLongPress.delaysTouchesEnded = NO;
     lightsMenuLongPress.delegate = self;
     self.lightsMenuLongPress = lightsMenuLongPress;
     [lightsView addGestureRecognizer:lightsMenuLongPress];
@@ -1795,7 +1813,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (!self.lightsExpanded) return;
     NSInteger index = sender.tag;
     if (index < 0 || index >= (NSInteger)self.trafficPressLights.count) return;
-    LCNavLogF(@"[LCNav] traffic press down index=%ld", (long)index);
     // A fade from an earlier tap never dims a fresh press:
     // index first, so the fade's completion sees it superseded
     // and leaves this press alone.
@@ -1803,6 +1820,25 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     UIView *light = self.trafficPressLights[index];
     [light.layer removeAnimationForKey:@"lcTrafficPressFade"];
     light.alpha = LCTrafficPressLightAlpha;
+    // Grow on the way down, not only in the tap's pop: the
+    // finger covers the dot, but its rim and glyph show the
+    // swell around it. Released/cancelled puts it home; a
+    // landed tap resets it before the pop (see there).
+    if (!UIAccessibilityIsReduceMotionEnabled()
+        && index < (NSInteger)self.trafficDots.count) {
+        UIView *dot = self.trafficDots[index];
+        [UIView animateWithDuration:0.12 delay:0
+                            options:UIViewAnimationOptionCurveEaseOut
+                                   | UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{
+            dot.transform = CGAffineTransformMakeScale(1.18, 1.18);
+            if (index < (NSInteger)self.trafficGlyphs.count) {
+                self.trafficGlyphs[index].transform =
+                    CGAffineTransformMakeScale(1.18, 1.18);
+            }
+        } completion:nil];
+    }
+    LCNavLogF(@"[LCNav] traffic press down index=%ld", (long)index);
 }
 
 // The finger slid out, lifted outside or was cancelled (the
@@ -1815,6 +1851,17 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     UIView *light = self.trafficPressLights[index];
     [light.layer removeAnimationForKey:@"lcTrafficPressFade"];
     light.alpha = 0;
+    if (index < (NSInteger)self.trafficDots.count) {
+        [UIView animateWithDuration:0.12 delay:0
+                            options:UIViewAnimationOptionCurveEaseOut
+                                   | UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{
+            self.trafficDots[index].transform = CGAffineTransformIdentity;
+            if (index < (NSInteger)self.trafficGlyphs.count) {
+                self.trafficGlyphs[index].transform = CGAffineTransformIdentity;
+            }
+        } completion:nil];
+    }
 }
 
 /// The tap landed: the light the finger was covering stands
@@ -1889,13 +1936,19 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // The press light fades from here, beside the pop and the
     // action below, never in front of either.
     [self fadeTrafficLightPressAtIndex:index];
+    if (index < (NSInteger)self.trafficDots.count) {
+        self.trafficDots[index].transform = CGAffineTransformIdentity;
+        if (index < (NSInteger)self.trafficGlyphs.count) {
+            self.trafficGlyphs[index].transform = CGAffineTransformIdentity;
+        }
+    }
     if (!UIAccessibilityIsReduceMotionEnabled()) {
         [self bounceTrafficLightAtIndex:index];
     }
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [weakSelf performTrafficLightActionAtIndex:index];
-    });
+    // At once, in this turn: the pop is a layer animation
+    // already handed over, and a runloop of waiting here was
+    // half the lag the dots were felt to have.
+    [self performTrafficLightActionAtIndex:index];
 }
 
 - (void)bounceTrafficLightAtIndex:(NSInteger)index {
@@ -5690,7 +5743,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // inside the animation block, so the guest's frame animates
         // with the window's.
         self.appSceneVC.shouldSkipDebounceOnce = YES;
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
             self.view.frame = newFrame;
             self.view.layer.borderWidth = 1;
             self.view.layer.cornerRadius = LCWindowCornerRadius;
@@ -5731,7 +5784,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // As shrinking above: the resize sync inside the animation,
         // never a debounced jump 50ms into it.
         self.appSceneVC.shouldSkipDebounceOnce = YES;
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
             self.isMaximized = YES;
             [self setLightsExpanded:NO animated:NO];
             [self updateVerticalConstraints];

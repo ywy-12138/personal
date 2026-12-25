@@ -41,6 +41,8 @@ struct AppearanceSettingsView: View {
     private var zoomMinimumScale = Double(HomeZoomAnimationSettings.defaultMinimumScale)
     @AppStorage(HomeZoomAnimationSettings.marginKey)
     private var zoomMargin = Double(HomeZoomAnimationSettings.defaultMarginPoints)
+    @AppStorage(HomeZoomAnimationSettings.allowOffscreenKey)
+    private var zoomAllowOffscreen = false
 
     var body: some View {
         List {
@@ -89,6 +91,8 @@ struct AppearanceSettingsView: View {
                                in: Double(HomeZoomAnimationSettings.marginRange.lowerBound)...Double(HomeZoomAnimationSettings.marginRange.upperBound),
                              step: 1,
                                reading: "\(Int(zoomMargin.rounded()))pt")
+                    Toggle("zc.settings.appearance.zoomAllowOffscreen".loc,
+                           isOn: $zoomAllowOffscreen)
                 }
             } footer: {
                 Text("zc.settings.appearance.zoomAnimationFooter".loc)
@@ -96,6 +100,7 @@ struct AppearanceSettingsView: View {
 
         }
         .animation(.easeInOut(duration: 0.25), value: customZoomAnimation)
+        .onAppear { HomeZoomAnimationSettings.migrateIfNeeded() }
         .navigationTitle("zc.settings.appearance".loc)
         .navigationBarTitleDisplayMode(.inline)
     }

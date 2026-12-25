@@ -38121,13 +38121,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The opening and closing animation is always iOS's own zoom. These sliders only change what the edge swipe feeds it while your finger is down. Turned off, the defaults apply: 1.40x, 22%, and a small margin from the edge."
+            "value": "The opening and closing animation is always iOS's own zoom. These sliders only change what the edge swipe feeds it while your finger is down. Turned off, the defaults apply: 1.00x, 30%, 5pt from the edge, and the screen stays on the display."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开与返回的动画始终是 iOS 系统 zoom，滑块只改变手指边缘滑动时喂给它的参数。关闭时使用默认值：1.40×、22%、靠边留一小段距离。"
+            "value": "打开与返回的动画始终是 iOS 系统 zoom，滑块只改变手指边缘滑动时喂给它的参数。关闭时使用默认值：1.00×、30%、靠边 5pt，界面不超出屏幕。"
           }
         }
       }
@@ -41243,6 +41243,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ドックの取っ手の幅"
+          }
+        }
+      }
+    },
+    "zc.settings.appearance.zoomAllowOffscreen": {
+      "comment": "Settings > Appearance: switch letting a deep edge swipe carry the shrunken screen past the far edge.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Off-Screen"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许超出屏幕"
           }
         }
       }
