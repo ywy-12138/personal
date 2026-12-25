@@ -83,7 +83,7 @@ final class CertificateState {
             let key = isExpired ? "lc.certificate.expired %@" : "lc.certificate.expires %@"
             parts.append(key.localizeWithFormat(date))
         }
-        return parts.joined(separator:  · ")
+        return parts.joined(separator: " · ")
     }
 
     /// Reads the stored certificate again. Its team is read from the .p12
