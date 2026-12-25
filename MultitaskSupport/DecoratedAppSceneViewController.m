@@ -3250,6 +3250,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // there, a new one opens straight into it. The close button
 // dismisses the picker and leaves this window in its half.
 - (void)showSplitPickerForOtherHalf {
+    // A picker already up goes down first; overwriting the
+    // reference orphaned it as a child nobody could dismiss.
+    [self dismissSplitPicker];
     NSInteger otherSlot = 3 - self.snapSlot;
     UIView *hostView = self.view.superview;
     if (!hostView || [self isSnapSlotOccupied:otherSlot]) return;
@@ -4024,21 +4027,36 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_unparkSceneVC {
     AppSceneViewController *sceneVC = self.appSceneVC;
     if (!sceneVC) return;
-    if (sceneVC.parentViewController == self && sceneVC.view.superview == self.view) return;
+    if (sceneVC.parentViewController == self && sceneVC.view.superview == self.view) {
+        // Standing state (park is disabled): only the delegate
+        // may have been cleared by a trip out of the window.
+        sceneVC.delegate = self;
+        return;
+    }
     if (sceneVC.parentViewController && sceneVC.parentViewController != self) {
         [sceneVC willMoveToParentViewController:nil];
         [sceneVC.view removeFromSuperview];
         [sceneVC removeFromParentViewController];
         self.activatedVerticalConstraints = nil;
     }
-    if (sceneVC.view.superview && sceneVC.view.superview != self.view) {
+    if (sceneVC.view.superview != self.view) {
+        // View out or elsewhere: its constraints to the shell
+        // are gone either way, so the stored pair must not be
+        // trusted on the way back in.
         [sceneVC.view removeFromSuperview];
         self.activatedVerticalConstraints = nil;
     }
     sceneVC.shouldSkipDebounceOnce = YES;
-    if (sceneVC.parentViewController != self) [self addChildViewController:sceneVC];
+    // didMove only for a child actually added here; a scene
+    // controller already our child whose view alone was taken
+    // out gets its view back, not a second didMove.
+    BOOL addedChild = NO;
+    if (sceneVC.parentViewController != self) {
+        [self addChildViewController:sceneVC];
+        addedChild = YES;
+    }
     if (sceneVC.view.superview != self.view) [self.view insertSubview:sceneVC.view atIndex:0];
-    [sceneVC didMoveToParentViewController:self];
+    if (addedChild) [sceneVC didMoveToParentViewController:self];
     sceneVC.view.translatesAutoresizingMaskIntoConstraints = NO;
     if (!self.activatedVerticalConstraints) {
         self.activatedVerticalConstraints = @[
@@ -4295,10 +4313,17 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (!liveSwap) {
         [self lc_hideSiblingsForZoom];
         self.view.hidden = YES;
-        // The window is adopted by the snapshot controller while nothing of it
-        // shows, not after the entrance: re-parenting a visible guest scene at
-        // the end of the zoom is a flash of whatever was under it.
-        [self lc_adoptIntoZoomPresentation];
+        // No adoption before the cover is in a window. Official
+        // LiveContainer and open-source zContainer never reparent
+        // the guest window at all; our zoom cover needs the live
+        // window inside it only once the entrance lands, which is
+        // where lc_finishZoomPresentation adopts it (the liveSwap
+        // order, now every path). Adopting into a controller in
+        // no window yet put a three-deep containment chain
+        // (cover -> window -> scene -> hosting controller) through
+        // an off-window appearance cascade on presentation, the
+        // sequence in the 27.3.1 crash log. The window stays the
+        // stage's child, hidden, under the growing picture.
     }
     if (![[LCZoomCoverState shared] presentController:vc sourceID:sourceID animated:animated]) {
         // The cover refused (another landed first): tear this down and
@@ -4372,8 +4397,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self lc_scheduleSceneForegroundHoldReleaseAfter:0.5];
         return;
     }
-    // Already the snapshot's child on the animated path; on a live
-    // swap this is the adoption itself. Either way it lands before
+    // The adoption itself, every path, now that the cover is in
+    // a window. It lands before
     // the settled report below: that report's pan scan used to run
     // while the window was still on the stage, cache whatever part
     // of the system's dismissal existed then, and stand for every
@@ -4693,6 +4718,19 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // anywhere from here is the crash itself, so nothing is added.
         LCNavLogF(@"[LCNav] zoom return: window still parented after detach, left detached");
         return;
+    }
+    // The host must stand inside the stage's hierarchy before
+    // a child of the stage is put in it; a host left outside
+    // the root is the parent-mismatch shape itself. The host
+    // is a plain view, so moving it back is legal, and the
+    // delegates a trip out of the window cleared go back on.
+    BOOL hostInStage = NO;
+    for (UIView *ancestor = host; ancestor; ancestor = ancestor.superview) {
+        if (ancestor == stage.view) { hostInStage = YES; break; }
+    }
+    if (!hostInStage) {
+        [stage.view addSubview:host];
+        [[MultitaskDockManager shared] lc_restoreSceneDelegates];
     }
     self.view.autoresizingMask = UIViewAutoresizingNone;
     [stage addChildViewController:self];
@@ -5871,7 +5909,13 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // app exited on its own, the window is simply removed.
         self.view.hidden = YES;
         UIView *hostView = self.view.superview;
-        [self.view removeFromSuperview];
+        // View and controller leave together. Only the view was
+        // removed here, leaving this window the stage's child
+        // with no view, retained by the root for the process's
+        // life. If a zoom dismissal is still in flight, its
+        // cleanup finds no superview and no cover parent and
+        // returns without re-staging a dead window.
+        [self lc_detachFromParentViewController];
         if ([hostView isKindOfClass:VirtualWindowsHostView.class]) {
             [(VirtualWindowsHostView *)hostView refreshSplitDivider];
         }

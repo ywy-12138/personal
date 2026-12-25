@@ -262,6 +262,16 @@
         [self.contentView addSubview:self.presenter.presentationView];
     }
     [self.view addSubview:_contentView];
+    // Containment completed in legal order: the scene controller
+    // was added as a child above, its view (contentView) is in
+    // now, so didMove closes the pair. It was missing, leaving
+    // every window formally inconsistent from birth.
+    if (@available(iOS 18.0, *)) {
+        UIViewController *sceneVC = self.hostingController.sceneViewController;
+        if (sceneVC.parentViewController == self) {
+            [sceneVC didMoveToParentViewController:self];
+        }
+    }
     // The scene was just configured with the stored radii
     // above; the view and content view clip to the same
     // corners from the first frame.
@@ -490,8 +500,19 @@
         }
         if(self.usesHostingControllerAPI) {
             if(@available(iOS 17.0, *)) {
+                // Legal teardown order, view and controller
+                // together: willMove, invalidate, view out,
+                // removeFromParent. Only removeFromParent stood
+                // here, with the content view left in place.
+                UIViewController *sceneVC = self.hostingController.sceneViewController;
+                if (sceneVC.parentViewController == self) {
+                    [sceneVC willMoveToParentViewController:nil];
+                }
                 [self.hostingController invalidate];
-                [self.hostingController.sceneViewController removeFromParentViewController];
+                [self.contentView removeFromSuperview];
+                if (sceneVC.parentViewController == self) {
+                    [sceneVC removeFromParentViewController];
+                }
                 self.hostingController = nil;
             }
         } else if(self.presenter){

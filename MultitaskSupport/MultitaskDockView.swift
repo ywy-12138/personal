@@ -273,19 +273,24 @@ class AppInfoProvider {
         // init and never moves it. Moving house on every
         // open takes every guest scene out of its window for
         // the move (viewDidMoveToWindow:nil clears delegates
-        // on the way), so the host is only ever added when
-        // it has no superview at all. Standing somewhere
-        // unexpected is logged, not repaired by a move: the
-        // log says whether that ever happens before any
-        // code acts on it.
-        if windowHostingView.superview == nil {
+        // on the way), so a host standing inside the root
+        // hierarchy is never moved. A host outside it is the
+        // parent-mismatch shape itself -- every window in it
+        // is the root controller's child, and a child's view
+        // may not live outside its parent's hierarchy -- so
+        // that one state is repaired back into the root and
+        // the delegates restored, instead of logged and left.
+        var hostInRoot = false
+        var ancestor: UIView? = windowHostingView
+        while let view = ancestor {
+            if view === rootView { hostInRoot = true; break }
+            ancestor = view.superview
+        }
+        if !hostInRoot {
             LCNavLog("[LCNav] window-host: mounted in main window, scene windows levels=%@",
                      window.windowScene?.windows.map { String(format: "%.0f", $0.windowLevel.rawValue) }.joined(separator: ",") ?? "?")
             rootView.addSubview(windowHostingView)
             lc_restoreSceneDelegates()
-        } else if windowHostingView.superview !== rootView {
-            LCNavLog("[LCNav] window-host: standing outside main root (window level=%.0f), left in place",
-                     windowHostingView.window?.windowLevel.rawValue ?? -1)
         }
         windowHostingView.frame = rootView.bounds
         windowHostingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -833,7 +838,12 @@ class AppInfoProvider {
                     // fresh window's entry by the same uuid), then false:
                     // the caller launches it new.
                     apps.removeAll { $0.appUUID == uuid }
+                    // View and controller leave together; only
+                    // the view was removed, leaving a dead
+                    // window the root's child with no view.
+                    decorated.willMove(toParent: nil)
                     targetView.removeFromSuperview()
+                    decorated.removeFromParent()
                     // Its green dot, if it died still listed, goes now
                     // rather than at the next window change.
                     refreshWindowVisibility()
