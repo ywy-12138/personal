@@ -260,7 +260,8 @@ static void LCSceneApplyHold(FBScene *scene, UIMutableApplicationSceneSettings *
     }
     BOOL hasDeactivation = [settings respondsToSelector:@selector(deactivationReasons)]
         && [settings respondsToSelector:@selector(setDeactivationReasons:)];
-    LCSceneHoldState *state = LCSceneHoldStateForScene(scene, YES);
+    LCSceneHoldState *state = LCSceneHoldStateForScene(scene, NO);
+    if(!state) return;
     @synchronized(state) {
         BOOL foreground = [settings isForeground];
         NSUInteger deactivation = hasDeactivation ? settings.deactivationReasons : 0;
@@ -860,6 +861,11 @@ void hook_FBScene_performUpdateWithoutActivation(FBScene* self, SEL _cmd, void (
 /// is idempotent, so an update that passes through two doors is
 /// forced once and then already agrees.
 void hook_FBScene_updateSettingsWithBlock(FBScene* self, SEL _cmd, void (^updateBlock)(UIMutableApplicationSceneSettings *)) {
+    // No hold standing: the system's own call, unwrapped, exactly
+    // as official LiveContainer leaves it. Wrapping every update
+    // put our block inside scene creation/opening, where
+    // iOS 27.3.1 crashed after three wrapped updateSettings.
+    if(!LCSceneHasActiveHold(self)) { [self hook_updateSettingsWithBlock:updateBlock]; return; }
     LCSceneDoorEnter(self);
     if(!updateBlock) {
         [self hook_updateSettingsWithBlock:updateBlock];
@@ -875,6 +881,7 @@ void hook_FBScene_updateSettingsWithBlock(FBScene* self, SEL _cmd, void (^update
 }
 
 void hook_FBScene_updateSettingsWithTransitionContext(FBScene* self, SEL _cmd, UIMutableApplicationSceneSettings *settings, id context, id completion) {
+    if(!LCSceneHasActiveHold(self)) { [self hook_updateSettings:settings withTransitionContext:context completion:completion]; return; }
     LCSceneDoorEnter(self);
     // Settings arrive already filled here, so the hold lands before
     // the original ever sees them.
@@ -892,6 +899,7 @@ void hook_FBScene_updateSettingsWithTransitionContext(FBScene* self, SEL _cmd, U
 /// the watchdog behind every hold is the fallback that needs no
 /// private name at all.
 void hook_FBScene_updateSettingsWithTransitionContextNoCompletion(FBScene* self, SEL _cmd, UIMutableApplicationSceneSettings *settings, id context) {
+    if(!LCSceneHasActiveHold(self)) { [self hook_updateSettings:settings withTransitionContext:context]; return; }
     LCSceneDoorEnter(self);
     LCSceneApplyHold(self, settings, @"updateSettings:withTransitionContext: (no completion)");
     [self hook_updateSettings:settings withTransitionContext:context];
@@ -899,6 +907,7 @@ void hook_FBScene_updateSettingsWithTransitionContextNoCompletion(FBScene* self,
 }
 
 void hook_FBScene_updateSettingsWithTransitionBlock(FBScene* self, SEL _cmd, UIApplicationSceneTransitionContext *(^transitionBlock)(id settings)) {
+    if(!LCSceneHasActiveHold(self)) { [self hook_updateSettingsWithTransitionBlock:transitionBlock]; return; }
     LCSceneDoorEnter(self);
     if(!transitionBlock) {
         [self hook_updateSettingsWithTransitionBlock:transitionBlock];
@@ -927,6 +936,7 @@ void hook_FBScene_updateSettingsWithTransitionBlock(FBScene* self, SEL _cmd, UIA
 /// or none, it passes untouched — and remembered, so clearing the
 /// hold repays it (see LCSceneClearHold).
 void hook_FBScene_performUpdate(FBScene* self, SEL _cmd, void (^updateBlock)(UIMutableApplicationSceneSettings *, FBSSceneTransitionContext *)) {
+    if(!LCSceneHasActiveHold(self)) { [self hook_performUpdate:updateBlock]; return; }
     LCSceneDoorEnter(self);
     if(!updateBlock) {
         [self hook_performUpdate:updateBlock];
@@ -944,6 +954,7 @@ void hook_FBScene_performUpdate(FBScene* self, SEL _cmd, void (^updateBlock)(UIM
 }
 
 void hook_FBScene_configureParameters(FBScene* self, SEL _cmd, void (^parametersBlock)(FBSMutableSceneParameters *)) {
+    if(!LCSceneHasActiveHold(self)) { [self hook_configureParameters:parametersBlock]; return; }
     LCSceneDoorEnter(self);
     if(!parametersBlock) {
         [self hook_configureParameters:parametersBlock];
@@ -1261,6 +1272,9 @@ static BOOL LCSceneSuppressDeactivation(FBScene *scene, NSString *via) {
 /// reopen syncs its frame anyway, and inventing arguments for a
 /// private block is how a hold becomes a crash.
 static NSArray *LCScenePrepareDoor(FBScene *scene, NSString *name, LCSceneDoorKind kind, NSArray *arguments) {
+    // No hold: arguments pass exactly as the system sent them,
+    // no block wrapping (see updateSettingsWithBlock door).
+    if(!LCSceneHasActiveHold(scene)) return arguments;
     BOOL suppressed = (kind == LCSceneDoorActivate && LCSceneSuppressActivation(scene, name))
         || (kind == LCSceneDoorDeactivate && LCSceneSuppressDeactivation(scene, name));
     if(suppressed) {

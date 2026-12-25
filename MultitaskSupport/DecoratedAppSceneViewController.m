@@ -3968,6 +3968,16 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// put back on a reopen; nothing resident, and a parked
 /// scene joins no layout or appearance pass at all.
 - (void)lc_parkSceneVC {
+    // Parked no longer (2026-12-26, iOS 27.3.1 reopen crash):
+    // official LiveContainer never removes the scene controller,
+    // and unparking under a hidden shell is part of the stack
+    // that crashes reopening a backgrounded guest. The
+    // background hold alone answers activations on the trip
+    // home, as it did before parking existed; a one-beat
+    // replay is the accepted cost against the host dying.
+    // lc_unparkSceneVC stays as the safety net for a window
+    // parked by an older build.
+    return;
     AppSceneViewController *sceneVC = self.appSceneVC;
     if (!sceneVC) return;
     if (!sceneVC.parentViewController && !sceneVC.view.superview) return;
@@ -4082,36 +4092,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     LCNavLogF(@"[LCNav] reopen: holdCleared=%@ shellHidden=%@ inWindow=%@ bundleId=%@",
               cleared ? @"yes" : @"no", self.view.hidden ? @"yes" : @"no",
               self.view.window ? @"yes" : @"no", self.appSceneVC.bundleId);
-    if (cleared) {
-        // The foreground word a runloop later, not in this
-        // breath. Official LiveContainer never writes
-        // foreground on reopen at all: its scene controller
-        // never leaves the hierarchy, so unhiding earns the
-        // hosting controller's own activation diff. Ours is
-        // parked and held, so the pin stays as the fallback
-        // for a diff that never comes -- but sent after the
-        // unpark/unhide appearance has had its turn, when
-        // the shell stands in its window as the system
-        // expects an activating scene to stand, instead of
-        // synchronously inside the reopen while the shell
-        // is still hidden and (from a card) the switcher
-        // window still covers it. If the hosting controller
-        // already activated the scene, the pin reads
-        // foreground and writes nothing. (iOS 27.3.1: card
-        // opens crashed right after the synchronous
-        // updateSettings; desktop opens, same code with no
-        // switcher window up, did not.)
-        __weak typeof(self) weakSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            DecoratedAppSceneViewController *strongSelf = weakSelf;
-            if (!strongSelf) return;
-            LCNavLogF(@"[LCNav] reopen pin: shellHidden=%@ inWindow=%@ bundleId=%@",
-                      strongSelf.view.hidden ? @"yes" : @"no",
-                      strongSelf.view.window ? @"yes" : @"no",
-                      strongSelf.appSceneVC.bundleId);
-            [strongSelf.appSceneVC lc_pinSceneForeground];
-        });
-    }
+    // No foreground pin on reopen: official LiveContainer
+    // never writes foreground here; unhiding earns the hosting
+    // controller's own activation. The deferred pin was the
+    // run #100 attempt and the crash stood.
+    (void)cleared;
 }
 
 /// A close gesture has the finger: the guest pauses now, the way iOS
@@ -4587,7 +4572,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
         [vc.view bringSubviewToFront:self.view];
         self.appSceneVC.delegate = self;
-        [self.appSceneVC lc_pinSceneForeground];
         return;
     }
     // Only a real stage is remembered as the stage. A window reopened
@@ -4614,10 +4598,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // of a retain cycle when a window really closes); this window never left
     // the stage, so it goes straight back.
     self.appSceneVC.delegate = self;
-    // And whatever background diff that instant out of the window earned
-    // the guest is answered in the same turn: this window is full screen
-    // and in front, and its video does not pause for changing parents.
-    [self.appSceneVC lc_pinSceneForeground];
+    // No synchronous foreground pin here either: the foreground
+    // hold standing over the swap answers the background diff,
+    // and a pin written while the cover is not yet in a window
+    // is part of the 27.3.1 crash sequence.
     LCNavLogF(@"[LCNav] zoom swap adopted into cover, coverInWindow=%@", vc.view.window ? @"yes" : @"no");
 }
 
