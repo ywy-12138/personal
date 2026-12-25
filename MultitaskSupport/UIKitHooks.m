@@ -373,8 +373,14 @@ static void LCScenePushSettings(FBScene *scene, BOOL foreground, BOOL hasDeactiv
         return;
     }
     [scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-        [settings setForeground:foreground];
-        if(hasDeactivation) settings.deactivationReasons = deactivation;
+        // Settings shape is private: a renamed setter must
+        // degrade to no write-back, never crash the watchdog.
+        if([settings respondsToSelector:@selector(setForeground:)]) {
+            [settings setForeground:foreground];
+        }
+        if(hasDeactivation && [settings respondsToSelector:@selector(setDeactivationReasons:)]) {
+            settings.deactivationReasons = deactivation;
+        }
     }];
 }
 

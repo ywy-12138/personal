@@ -546,9 +546,10 @@
            || [current deactivationReasons] == 0)) {
         return;
     }
+    if(![self.presenter.scene respondsToSelector:@selector(updateSettingsWithBlock:)]) return;
     [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-        settings.foreground = YES;
-        settings.deactivationReasons = 0;
+        if([settings respondsToSelector:@selector(setForeground:)]) settings.foreground = YES;
+        if([settings respondsToSelector:@selector(setDeactivationReasons:)]) settings.deactivationReasons = 0;
     }];
     LCNavLogF(@"[LCNav] scene pinned foreground bundleId=%@", self.bundleId);
 }
