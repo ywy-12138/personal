@@ -18,9 +18,7 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
     
     init() {
         let fm = FileManager()
-        var tempAppDataFolderNames : [String] = []
-        var tempTweakFolderNames : [String] = []
-        
+
         var tempApps: [LCAppModel] = []
         var tempArm32EmuApps: [LCAppModel] = []
         var tempHiddenApps: [LCAppModel] = []
@@ -79,39 +77,28 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
                     }
                 }
             }
-            // load document folders
+            // The document and tweak folders themselves are made here, as
+            // before, so anything launched at once finds them; listing what
+            // is in them waits until after the first frame (below), since
+            // only an app's settings and the tweaks page read those names.
             try fm.createDirectory(at: LCPath.dataPath, withIntermediateDirectories: true)
-            let dataDirs = try fm.contentsOfDirectory(atPath: LCPath.dataPath.path)
-            for dataDir in dataDirs {
-                let dataDirUrl = LCPath.dataPath.appendingPathComponent(dataDir)
-                if !dataDirUrl.hasDirectoryPath {
-                    continue
-                }
-                tempAppDataFolderNames.append(dataDir)
-            }
-            
-            // load tweak folders
             try fm.createDirectory(at: LCPath.tweakPath, withIntermediateDirectories: true)
-            let tweakDirs = try fm.contentsOfDirectory(atPath: LCPath.tweakPath.path)
-            for tweakDir in tweakDirs {
-                let tweakDirUrl = LCPath.tweakPath.appendingPathComponent(tweakDir)
-                if !tweakDirUrl.hasDirectoryPath {
-                    continue
-                }
-                let folderName = tweakDir.hasSuffix(".disabled") ? String(tweakDir.dropLast(".disabled".count)) : tweakDir
-                tempTweakFolderNames.append(folderName)
-            }
         } catch {
             NSLog("[LC] error:\(error)")
         }
-        
+
         DataManager.shared.model.apps = tempApps
         DataManager.shared.model.arm32EmuApps = tempArm32EmuApps
         DataManager.shared.model.hiddenApps = tempHiddenApps
-        DataManager.shared.model.appDataFolderNames = tempAppDataFolderNames
-        DataManager.shared.model.tweakFolderNames = tempTweakFolderNames
+        Self.loadFolderNamesAfterLaunch()
         if let tempURLSchemes {
-            UserDefaults.lcShared().set(Array(tempURLSchemes), forKey: "LCGuestURLSchemes")
+            // Written only when the set actually changed: the app-group
+            // write wakes every reader of the shared defaults, and on an
+            // ordinary launch the schemes are the ones already saved.
+            let saved = Set(UserDefaults.lcShared().stringArray(forKey: "LCGuestURLSchemes") ?? [])
+            if saved != tempURLSchemes {
+                UserDefaults.lcShared().set(Array(tempURLSchemes), forKey: "LCGuestURLSchemes")
+            }
         }
 
         // Zeus's pink in place of iOS's blue, in every window, before the
@@ -156,6 +143,34 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
         }
     }
     
+
+    /// Lists the document and tweak folders off the main actor, after
+    /// launch, and puts the names in the shared model. Only an app's
+    /// settings, the tweaks page and data management read them, none of
+    /// which is the desktop's first frame; a name added meanwhile (a new
+    /// container made in the first moments) is kept, not overwritten.
+    private static func loadFolderNamesAfterLaunch() {
+        Task.detached(priority: .utility) {
+            let fm = FileManager()
+            var dataFolderNames: [String] = []
+            for dataDir in (try? fm.contentsOfDirectory(atPath: LCPath.dataPath.path)) ?? [] {
+                if LCPath.dataPath.appendingPathComponent(dataDir).hasDirectoryPath {
+                    dataFolderNames.append(dataDir)
+                }
+            }
+            var tweakFolderNames: [String] = []
+            for tweakDir in (try? fm.contentsOfDirectory(atPath: LCPath.tweakPath.path)) ?? [] {
+                if LCPath.tweakPath.appendingPathComponent(tweakDir).hasDirectoryPath {
+                    tweakFolderNames.append(tweakDir.hasSuffix(".disabled") ? String(tweakDir.dropLast(".disabled".count)) : tweakDir)
+                }
+            }
+            await MainActor.run {
+                let model = DataManager.shared.model
+                model.appDataFolderNames = dataFolderNames + model.appDataFolderNames.filter { !dataFolderNames.contains($0) }
+                model.tweakFolderNames = tweakFolderNames + model.tweakFolderNames.filter { !tweakFolderNames.contains($0) }
+            }
+        }
+    }
 
     /// Moves the settings apps read as they run, saved in zContainer's own
     /// defaults before 1.0 (5), into the app group, where apps in multitasking

@@ -35,7 +35,54 @@ import SwiftUI
         // redeploy a signed one only when signing material exists.
         CZFHostKeepAlive.launchMaintenance()
 
+        // The first frame's ground. The launch screen follows iOS (white in
+        // Light, black in Dark), but a window's own background starts unset,
+        // which composites black, and the Home Screen's root view is made
+        // transparent over the wallpaper layer -- so until the wallpaper
+        // image arrives the desktop stood on black in either appearance.
+        // Painting each normal-level window once with the dynamic system
+        // background makes that ground follow the scene's trait, which
+        // SystemAppearance has already given Settings > Appearance's choice
+        // (Automatic leaves it to iOS): white in Light, black in Dark, the
+        // choice first. Only normal level: the app switcher's window sits
+        // one level above and keeps its own ground. Once per window, so a
+        // background anything sets later is never repainted over.
+        NotificationCenter.default.addObserver(forName: UIScene.willConnectNotification, object: nil, queue: .main) { notification in
+            MainActor.assumeIsolated {
+                guard let scene = notification.object as? UIWindowScene else {
+                    return
+                }
+                for window in scene.windows {
+                    Self.paintLaunchBackground(of: window)
+                }
+            }
+        }
+        // SwiftUI makes its window after the scene connects, so the window
+        // is usually not there yet above; becoming key is the first moment
+        // it certainly exists, still before its first frame is shown.
+        NotificationCenter.default.addObserver(forName: UIWindow.didBecomeKeyNotification, object: nil, queue: .main) { notification in
+            MainActor.assumeIsolated {
+                if let window = notification.object as? UIWindow {
+                    Self.paintLaunchBackground(of: window)
+                }
+            }
+        }
+
         return true
+    }
+
+    /// Windows whose ground has been painted, weakly, so each is painted
+    /// once and a dead window takes its entry with it.
+    private static let paintedWindows = NSHashTable<UIWindow>.weakObjects()
+
+    /// Gives a normal-level window the dynamic system background as its
+    /// ground, the first time it is seen. See didFinishLaunching.
+    static func paintLaunchBackground(of window: UIWindow) {
+        guard window.windowLevel == .normal, !paintedWindows.contains(window) else {
+            return
+        }
+        paintedWindows.add(window)
+        window.backgroundColor = .systemBackground
     }
     
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
@@ -55,6 +102,10 @@ class SceneDelegate: NSObject, UIWindowSceneDelegate, ObservableObject { // Make
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         self.window = (scene as? UIWindowScene)?.keyWindow
+        // The launch ground, for any window already here (see AppDelegate).
+        for window in (scene as? UIWindowScene)?.windows ?? [] {
+            AppDelegate.paintLaunchBackground(of: window)
+        }
         // Turning an iPad all the way round leaves the window's size as it
         // was, so its geometry tells which way it now shows.
         geometryObservation = (scene as? UIWindowScene)?.observe(\.effectiveGeometry, options: [.initial, .new]) { [weak self] scene, _ in

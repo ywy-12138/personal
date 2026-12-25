@@ -41,7 +41,21 @@ struct AppRootView: View {
         // root also hits the Home long-press menu, whose Toggles are native
         // check-mark menu rows and would render as oversized switches.
         .tint(AppAccent.color)
-        .task { NCSourceUpdateMonitor.shared.refresh() }
+        .task {
+            // The Sources badge, after the desktop's first frames: touching
+            // the monitor first creates the source store, which decodes
+            // every cached source catalogue synchronously on the main actor
+            // and then matches it against the installed apps -- work the
+            // first frame should not wait behind, for a badge that reads
+            // the same a moment later. The six-hour staleness check and any
+            // fetch it starts are the store's own, unchanged, just begun
+            // here instead of in the first frame.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else {
+                return
+            }
+            NCSourceUpdateMonitor.shared.refresh()
+        }
     }
 
     /// Closes what's open over the Home Screen, like Settings, when

@@ -141,7 +141,12 @@ final class HomeWallpaperLayer {
 
     private init() {
         container.clipsToBounds = true
-        container.backgroundColor = .black
+        // Until the wallpaper image arrives this ground is the first frame
+        // the launch screen hands over to, so it follows the appearance
+        // (white in Light, black in Dark, Settings > Appearance first via
+        // the scene's trait) instead of standing black in both; `show`
+        // puts black back under the image itself, where it always was.
+        container.backgroundColor = .systemBackground
         container.alpha = 0
         container.isUserInteractionEnabled = false
         container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -149,7 +154,7 @@ final class HomeWallpaperLayer {
 
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
-        imageView.backgroundColor = .black
+        imageView.backgroundColor = .systemBackground
         imageView.isUserInteractionEnabled = false
         imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
@@ -223,6 +228,19 @@ final class HomeWallpaperLayer {
         self.image = image
         if imageView.image !== image {
             imageView.image = image
+        }
+        // The ground under the wallpaper: the appearance's own colour only
+        // while there is no image yet (the launch hand-over, see init), and
+        // black under the image as before, so nothing about the zoom, the
+        // flip or an exposed edge changes once the wallpaper is up. The
+        // image covers the whole container the frame it arrives, so the
+        // swap itself is never seen.
+        let ground: UIColor = image == nil ? .systemBackground : .black
+        if container.backgroundColor != ground {
+            container.backgroundColor = ground
+        }
+        if imageView.backgroundColor != ground {
+            imageView.backgroundColor = ground
         }
         imageView.alpha = 1
         // Alphas are only forced here when the layer first arrives; later

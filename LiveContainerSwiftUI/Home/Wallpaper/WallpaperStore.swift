@@ -141,7 +141,11 @@ final class WallpaperStore {
             blurredImage = nil
             isCustom = loaded.1
 
-            let blurred = await Task.detached(priority: .userInitiated) {
+            // Only search's backdrop reads the blurred copy, so it is made
+            // at utility priority: at launch it must not compete with the
+            // desktop's first frames and icon drawing for the cores. It
+            // still lands long before search is pulled down.
+            let blurred = await Task.detached(priority: .utility) {
                 WallpaperFile.blurred(loaded.0)
             }.value
             guard loading == generation else {
