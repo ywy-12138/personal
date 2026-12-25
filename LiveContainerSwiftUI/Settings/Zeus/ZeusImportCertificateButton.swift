@@ -31,10 +31,10 @@ struct ImportCertificateButton: View {
                 "zc.settings.certificate.passwordTitle".loc,
                 isPresented: Binding<Bool>.isPresented(for: $pickedCertificate),
                 presenting: pickedCertificate
-            ) { certificate in
+            ) { picked in
                 SecureField("zc.settings.certificate.password".loc, text: $password)
                 Button("zc.settings.certificate.import".loc) {
-                    importCertificate(certificate)
+                    importCertificate(picked)
                 }
                 Button("lc.common.cancel".loc, role: .cancel, action: forgetPassword)
             } message: { _ in
@@ -72,7 +72,7 @@ struct ImportCertificateButton: View {
         }
     }
 
-    private func importCertificate(_ certificate: Data) {
+    private func importCertificate(_ data: Data) {
         let password = password
         forgetPassword()
         isImporting = true
@@ -81,7 +81,7 @@ struct ImportCertificateButton: View {
                 isImporting = false
             }
             do {
-                try await certificate.importCertificate(certificate, password: password)
+                try await certificate.importCertificate(data, password: password)
             } catch {
                 errorMessage = error.localizedDescription
             }

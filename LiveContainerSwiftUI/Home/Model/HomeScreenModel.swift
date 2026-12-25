@@ -640,7 +640,7 @@ final class HomeScreenModel {
     /// certificates sent to it, whose questions show over it.
     func handle(_ route: HomeRoute) {
         switch route {
-        case .home, .app, .certificate, .certificateFile, .certificateRequests:
+        case .home, .app, .certificate, .certificateFile:
             showHomeScreen()
         }
     }
