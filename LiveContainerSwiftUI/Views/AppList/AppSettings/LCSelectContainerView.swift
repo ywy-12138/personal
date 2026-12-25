@@ -34,7 +34,6 @@ struct LCSelectContainerView : View{
                     Text("lc.container.selectUnused.noUnused".loc)
                 }
             }
-            .listStyle(.insetGrouped)
             .environment(\.editMode, .constant(.active))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

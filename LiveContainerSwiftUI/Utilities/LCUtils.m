@@ -83,16 +83,6 @@
         return;
     }
     
-    LCNavLogF(@"[LCNav] small-window audit: launchMultitaskGuestApp begin name=%@ bundleId=%@ uuid=%@ sourceRect=%.0f,%.0f %.0fx%.0f",
-              displayName ?: @"(nil)", bundleId ?: @"(nil)", dataUUID ?: @"(nil)",
-              sourceRect.origin.x, sourceRect.origin.y, sourceRect.size.width, sourceRect.size.height);
-    if(!bundleId.length || !dataUUID.length) {
-        // A nil id downstream is a dictionary-literal / Swift
-        // bridge crash with the window half-open; fail here.
-        NSError *error = [NSError errorWithDomain:displayName ?: @"LiveContainer" code:5 userInfo:@{NSLocalizedDescriptionKey: @"No app/container selected for multitask launch"}];
-        if (completionHandler) completionHandler(nil, error);
-        return;
-    }
     dispatch_async(dispatch_get_main_queue(), ^{
         if (@available(iOS 16.1, *)) {
             if(UIApplication.sharedApplication.supportsMultipleScenes && [NSUserDefaults.lcSharedDefaults integerForKey:@"LCMultitaskMode"] == 1) {

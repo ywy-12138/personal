@@ -268,22 +268,24 @@ class AppInfoProvider {
             return
         }
         guard let window = keyWindow, let rootView = window.rootViewController?.view else { return }
-        // The host only ever lives in the main (normal-level)
-        // window. An overlay window here -- the switcher while a
-        // card opens -- would take the host down with its own
-        // teardown, so refuse the move and say so in the log.
-        guard window.windowLevel == .normal else {
-            LCNavLog("[LCNav] window-host: refused overlay window level=%.0f windows=%@",
-                     window.windowLevel.rawValue,
+        // Mounted once, then left where it stands -- official
+        // LiveContainer hangs its host in the root view at
+        // init and never moves it. Moving house on every
+        // open takes every guest scene out of its window for
+        // the move (viewDidMoveToWindow:nil clears delegates
+        // on the way), so the host is only ever added when
+        // it has no superview at all. Standing somewhere
+        // unexpected is logged, not repaired by a move: the
+        // log says whether that ever happens before any
+        // code acts on it.
+        if windowHostingView.superview == nil {
+            LCNavLog("[LCNav] window-host: mounted in main window, scene windows levels=%@",
                      window.windowScene?.windows.map { String(format: "%.0f", $0.windowLevel.rawValue) }.joined(separator: ",") ?? "?")
-            return
-        }
-        if windowHostingView.superview !== rootView {
-            LCNavLog("[LCNav] window-host: moved to main window, scene windows levels=%@",
-                     window.windowScene?.windows.map { String(format: "%.0f", $0.windowLevel.rawValue) }.joined(separator: ",") ?? "?")
-            windowHostingView.removeFromSuperview()
             rootView.addSubview(windowHostingView)
             lc_restoreSceneDelegates()
+        } else if windowHostingView.superview !== rootView {
+            LCNavLog("[LCNav] window-host: standing outside main root (window level=%.0f), left in place",
+                     windowHostingView.window?.windowLevel.rawValue ?? -1)
         }
         windowHostingView.frame = rootView.bounds
         windowHostingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -477,12 +479,10 @@ class AppInfoProvider {
     public var keyWindow: UIWindow? {
         // The main window, never windows.first: while the switcher
         // is up the scene holds a second window above this one, and
-        // which of them windows lists first is the system's choice
-        // (it changed under us on iOS 27.3.1). Taking the switcher
-        // window here moved the whole window host into the
-        // switcher's view, which its teardown then deallocated
-        // under the guests -- opening a card crashed, opening from
-        // the desktop (one window) never did.
+        // which of them windows lists first is the system's choice.
+        // Naming the main window outright is simply the correct
+        // window; it was not, on its own, the card-open crash
+        // (that survived this change on device).
         MainWindow.window
     }
 

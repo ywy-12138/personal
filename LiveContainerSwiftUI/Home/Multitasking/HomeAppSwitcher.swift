@@ -767,18 +767,18 @@ enum HomeAppSwitcher {
         controller.prepareEntrance()
         window.isHidden = false
         controller.view.layoutIfNeeded()
-        // The motion one runloop later, so that first frame is the
-        // one actually committed to the glass before anything moves
-        // off it — a spring started in the same breath as the window
-        // appears can have its first rendered frame already a step
-        // along, which against a frozen screen reads as a jump.
-        // Guarded by identity: a switcher taken down (or replaced)
-        // in between must not be animated by a stale breath.
+        // The first frame committed to the glass, then the
+        // motion in this same turn: the flush is what stands
+        // the frozen first frame, so the spring mounted
+        // after it still starts from exactly that frame --
+        // and starts at the next vsync, not a runloop (plus
+        // whatever synchronous work queued behind the
+        // release) later. That deferred start was the beat
+        // of stillness after the finger let go before the
+        // cards moved.
         if !peek {
-            DispatchQueue.main.async { [weak controller] in
-                guard let controller, self.controller === controller else { return }
-                controller.beginEntrance()
-            }
+            CATransaction.flush()
+            controller.beginEntrance()
         }
         // No haptic here: the pause already tapped once, in the hand.
         return true
@@ -2361,8 +2361,13 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             // took that whole halo away at once. Constant from
             // the takeover frame, the card's shadow simply
             // continues it.
+            // No delay on the front two cards -- the one the
+            // finger held and the centred one it settles
+            // beside: a beat of stillness there is the whole
+            // entrance reading late. The stagger is only for
+            // the stack assembling behind them.
             UIView.animate(withDuration: index == 0 ? 0.52 : 0.50,
-                           delay: Double(min(index, 6)) * 0.03,
+                           delay: Double(min(max(index - 1, 0), 6)) * 0.03,
                            usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
                            options: [.allowUserInteraction, .beginFromCurrentState]) {
                 self.applyStack(to: card, index: index)

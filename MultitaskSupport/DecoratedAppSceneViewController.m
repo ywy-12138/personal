@@ -129,14 +129,8 @@ static CGFloat LCDisplayCornerRadius(void) {
         UIScreen *screen = UIScreen.mainScreen;
         NSString *key = @"_displayCornerRadius";
         if ([screen respondsToSelector:NSSelectorFromString(key)]) {
-            // Private key: a renamed ivar must read as 0, never as
-            // an NSUnknownKeyException on a window opening.
-            @try {
-                id value = [screen valueForKey:key];
-                if ([value isKindOfClass:NSNumber.class]) radius = [value doubleValue];
-            } @catch (NSException *exception) {
-                radius = 0;
-            }
+            id value = [screen valueForKey:key];
+            if ([value isKindOfClass:NSNumber.class]) radius = [value doubleValue];
         }
     }
     return radius;
@@ -365,14 +359,6 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// counts as inside it. The green button carries the
 /// capsule's wider right slop (22); the others keep 16.
 @property(nonatomic) CGFloat rightSlop;
-/// The dot and its press light, named by the factory that built
-/// them. They used to be fished back out as
-/// button.subviews.firstObject / dot.subviews.firstObject: if a
-/// system ever puts a subview of its own in a custom button
-/// first, that reads the wrong view -- and a firstObject of nil
-/// added to the dots array is an instant crash on window open.
-@property(nonatomic, weak) UIView *dotView;
-@property(nonatomic, weak) UIView *pressLightView;
 @end
 
 @implementation LCTrafficLightButton
@@ -856,7 +842,7 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 - (void)cancelSplitPicker;
 - (void)lightsCapsuleTapped;
 - (UIView *)scaleSliderViewWithTitle:(NSString *)title min:(CGFloat)minValue max:(CGFloat)maxValue value:(CGFloat)initialValue stepInterval:(CGFloat)step;
-- (void)scaleSliderChanged:(UISlider *)slider;
+- (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider;
 - (void)showSnapPreviewForSlot:(NSInteger)slot;
 - (BOOL)isSnapSlotOccupied:(NSInteger)slot;
 - (void)splitPickerPickedContainer:(NSString *)container bundlePath:(NSString *)bundlePath slot:(NSInteger)slot;
@@ -963,23 +949,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         _isMaximized = NO;
         _isOpeningIntoSplitSlot = YES;
     }
-    // Breadcrumbs for the small-window instant-crash report
-    // (iOS 27.3.1, no crash log yet): each line is written
-    // synchronously to LCNav.log, so the last one standing
-    // after a flash-crash names the stage that died.
-    LCNavLogF(@"[LCNav] small-window audit: window init begin maximized=%@ slot=%ld uuid=%@",
-              _isMaximized ? @"yes" : @"no", (long)_snapSlot, dataUUID ?: @"(nil)");
     [self listenForGuestTouches];
-    _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId ?: @"" dataUUID:dataUUID ?: @"" delegate:self];
-    self.title = windowName ?: @"";
+    _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
+    self.title = windowName;
     [self setupDecoratedView];
-    LCNavLogF(@"[LCNav] small-window audit: setupDecoratedView done frame=%.0f,%.0f %.0fx%.0f uuid=%@",
-              self.view.frame.origin.x, self.view.frame.origin.y,
-              self.view.frame.size.width, self.view.frame.size.height, dataUUID ?: @"(nil)");
 
-    // Swift non-optional Strings: a nil name/uuid bridged across
-    // is a trap, not a blank.
-    [MultitaskDockManager.shared addRunningApp:windowName ?: @"" appUUID:dataUUID ?: @"" view:self.view];
+    [MultitaskDockManager.shared addRunningApp:windowName appUUID:dataUUID view:self.view];
 
     // The traffic-light capsule, zContainer style: a Liquid Glass
     // capsule holding the red/yellow/green dots. Closed it is a
@@ -1046,7 +1021,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // it; the buttons only take taps open.
         button.userInteractionEnabled = NO;
         // iPadOS-style glyph inside the dot: shown only in the
-        // enlarged 18pt controls, added after the dot.
+        // enlarged 18pt controls. Added after the dot so the
+        // dot stays button.subviews.firstObject.
         // Green carries the drawn pair of triangles (its
         // direction is set in the layout, from the window's
         // state); red and yellow keep their symbols.
@@ -1067,13 +1043,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [button addSubview:glyph];
         [lightsView addSubview:button];
         [trafficButtons addObject:button];
-        // Never nil into an array, whatever the factory handed
-        // back: a stand-in keeps the three arrays index-aligned
-        // and the layout writes to it harmlessly.
-        UIView *dot = ((LCTrafficLightButton *)button).dotView ?: [[UIView alloc] init];
-        UIView *pressLight = ((LCTrafficLightButton *)button).pressLightView ?: [[UIView alloc] init];
+        UIView *dot = button.subviews.firstObject;
         [trafficDots addObject:dot];
-        [trafficPressLights addObject:pressLight];
+        [trafficPressLights addObject:dot.subviews.firstObject];
         [trafficGlyphs addObject:glyph];
     }
     self.trafficButtons = trafficButtons;
@@ -1216,9 +1188,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // Opening straight into a half completes the pair: the divider
     // between the halves shows from the start.
     [self refreshSplitDivider];
-    LCNavLogF(@"[LCNav] small-window audit: window init done maximized=%@ slot=%ld hidden=%@ uuid=%@",
-              _isMaximized ? @"yes" : @"no", (long)self.snapSlot,
-              self.view.hidden ? @"yes" : @"no", _dataUUID ?: @"(nil)");
 
     return self;
 }
@@ -1735,13 +1704,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     };
     self.lightsMenuButton = button;
     [(anchorInOwnView ? self.view : (UIView *)window) addSubview:button];
-    LCNavLogF(@"[LCNav] small-window audit: lights menu performPrimaryAction begin maximized=%@ slot=%ld uuid=%@",
-              self.isMaximized ? @"yes" : @"no", (long)self.snapSlot, self.dataUUID ?: @"(nil)");
     // The one public way to ask a control for its menu: its
     // primary action is the menu, set above.
     [button performPrimaryAction];
-    LCNavLogF(@"[LCNav] small-window audit: lights menu performPrimaryAction returned uuid=%@",
-              self.dataUUID ?: @"(nil)");
     // A presentation the system declined reports neither
     // callback, and a clear button left standing would refuse
     // every later long press (the guard above). One delayed
@@ -1787,8 +1752,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     pressLight.userInteractionEnabled = NO;
     [dot addSubview:pressLight];
     [button addSubview:dot];
-    ((LCTrafficLightButton *)button).dotView = dot;
-    ((LCTrafficLightButton *)button).pressLightView = pressLight;
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     // The press light, apart from the tap itself: bright the
     // moment the finger lands (or slides back in), home the
@@ -2799,29 +2762,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     label.font = [UIFont boldSystemFontOfSize:12.0];
     [stackView addArrangedSubview:label];
 
-    // Private class, looked up by name: a direct class reference
-    // to a class a system update renamed/removed is a crash the
-    // moment the menu builds its slider. A plain UISlider keeps
-    // the menu (and the scale) working without the step feel.
-    Class sliderClass = NSClassFromString(@"_UIPrototypingMenuSlider");
-    UISlider *slider = nil;
-    if (sliderClass && [sliderClass isSubclassOfClass:UISlider.class]) {
-        @try {
-            slider = [[sliderClass alloc] init];
-        } @catch (NSException *exception) {
-            slider = nil;
-        }
-    }
-    if (!slider) {
-        LCNavLogF(@"[LCNav] small-window audit: _UIPrototypingMenuSlider unavailable, plain UISlider fallback");
-        slider = [[UISlider alloc] init];
-    }
+    _UIPrototypingMenuSlider *slider = [[_UIPrototypingMenuSlider alloc] init];
     slider.minimumValue = minValue;
     slider.maximumValue = maxValue;
     slider.value = initialValue;
-    if ([slider respondsToSelector:@selector(setStepSize:)]) {
-        ((_UIPrototypingMenuSlider *)slider).stepSize = step;
-    }
+    slider.stepSize = step;
 
     NSLayoutConstraint *sliderHeight = [slider.heightAnchor constraintEqualToConstant:40.0];
     sliderHeight.active = YES;
@@ -2833,7 +2778,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     return containerView;
 }
 
-- (void)scaleSliderChanged:(UISlider *)slider {
+- (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider {
     self.scaleRatio = slider.value;
     self.appSceneVC.scaleRatio = _scaleRatio;
     // The menu shows the scale as it changes, as in the screenshot.
@@ -3404,10 +3349,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // snapped or maximized, or a default centred small window when
 // there is none.
 - (void)restoreSmallWindow {
-    LCNavLogF(@"[LCNav] small-window audit: restoreSmallWindow begin maximized=%@ slot=%ld zoomVC=%@ hidden=%@ uuid=%@",
-              self.isMaximized ? @"yes" : @"no", (long)self.snapSlot,
-              self.zoomSnapshotVC ? @"yes" : @"no", self.view.hidden ? @"yes" : @"no",
-              self.dataUUID ?: @"(nil)");
     // The menu's small window is the green dot's shrink by another
     // name, and stands under the same hold from before the cover
     // comes down or the frame moves (see maximizeWindow).
@@ -3477,10 +3418,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
         [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
-        LCNavLogF(@"[LCNav] small-window audit: restoreSmallWindow settled frame=%.0f,%.0f %.0fx%.0f uuid=%@",
-                  self.view.frame.origin.x, self.view.frame.origin.y,
-                  self.view.frame.size.width, self.view.frame.size.height,
-                  self.dataUUID ?: @"(nil)");
     }];
 }
 
@@ -3558,20 +3495,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.entranceAwaitingIconRect = NO;
     if (self.isMaximized || self.snapSlot != 0 || self.view.hidden
         || UIAccessibilityIsReduceMotionEnabled()) return;
-    LCNavLogF(@"[LCNav] small-window audit: small first-open entrance begin frame=%.0f,%.0f %.0fx%.0f uuid=%@",
-              self.view.frame.origin.x, self.view.frame.origin.y,
-              self.view.frame.size.width, self.view.frame.size.height,
-              self.dataUUID ?: @"(nil)");
     UIView *hostView = self.view.superview;
-    if (!hostView || CGRectIsEmpty(self.view.frame)
-        || !isfinite(self.view.frame.origin.x) || !isfinite(self.view.frame.origin.y)
-        || !isfinite(self.view.frame.size.width) || !isfinite(self.view.frame.size.height)) {
-        // No stage or no sane frame to pour out of: stand visible
-        // where the plain entrance left the window.
-        self.view.alpha = 1;
-        self.view.transform = CGAffineTransformIdentity;
-        return;
-    }
     CGRect icon = [self lc_desktopIconRectInHost:hostView];
     if (CGRectIsNull(icon)) return;
     // A first launch has no guest frame to picture yet, so what
@@ -4155,8 +4079,38 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     BOOL cleared = LCSceneClearHold(self.appSceneVC.presenter.scene);
     [self lc_unparkSceneVC];
     self.appSceneVC.view.hidden = NO;
+    LCNavLogF(@"[LCNav] reopen: holdCleared=%@ shellHidden=%@ inWindow=%@ bundleId=%@",
+              cleared ? @"yes" : @"no", self.view.hidden ? @"yes" : @"no",
+              self.view.window ? @"yes" : @"no", self.appSceneVC.bundleId);
     if (cleared) {
-        [self.appSceneVC lc_pinSceneForeground];
+        // The foreground word a runloop later, not in this
+        // breath. Official LiveContainer never writes
+        // foreground on reopen at all: its scene controller
+        // never leaves the hierarchy, so unhiding earns the
+        // hosting controller's own activation diff. Ours is
+        // parked and held, so the pin stays as the fallback
+        // for a diff that never comes -- but sent after the
+        // unpark/unhide appearance has had its turn, when
+        // the shell stands in its window as the system
+        // expects an activating scene to stand, instead of
+        // synchronously inside the reopen while the shell
+        // is still hidden and (from a card) the switcher
+        // window still covers it. If the hosting controller
+        // already activated the scene, the pin reads
+        // foreground and writes nothing. (iOS 27.3.1: card
+        // opens crashed right after the synchronous
+        // updateSettings; desktop opens, same code with no
+        // switcher window up, did not.)
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            DecoratedAppSceneViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            LCNavLogF(@"[LCNav] reopen pin: shellHidden=%@ inWindow=%@ bundleId=%@",
+                      strongSelf.view.hidden ? @"yes" : @"no",
+                      strongSelf.view.window ? @"yes" : @"no",
+                      strongSelf.appSceneVC.bundleId);
+            [strongSelf.appSceneVC lc_pinSceneForeground];
+        });
     }
 }
 
@@ -5345,24 +5299,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// nothing.
 - (void)lc_animateGeniePicture:(UIView *)picture windowRect:(CGRect)windowRect iconRect:(CGRect)icon reverse:(BOOL)reverse fadeShare:(CGFloat)fadeShare completion:(void (^)(void))completion {
     NSUInteger generation = ++self.lc_genieGeneration;
-    if (!picture || CGRectIsEmpty(windowRect) || CGRectIsEmpty(icon)
-        || !isfinite(windowRect.origin.x) || !isfinite(windowRect.origin.y)
-        || !isfinite(windowRect.size.width) || !isfinite(windowRect.size.height)
-        || !isfinite(icon.origin.x) || !isfinite(icon.origin.y)
-        || !isfinite(icon.size.width) || !isfinite(icon.size.height)) {
-        LCNavLogF(@"[LCNav] small-window audit: genie refused picture=%@ window=%.0f,%.0f %.0fx%.0f icon=%.0f,%.0f %.0fx%.0f uuid=%@",
-                  picture ? @"yes" : @"no",
-                  windowRect.origin.x, windowRect.origin.y, windowRect.size.width, windowRect.size.height,
-                  icon.origin.x, icon.origin.y, icon.size.width, icon.size.height,
-                  self.dataUUID ?: @"(nil)");
+    if (!picture || CGRectIsEmpty(windowRect) || CGRectIsEmpty(icon)) {
         if (completion) completion();
         return;
     }
-    LCNavLogF(@"[LCNav] small-window audit: genie begin reverse=%@ window=%.0f,%.0f %.0fx%.0f icon=%.0f,%.0f %.0fx%.0f uuid=%@",
-              reverse ? @"yes" : @"no",
-              windowRect.origin.x, windowRect.origin.y, windowRect.size.width, windowRect.size.height,
-              icon.origin.x, icon.origin.y, icon.size.width, icon.size.height,
-              self.dataUUID ?: @"(nil)");
     // Along the trip (primary) and across it (secondary). Mostly
     // above or below is a vertical trip; mostly beside, a horizontal
     // one; a diagonal short of mostly-sideways keeps the axis a
@@ -5769,10 +5709,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // screen (a split window returns to its half, a small one to its
 // frame). The menu's 小窗 always lands on the small window.
 - (void)maximizeWindow {
-    LCNavLogF(@"[LCNav] small-window audit: maximizeWindow toggle begin maximized=%@ slot=%ld zoomVC=%@ hidden=%@ uuid=%@",
-              self.isMaximized ? @"yes" : @"no", (long)self.snapSlot,
-              self.zoomSnapshotVC ? @"yes" : @"no", self.view.hidden ? @"yes" : @"no",
-              self.dataUUID ?: @"(nil)");
     // Held in the foreground from before anything moves, either
     // way. This switch used to stand under no hold at all: growing,
     // the first hold opened only in the cover swap after the frame
@@ -6636,18 +6572,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // periphery insets and the window fills the screen edge to edge.
 - (UIEdgeInsets)updateMaximizedSafeAreaWithSettings:(UIMutableApplicationSceneSettings *)settings {
     UIEdgeInsets safeAreaInsets = self.view.window.safeAreaInsets;
-    CGFloat scale = (isfinite(_scaleRatio) && _scaleRatio >= 0.1) ? _scaleRatio : 1.0;
-    UIEdgeInsets periphery = UIEdgeInsetsMake(safeAreaInsets.top/scale, safeAreaInsets.left/scale, safeAreaInsets.bottom/scale, safeAreaInsets.right/scale);
-    if ([settings respondsToSelector:@selector(setPeripheryInsets:)]) {
-        settings.peripheryInsets = periphery;
-    }
-    if ([settings respondsToSelector:@selector(setSafeAreaInsetsPortrait:)]) {
-        if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) {
-            UIInterfaceOrientation currentOrientation = UIApp.statusBarOrientation;
-            settings.safeAreaInsetsPortrait = LCUIEdgeInsetsRotateToOrientation(periphery, currentOrientation);
-        } else {
-            settings.safeAreaInsetsPortrait = periphery;
-        }
+    settings.peripheryInsets = safeAreaInsets;
+
+    // scale peripheryInsets to match the scale ratio
+    settings.peripheryInsets = UIEdgeInsetsMake(settings.peripheryInsets.top/_scaleRatio, settings.peripheryInsets.left/_scaleRatio, settings.peripheryInsets.bottom/_scaleRatio, settings.peripheryInsets.right/_scaleRatio);
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) {
+        UIInterfaceOrientation currentOrientation = UIApp.statusBarOrientation;
+        settings.safeAreaInsetsPortrait = LCUIEdgeInsetsRotateToOrientation(settings.peripheryInsets, currentOrientation);
+    } else {
+        settings.safeAreaInsetsPortrait = UIEdgeInsetsMake(settings.peripheryInsets.top, settings.peripheryInsets.left, settings.peripheryInsets.bottom, settings.peripheryInsets.right);
     }
 
     return UIEdgeInsetsZero;
@@ -6682,33 +6615,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     } else if (!self.isMaximized) {
         insets.top = LCWindowTopStripHeight;
     }
-    // A zero/non-finite scale would write inf insets into the
-    // scene settings -- a guest told an infinite safe area is
-    // an assertion waiting in FrontBoard, not a layout.
-    CGFloat scale = (isfinite(_scaleRatio) && _scaleRatio >= 0.1) ? _scaleRatio : 1.0;
-    insets = UIEdgeInsetsMake(insets.top/scale, insets.left/scale, insets.bottom/scale, insets.right/scale);
-    // Private settings keys: a setter a system update removed
-    // must degrade to a wrong safe area, not an unrecognized
-    // selector the moment a window goes small.
-    if ([settings respondsToSelector:@selector(setPeripheryInsets:)]) {
-        settings.peripheryInsets = insets;
+    insets = UIEdgeInsetsMake(insets.top/_scaleRatio, insets.left/_scaleRatio, insets.bottom/_scaleRatio, insets.right/_scaleRatio);
+    settings.peripheryInsets = insets;
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) {
+        settings.safeAreaInsetsPortrait = LCUIEdgeInsetsRotateToOrientation(insets, UIApp.statusBarOrientation);
     } else {
-        static dispatch_once_t peripheryOnce;
-        dispatch_once(&peripheryOnce, ^{
-            LCNavLogF(@"[LCNav] small-window audit: settings has no setPeripheryInsets: class=%@", NSStringFromClass(settings.class));
-        });
-    }
-    if ([settings respondsToSelector:@selector(setSafeAreaInsetsPortrait:)]) {
-        if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) {
-            settings.safeAreaInsetsPortrait = LCUIEdgeInsetsRotateToOrientation(insets, UIApp.statusBarOrientation);
-        } else {
-            settings.safeAreaInsetsPortrait = insets;
-        }
-    } else {
-        static dispatch_once_t safeAreaOnce;
-        dispatch_once(&safeAreaOnce, ^{
-            LCNavLogF(@"[LCNav] small-window audit: settings has no setSafeAreaInsetsPortrait: class=%@", NSStringFromClass(settings.class));
-        });
+        settings.safeAreaInsetsPortrait = insets;
     }
 }
 

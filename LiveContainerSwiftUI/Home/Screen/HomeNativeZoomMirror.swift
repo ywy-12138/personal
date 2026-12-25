@@ -1673,22 +1673,34 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         guard !diagFrames.isEmpty || !diagGetters.isEmpty else {
             diagFrames = []; diagGetters = []; return
         }
-        func symbol(_ address: UInt) -> String {
-            guard address != 0, let pointer = UnsafeRawPointer(bitPattern: address) else { return "-" }
-            var info = Dl_info()
-            guard dladdr(pointer, &info) != 0, let name = info.dli_sname else {
-                return String(format: "%#lx", address)
-            }
-            return String(cString: name)
-        }
-        let getters = diagGetters.map {
-            "\($0.kind)[view=\($0.view) \(symbol($0.near)) <- \(symbol($0.far))]"
-        }.joined(separator: " ")
-        LCNavLog("[LCNav] %@ drive %@: %@ || getters: %@", diagnosticLabel, label,
-                 diagFrames.joined(separator: " | "),
-                 getters.isEmpty ? "none" : getters)
+        // Symbolication and the synchronous log write happen
+        // after this turn: on the hold-release path this ran
+        // between the cards being stood and their entrance
+        // starting, a beat of main-thread work the release
+        // paid for before anything moved. The arrays are
+        // taken whole here, so nothing is lost or mixed
+        // with the next gesture's.
+        let frames = diagFrames
+        let pendingGetters = diagGetters
+        let owner = diagnosticLabel
         diagFrames = []
         diagGetters = []
+        DispatchQueue.main.async {
+            func symbol(_ address: UInt) -> String {
+                guard address != 0, let pointer = UnsafeRawPointer(bitPattern: address) else { return "-" }
+                var info = Dl_info()
+                guard dladdr(pointer, &info) != 0, let name = info.dli_sname else {
+                    return String(format: "%#lx", address)
+                }
+                return String(cString: name)
+            }
+            let getters = pendingGetters.map {
+                "\($0.kind)[view=\($0.view) \(symbol($0.near)) <- \(symbol($0.far))]"
+            }.joined(separator: " ")
+            LCNavLog("[LCNav] %@ drive %@: %@ || getters: %@", owner, label,
+                     frames.joined(separator: " | "),
+                     getters.isEmpty ? "none" : getters)
+        }
     }
     /// View whose flipped coordinate space the native zoom interaction reads
     /// translation in.
