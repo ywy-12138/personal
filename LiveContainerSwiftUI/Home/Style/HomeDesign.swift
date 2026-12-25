@@ -153,8 +153,6 @@ enum HomeDesign {
 
     // MARK: Search pill and page dots
 
-    /// How far the search pill's center sits above the dock.
-    static let pillAboveDock = 40.2
     /// The search pill's height.
     static let pillHeight = 30.0
     /// The space at each end of the pill, outside the glyph's and the

@@ -557,37 +557,6 @@ enum HomeAppSwitcher {
         return rect
     }
 
-    /// The source rect a front card may start from, judged
-    /// loosely on purpose: a hand that swiped deep holds a
-    /// picture well under a third of the width (the driver
-    /// shrinks to 0.22), and rejecting that as implausible fell
-    /// back to the full-screen model — the sudden pop. The
-    /// presentation rect, where one stands, is the truth and is
-    /// taken whole down to a sliver; only with no presentation
-    /// rect at all does the model stand in, and then never at
-    /// full size while the driver says the hand had shrunk it:
-    /// the model rect scaled about its centre to the driver's
-    /// own scale is at least the size the hand was holding.
-    static func holdSourceRect(of view: UIView, in window: UIWindow,
-                               driverScale: CGFloat) -> (rect: CGRect?, origin: String) {
-        func usable(_ rect: CGRect) -> Bool {
-            rect.width >= 24 && rect.height >= 24
-                && rect.width <= window.bounds.width * 1.10
-                && rect.height <= window.bounds.height * 1.10
-                && rect.intersects(window.bounds)
-        }
-        if let presented = presentationRect(of: view, in: window), usable(presented) {
-            return (presented, "presentation")
-        }
-        let model = view.convert(view.bounds, to: window)
-        guard usable(model) else { return (nil, "none") }
-        let scale = min(max(driverScale, 0.15), 1)
-        guard scale < 0.97 else { return (model, "model") }
-        let size = CGSize(width: model.width * scale, height: model.height * scale)
-        return (CGRect(x: model.midX - size.width / 2, y: model.midY - size.height / 2,
-                       width: size.width, height: size.height), "model-at-driver-scale")
-    }
-
     /// A cover under the cards is about to be taken down
     /// unanimated. Called in the same breath, before the
     /// teardown itself, so the one frame that gives the
@@ -2754,10 +2723,6 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         desktopShrinkReleasing = false
         LCNavLog("[LCNav] switcher exit: landed, desktop identity, blur gone, teardown now")
         let done = exitDone; exitDone = nil; done?()
-    }
-
-    func settleTransform(_ scale: CGFloat) {
-        stackView.transform = scale == 1 ? .identity : CGAffineTransform(scaleX: scale, y: scale)
     }
 
     /// Everything lent given back and everything swiped away closed, so

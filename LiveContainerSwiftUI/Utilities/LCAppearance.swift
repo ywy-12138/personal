@@ -29,24 +29,6 @@ enum LCAppearanceMode: Int {
     case automatic = 0
     case light = 1
     case dark = 2
-
-    /// The window override for this mode; automatic
-    /// leaves the window following the system.
-    var overrideStyle: UIUserInterfaceStyle {
-        switch self {
-        case .automatic: return .unspecified
-        case .light: return .light
-        case .dark: return .dark
-        }
-    }
-
-    var displayName: String {
-        switch self {
-        case .automatic: return "自动"
-        case .light: return "浅色"
-        case .dark: return "深色"
-        }
-    }
 }
 
 enum LCAppearance {
@@ -95,12 +77,4 @@ enum LCAppearance {
         return isDarkIcon(modeRawValue: mode.rawValue,
                           systemIsDark: systemIsDark)
     }
-
-    /// Formerly stamped the stored mode onto every window. Since the
-    /// old-zc desktop transplant (§57) SystemAppearance gives the
-    /// choice to every scene through trait overrides, and since
-    /// 2026-12-21 no window carries an override of ours at all, so
-    /// stamping windows here would fight the scene. Kept as a no-op
-    /// for its callers in SceneDelegate.
-    static func applyToAllWindows() {}
 }

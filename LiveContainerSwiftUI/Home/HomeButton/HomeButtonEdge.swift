@@ -36,11 +36,6 @@ enum HomeButtonEdge: Equatable {
             self = .bottom
         }
     }
-
-    /// Whether the button stands at the left or right side of the screen.
-    var isSide: Bool {
-        self == .left || self == .right
-    }
 }
 
 private struct HomeButtonEdgeKey: EnvironmentKey {

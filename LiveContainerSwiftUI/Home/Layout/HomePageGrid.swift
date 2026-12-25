@@ -96,11 +96,4 @@ struct HomePageGrid: Equatable, Sendable {
         }
         return occupants[place]
     }
-
-    /// Where an app put into the page goes, by its position among the page's
-    /// items, so it shows in the first free place: after the last item, as
-    /// iOS adds one.
-    var nextPosition: Int {
-        origins.count
-    }
 }

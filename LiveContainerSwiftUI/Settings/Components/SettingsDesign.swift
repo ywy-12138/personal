@@ -113,10 +113,4 @@ enum SettingsDesign {
     static let shortcutIconSize = 60.0
     /// Space between that icon and its name.
     static let shortcutSpacing = 14.0
-
-    // MARK: Badges and checks
-
-    /// The height of the red badge on a row that needs attention, which fits
-    /// a row without making it taller than the Settings app's, 52 points.
-    static let badgeSize = 22.0
 }

@@ -124,12 +124,6 @@ class AppInfoProvider {
             ?? appInfo.cachedHomeScreenIconIsDarkIcon(!isDark)
     }
 
-    public func clearCache() {
-        cacheQueue.async(flags: .barrier) {
-            self.infoCacheByUUID.removeAll()
-            self.infoCacheByName.removeAll()
-        }
-    }
 }
 
 // MARK: - App Model for Dock
@@ -1054,24 +1048,6 @@ class AppInfoProvider {
         }
     }
 
-    /// Where a minimizing window flies to, in window coordinates.
-    /// While the dock is open - the center square of its panel; while it has
-    /// been tucked into the side - the tab that stays on screen. Zero when
-    /// the dock isn't up, so minimize falls back to shrinking in place.
-    @objc func dockHomeRect() -> CGRect {
-        guard isVisible, let dockView = hostingController?.view, let window = keyWindow else {
-            return .zero
-        }
-        let frame = dockView.frame
-        if isDockHidden {
-            let bar = dockEarBarRect(in: frame, containerBounds: window.bounds)
-            guard !bar.isNull, !bar.isEmpty else { return .zero }
-            return CGRect(x: bar.midX - 12, y: bar.midY - 12, width: 24, height: 24)
-        }
-        let side = min(frame.width, frame.height)
-        return CGRect(x: frame.midX - side / 2, y: frame.midY - side / 2, width: side, height: side)
-    }
-
     /// The visible glass bar rect inside the tucked dock's frame (which also
     /// carries invisible padding on its screen-facing side).
     private func dockEarBarRect(in frame: CGRect, containerBounds: CGRect) -> CGRect {
@@ -1305,13 +1281,6 @@ class AppInfoProvider {
         }
     }
 
-    /// Toggle a window between maximized and windowed.
-    @objc public func toggleMaximized(uuid: String) {
-        guard let app = apps.first(where: { $0.appUUID == uuid }),
-              let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController else { return }
-        vc.maximizeWindow()
-    }
-
     // MARK: - Multitask Mode Check
     private func isDockEnabled() -> Bool {
         let multitaskMode = MultitaskMode(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCMultitaskMode")) ?? .virtualWindow
@@ -1338,11 +1307,6 @@ public struct MultitaskDockSwiftView: View {
     /// it, so the panel is a pill whose ends run around the icons.
     private var panelCornerRadius: CGFloat {
         dockManager.adaptiveIconSize / 2 + dynamicPadding
-    }
-
-    /// The panel's width: one icon and the padding at its sides.
-    private var panelWidth: CGFloat {
-        dockManager.adaptiveIconSize + dynamicPadding * 2
     }
 
     /// Where the panel sits in the dock's frame: against the edge the dock

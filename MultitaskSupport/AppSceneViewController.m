@@ -48,7 +48,6 @@
 @end
 
 @interface AppSceneViewController()
-@property(nonatomic) UIWindowScene *hostScene;
 @property(nonatomic) NSString *sceneID;
 @property(nonatomic) NSExtension* extension;
 @property(nonatomic) bool isAppTerminationCleanUpCalled;

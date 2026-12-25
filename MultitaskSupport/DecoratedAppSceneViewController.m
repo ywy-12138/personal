@@ -805,7 +805,6 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 - (void)lc_settleZoomSwapShield:(UIView *)shield host:(UIView *)host attemptsLeft:(NSInteger)attemptsLeft completion:(void (^)(void))completion;
 - (void)lc_syncZoomPresentationForFullScreen;
 - (void)lc_layoutZoomEdgeStrips;
-- (CGRect)lc_validatedZoomIconRectInWindow:(UIWindow *)window;
 - (BOOL)lc_guestLeftEdgeShouldGoHome;
 - (UIView *)lc_captureZoomSnapshot;
 - (void)lc_installZoomEdgeStrips;
@@ -3815,34 +3814,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     LCNavLogF(@"[LCNav] switcher picture MISSING uuid=%@ cached=%@ genie=%@",
               self.dataUUID, cached ? @"unusable" : @"none", genie ? @"unusable" : @"none");
     return nil;
-}
-
-/// Where the system grows from: the tapped icon, checked whole — finite, a
-/// plausible icon's size and shape, and actually on this window — because a
-/// stale rect from another orientation or a page since scrolled away sends the
-/// zoom to a corner of nowhere. Anything else is a small square in the middle.
-- (CGRect)lc_validatedZoomIconRectInWindow:(UIWindow *)window {
-    CGRect bounds = window.bounds;
-    CGRect icon = self.zoomIconRect;
-    BOOL valid = !CGRectIsNull(icon) && !CGRectIsEmpty(icon)
-        && isfinite(icon.origin.x) && isfinite(icon.origin.y)
-        && isfinite(icon.size.width) && isfinite(icon.size.height)
-        && icon.size.width >= 8 && icon.size.height >= 8
-        && icon.size.width <= 200 && icon.size.height <= 200
-        && icon.size.width < bounds.size.width * 0.9
-        && icon.size.height < bounds.size.height * 0.9
-        && icon.size.width / icon.size.height > 0.5
-        && icon.size.width / icon.size.height < 2.0
-        && CGRectIntersectsRect(icon, bounds);
-    if (!valid) {
-        CGFloat side = 60;
-        return CGRectMake((bounds.size.width - side) / 2, (bounds.size.height - side) / 2, side, side);
-    }
-    // Wholly on screen: an icon half off a page edge still anchors the zoom
-    // where the finger was, without handing the system off-window geometry.
-    icon.origin.x = MIN(MAX(icon.origin.x, 0), MAX(0, bounds.size.width - icon.size.width));
-    icon.origin.y = MIN(MAX(icon.origin.y, 0), MAX(0, bounds.size.height - icon.size.height));
-    return icon;
 }
 
 /// Puts the two sensors where they belong: inside this container, above the

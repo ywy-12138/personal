@@ -189,16 +189,6 @@ extension AppLaunchCoordinator {
         }
     }
 
-    /// Pauses/resumes the job's own download (Home pie tap).
-    func togglePause(_ bundleID: String) {
-        guard let job = downloadJob(for: bundleID), job.phase == .downloading else { return }
-        if job.download.isPaused {
-            job.download.resumeDownload()
-        } else {
-            job.download.pauseDownload()
-        }
-    }
-
     /// Cancels a downloading or queued (not yet signing) job.
     func cancelJob(_ bundleID: String) {
         guard let job = downloadJob(for: bundleID) else { return }

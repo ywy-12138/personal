@@ -18,8 +18,6 @@ struct HomePresentedScreenView: View {
 
     @Environment(HomeScreenModel.self) private var model
     @Environment(SystemAppearance.self) private var systemAppearance
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.homeButtonEdge) private var homeButtonEdge
     /// This screen's whole size, measured on iPad only and handed down as
     /// `presentedScreenSize`. It stays nil on iPhone.
     @State private var size: CGSize?
