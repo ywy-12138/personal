@@ -815,7 +815,6 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 - (void)lc_scheduleSceneForegroundHoldReleaseAfter:(NSTimeInterval)delay;
 - (void)lc_scheduleSceneForegroundHoldReleaseGeneration:(NSUInteger)generation after:(NSTimeInterval)delay;
 - (void)lc_clearSceneHoldForReopen;
-- (void)lc_parkSceneVC;
 - (void)lc_unparkSceneVC;
 - (void)lc_pauseGuestForZoomInteraction;
 - (void)lc_resumeGuestAfterZoomInteraction;
@@ -3939,76 +3938,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 }
 
 /// The scene controller out of this window whole, the shell
-/// left standing on the stage. The one-turn replay, read off
-/// the device logs whole: a window re-staged hidden is still
-/// a view-controller appearance, so _UISceneHostingController
-/// answers it with updateSettings: carrying a block, and
-/// UIKit runs the activation half AFTER that block, inside
-/// the same call -- the hold forced the block 1->0, the
-/// door-exit reassert found 1 standing again and pushed it
-/// back, and the guest had been told foreground for one turn
-/// in between: a video playing a beat at home, and the same
-/// beat as a card settled. No wrapping or reasserting can
-/// govern what UIKit does after its own block, and rerouting
-/// that call without activation is the run #66 door that took
-/// the host down, never to be used again. What can be shown
-/// safe is there being nothing to appear: with the scene
-/// controller parked out of the shell, the shell's trip back
-/// to the stage, the cover's spring-back and its teardown
-/// are appearances of an empty window, and the hosting
-/// controller is asked nothing at all. The FBScene, its
-/// presenter and the background hold stand exactly as they
-/// were -- nothing is invalidated, no process touched -- and
-/// the shell keeps the window's place, frame and identity, so
-/// every scan that finds windows by the host's subviews (the
-/// cards above all) finds this one still. Pictures are safe
-/// by the old guards: the scene view is hidden here and the
-/// shell hidden on every parked path, so a snapshot asked for
-/// answers the cache, never a blank. Idempotent: parked
-/// already is a no-op, which the cards' teardown relies on
-/// (parked at the cards, cleanup parks again on its way
-/// home). Cost: one containment removal on a trip home, one
-/// put back on a reopen; nothing resident, and a parked
-/// scene joins no layout or appearance pass at all.
-- (void)lc_parkSceneVC {
-    // Parked no longer (2026-12-26, iOS 27.3.1 reopen crash):
-    // official LiveContainer never removes the scene controller,
-    // and unparking under a hidden shell is part of the stack
-    // that crashes reopening a backgrounded guest. The
-    // background hold alone answers activations on the trip
-    // home, as it did before parking existed; a one-beat
-    // replay is the accepted cost against the host dying.
-    // lc_unparkSceneVC stays as the safety net for a window
-    // parked by an older build.
-    return;
-    AppSceneViewController *sceneVC = self.appSceneVC;
-    if (!sceneVC) return;
-    if (!sceneVC.parentViewController && !sceneVC.view.superview) return;
-    // Hidden first, whatever the caller left: no snapshot
-    // guard may ever read a parked scene as showing.
-    sceneVC.view.hidden = YES;
-    if (sceneVC.parentViewController) [sceneVC willMoveToParentViewController:nil];
-    // Taking the view out takes its constraints to the shell
-    // with it; the stored vertical pair is dropped below so
-    // the way back builds a live one instead of trusting
-    // deactivated objects.
-    [sceneVC.view removeFromSuperview];
-    if (sceneVC.parentViewController) [sceneVC removeFromParentViewController];
-    self.activatedVerticalConstraints = nil;
-    // viewDidMoveToWindow:nil cleared the delegate on the way
-    // out. Put back in so many words: a guest that exits or is
-    // killed while parked -- the red dot's close, a card
-    // swiped up, a crash at home -- must still report its exit
-    // to this window, or the corpse stays on the stage and
-    // every later tap brings it back instead of launching.
-    // (The delegate is strong, so this is a cycle while
-    // parked; appSceneVCAppDidExit: breaks it for a window
-    // that dies parked, and unparking returns to the ordinary
-    // in-window state every build has shipped.)
-    sceneVC.delegate = self;
-    LCNavLogF(@"[LCNav] scene parked bundleId=%@ shellHidden=%@",
-              sceneVC.bundleId, self.view.hidden ? @"yes" : @"no");
-}
 
 /// The scene controller back into the shell, in setup's own
 /// order and shape: child first, its view under everything
@@ -4156,49 +4085,18 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
 }
 
-/// The cards are up and this window is going home under them;
-/// the pause becomes the background hold NOW, in the release's
-/// own breath, before the driver hands the system its cancelled
-/// (2026-12-20 device: paused under the finger, the guest
-/// played again the moment the card formed, then paused). Read
-/// off the hooks, that blip was guaranteed: the gesture pause
-/// is foreground-with-deactivation-reasons, and
-/// LCSceneSuppressActivation swallows activations only under a
-/// BACKGROUND hold -- so the cancelled dismissal's spring-back
-/// reappearing let the hosting controller activate the scene
-/// in so many words, the settings still read inactive so the
-/// door-exit reassert pushed nothing, and only the teardown's
-/// background hold, a spring later, paused it again. Under the
-/// background hold that same activation is suppressed whole
-/// (its update block run without activation, the activation
-/// remembered and repaid on reopen by LCSceneClearHold) --
-/// the proven trip-home path, merely taken before the
-/// spring-back instead of after it. Not the voided close-commit
-/// upgrade: no system dismissal is in flight here, the cover
-/// is hidden, the cards own the glass, and the teardown below
-/// was going to take this exact hold either way. A spring-back
-/// never reaches here (cards refused = ordinary release, pause
-/// untouched, resume as accepted), and small/split windows
-/// have no cover to pause.
+/// The cards are up and this window is going home under them:
+/// background written once now, before the spring-back, and
+/// again as cleanup's last word. The card picture covers the
+/// screen; a beat of audio is the accepted cost of not
+/// intercepting the scene.
 - (void)lc_holdGuestBackgroundForSwitcher {
     FBScene *scene = self.appSceneVC.presenter.scene;
     if (!scene) return;
     self.zoomPauseHoldGeneration = 0;
     self.zoomPauseHoldIsBackground = YES;
     LCSceneHoldBackground(scene);
-    // And parked in the same breath (lc_parkSceneVC): the card
-    // is already up over a copied picture and the cover is
-    // about to be quarantined in this same turn, so nothing
-    // visible moves -- and the spring-back, the settle and the
-    // teardown under the cards are then appearances of an
-    // empty shell, which is the whole point: the hosting
-    // controller's updateSettings: activation has no scene
-    // controller to arrive at, so the guest is never told it
-    // is in front for the one turn that replayed it. The
-    // cross-page close comes through here too, for the same
-    // hold and the same parking before its cover hides.
-    [self lc_parkSceneVC];
-    LCNavLogF(@"[LCNav] guest hold: background hold taken and scene parked, before the spring-back");
+    LCNavLogF(@"[LCNav] guest sent home under cards: background written once, before the spring-back");
 }
 
 /// Presents a snapshot of this window through the system's zoom transition. The
@@ -4942,7 +4840,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // -- a small window, a half, picture in picture,
         // goesHome NO -- never parks: that window never leaves
         // and its guest keeps playing exactly as accepted.
-        [self lc_parkSceneVC];
     }
     // Back on the stage first: everything below (hidden, sent to back, the
     // caller's small window or half) is stage placement, and the snapshot
@@ -4986,6 +4883,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // The host back above the desktop, as on every open: the presentation
     // that covered it is gone.
     [[MultitaskDockManager shared] ensureWindowHostingViewOnStage];
+    // Last word, after all staging: any activating diff the
+    // re-staging provoked is answered by this one write. The
+    // still picture covered the beat in between.
+    if (goesHome) LCSceneWriteBackgroundOnce(self.appSceneVC.presenter.scene);
     [self refreshSplitDivider];
     [[MultitaskDockManager shared] updateStatusBarFix];
     // No tap-outside scrim to re-sync here: the zc dock never raises one
@@ -5175,6 +5076,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         LCSceneHoldBackground(self.appSceneVC.presenter.scene);
     }
     [self hideInDock];
+    if (self.isMaximized) LCSceneWriteBackgroundOnce(self.appSceneVC.presenter.scene);
     if (!flyer) return;
     self.dockFlyer = flyer;
 
@@ -5977,6 +5879,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // or split windows carry no background hold, so nothing on
     // stage changes. A reopen clears the hold before it shows the
     // window, and the frame syncs then.
+    if ([baseSettings respondsToSelector:@selector(deactivationReasons)]) {
+        LCSceneNoteDeactivationReasons(vc.presenter.scene, baseSettings.deactivationReasons);
+    }
     if (LCSceneIsBackgroundHeld(vc.presenter.scene)) return;
     [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
         settings.userInterfaceStyle = baseSettings.userInterfaceStyle;

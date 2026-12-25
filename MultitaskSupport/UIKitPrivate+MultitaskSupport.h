@@ -329,46 +329,25 @@ API_AVAILABLE(ios(17.4)) // 17.0
 UIEdgeInsets LCUIEdgeInsetsRotateToOrientation(UIEdgeInsets insets, UIInterfaceOrientation orientation);
 void UIKitFixesInit(void);
 
-/// Per-scene lifecycle hold (UIKitHooks.m). A one-shot settings write
-/// cannot win against the hosting controller: it answers a window
-/// changing parents, hiding or leaving the window with its own
-/// foreground/deactivation diff, after (or before) ours, and whoever
-/// writes last decides whether a video pauses or keeps playing at
-/// home. While a hold stands, every settings update that reaches the
-/// scene — the hosting controller's included, through any of the
-/// three update entry points — is forced back to the held
-/// foreground/deactivation values after its own block ran. Geometry,
-/// orientation, safe area and everything else pass through untouched,
-/// so a resize under a hold still resizes.
-///
-/// Foreground hold returns a generation token (0 for no scene); a
-/// release only lands if that generation is still the standing
-/// foreground hold, so a stale timer can never lift a newer hold or
-/// the background hold that replaced it. The background hold stays
-/// until cleared by a reopen; clearing takes off a background
-/// hold only (a foreground one is a switch still in flight, on
-/// its own timer) and returns whether one stood. The doors a hold
-/// guards are found on the class at runtime, not listed: the
-/// header list never had activate:, pb_activate:, pb_update:,
-/// updateUISettingsWithBlock: or updateSettings:, which are the
-/// ones the hosting controller writes through.
+/// One-shot scene writes (UIKitHooks.m). No FBScene door is
+/// intercepted — the lifecycle hold that swizzled every
+/// update/activate/deactivate entry point is gone (iOS 27.3.1
+/// crash). Foreground/background are single settings writes;
+/// the background flag only stops our own frame sync from
+/// writing foreground back on while a window is home, and a
+/// reopen clears it and unhides, letting the hosting
+/// controller activate as upstream.
 NSUInteger LCSceneHoldForeground(FBScene *scene);
-/// Foreground but deactivated (inactive) — what iOS itself does to an
-/// app while the home gesture is in the air: video and games pause on
-/// resigning active, and resume on becoming active again, which a
-/// full backgrounding does not promise (many players stay paused).
-/// Only a deactivation value the system was really seen writing is
-/// ever forced, never an invented bit; returns the generation (the
-/// foreground release lifts it, generation-checked), or 0 when no
-/// nonzero reasons were ever observed and the caller must fall back.
+/// Foreground but deactivated, with reasons the scene really
+/// stood in or a diff really carried; 0 when none were ever
+/// seen, and the caller falls back to the background write.
 NSUInteger LCSceneHoldDeactivated(FBScene *scene);
 void LCSceneHoldBackground(FBScene *scene);
-/// Whether a background hold stands on this scene right now.
 BOOL LCSceneIsBackgroundHeld(FBScene *scene);
 BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);
 BOOL LCSceneClearHold(FBScene *scene);
-/// One background write with no hold behind it, for a foreground hold
-/// released while LiveContainer itself is in the background: the
-/// diff the hold swallowed is answered, but the system's own
-/// foreground diff on return must still be free to land.
+/// The background write again, as the last word after staging
+/// that may have provoked an activating diff.
 void LCSceneWriteBackgroundOnce(FBScene *scene);
+/// Note real deactivation reasons a settings diff carried.
+void LCSceneNoteDeactivationReasons(FBScene *scene, NSUInteger reasons);
