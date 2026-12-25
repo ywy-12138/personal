@@ -85,7 +85,13 @@ enum HomeLayoutStorage {
     /// Saves the layout. The apps' order is also written as LiveContainer's
     /// custom order, so the share extension lists them as the Home Screen does.
     static func save(_ layout: HomeLayout) {
-        guard let data = try? JSONEncoder().encode(layout) else {
+        // Sorted keys, so the same layout encodes to the same bytes and
+        // the comparison below can tell an unchanged save from a changed
+        // one (the folders and widgets dictionaries otherwise encode in
+        // no promised order). What is stored still decodes as before.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(layout) else {
             return
         }
         // A layout with no icon is what a copy that can't see the apps' group
@@ -97,17 +103,33 @@ enum HomeLayoutStorage {
            !saved.appKeysInOrder.isEmpty {
             return
         }
-        if let previous {
-            // One save back, for a layout that went wrong.
-            defaults.set(previous, forKey: backupKey)
+        // Each key is written only when its value actually moves: saves
+        // are asked for far oftener than the layout changes, and every
+        // write to the group suite wakes its observers (the dock among
+        // them) and is flushed to disk. Skipping an unchanged layout
+        // also leaves the backup holding the layout before this one,
+        // where rewriting it with the same bytes would have made the
+        // backup a copy of the current layout and lost the older one.
+        if data != previous {
+            if let previous {
+                // One save back, for a layout that went wrong.
+                if defaults.data(forKey: backupKey) != previous {
+                    defaults.set(previous, forKey: backupKey)
+                }
+            }
+            defaults.set(data, forKey: layoutKey)
         }
-        defaults.set(data, forKey: layoutKey)
         // The share extension lists the first zContainer's apps.
         guard !isSecondCopy else {
             return
         }
-        defaults.set(layout.appKeysInOrder, forKey: customOrderKey)
-        defaults.set("custom", forKey: sortTypeKey)
+        let order = layout.appKeysInOrder
+        if defaults.array(forKey: customOrderKey) as? [String] != order {
+            defaults.set(order, forKey: customOrderKey)
+        }
+        if defaults.string(forKey: sortTypeKey) != "custom" {
+            defaults.set("custom", forKey: sortTypeKey)
+        }
     }
 
     /// The iPad dock's recent apps as last saved, or nil before any were.
@@ -120,10 +142,14 @@ enum HomeLayoutStorage {
 
     /// Saves the iPad dock's recent apps.
     static func saveDockRecents(_ recents: HomeDockRecents) {
-        guard let data = try? JSONEncoder().encode(recents) else {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(recents) else {
             return
         }
-        defaults.set(data, forKey: dockRecentsKey)
+        if defaults.data(forKey: dockRecentsKey) != data {
+            defaults.set(data, forKey: dockRecentsKey)
+        }
     }
 
     /// The defaults key the iPad dock's recent apps are saved under.
@@ -133,7 +159,9 @@ enum HomeLayoutStorage {
 
     /// Saves the page an app is opened from, for when zContainer comes back.
     static func saveReturnPage(_ page: Int) {
-        defaults.set(page, forKey: returnPageKey)
+        if defaults.object(forKey: returnPageKey) as? Int != page {
+            defaults.set(page, forKey: returnPageKey)
+        }
     }
 
     /// The page an app was opened from, once: it is forgotten after reading,

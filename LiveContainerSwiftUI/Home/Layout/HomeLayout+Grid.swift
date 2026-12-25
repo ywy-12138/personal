@@ -36,13 +36,21 @@ extension HomeLayout {
     /// widget. One past the page's items, or one that doesn't fit, takes the
     /// place an app added there would.
     func place(ofPage page: Int, index: Int, on metrics: HomeMetrics) -> Int {
-        let grid = grid(forPage: page, on: metrics)
+        place(ofPage: page, index: index,
+              grid: grid(forPage: page, on: metrics),
+              pageMetrics: self.metrics(forPage: page, on: metrics))
+    }
+
+    /// The same place, from a page's grid and metrics already worked out:
+    /// the desktop asks for every icon on a page in one pass, and building
+    /// the whole page's grid again for each icon made that pass quadratic
+    /// in the page's icons. Out-of-range indexes keep the fallback above.
+    func place(ofPage page: Int, index: Int, grid: HomePageGrid, pageMetrics: HomeMetrics) -> Int {
         if index >= 0, index < grid.origins.count, let origin = grid.origins[index] {
             return origin
         }
         // Where an app after the page's items would go.
         let items = page >= 0 && page < pages.count ? pages[page] : []
-        let pageMetrics = self.metrics(forPage: page, on: metrics)
         let extended = HomePageGrid(items: items + [.app("")], widgets: widgets, folders: folders, columns: pageMetrics.columns, rows: pageMetrics.rows)
         return extended.origins.last.flatMap { $0 } ?? min(index, pageMetrics.iconsPerPage - 1)
     }
@@ -61,33 +69,45 @@ extension HomeLayout {
     /// more than one place — a widget's block, or a large folder's four — or
     /// nil for an icon and for one that doesn't fit.
     func itemFrame(ofPage page: Int, index: Int, on metrics: HomeMetrics) -> CGRect? {
-        if let frame = widgetFrame(ofPage: page, index: index, on: metrics) {
+        itemFrame(ofPage: page, index: index,
+                  grid: grid(forPage: page, on: metrics),
+                  pageMetrics: self.metrics(forPage: page, on: metrics))
+    }
+
+    /// The same frame, from a page's grid and metrics already worked out.
+    func itemFrame(ofPage page: Int, index: Int, grid: HomePageGrid, pageMetrics: HomeMetrics) -> CGRect? {
+        if let frame = widgetFrame(ofPage: page, index: index, grid: grid, pageMetrics: pageMetrics) {
             return frame
         }
         guard page >= 0, page < pages.count, index >= 0, index < pages[page].count,
               case .folder(let id) = pages[page][index], folders[id]?.takesLargeTile == true else {
             return nil
         }
-        let grid = grid(forPage: page, on: metrics)
         guard index < grid.origins.count, let origin = grid.origins[index] else {
             return nil
         }
         let span = folders[id]?.span ?? (columns: 2, rows: 2)
-        return self.metrics(forPage: page, on: metrics).widgetFrame(origin: origin, span: span)
+        return pageMetrics.widgetFrame(origin: origin, span: span)
     }
 
     /// The frame on screen of the widget at `index` on a page, or nil when
     /// the item there isn't a widget or doesn't fit.
     func widgetFrame(ofPage page: Int, index: Int, on metrics: HomeMetrics) -> CGRect? {
+        widgetFrame(ofPage: page, index: index,
+                    grid: grid(forPage: page, on: metrics),
+                    pageMetrics: self.metrics(forPage: page, on: metrics))
+    }
+
+    /// The same frame, from a page's grid and metrics already worked out.
+    func widgetFrame(ofPage page: Int, index: Int, grid: HomePageGrid, pageMetrics: HomeMetrics) -> CGRect? {
         guard page >= 0, page < pages.count, index >= 0, index < pages[page].count,
               case .widget(let id) = pages[page][index], let widget = widgets[id] else {
             return nil
         }
-        let grid = grid(forPage: page, on: metrics)
         guard index < grid.origins.count, let origin = grid.origins[index] else {
             return nil
         }
-        return self.metrics(forPage: page, on: metrics).widgetFrame(origin: origin, span: widget.size.span)
+        return pageMetrics.widgetFrame(origin: origin, span: widget.size.span)
     }
 
     // MARK: Free placement

@@ -17,18 +17,27 @@ struct HomeCalendarWidget: View {
     let size: HomeWidgetSize
     /// The widget's size on screen.
     let frameSize: CGSize
+    /// Whether the widget is in sight; out of sight it doesn't tick.
+    var isVisible = true
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        // Redrawn every minute, so the date is today's and past events go.
-        TimelineView(.everyMinute) { context in
+        // Redrawn every minute while in sight, so the date is today's and
+        // past events go; out of sight it holds its picture, and coming
+        // back refreshes at once rather than at the next minute.
+        TimelineView(HomeWidgetTimelineSchedule(interval: 60, alignsToMinute: true, isVisible: isVisible)) { context in
             content(on: context.date)
                 .onAppear {
                     HomeCalendarEvents.shared.refresh(for: context.date)
                 }
                 .onChange(of: context.date) {
                     HomeCalendarEvents.shared.refresh(for: context.date)
+                }
+                .onChange(of: isVisible) {
+                    if isVisible {
+                        HomeCalendarEvents.shared.refresh(for: Date())
+                    }
                 }
         }
         .background { HomeWidgetBackground() }

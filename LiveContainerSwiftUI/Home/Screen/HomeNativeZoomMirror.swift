@@ -1714,7 +1714,38 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// finger leaves: `LCNavLog` opens, writes and closes a file per
     /// call, and a line per frame would stall the very gesture it is
     /// measuring. Frames and getter callers, both capped.
-    private var diagFrames: [String] = []
+    /// One frame's diagnostic numbers, kept raw: formatting the line
+    /// (`String(format:)` over twenty values) ran on every frame of the
+    /// gesture being measured. The numbers are formatted in
+    /// `diagFlush`'s async block instead, into the identical line.
+    private struct DiagFrame {
+        var index: Int
+        var state: Int
+        var scale: CGFloat
+        var translation: CGPoint
+        var converted: CGPoint
+        var presentedFrame: CGRect
+        var hostFrame: CGRect
+        var reported: CGPoint
+        var velocity: CGFloat
+        var travel: CGFloat
+        var point: CGPoint
+
+        var line: String {
+            String(
+                format: "f%d st=%d s=%.3f t=(%.1f,%.1f) tc=(%.1f,%.1f) pf=(%.0f,%.0f,%.0f,%.0f) hf=(%.0f,%.0f,%.0f,%.0f) c=(%.0f,%.0f) v=%.2f travel=%.0f x=%.0f y=%.0f",
+                index, state, scale,
+                translation.x, translation.y,
+                converted.x, converted.y,
+                presentedFrame.origin.x, presentedFrame.origin.y,
+                presentedFrame.width, presentedFrame.height,
+                hostFrame.origin.x, hostFrame.origin.y,
+                hostFrame.width, hostFrame.height,
+                reported.x, reported.y, velocity,
+                travel, point.x, point.y)
+        }
+    }
+    private var diagFrames: [DiagFrame] = []
     private var diagGetters: [(kind: String, view: String, near: UInt, far: UInt)] = []
 
     @inline(never)
@@ -1761,7 +1792,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 "\($0.kind)[view=\($0.view) \(symbol($0.near)) <- \(symbol($0.far))]"
             }.joined(separator: " ")
             LCNavLog("[LCNav] %@ drive %@: %@ || getters: %@", owner, label,
-                     frames.joined(separator: " | "),
+                     frames.map(\.line).joined(separator: " | "),
                      getters.isEmpty ? "none" : getters)
         }
     }
@@ -2855,17 +2886,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // the inputs put it or anchoring it somewhere else.
             let presentedFrame = coordinateView.map { $0.convert($0.bounds, to: window) } ?? .zero
             let hostFrame = coordinateView?.superview.map { $0.convert($0.bounds, to: window) } ?? .zero
-            diagFrames.append(String(
-                format: "f%d st=%d s=%.3f t=(%.1f,%.1f) tc=(%.1f,%.1f) pf=(%.0f,%.0f,%.0f,%.0f) hf=(%.0f,%.0f,%.0f,%.0f) c=(%.0f,%.0f) v=%.2f travel=%.0f x=%.0f y=%.0f",
-                diagFrames.count, state.rawValue, currentScale,
-                currentTranslation.x, currentTranslation.y,
-                converted.x, converted.y,
-                presentedFrame.origin.x, presentedFrame.origin.y,
-                presentedFrame.width, presentedFrame.height,
-                hostFrame.origin.x, hostFrame.origin.y,
-                hostFrame.width, hostFrame.height,
-                reportedPoint.x, reportedPoint.y, currentVelocity,
-                travel, point.x, point.y))
+            diagFrames.append(DiagFrame(
+                index: diagFrames.count, state: state.rawValue, scale: currentScale,
+                translation: currentTranslation, converted: converted,
+                presentedFrame: presentedFrame, hostFrame: hostFrame,
+                reported: reportedPoint, velocity: currentVelocity,
+                travel: travel, point: point))
         }
         // Last, after the system has this frame whole: the dwell
         // reads the finger and changes nothing it was handed.

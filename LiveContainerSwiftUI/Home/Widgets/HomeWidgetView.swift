@@ -23,6 +23,11 @@ struct HomeWidgetView: View {
     /// Whether it draws the light along its edges, which a view drawing the
     /// widget at another size draws itself.
     var showsRim = true
+    /// Whether the widget is in sight. One that isn't -- on a neighbouring
+    /// page, or under a screen over the Home Screen -- keeps the picture it
+    /// last drew instead of ticking (see `HomeWidgetTimelineSchedule`).
+    /// Edit mode still counts as in sight: a clock there keeps ticking.
+    var isVisible = true
 
     @Environment(SystemAppearance.self) private var system
     @State private var isScrolling = false
@@ -34,7 +39,7 @@ struct HomeWidgetView: View {
             if widget.isStack {
                 stack(laidOut: laidOut)
             } else if let kind = widget.kinds.first {
-                HomeWidgetContent(kind: kind, size: widget.size, frameSize: laidOut)
+                HomeWidgetContent(kind: kind, size: widget.size, frameSize: laidOut, isVisible: isVisible)
             }
         }
         .frame(width: laidOut.width, height: laidOut.height)
@@ -55,7 +60,7 @@ struct HomeWidgetView: View {
         ScrollView(.vertical) {
             LazyVStack(spacing: 0) {
                 ForEach(widget.kinds) { kind in
-                    HomeWidgetContent(kind: kind, size: widget.size, frameSize: size)
+                    HomeWidgetContent(kind: kind, size: widget.size, frameSize: size, isVisible: isVisible)
                         .frame(width: size.width, height: size.height)
                         .id(kind)
                 }
@@ -95,19 +100,21 @@ struct HomeWidgetContent: View {
     let size: HomeWidgetSize
     /// The widget's size on screen.
     let frameSize: CGSize
+    /// Whether the widget is in sight; see `HomeWidgetView.isVisible`.
+    var isVisible = true
 
     var body: some View {
         switch kind {
         case .calendar:
-            HomeCalendarWidget(size: size, frameSize: frameSize)
+            HomeCalendarWidget(size: size, frameSize: frameSize, isVisible: isVisible)
         case .clock:
-            HomeClockWidget(size: size, frameSize: frameSize)
+            HomeClockWidget(size: size, frameSize: frameSize, isVisible: isVisible)
         case .maps:
             HomeMapsWidget(frameSize: frameSize)
         case .news:
-            HomeNewsWidget(size: size, frameSize: frameSize)
+            HomeNewsWidget(size: size, frameSize: frameSize, isVisible: isVisible)
         case .photos:
-            HomePhotosWidget(frameSize: frameSize)
+            HomePhotosWidget(frameSize: frameSize, isVisible: isVisible)
         case .reminders:
             HomeRemindersWidget(size: size, frameSize: frameSize)
         }
@@ -128,6 +135,66 @@ private struct StackScrollTracking: ViewModifier {
             }
         } else {
             content
+        }
+    }
+}
+
+/// A widget's ticking: every `interval` seconds (on the minute when
+/// `alignsToMinute`, as `.everyMinute` does), but only while the widget is
+/// in sight. Out of sight it yields the moment it went out of sight once
+/// and then nothing, so the tile keeps its last picture -- a neighbouring
+/// page sliding in during a swipe still shows a whole widget, just not a
+/// ticking one -- and no timer wakes for it. Coming back in sight changes
+/// the schedule's value, which makes `TimelineView` ask again from now, so
+/// the first picture back is the current time, never a stale one. The view
+/// itself is never swapped, so nothing about its identity changes.
+struct HomeWidgetTimelineSchedule: TimelineSchedule, Equatable {
+    /// Seconds between ticks.
+    let interval: TimeInterval
+    /// Whether ticks land on minute boundaries rather than `interval`
+    /// after the widget showed.
+    var alignsToMinute = false
+    /// Whether the widget is in sight.
+    let isVisible: Bool
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> Entries {
+        Entries(start: startDate, interval: interval,
+                alignsToMinute: alignsToMinute, isVisible: isVisible)
+    }
+
+    struct Entries: Sequence, IteratorProtocol {
+        private var upcoming: Date?
+        private let interval: TimeInterval
+        private let alignsToMinute: Bool
+        private let isVisible: Bool
+
+        init(start: Date, interval: TimeInterval, alignsToMinute: Bool, isVisible: Bool) {
+            upcoming = start
+            self.interval = interval
+            self.alignsToMinute = alignsToMinute
+            self.isVisible = isVisible
+        }
+
+        mutating func next() -> Date? {
+            guard let date = upcoming else {
+                return nil
+            }
+            if isVisible {
+                if alignsToMinute {
+                    // The next minute boundary after `date`.
+                    let calendar = Calendar.current
+                    let minute = calendar.dateInterval(of: .minute, for: date)?.start ?? date
+                    upcoming = minute.addingTimeInterval(interval)
+                    if upcoming! <= date {
+                        upcoming = upcoming!.addingTimeInterval(interval)
+                    }
+                } else {
+                    upcoming = date.addingTimeInterval(interval)
+                }
+            } else {
+                upcoming = nil
+            }
+            return date
         }
     }
 }

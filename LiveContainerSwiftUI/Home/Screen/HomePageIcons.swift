@@ -24,10 +24,26 @@ struct HomePageIcons: View {
     var body: some View {
         let currentPage = model.page ?? 0
         let shown = model.displayedLayout
+        let placements = model.visibleGridPlacements
+        // Each built page's grid and metrics, worked out once for the
+        // pass: every icon's place used to rebuild its whole page's grid,
+        // so a page of icons cost the page squared. The helpers below
+        // fall back to working it out themselves for any slot whose page
+        // isn't here (the next free slot, a queue placeholder's copy).
+        let pageLayouts: [Int: (grid: HomePageGrid, metrics: HomeMetrics)] = {
+            var layouts: [Int: (grid: HomePageGrid, metrics: HomeMetrics)] = [:]
+            for placement in placements {
+                if let page = placement.slot.page, layouts[page] == nil {
+                    layouts[page] = (shown.grid(forPage: page, on: metrics),
+                                     shown.metrics(forPage: page, on: metrics))
+                }
+            }
+            return layouts
+        }()
 
         ZStack(alignment: .topLeading) {
-            ForEach(model.visibleGridPlacements) { placement in
-                if let widget = model.widget(for: placement.item), let frame = widgetFrame(of: placement.slot, in: shown) {
+            ForEach(placements) { placement in
+                if let widget = model.widget(for: placement.item), let frame = widgetFrame(of: placement.slot, in: shown, using: pageLayouts) {
                     // A widget being resized shows in the frame following the
                     // finger, and settles from it into its place, over
                     // everything else on the page, as SpringBoard lifts it
@@ -53,7 +69,7 @@ struct HomePageIcons: View {
                     // first gesture and made the folder need a second drag.
                     let live = model.folderLiveFrame(placement.item)
                     let large = model.folderDrawsLarge(placement.item)
-                    let frame = large ? folderFrame(of: placement.slot, in: shown) : nil
+                    let frame = large ? folderFrame(of: placement.slot, in: shown, using: pageLayouts) : nil
                     let tile = live.map(\.size)
                         ?? frame.map(\.size)
                         ?? CGSize(width: metrics.iconSize, height: metrics.iconSize)
@@ -63,7 +79,7 @@ struct HomePageIcons: View {
                     // layer's coordinates. Adding the offset to both drew a
                     // 1x1 folder a whole page too far right -- off the layer
                     // entirely past the first page, so it vanished.
-                    let center: CGPoint = folderCenter(showing, of: placement.slot, in: shown)
+                    let center: CGPoint = folderCenter(showing, of: placement.slot, in: shown, using: pageLayouts)
                     HomeFolderCell(
                         item: placement.item,
                         folder: folder,
@@ -98,7 +114,7 @@ struct HomePageIcons: View {
                     .position(
                         model.folderResizeAnchor(placement.item).map { frame in
                             pagePosition(of: frame, at: placement.slot)
-                        } ?? position(of: placement.slot, in: shown)
+                        } ?? position(of: placement.slot, in: shown, using: pageLayouts)
                     )
                     .zIndex(model.isResizingFolder(placement.item) ? 1 : 0)
                     // A shrinking folder trades this cell for the tile's at the
@@ -228,12 +244,16 @@ struct HomePageIcons: View {
 
     /// The center of an icon with its name, at a slot on a page, in this
     /// layer's coordinates: at its place in the page's grid.
-    private func position(of slot: HomeSlot, in shown: HomeLayout) -> CGPoint {
+    private func position(of slot: HomeSlot, in shown: HomeLayout,
+                          using pageLayouts: [Int: (grid: HomePageGrid, metrics: HomeMetrics)] = [:]) -> CGPoint {
         guard case .page(let page, let index) = slot else {
             return .zero
         }
-        let pageMetrics = shown.metrics(forPage: page, on: metrics)
-        let cell = pageMetrics.cellCenter(at: shown.place(ofPage: page, index: index, on: metrics))
+        let pageMetrics = pageLayouts[page]?.metrics ?? shown.metrics(forPage: page, on: metrics)
+        let place = pageLayouts[page].map {
+            shown.place(ofPage: page, index: index, grid: $0.grid, pageMetrics: $0.metrics)
+        } ?? shown.place(ofPage: page, index: index, on: metrics)
+        let cell = pageMetrics.cellCenter(at: place)
         return CGPoint(x: Double(page) * metrics.size.width + cell.x, y: cell.y)
     }
 
@@ -249,21 +269,26 @@ struct HomePageIcons: View {
     /// The center of a folder's tile at its place on its page, in this
     /// layer's coordinates: the icon's center, the tile carrying its name
     /// under it.
-    private func tileCenter(of slot: HomeSlot, in shown: HomeLayout) -> CGPoint {
+    private func tileCenter(of slot: HomeSlot, in shown: HomeLayout,
+                            using pageLayouts: [Int: (grid: HomePageGrid, metrics: HomeMetrics)] = [:]) -> CGPoint {
         guard case .page(let page, let index) = slot else {
             return .zero
         }
-        let pageMetrics = shown.metrics(forPage: page, on: metrics)
-        let center = pageMetrics.iconCenter(at: shown.place(ofPage: page, index: index, on: metrics))
+        let pageMetrics = pageLayouts[page]?.metrics ?? shown.metrics(forPage: page, on: metrics)
+        let place = pageLayouts[page].map {
+            shown.place(ofPage: page, index: index, grid: $0.grid, pageMetrics: $0.metrics)
+        } ?? shown.place(ofPage: page, index: index, on: metrics)
+        let center = pageMetrics.iconCenter(at: place)
         return CGPoint(x: Double(page) * metrics.size.width + center.x, y: center.y)
     }
 
     /// Where a folder's tile is centered in this layer. A live or large
     /// frame is on its own page, so it takes the page's offset; the tile
     /// center is already in this layer's coordinates.
-    private func folderCenter(_ showing: CGRect?, of slot: HomeSlot, in shown: HomeLayout) -> CGPoint {
+    private func folderCenter(_ showing: CGRect?, of slot: HomeSlot, in shown: HomeLayout,
+                              using pageLayouts: [Int: (grid: HomePageGrid, metrics: HomeMetrics)] = [:]) -> CGPoint {
         guard let showing else {
-            return tileCenter(of: slot, in: shown)
+            return tileCenter(of: slot, in: shown, using: pageLayouts)
         }
         let page: Int = slot.page ?? 0
         return CGPoint(x: Double(page) * metrics.size.width + showing.midX, y: showing.midY)
@@ -271,17 +296,25 @@ struct HomePageIcons: View {
 
     /// The frame on its page of a folder drawn large, or nil for one that
     /// isn't.
-    private func folderFrame(of slot: HomeSlot, in shown: HomeLayout) -> CGRect? {
+    private func folderFrame(of slot: HomeSlot, in shown: HomeLayout,
+                             using pageLayouts: [Int: (grid: HomePageGrid, metrics: HomeMetrics)] = [:]) -> CGRect? {
         guard case .page(let page, let index) = slot else {
             return nil
+        }
+        if let layout = pageLayouts[page] {
+            return shown.itemFrame(ofPage: page, index: index, grid: layout.grid, pageMetrics: layout.metrics)
         }
         return shown.itemFrame(ofPage: page, index: index, on: metrics)
     }
 
     /// The frame on its page of the widget at a slot, or nil for an icon.
-    private func widgetFrame(of slot: HomeSlot, in shown: HomeLayout) -> CGRect? {
+    private func widgetFrame(of slot: HomeSlot, in shown: HomeLayout,
+                             using pageLayouts: [Int: (grid: HomePageGrid, metrics: HomeMetrics)] = [:]) -> CGRect? {
         guard case .page(let page, let index) = slot else {
             return nil
+        }
+        if let layout = pageLayouts[page] {
+            return shown.widgetFrame(ofPage: page, index: index, grid: layout.grid, pageMetrics: layout.metrics)
         }
         return shown.widgetFrame(ofPage: page, index: index, on: metrics)
     }

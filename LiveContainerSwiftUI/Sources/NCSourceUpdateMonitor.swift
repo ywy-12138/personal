@@ -60,6 +60,17 @@ final class NCSourceUpdateMonitor {
 
     private var cancellables = Set<AnyCancellable>()
 
+    /// A fingerprint of everything ``refresh()`` reads: the installed
+    /// apps' bundle ids and versions, and, for every enabled source, its
+    /// address and the full contents of each of its apps that is
+    /// installed (the only ones that can reach the result). Refresh is
+    /// asked for on every Home Screen appearance, every app-list change
+    /// and every source load, and most of those asks change nothing it
+    /// reads; when the fingerprint stands, the match already computed
+    /// is the answer and the rescan is skipped. Not observed: writing it
+    /// must not itself redraw anything.
+    @ObservationIgnored private var lastFingerprint: Int?
+
     private init() {
         // The installed list loads asynchronously after launch and changes on
         // every replace/removal; recompute whenever it does, so the badge is
@@ -81,6 +92,12 @@ final class NCSourceUpdateMonitor {
         for model in installed where byBundleID[model.bundleIdentifier] == nil {
             byBundleID[model.bundleIdentifier] = model
         }
+
+        let fingerprint = Self.fingerprint(installed: installed, byBundleID: byBundleID)
+        guard fingerprint != lastFingerprint else {
+            return
+        }
+        lastFingerprint = fingerprint
 
         // The highest copy of each installed app across every source,
         // not whichever source happened to come first: a stale mirror
@@ -131,7 +148,105 @@ final class NCSourceUpdateMonitor {
             ))
         }
 
-        updates = result
+        // Assigning an equal list still tells every observer the badge
+        // changed; only a real change does. Equality here ignores the
+        // identity UUIDs a re-decoded source carries, which say nothing
+        // about what the list shows.
+        if !Self.sameUpdates(updates, result) {
+            updates = result
+        }
+    }
+
+    /// Everything ``refresh()`` reads, hashed: installed bundle ids with
+    /// their versions and builds in list order, then each enabled
+    /// source's address with the contents of its installed apps in
+    /// source order. An uninstalled source app changing cannot change
+    /// the result, so it is left out; installing it changes the
+    /// installed side, which is in.
+    private static func fingerprint(installed: [LCAppModel],
+                                    byBundleID: [String: LCAppModel]) -> Int {
+        var hasher = Hasher()
+        hasher.combine(installed.count)
+        for model in installed {
+            hasher.combine(model.bundleIdentifier)
+            hasher.combine(model.version)
+            hasher.combine(model.buildVersion)
+        }
+        for entry in NCSourceStore.shared.entries {
+            hasher.combine(entry.address)
+            hasher.combine(entry.isEnabled)
+            guard entry.isEnabled, let source = entry.source else {
+                continue
+            }
+            for app in source.apps where byBundleID[app.bundleIdentifier] != nil {
+                combine(app, into: &hasher)
+            }
+        }
+        return hasher.finalize()
+    }
+
+    /// An app's contents as the result can show them, without the UUIDs
+    /// each decode mints for the app and its versions.
+    private static func combine(_ app: AltStoreSourceApp, into hasher: inout Hasher) {
+        hasher.combine(app.name)
+        hasher.combine(app.bundleIdentifier)
+        hasher.combine(app.developerName)
+        hasher.combine(app.subtitle)
+        hasher.combine(app.description)
+        hasher.combine(app.iconURL)
+        hasher.combine(app.tintColor)
+        hasher.combine(app.screenshots)
+        hasher.combine(app.isBeta)
+        for version in app.versions {
+            combine(version, into: &hasher)
+        }
+        for channel in app.releaseChannels {
+            hasher.combine(channel.track)
+            for version in channel.releases {
+                combine(version, into: &hasher)
+            }
+        }
+        if let latest = app.latestVersion {
+            hasher.combine(true)
+            combine(latest, into: &hasher)
+        } else {
+            hasher.combine(false)
+        }
+    }
+
+    private static func combine(_ version: AltStoreSourceAppVersion, into hasher: inout Hasher) {
+        hasher.combine(version.version)
+        hasher.combine(version.buildVersion)
+        hasher.combine(version.releaseDate)
+        hasher.combine(version.localizedDescription)
+        hasher.combine(version.downloadURL)
+        hasher.combine(version.size)
+    }
+
+    /// Whether two update lists show the same thing, identity UUIDs
+    /// aside (see ``combine(_:into:)``).
+    private static func sameUpdates(_ lhs: [NCSourceUpdate], _ rhs: [NCSourceUpdate]) -> Bool {
+        guard lhs.count == rhs.count else {
+            return false
+        }
+        for (a, b) in zip(lhs, rhs) {
+            guard a.id == b.id,
+                  a.sourceAddress == b.sourceAddress,
+                  a.installedVersion == b.installedVersion,
+                  a.latestVersion == b.latestVersion,
+                  a.installedBuild == b.installedBuild,
+                  a.latestBuild == b.latestBuild else {
+                return false
+            }
+            var hasherA = Hasher()
+            combine(a.app, into: &hasherA)
+            var hasherB = Hasher()
+            combine(b.app, into: &hasherB)
+            guard hasherA.finalize() == hasherB.finalize() else {
+                return false
+            }
+        }
+        return true
     }
 
 }

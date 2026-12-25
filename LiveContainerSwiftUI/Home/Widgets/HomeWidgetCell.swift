@@ -155,7 +155,7 @@ struct HomeWidgetCell: View {
 
         return ZStack(alignment: .topLeading) {
             HomeWidgetBackground()
-            HomeWidgetView(widget: laidOutWidget, size: laidOut, cornerRadius: metrics.widgetCornerRadius, shownKind: $shownKind, contentScale: metrics.widgetContentScale, showsRim: false)
+            HomeWidgetView(widget: laidOutWidget, size: laidOut, cornerRadius: metrics.widgetCornerRadius, shownKind: $shownKind, contentScale: metrics.widgetContentScale, showsRim: false, isVisible: isInSight)
         }
         .frame(width: laidOut.width, height: laidOut.height)
         .scaleEffect(x: shown.width / max(laidOut.width, 1), y: shown.height / max(laidOut.height, 1), anchor: .topLeading)
@@ -166,6 +166,14 @@ struct HomeWidgetCell: View {
     /// onboarding nor a screen over the Home Screen, outside edit mode.
     private var isShowing: Bool {
         isOnScreen && !onboarding.isPresented && model.presentedScreen == nil && !model.isEditing
+    }
+
+    /// Whether the widget's ticking runs: in sight as `isShowing` says, but
+    /// edit mode counts -- a clock jiggling in edit mode still ticks, as
+    /// iOS's does. Only a neighbouring page, onboarding, or a screen over
+    /// the Home Screen stops it.
+    private var isInSight: Bool {
+        isOnScreen && !onboarding.isPresented && model.presentedScreen == nil
     }
 
     /// A number that stays the same for this widget, so it always jiggles its own way.

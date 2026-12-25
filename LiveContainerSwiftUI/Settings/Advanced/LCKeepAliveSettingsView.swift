@@ -17,6 +17,13 @@ struct LCKeepAliveSettingsView: View {
     @AppStorage("LCKeepAliveWatchdogEnabled") var keepAliveWatchdogEnabled = true
     @AppStorage("LCKeepAliveLogEnabled") var keepAliveLogEnabled = true
     @State private var states: [[String: Any]] = CZFHostKeepAlive.readAllStates()
+    /// Whether this page is the one showing. The page is kept alive with
+    /// Settings while other pages stand over it, and its one-second timer
+    /// used to keep reading every process's state file from underneath
+    /// them; now a tick that finds the page covered (or the app not
+    /// active) reads nothing, and coming back refreshes at once.
+    @State private var isShowing = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Form {
@@ -80,7 +87,22 @@ struct LCKeepAliveSettingsView: View {
             }
         }
         .navigationTitle("lc.keepAlive.entry".loc)
+        .onAppear {
+            isShowing = true
+            states = CZFHostKeepAlive.readAllStates()
+        }
+        .onDisappear {
+            isShowing = false
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active, isShowing {
+                states = CZFHostKeepAlive.readAllStates()
+            }
+        }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            guard isShowing, scenePhase == .active else {
+                return
+            }
             states = CZFHostKeepAlive.readAllStates()
         }
     }

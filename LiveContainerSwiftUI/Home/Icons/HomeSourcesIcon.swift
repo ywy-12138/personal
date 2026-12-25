@@ -126,9 +126,12 @@ struct HomeSourcesArtwork: View {
             .accessibilityHidden(true)
     }
 
-    /// The bundled iOS 27 App Store tile for the requested appearance.
+    /// The bundled iOS 27 App Store tile for the requested appearance,
+    /// looked up once, as the Settings tile is.
     static func image(isDark: Bool) -> UIImage {
-        let name = isDark ? "SystemAppStore27Dark" : "SystemAppStore27Light"
-        return UIImage(named: name) ?? UIImage()
+        isDark ? darkImage : lightImage
     }
+
+    private static let lightImage = UIImage(named: "SystemAppStore27Light") ?? UIImage()
+    private static let darkImage = UIImage(named: "SystemAppStore27Dark") ?? UIImage()
 }

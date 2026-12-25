@@ -14,11 +14,13 @@ struct HomeClockWidget: View {
     let size: HomeWidgetSize
     /// The widget's size on screen.
     let frameSize: CGSize
+    /// Whether the widget is in sight; out of sight it doesn't tick.
+    var isVisible = true
 
     var body: some View {
         // One tick a second: the second hand steps, as the Clock app's icon
         // does.
-        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+        TimelineView(HomeWidgetTimelineSchedule(interval: 1, isVisible: isVisible)) { timeline in
             content(date: timeline.date)
         }
         .frame(width: frameSize.width, height: frameSize.height)
@@ -41,11 +43,29 @@ struct HomeClockWidget: View {
         }
     }
 
-    private func digital(date: Date) -> some View {
+    /// The medium clock's formatters, made once and remade only when the
+    /// locale or time zone they were made for is no longer the current
+    /// one: making two every second was the tick's whole cost beside the
+    /// drawing. Only ever read on the main thread, as views draw.
+    @MainActor private static var formatters: (locale: Locale, timeZone: TimeZone,
+                                    time: DateFormatter, day: DateFormatter)?
+
+    @MainActor private static func digitalFormatters() -> (time: DateFormatter, day: DateFormatter) {
+        let locale = Locale.current
+        let timeZone = TimeZone.current
+        if let held = formatters, held.locale == locale, held.timeZone == timeZone {
+            return (held.time, held.day)
+        }
         let time = DateFormatter()
         time.dateFormat = "HH:mm"
         let day = DateFormatter()
         day.dateFormat = "M月d日 EEEE"
+        formatters = (locale, timeZone, time, day)
+        return (time, day)
+    }
+
+    private func digital(date: Date) -> some View {
+        let (time, day) = Self.digitalFormatters()
         let height = min(frameSize.height, 180)
         return VStack(spacing: 4) {
             Text(time.string(from: date))

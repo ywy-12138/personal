@@ -28,9 +28,13 @@ struct HomeSettingsArtwork: View {
             .accessibilityHidden(true)
     }
 
-    /// The bundled iOS 27 Settings tile for the requested appearance.
+    /// The bundled iOS 27 Settings tile for the requested appearance,
+    /// looked up once: the icon is drawn on every desktop pass, and the
+    /// name lookup, cheap as it is, was paid each time.
     static func image(isDark: Bool) -> UIImage {
-        let name = isDark ? "SystemSettings27Dark" : "SystemSettings27Light"
-        return UIImage(named: name) ?? UIImage()
+        isDark ? darkImage : lightImage
     }
+
+    private static let lightImage = UIImage(named: "SystemSettings27Light") ?? UIImage()
+    private static let darkImage = UIImage(named: "SystemSettings27Dark") ?? UIImage()
 }

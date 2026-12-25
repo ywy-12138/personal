@@ -176,6 +176,36 @@ class AppInfoProvider {
     /// the sliders included — acts only when the switch itself moves.
     private var appliedQuickBarEnabled: Bool?
 
+    /// The group-suite values the dock actually reads, as last seen by
+    /// the defaults observer. The suite is written by half the app
+    /// (layout saves, appearance, keep-alive…), and every write used to
+    /// toggle `settingsChanged` -- a full dock redraw with its spring --
+    /// and re-place the dock's frame, whether or not anything the dock
+    /// reads had moved. Now a write that leaves these values as they
+    /// were is ignored whole. Every key read anywhere in this file is
+    /// here: the quick-bar switch, the dock's width and its ear's length
+    /// and width (the hide threshold derives from the width), and the
+    /// multitask mode. The appearance key is not: the icon views read it
+    /// through `@AppStorage`, which already updates only them.
+    private struct DockDefaultsSnapshot: Equatable {
+        var quickBarEnabled: Bool?
+        var dockWidth: Double
+        var earLength: Double
+        var earWidth: Double
+        var multitaskMode: Int
+
+        static func current() -> DockDefaultsSnapshot {
+            let defaults = LCUtils.appGroupUserDefault
+            return DockDefaultsSnapshot(
+                quickBarEnabled: (defaults.object(forKey: "LCMultitaskQuickBarEnabled") as? NSNumber)?.boolValue,
+                dockWidth: defaults.double(forKey: "LCDockWidth"),
+                earLength: defaults.double(forKey: "LCDockEarLength"),
+                earWidth: defaults.double(forKey: "LCDockEarWidth"),
+                multitaskMode: defaults.integer(forKey: "LCMultitaskMode"))
+        }
+    }
+    private var lastDockDefaults: DockDefaultsSnapshot?
+
     /// Whether any app's window is on the stage (old zc
     /// MultitaskDockManager.hasWindows, which the Home Screen reads).
     @objc public static var hasWindows: Bool {
@@ -498,6 +528,7 @@ class AppInfoProvider {
 
     override init() {
         super.init()
+        lastDockDefaults = DockDefaultsSnapshot.current()
         ensureWindowHostingViewOnStage()
         setupDockView()
         NotificationCenter.default.addObserver(
@@ -529,6 +560,15 @@ class AppInfoProvider {
 
     @objc private func userDefaultsDidChange() {
         DispatchQueue.main.async {
+            // Only a change to a value the dock reads redraws it or
+            // re-places its frame; the rest of the suite's writes pass
+            // by. The snapshot is taken here, on the main queue, so a
+            // burst of writes coalesces into the first one that matters.
+            let snapshot = DockDefaultsSnapshot.current()
+            guard snapshot != self.lastDockDefaults else {
+                return
+            }
+            self.lastDockDefaults = snapshot
             self.settingsChanged.toggle()
             let quickBarEnabled = self.isQuickBarEnabled
             if self.appliedQuickBarEnabled != quickBarEnabled {

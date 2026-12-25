@@ -13,6 +13,7 @@
 //  install state the single-install flow used.
 //
 
+import Observation
 import SwiftUI
 
 /// One source app's download → wait → install lifecycle.
@@ -255,6 +256,53 @@ extension AppLaunchCoordinator {
 
     // MARK: - Serial install pump
 
+    /// Waits until something the pump decides on changes: a job added
+    /// or removed, or any job's phase. Observation reports the change
+    /// as it is made, on the main actor where every phase is set, so
+    /// by the time the pump looks again the new state stands whole.
+    /// A slow timeout rides along as a backstop: should a wakeup ever
+    /// be missed, the pump still re-checks within seconds instead of
+    /// stalling a finished download for good -- the old 250ms poll's
+    /// guarantee, at a twentieth of its wakeups in the worst case and
+    /// none at all while nothing changes.
+    private func waitForDownloadChange() async {
+        final class ResumeOnce: @unchecked Sendable {
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<Void, Never>?
+
+            func store(_ continuation: CheckedContinuation<Void, Never>) {
+                lock.lock()
+                self.continuation = continuation
+                lock.unlock()
+            }
+
+            func resume() {
+                lock.lock()
+                let continuation = self.continuation
+                self.continuation = nil
+                lock.unlock()
+                continuation?.resume()
+            }
+        }
+        let gate = ResumeOnce()
+        let timeout = Task {
+            try? await Task.sleep(for: .seconds(5))
+            gate.resume()
+        }
+        await withCheckedContinuation { continuation in
+            gate.store(continuation)
+            withObservationTracking {
+                _ = downloadJobs.count
+                for job in downloadJobs {
+                    _ = job.phase
+                }
+            } onChange: {
+                gate.resume()
+            }
+        }
+        timeout.cancel()
+    }
+
     private func pumpInstalls() {
         guard installPumpTask == nil else { return }
         installPumpTask = Task { @MainActor [weak self] in
@@ -274,8 +322,10 @@ extension AppLaunchCoordinator {
                     ($0.readyAt ?? .distantFuture) < ($1.readyAt ?? .distantFuture)
                 }) else {
                     // Everything left is still downloading (or already
-                    // signing): wait for the next completion.
-                    try? await Task.sleep(for: .milliseconds(250))
+                    // signing): wait until a job's phase moves or the
+                    // queue itself changes, rather than waking four
+                    // times a second to ask.
+                    await self.waitForDownloadChange()
                     continue
                 }
 

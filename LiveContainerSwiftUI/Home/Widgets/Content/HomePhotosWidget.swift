@@ -14,13 +14,18 @@ import UIKit
 struct HomePhotosWidget: View {
     /// The widget's size on screen.
     let frameSize: CGSize
+    /// Whether the widget is in sight; out of sight it doesn't tick.
+    var isVisible = true
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        // Redrawn every minute, so the photo changes with the hour.
-        TimelineView(.everyMinute) { context in
+        // Redrawn every minute while in sight, so the photo changes with
+        // the hour; out of sight it holds its picture, and coming back
+        // the schedule hands it the current time, so the hour's photo is
+        // picked up at once (the task below reloads it if it changed).
+        TimelineView(HomeWidgetTimelineSchedule(interval: 60, alignsToMinute: true, isVisible: isVisible)) { context in
             let photos = HomeFeaturedPhotos.shared
             let pixels = CGSize(width: frameSize.width * displayScale, height: frameSize.height * displayScale)
             if let id = photos.featured(at: context.date), let image = photos.image(id, pixels: pixels) {
@@ -41,6 +46,11 @@ struct HomePhotosWidget: View {
         }
         .onAppear {
             HomeFeaturedPhotos.shared.load()
+        }
+        .onChange(of: isVisible) {
+            if isVisible {
+                HomeFeaturedPhotos.shared.load()
+            }
         }
     }
 

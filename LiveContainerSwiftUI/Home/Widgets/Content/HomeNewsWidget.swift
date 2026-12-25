@@ -15,13 +15,16 @@ struct HomeNewsWidget: View {
     let size: HomeWidgetSize
     /// The widget's size on screen.
     let frameSize: CGSize
+    /// Whether the widget is in sight; out of sight it doesn't tick.
+    var isVisible = true
 
     var body: some View {
         let stories = HomeNewsStories.shared.stories
 
-        // Checked every five minutes, so stories more than half an hour old
-        // are fetched again while the widget shows.
-        TimelineView(.periodic(from: .now, by: 300)) { context in
+        // Checked every five minutes while in sight, so stories more than
+        // half an hour old are fetched again while the widget shows; out
+        // of sight it holds its picture, and coming back checks at once.
+        TimelineView(HomeWidgetTimelineSchedule(interval: 300, isVisible: isVisible)) { context in
             Group {
                 switch size {
                 case .small:
@@ -36,6 +39,11 @@ struct HomeNewsWidget: View {
         }
         .onAppear {
             HomeNewsStories.shared.refreshIfNeeded()
+        }
+        .onChange(of: isVisible) {
+            if isVisible {
+                HomeNewsStories.shared.refreshIfNeeded()
+            }
         }
     }
 

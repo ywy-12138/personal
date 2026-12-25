@@ -8,6 +8,21 @@
 #import "../../LiveContainer/LCSharedUtils.h"
 
 
+typedef void (^LCHomeScreenIconDrawCompletion)(void);
+
+@interface LCAppInfo () {
+    // Home Screen icon bookkeeping, main thread only like the icons
+    // themselves: which versions were looked for on disk and not found
+    // (and at which bundle path), and which are being drawn right now,
+    // with the completions waiting on each draw.
+    NSString* _homeScreenIconMissPath;
+    BOOL _homeScreenIconMissLight;
+    BOOL _homeScreenIconMissDark;
+    NSMutableArray<LCHomeScreenIconDrawCompletion>* _homeScreenIconDrawWaitersLight;
+    NSMutableArray<LCHomeScreenIconDrawCompletion>* _homeScreenIconDrawWaitersDark;
+}
+@end
+
 @implementation LCAppInfo
 
 - (instancetype)initWithBundlePath:(NSString*)bundlePath {
@@ -71,6 +86,13 @@
 }
 
 - (void)setBundlePath:(NSString*)newBundlePath {
+    if(![_bundlePath isEqualToString:newBundlePath]) {
+        // The icons on disk belong to the old bundle; a miss remembered
+        // there says nothing about the new one.
+        _homeScreenIconMissPath = nil;
+        _homeScreenIconMissLight = NO;
+        _homeScreenIconMissDark = NO;
+    }
     _bundlePath = newBundlePath;
 }
 
@@ -281,12 +303,33 @@ static UIImage* LCDrawHomeScreenIcon(NSString* bundlePath, BOOL isDarkIcon) {
     if(uiIcon) {
         return uiIcon;
     }
+    // Views ask on every draw, and until a version has been drawn each
+    // ask used to stat (and try to read) the file again. A miss at this
+    // bundle path is remembered instead; it is forgotten when the icon
+    // is drawn, when the cache is cleared, and when the bundle path
+    // moves, which are the only ways the file can appear.
+    if([_homeScreenIconMissPath isEqualToString:_bundlePath] &&
+       (isDarkIcon ? _homeScreenIconMissDark : _homeScreenIconMissLight)) {
+        return nil;
+    }
 
     uiIcon = LCLoadSavedIcon(LCHomeScreenIconPath(_bundlePath, isDarkIcon));
     if(isDarkIcon) {
         _cachedHomeScreenIconDark = uiIcon;
     } else {
         _cachedHomeScreenIcon = uiIcon;
+    }
+    if(!uiIcon) {
+        if(![_homeScreenIconMissPath isEqualToString:_bundlePath]) {
+            _homeScreenIconMissPath = _bundlePath;
+            _homeScreenIconMissLight = NO;
+            _homeScreenIconMissDark = NO;
+        }
+        if(isDarkIcon) {
+            _homeScreenIconMissDark = YES;
+        } else {
+            _homeScreenIconMissLight = YES;
+        }
     }
     return uiIcon;
 }
@@ -303,10 +346,33 @@ static UIImage* LCDrawHomeScreenIcon(NSString* bundlePath, BOOL isDarkIcon) {
     } else {
         _cachedHomeScreenIcon = uiIcon;
     }
+    if(uiIcon) {
+        if(isDarkIcon) {
+            _homeScreenIconMissDark = NO;
+        } else {
+            _homeScreenIconMissLight = NO;
+        }
+    }
     return uiIcon;
 }
 
 - (void)drawHomeScreenIconIsDarkIcon:(BOOL)isDarkIcon completion:(void (^)(void))completion {
+    // One draw per version at a time: every view showing the app asks
+    // when the icon is missing, and each ask used to queue its own trip
+    // through the serial queue (a file read at best). Later asks wait on
+    // the draw already running and are completed with it.
+    NSMutableArray<LCHomeScreenIconDrawCompletion>* waiters =
+        isDarkIcon ? _homeScreenIconDrawWaitersDark : _homeScreenIconDrawWaitersLight;
+    if(waiters) {
+        [waiters addObject:[completion copy]];
+        return;
+    }
+    waiters = [NSMutableArray arrayWithObject:[completion copy]];
+    if(isDarkIcon) {
+        _homeScreenIconDrawWaitersDark = waiters;
+    } else {
+        _homeScreenIconDrawWaitersLight = waiters;
+    }
     // Only the path goes to the queue: the icons in memory are only read and
     // changed on the main thread.
     NSString* bundlePath = _bundlePath;
@@ -320,11 +386,25 @@ static UIImage* LCDrawHomeScreenIcon(NSString* bundlePath, BOOL isDarkIcon) {
             if(icon) {
                 if(isDarkIcon) {
                     self->_cachedHomeScreenIconDark = icon;
+                    self->_homeScreenIconMissDark = NO;
                 } else {
                     self->_cachedHomeScreenIcon = icon;
+                    self->_homeScreenIconMissLight = NO;
                 }
             }
-            completion();
+            // Taken whole before any completion runs: a completion that
+            // asks again starts a fresh draw instead of joining this one.
+            NSArray<LCHomeScreenIconDrawCompletion>* done =
+                isDarkIcon ? self->_homeScreenIconDrawWaitersDark
+                           : self->_homeScreenIconDrawWaitersLight;
+            if(isDarkIcon) {
+                self->_homeScreenIconDrawWaitersDark = nil;
+            } else {
+                self->_homeScreenIconDrawWaitersLight = nil;
+            }
+            for(LCHomeScreenIconDrawCompletion waiter in done) {
+                waiter();
+            }
         });
     });
 }
@@ -340,6 +420,9 @@ static UIImage* LCDrawHomeScreenIcon(NSString* bundlePath, BOOL isDarkIcon) {
     _cachedIconDark = nil;
     _cachedHomeScreenIcon = nil;
     _cachedHomeScreenIconDark = nil;
+    _homeScreenIconMissPath = nil;
+    _homeScreenIconMissLight = NO;
+    _homeScreenIconMissDark = NO;
 }
 
 - (UIImage *)generateLiveContainerWrappedIconWithStyle:(GeneratedIconStyle)style {
