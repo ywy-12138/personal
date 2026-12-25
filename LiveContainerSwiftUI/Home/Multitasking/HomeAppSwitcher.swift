@@ -4211,6 +4211,10 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         private var dwellWork: DispatchWorkItem?
         private var dwellGeneration = 0
         private var dwellAnchor: CGPoint?
+        /// This pan's pause length, read where it begins from
+        /// the same tuning the in-app edge driver reads where
+        /// its touch lands, so both doors dwell alike.
+        private var dwellDuration = HomeZoomAnimationSettings.defaults.holdDuration
         /// This finger already asked — the cards are up, refused,
         /// or answered with two taps — and is not asked again
         /// under the same hand.
@@ -4364,6 +4368,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             case .began:
                 guard activePan == nil || activePan === gesture else { return }
                 activePan = gesture
+                dwellDuration = HomeZoomAnimationSettings.tuning.holdDuration
                 firedThisTouch = false
                 holdArmed = false
                 peekUp = false
@@ -4466,7 +4471,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         /// re-anchored and re-timed whenever the hand leaves a
         /// 12-point radius, so a slow drag across never fires
         /// mid-travel and only a hand that actually stopped does.
-        /// A quarter of a second stopped is the pause: long enough
+        /// Stopped for the dwell is the pause: long enough
         /// that a page being turned, however slowly it is let go,
         /// is not one, short enough that the cards answer the hand
         /// that meant them without being waited for.
@@ -4480,7 +4485,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             // 16 points arms, 8 disarms. A fast page swipe is
             // never stolen — it either keeps travelling (every
             // 12 points re-anchors and re-times the dwell) or
-            // lifts well inside the 0.25 seconds, which cancels
+            // lifts well inside the dwell, which cancels
             // it whole; only a hand that actually stopped fires.
             let armingTravel: CGFloat = 16
             if holdArmed {
@@ -4527,7 +4532,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             }
             dwellWork = work
             if let work {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + dwellDuration, execute: work)
             }
         }
 

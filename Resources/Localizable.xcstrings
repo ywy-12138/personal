@@ -28386,23 +28386,6 @@
         }
       }
     },
-    "lc.settings.zeusCertificate": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Certificate from Zeus"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "来自 Zeus 的证书"
-          }
-        }
-      }
-    },
     "lc.shareExtension.error.noContainer": {
       "extractionState": "stale",
       "localizations": {
@@ -38121,13 +38104,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The opening and closing animation is always iOS's own zoom. These sliders only change what the edge swipe feeds it while your finger is down. Turned off, the defaults apply: 1.00x, 30%, 5pt from the edge, and the screen stays on the display."
+            "value": "The opening and closing animation is always iOS's own zoom. These sliders only change what the edge swipe feeds it while your finger is down. Turned off, the defaults apply: 1.00x, 30%, 5pt from the edge, the screen stays on the display, deep pull 30%, flick 36pt at 1.29x/s, pause 0.12s, follow 1.00x."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开与返回的动画始终是 iOS 系统 zoom，滑块只改变手指边缘滑动时喂给它的参数。关闭时使用默认值：1.00×、30%、靠边 5pt，界面不超出屏幕。"
+            "value": "打开与返回的动画始终是 iOS 系统 zoom，滑块只改变手指边缘滑动时喂给它的参数。关闭时使用默认值：1.00×、30%、靠边 5pt、界面不超出屏幕、深拉 30%、甩动 36pt / 1.29×/s、暂停 0.12s、跟手 1.00×。"
           }
         }
       }
@@ -38182,6 +38165,96 @@
           "stringUnit": {
             "state": "translated",
             "value": "靠边距离"
+          }
+        }
+      }
+    },
+    "zc.settings.appearance.zoomDeepClose": {
+      "comment": "Settings > Appearance: slider for how far an edge swipe must travel, as a share of the screen width, for letting go to close.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deep Pull to Close"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "深拉关闭阈值"
+          }
+        }
+      }
+    },
+    "zc.settings.appearance.zoomFlickTravel": {
+      "comment": "Settings > Appearance: slider for how far a fast edge swipe must travel for letting go to close.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flick Distance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "甩动关闭距离"
+          }
+        }
+      }
+    },
+    "zc.settings.appearance.zoomFlickVelocity": {
+      "comment": "Settings > Appearance: slider for how fast an edge swipe must be moving, in screen-widths a second, for letting go to close.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flick Speed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "甩动关闭速度"
+          }
+        }
+      }
+    },
+    "zc.settings.appearance.zoomHoldDuration": {
+      "comment": "Settings > Appearance: slider for how long an edge swipe must pause before multitasking arms.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multitasking Pause"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多任务暂停时长"
+          }
+        }
+      }
+    },
+    "zc.settings.appearance.zoomFollowRatio": {
+      "comment": "Settings > Appearance: slider for how far the screen moves per point of finger travel during an edge swipe.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Ratio"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟手位移比"
           }
         }
       }
@@ -38960,60 +39033,6 @@
         }
       }
     },
-    "zc.settings.setup.failed": {
-      "comment": "Settings > Zeus: what VoiceOver reads for a part of the setup that doesn’t work.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未通过"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.footer": {
-      "comment": "Settings > Zeus: footer under the Setup section.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check Setup signs a test library to make sure apps will open."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“检查设置”会签名一个测试库，以确认 App 能否打开。"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.missing": {
-      "comment": "Settings > Zeus: what VoiceOver reads for an optional part of the setup that zContainer doesn’t have.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Missing"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "缺失"
-          }
-        }
-      }
-    },
     "zc.settings.setup.noCertificate": {
       "comment": "Settings > Zeus: why the Signing check failed when no certificate is stored.",
       "extractionState": "manual",
@@ -39046,24 +39065,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "未检查"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.passed": {
-      "comment": "Settings > Zeus: what VoiceOver reads for a part of the setup that works.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Passed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已通过"
           }
         }
       }
@@ -39604,23 +39605,6 @@
         }
       }
     },
-    "zc.settings.zeus.headerDetail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The certificate NContainer signs its apps with."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 使用证书为它安装的 App 签名。"
-          }
-        }
-      }
-    },
     "zc.settings.zeus.import": {
       "comment": "Settings > Zeus: button in the password question that imports the certificate.",
       "extractionState": "manual",
@@ -39797,24 +39781,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Apple 已吊销此证书，用它签名的 App 将无法打开。请打开 Zeus 重新签名 NContainer 以获取新证书。"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.signingFailedNotice": {
-      "comment": "Settings > Zeus: notice at the top when Check Setup’s signing test failed.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Signing with this certificate didn’t work. Open Zeus and sign NContainer again, then check the setup."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用此证书签名失败。请打开 Zeus 重新签名 NContainer，然后再次检查设置。"
           }
         }
       }

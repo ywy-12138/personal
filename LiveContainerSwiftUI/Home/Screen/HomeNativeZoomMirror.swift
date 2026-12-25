@@ -14,9 +14,12 @@ enum LCEdgeSide { case left, right }
 /// its corners and its flight into the icon are drawn by iOS's own
 /// zoom either way; all this holds is the input the driver below
 /// feeds that zoom while the finger is down — how fast the screen
-/// shrinks per screen-width of travel, how small it may get, and
-/// how far from the rim a deep pull parks it. Off, the proven
-/// values stand exactly as they did before the sliders existed,
+/// shrinks per screen-width of travel, how small it may get, how
+/// far from the rim a deep pull parks it, where the release
+/// commits home (deep, or a flick's travel and speed), how long
+/// the multitasking pause dwells, and how far the picture moves
+/// per point of finger. Off, the proven values stand exactly
+/// as they did before the sliders existed,
 /// the rim margin a share of the width and all. Read once where a
 /// touch lands, never per frame.
 enum HomeZoomAnimationSettings {
@@ -25,6 +28,11 @@ enum HomeZoomAnimationSettings {
     static let minimumScaleKey = "LCZoomAnimationMinimumScale"
     static let marginKey = "LCZoomAnimationMarginPoints"
     static let allowOffscreenKey = "LCZoomAnimationAllowOffscreen"
+    static let deepCloseKey = "LCZoomAnimationDeepCloseShare"
+    static let flickTravelKey = "LCZoomAnimationFlickTravelPoints"
+    static let flickVelocityKey = "LCZoomAnimationFlickVelocity"
+    static let holdDurationKey = "LCZoomAnimationHoldDuration"
+    static let followRatioKey = "LCZoomAnimationFollowRatio"
     static let defaultsVersionKey = "LCZoomAnimationDefaultsVersion"
 
     static let defaultShrinkPerWidth: CGFloat = 1.0
@@ -33,6 +41,23 @@ enum HomeZoomAnimationSettings {
     static let shrinkRange: ClosedRange<CGFloat> = 0.9...1.8
     static let minimumScaleRange: ClosedRange<CGFloat> = 0.15...0.45
     static let marginRange: ClosedRange<CGFloat> = 0...40
+    /// The release's closing line as it stood before these
+    /// sliders: a deep pull of 30% of the width, or a flick of
+    /// 36 points at 1.29 screen-widths a second (about 519
+    /// points a second on a 402-point phone, through the 1.0
+    /// default shrink — the same hand the old -1.8 named
+    /// through 1.4). The pause dwelt 0.12 seconds, and the
+    /// picture moved point for point with the finger.
+    static let defaultDeepCloseShare: CGFloat = 0.30
+    static let defaultFlickTravelPoints: CGFloat = 36
+    static let defaultFlickVelocity: CGFloat = 1.29
+    static let defaultHoldDuration: CGFloat = 0.12
+    static let defaultFollowRatio: CGFloat = 1.0
+    static let deepCloseRange: ClosedRange<CGFloat> = 0.15...0.60
+    static let flickTravelRange: ClosedRange<CGFloat> = 12...80
+    static let flickVelocityRange: ClosedRange<CGFloat> = 0.50...2.50
+    static let holdDurationRange: ClosedRange<CGFloat> = 0.05...0.50
+    static let followRatioRange: ClosedRange<CGFloat> = 0.50...1.50
 
     struct Tuning {
         var shrinkPerWidth: CGFloat
@@ -43,6 +68,16 @@ enum HomeZoomAnimationSettings {
         /// `marginPoints`, so the margin slider keeps its
         /// meaning either way.
         var allowOffscreen: Bool
+        var deepCloseShare: CGFloat
+        var flickTravelPoints: CGFloat
+        /// Closing speed a flick must reach, in screen-widths
+        /// a second, positive; the driver compares its signed
+        /// decision velocity against the negative of this.
+        var flickVelocity: CGFloat
+        var holdDuration: TimeInterval
+        /// Picture travel per point of finger travel, fitted
+        /// to the room on the glass after it is applied.
+        var followRatio: CGFloat
 
         func margin(width: CGFloat) -> CGFloat {
             marginPoints
@@ -52,7 +87,12 @@ enum HomeZoomAnimationSettings {
     static let defaults = Tuning(shrinkPerWidth: defaultShrinkPerWidth,
                                  minimumScale: defaultMinimumScale,
                                  marginPoints: defaultMarginPoints,
-                                 allowOffscreen: false)
+                                 allowOffscreen: false,
+                                 deepCloseShare: defaultDeepCloseShare,
+                                 flickTravelPoints: defaultFlickTravelPoints,
+                                 flickVelocity: defaultFlickVelocity,
+                                 holdDuration: TimeInterval(defaultHoldDuration),
+                                 followRatio: defaultFollowRatio)
 
     /// The defaults changed once (1.40/22%/edge share to
     /// 1.00/30%/5pt): values stored under the old defaults
@@ -80,7 +120,12 @@ enum HomeZoomAnimationSettings {
             shrinkPerWidth: value(shrinkKey, defaultShrinkPerWidth, shrinkRange),
             minimumScale: value(minimumScaleKey, defaultMinimumScale, minimumScaleRange),
             marginPoints: value(marginKey, defaultMarginPoints, marginRange),
-            allowOffscreen: store.bool(forKey: allowOffscreenKey))
+            allowOffscreen: store.bool(forKey: allowOffscreenKey),
+            deepCloseShare: value(deepCloseKey, defaultDeepCloseShare, deepCloseRange),
+            flickTravelPoints: value(flickTravelKey, defaultFlickTravelPoints, flickTravelRange),
+            flickVelocity: value(flickVelocityKey, defaultFlickVelocity, flickVelocityRange),
+            holdDuration: TimeInterval(value(holdDurationKey, defaultHoldDuration, holdDurationRange)),
+            followRatio: value(followRatioKey, defaultFollowRatio, followRatioRange))
     }
 }
 
@@ -1886,7 +1931,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// longer pull than a large one), disarmed again inside 14% —
     /// the gap is hysteresis, so a finger resting near the line
     /// does not arm and disarm by trembling. Still means inside 12
-    /// points of where the timer was set for `dwellDuration`:
+    /// points of where the timer was set for the dwell:
     /// leaving that radius re-anchors and re-times it, so a drag
     /// travelling at any real speed never fires mid-travel, however
     /// long it takes, and only a hand that actually stopped does.
@@ -1902,9 +1947,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// swipe is untouched either way: it travels far faster than
     /// the radius, re-anchoring as it goes, or lifts well inside
     /// the timer, which cancels it whole.
-    /// The desktop's own edge, in HomeAppSwitcher, keeps its own
-    /// copy of the number and must be moved with this one.
-    private static let dwellDuration: TimeInterval = 0.12
+    /// The number itself is the tuning's `holdDuration`, read
+    /// where the touch landed; the desktop's own edge, in
+    /// HomeAppSwitcher, reads the same tuning where its pan
+    /// begins, so the two doors dwell alike.
     private var dwellWork: DispatchWorkItem?
     private var dwellGeneration = 0
     private var dwellAnchor: CGPoint?
@@ -1963,13 +2009,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// on would really close there. A pause may only be taken
     /// back into a close this line already commits — never into
     /// a spring-back nobody asked for.
-    private static let commitDeepShare: CGFloat = 0.30
-    private static let commitFlickTravel: CGFloat = 36
-    /// Pinch velocity, negative closing, as `currentVelocity`
-    /// carries it: about 520 points a second of finger on a
-    /// 402-point phone, through the 1.0 default shrink (the
-    /// same hand the old -1.8 named through 1.4).
-    private static let commitFlickVelocity: CGFloat = -1.29
+    /// The line's numbers are the tuning's, read where the
+    /// touch landed (see `HomeZoomAnimationSettings` for the
+    /// defaults they replace).
 
     /// Never the entrance (`acceptsWindowEdges` is the mirror's
     /// `entranceInProgress`, mirrored in), and only while somebody
@@ -2075,7 +2117,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         dwellWork = work
         if let work {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.dwellDuration, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + zoomTuning.holdDuration, execute: work)
         }
     }
 
@@ -2165,7 +2207,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// Measured from `armedTravel`, never the rim, and gated
     /// whole by the ordinary closing line:
     /// - a flick: at least 24 points past the pause AND the
-    ///   ordinary flick velocity itself (`commitFlickVelocity`,
+    ///   ordinary flick velocity itself (the tuning's),
     ///   about 520 points a second on a 402 phone). 24 is past
     ///   the dwell's own 16-point still radius and a lifting
     ///   finger's roll, so letting go briskly from the pause
@@ -2215,10 +2257,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 * shrinkPerWidth
         }
         let delta = travel - armedTravel
-        let closes = travel >= width * Self.commitDeepShare
-            || (travel >= Self.commitFlickTravel
-                && decisionVelocity(velocity) <= Self.commitFlickVelocity)
-        let flick = delta >= 24 && decisionVelocity(velocity) <= Self.commitFlickVelocity
+        let closes = travel >= width * zoomTuning.deepCloseShare
+            || (travel >= zoomTuning.flickTravelPoints
+                && decisionVelocity(velocity) <= -zoomTuning.flickVelocity)
+        let flick = delta >= 24 && decisionVelocity(velocity) <= -zoomTuning.flickVelocity
         let haul = delta >= width * 0.16
         let goesHome = closes && (flick || haul)
         LCNavLog("[LCNav] %@ hold release edge=%@ armedTravel=%.0f travel=%.0f delta=%.0f v=%.2f closes=%@ decision=%@",
@@ -2647,7 +2689,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             isHorizontal = dx > 3 && abs(dx) > abs(dy) * 0.8
         }
         if !isHorizontal, !hasBegun {
-            currentTranslation = CGPoint(x: dx, y: dy)
+            currentTranslation = CGPoint(x: dx * zoomTuning.followRatio,
+                                         y: dy * zoomTuning.followRatio)
             return
         }
         // Once begun, every move is driven, horizontal or not. This
@@ -2687,7 +2730,8 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // 16 whole.
             if time - startTimestamp < 0.045
                 && travelNow < (startOverSectionIndex ? 10 : 16) {
-                currentTranslation = CGPoint(x: dx, y: dy)
+                currentTranslation = CGPoint(x: dx * zoomTuning.followRatio,
+                                         y: dy * zoomTuning.followRatio)
                 return
             }
         }
@@ -2854,6 +2898,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private func fittedTranslation(dx: CGFloat, dy: CGFloat, scale: CGFloat,
                                    anchorX: CGFloat, anchorY: CGFloat,
                                    width: CGFloat, height: CGFloat) -> CGPoint {
+        // The follow ratio first, the fit after: past 1 the
+        // picture simply reaches the parked margin sooner,
+        // under 1 it trails the finger the whole way.
+        let dx = dx * zoomTuning.followRatio
+        let dy = dy * zoomTuning.followRatio
         let marginX = zoomTuning.margin(width: width)
         let minX = marginX - anchorX * (1 - scale)
         let maxX = (width - anchorX) * (1 - scale) - marginX
@@ -3000,10 +3049,10 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // after the finger left only delayed the ended by
                 // up to a quarter second while the system watched a
                 // parked recognizer, and fast swipes sprang back.
-                let deep = travel >= width * Self.commitDeepShare
+                let deep = travel >= width * zoomTuning.deepCloseShare
                 let committed = deep
-                    || (travel >= Self.commitFlickTravel
-                        && decisionVelocity(currentVelocity) <= Self.commitFlickVelocity)
+                    || (travel >= zoomTuning.flickTravelPoints
+                        && decisionVelocity(currentVelocity) <= -zoomTuning.flickVelocity)
                 if committed {
                     outcome = deep ? .deepClose : .flickClose
                     // Home for good: the blurred desktop clears

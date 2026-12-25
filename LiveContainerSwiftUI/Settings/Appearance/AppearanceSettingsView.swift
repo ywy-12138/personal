@@ -35,14 +35,6 @@ struct AppearanceSettingsView: View {
     /// Off until turned on, and off is the defaults whole, so the
     /// sliders can be left wherever they were tried.
     @AppStorage(HomeZoomAnimationSettings.enabledKey) private var customZoomAnimation = false
-    @AppStorage(HomeZoomAnimationSettings.shrinkKey)
-    private var zoomShrink = Double(HomeZoomAnimationSettings.defaultShrinkPerWidth)
-    @AppStorage(HomeZoomAnimationSettings.minimumScaleKey)
-    private var zoomMinimumScale = Double(HomeZoomAnimationSettings.defaultMinimumScale)
-    @AppStorage(HomeZoomAnimationSettings.marginKey)
-    private var zoomMargin = Double(HomeZoomAnimationSettings.defaultMarginPoints)
-    @AppStorage(HomeZoomAnimationSettings.allowOffscreenKey)
-    private var zoomAllowOffscreen = false
 
     var body: some View {
         List {
@@ -76,23 +68,7 @@ struct AppearanceSettingsView: View {
             Section {
                 Toggle("zc.settings.appearance.zoomAnimation".loc, isOn: $customZoomAnimation)
                 if customZoomAnimation {
-                    zoomSlider("zc.settings.appearance.zoomShrink".loc,
-                               value: $zoomShrink,
-                               in: Double(HomeZoomAnimationSettings.shrinkRange.lowerBound)...Double(HomeZoomAnimationSettings.shrinkRange.upperBound),
-                               step: 0.05,
-                               reading: String(format: "%.2f×", zoomShrink))
-                    zoomSlider("zc.settings.appearance.zoomMinimum".loc,
-                               value: $zoomMinimumScale,
-                               in: Double(HomeZoomAnimationSettings.minimumScaleRange.lowerBound)...Double(HomeZoomAnimationSettings.minimumScaleRange.upperBound),
-                               step: 0.01,
-                               reading: "\(Int((zoomMinimumScale * 100).rounded()))%")
-                    zoomSlider("zc.settings.appearance.zoomMargin".loc,
-                               value: $zoomMargin,
-                               in: Double(HomeZoomAnimationSettings.marginRange.lowerBound)...Double(HomeZoomAnimationSettings.marginRange.upperBound),
-                             step: 1,
-                               reading: "\(Int(zoomMargin.rounded()))pt")
-                    Toggle("zc.settings.appearance.zoomAllowOffscreen".loc,
-                           isOn: $zoomAllowOffscreen)
+                    ZoomAnimationSliders()
                 }
             } footer: {
                 Text("zc.settings.appearance.zoomAnimationFooter".loc)
@@ -103,6 +79,78 @@ struct AppearanceSettingsView: View {
         .onAppear { HomeZoomAnimationSettings.migrateIfNeeded() }
         .navigationTitle("zc.settings.appearance".loc)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The Adjust System Animation sliders, their own view so the
+/// Appearance list's builder stays small enough to type-check
+/// (it has timed out at Archive before). Ranges are literals,
+/// matching `HomeZoomAnimationSettings`, for the same reason.
+private struct ZoomAnimationSliders: View {
+    @AppStorage(HomeZoomAnimationSettings.shrinkKey)
+    private var zoomShrink = Double(HomeZoomAnimationSettings.defaultShrinkPerWidth)
+    @AppStorage(HomeZoomAnimationSettings.minimumScaleKey)
+    private var zoomMinimumScale = Double(HomeZoomAnimationSettings.defaultMinimumScale)
+    @AppStorage(HomeZoomAnimationSettings.marginKey)
+    private var zoomMargin = Double(HomeZoomAnimationSettings.defaultMarginPoints)
+    @AppStorage(HomeZoomAnimationSettings.allowOffscreenKey)
+    private var zoomAllowOffscreen = false
+    @AppStorage(HomeZoomAnimationSettings.deepCloseKey)
+    private var zoomDeepClose = Double(HomeZoomAnimationSettings.defaultDeepCloseShare)
+    @AppStorage(HomeZoomAnimationSettings.flickTravelKey)
+    private var zoomFlickTravel = Double(HomeZoomAnimationSettings.defaultFlickTravelPoints)
+    @AppStorage(HomeZoomAnimationSettings.flickVelocityKey)
+    private var zoomFlickVelocity = Double(HomeZoomAnimationSettings.defaultFlickVelocity)
+    @AppStorage(HomeZoomAnimationSettings.holdDurationKey)
+    private var zoomHoldDuration = Double(HomeZoomAnimationSettings.defaultHoldDuration)
+    @AppStorage(HomeZoomAnimationSettings.followRatioKey)
+    private var zoomFollowRatio = Double(HomeZoomAnimationSettings.defaultFollowRatio)
+
+    var body: some View {
+        Group {
+            zoomSlider("zc.settings.appearance.zoomShrink".loc,
+                       value: $zoomShrink,
+                       in: 0.9...1.8,
+                       step: 0.05,
+                       reading: String(format: "%.2f×", zoomShrink))
+            zoomSlider("zc.settings.appearance.zoomMinimum".loc,
+                       value: $zoomMinimumScale,
+                       in: 0.15...0.45,
+                       step: 0.01,
+                       reading: "\(Int((zoomMinimumScale * 100).rounded()))%")
+            zoomSlider("zc.settings.appearance.zoomMargin".loc,
+                       value: $zoomMargin,
+                       in: 0...40,
+                       step: 1,
+                       reading: "\(Int(zoomMargin.rounded()))pt")
+            Toggle("zc.settings.appearance.zoomAllowOffscreen".loc,
+                   isOn: $zoomAllowOffscreen)
+            zoomSlider("zc.settings.appearance.zoomDeepClose".loc,
+                       value: $zoomDeepClose,
+                       in: 0.15...0.60,
+                       step: 0.01,
+                       reading: "\(Int((zoomDeepClose * 100).rounded()))%")
+            zoomSlider("zc.settings.appearance.zoomFlickTravel".loc,
+                       value: $zoomFlickTravel,
+                       in: 12...80,
+                       step: 2,
+                       reading: "\(Int(zoomFlickTravel.rounded()))pt")
+            zoomSlider("zc.settings.appearance.zoomFlickVelocity".loc,
+                       value: $zoomFlickVelocity,
+                       in: 0.50...2.50,
+                       step: 0.01,
+                       reading: String(format: "%.2f×/s", zoomFlickVelocity))
+            zoomSlider("zc.settings.appearance.zoomHoldDuration".loc,
+                       value: $zoomHoldDuration,
+                       in: 0.05...0.50,
+                       step: 0.01,
+                       reading: String(format: "%.2fs", zoomHoldDuration))
+            zoomSlider("zc.settings.appearance.zoomFollowRatio".loc,
+                       value: $zoomFollowRatio,
+                       in: 0.50...1.50,
+                       step: 0.05,
+                       reading: String(format: "%.2f×", zoomFollowRatio))
+        }
     }
 
     /// One of the zoom sliders, its reading beside its name, as
