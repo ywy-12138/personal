@@ -336,8 +336,6 @@ static UIImage* LCDrawHomeScreenIcon(NSString* bundlePath, BOOL isDarkIcon) {
     [NSFileManager.defaultManager removeItemAtPath:darkModeIconPath error:nil];
     [NSFileManager.defaultManager removeItemAtPath:[_bundlePath stringByAppendingPathComponent:@"LCAppHomeScreenIconLight.png"] error:nil];
     [NSFileManager.defaultManager removeItemAtPath:[_bundlePath stringByAppendingPathComponent:@"LCAppHomeScreenIconDark.png"] error:nil];
-    [self setCachedColor:nil];
-    [self setCachedColorDark:nil];
     _cachedIcon = nil;
     _cachedIconDark = nil;
     _cachedHomeScreenIcon = nil;
