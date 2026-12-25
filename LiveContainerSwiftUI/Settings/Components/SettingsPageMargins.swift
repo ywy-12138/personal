@@ -22,10 +22,20 @@ struct SettingsPageMargins: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *), isOnPad || SharedModel.isPhone {
+            // Never hand contentMargins a nil length: in SwiftUI
+            // nil there means no margin at all, not the system
+            // default, and a zero scroll-content margin replaces
+            // the inset grouped cards' own inset -- the page reads
+            // as a plain full-width list. That was the whole
+            // secondary-page bug; the probe failing (or the first
+            // unmeasured frame) must fall back to the design's
+            // side margin instead.
             let margins = UIKitListMargins.margins(width: width)
+                ?? (leading: SettingsDesign.uiKitPageSideMargin,
+                    trailing: SettingsDesign.uiKitPageSideMargin)
             content
-                .contentMargins(.leading, margins.map { CGFloat($0.leading) }, for: .scrollContent)
-                .contentMargins(.trailing, margins.map { CGFloat($0.trailing) }, for: .scrollContent)
+                .contentMargins(.leading, CGFloat(margins.leading), for: .scrollContent)
+                .contentMargins(.trailing, CGFloat(margins.trailing), for: .scrollContent)
                 .contentMargins(.top, SettingsDesign.uiKitPageTopMargin, for: .scrollContent)
                 .onGeometryChange(for: Double.self) { proxy in
                     proxy.size.width
@@ -96,7 +106,9 @@ private enum UIKitListMargins {
         // A probe that measured nothing (or a window that is not the
         // page's own) must not be handed on: a zero content margin
         // stretches the inset grouped cards edge to edge and reads
-        // as a plain list. Nil keeps SwiftUI's own margins instead.
+        // as a plain list. Nil is the caller's cue to use the
+        // design's fallback side margin -- passing nil itself to
+        // contentMargins would mean zero, the same full width.
         guard side >= 8, side < width / 4 else {
             return nil
         }

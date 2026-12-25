@@ -24,7 +24,14 @@ import UIKit
         guard let found = scene ?? fallback else {
             return nil
         }
-        return found.keyWindow ?? found.windows.first
+        // keyWindow first; failing that a normal-level window.
+        // windows.first alone can be an overlay window (the
+        // switcher sits one level above), and handing that out as
+        // the main window moves the window host into a view that
+        // is about to be torn down.
+        return found.keyWindow
+            ?? found.windows.first { $0.windowLevel == .normal }
+            ?? found.windows.first
     }
 
     /// Whether a scene is the main window's, or could be: before HomeRouter

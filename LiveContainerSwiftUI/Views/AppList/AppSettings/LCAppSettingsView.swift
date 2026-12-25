@@ -203,7 +203,7 @@ struct LCAppSettingsView: View {
                             picker.delegate = documentPickerCoordinator
 
                             if let rootViewController = sceneDelegate.window?.rootViewController
-                                ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.rootViewController {
+                                ?? MainWindow.window?.rootViewController {
                                 // From the top, since these settings open over the
                                 // Home Screen as a sheet or full screen cover.
                                 rootViewController.topPresentedViewController.present(picker, animated: true)

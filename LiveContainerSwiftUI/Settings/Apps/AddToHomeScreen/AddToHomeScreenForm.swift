@@ -41,6 +41,7 @@ struct AddToHomeScreenForm: View {
                     }
                 }
             }
+            .formStyle(.grouped)
             .navigationTitle("lc.appBanner.addToHomeScreen".loc)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

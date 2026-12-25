@@ -267,8 +267,20 @@ class AppInfoProvider {
             windowHostingView.alpha = 1
             return
         }
-        guard let rootView = keyWindow?.rootViewController?.view else { return }
+        guard let window = keyWindow, let rootView = window.rootViewController?.view else { return }
+        // The host only ever lives in the main (normal-level)
+        // window. An overlay window here -- the switcher while a
+        // card opens -- would take the host down with its own
+        // teardown, so refuse the move and say so in the log.
+        guard window.windowLevel == .normal else {
+            LCNavLog("[LCNav] window-host: refused overlay window level=%.0f windows=%@",
+                     window.windowLevel.rawValue,
+                     window.windowScene?.windows.map { String(format: "%.0f", $0.windowLevel.rawValue) }.joined(separator: ",") ?? "?")
+            return
+        }
         if windowHostingView.superview !== rootView {
+            LCNavLog("[LCNav] window-host: moved to main window, scene windows levels=%@",
+                     window.windowScene?.windows.map { String(format: "%.0f", $0.windowLevel.rawValue) }.joined(separator: ",") ?? "?")
             windowHostingView.removeFromSuperview()
             rootView.addSubview(windowHostingView)
             lc_restoreSceneDelegates()
@@ -463,7 +475,15 @@ class AppInfoProvider {
     }
 
     public var keyWindow: UIWindow? {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first
+        // The main window, never windows.first: while the switcher
+        // is up the scene holds a second window above this one, and
+        // which of them windows lists first is the system's choice
+        // (it changed under us on iOS 27.3.1). Taking the switcher
+        // window here moved the whole window host into the
+        // switcher's view, which its teardown then deallocated
+        // under the guests -- opening a card crashed, opening from
+        // the desktop (one window) never did.
+        MainWindow.window
     }
 
     public var safeAreaInsets: UIEdgeInsets {
@@ -787,9 +807,14 @@ class AppInfoProvider {
     // it passes that icon's frame in window coordinates and the window
     // grows out of it, iOS-style.
     func bringMultitaskViewToFront(uuid: String, from sourceRect: CGRect? = nil) -> Bool {
-        guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene else {
+        guard let windowScene = MainWindow.window?.windowScene
+                ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene) else {
             return false
         }
+        LCNavLog("[LCNav] bring: uuid=%@ from=%@ windows=%@ hostInMain=%@",
+                 uuid, sourceRect == nil ? "card/nil" : "icon",
+                 windowScene.windows.map { String(format: "%.0f", $0.windowLevel.rawValue) }.joined(separator: ","),
+                 windowHostingView.window === MainWindow.window ? "yes" : "NO")
 
         for window in windowScene.windows {
             if let targetView = findMultitaskView(in: window, withUUID: uuid) {
