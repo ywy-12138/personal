@@ -56,8 +56,6 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 @property NSString* remark;
 @property bool is32bit;
 @property(readonly) bool is32bitEmulator;
-@property UIColor* cachedColor;
-@property UIColor* cachedColorDark;
 @property UIImage* cachedIcon;
 @property UIImage* cachedIconDark;
 @property UIImage* cachedHomeScreenIcon;

@@ -18,8 +18,8 @@
 //  background, the name the label color, the action capsule
 //  the color at full strength.
 //
-//  The old list cached its color on LCAppInfo (`cachedColor`,
-//  still in the model, with nothing writing it now) because
+//  The old list cached its color on LCAppInfo (removed
+//  2026-12-26, nothing read or wrote it) because
 //  its icons were files in an installed bundle. A source icon
 //  is a remote URL and has no app info to hang a color on, so
 //  the cache here is keyed by the icon's URL: the same icon in

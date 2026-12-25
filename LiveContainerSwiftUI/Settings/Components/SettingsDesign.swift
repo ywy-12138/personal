@@ -53,9 +53,6 @@ enum SettingsDesign {
 
     // MARK: Pages drawn as UIKit draws them
 
-    /// The margin at the sides of a page whose counterpart in the Settings
-    /// app is drawn with UIKit, where UIKit can't be asked for its own.
-    static let uiKitPageSideMargin = 16.0
     /// The space above such a page's first card: UIKit's half of the 35
     /// points between its sections, rounded to the pixel, where SwiftUI
     /// leaves all 35.
@@ -127,19 +124,9 @@ enum SettingsDesign {
     /// Space between that icon and its name.
     static let shortcutSpacing = 14.0
 
-    // MARK: Search
-
-    /// How small the Home button's rings are drawn in the bottom bar beside
-    /// the search field, where the button is a toolbar button's size.
-    static let toolbarHomeGlyphScale = 0.55
-    /// The room the rings take in that button.
-    static let toolbarHomeGlyphSize = 24.0
-
     // MARK: Badges and checks
 
     /// The height of the red badge on a row that needs attention, which fits
     /// a row without making it taller than the Settings app's, 52 points.
     static let badgeSize = 22.0
-    /// The space at each end of a badge's number, as a fraction of its height.
-    static let badgePaddingRatio = 0.3
 }
