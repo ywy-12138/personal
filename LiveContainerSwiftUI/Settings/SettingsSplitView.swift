@@ -18,7 +18,7 @@ import SwiftUI
 /// stays in reach on every page.
 struct SettingsSplitView: View {
     @Environment(HomeScreenModel.self) private var model
-    @Environment(ZeusConnection.self) private var connection
+    @Environment(CertificateState.self) private var certificate
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.homeButtonEdge) private var homeButtonEdge
 
@@ -69,17 +69,17 @@ struct SettingsSplitView: View {
         !SharedModel.isPhone && sizeClass == .regular && edge == .bottom
     }
 
-    /// Whether the row under the Zeus card opens a page, which it does unless
-    /// zContainer was never set up and the row opens onboarding.
+    /// Whether the row under the card opens a page, which it does unless
+    /// no certificate is stored yet.
     private var hasAttentionPage: Bool {
-        guard let attention = connection.attention else {
+        guard let attention = certificate.attention else {
             return false
         }
         return attention != .notSetUp
     }
 
-    /// Keeps a row picked while both columns show: General when nothing is,
-    /// as in the Settings app, and the Zeus card once the row under it goes
+    /// Keeps a row picked while both columns show: General when nothing
+    /// is, as in the Settings app, and the card once the row under it goes
     /// away, as fixing the problem on that page makes it. The page showing
     /// stays the same then.
     private func settleSelection() {
@@ -89,7 +89,7 @@ struct SettingsSplitView: View {
         if page == nil {
             page = .general
         } else if page == .attention && !hasAttentionPage {
-            page = .zeus
+            page = .certificate
         }
     }
 

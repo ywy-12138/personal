@@ -59,8 +59,8 @@ private struct SettingsSearchRow: View {
     @ViewBuilder
     private var icon: some View {
         switch item.page {
-        case .zeus, .attention:
-            ZeusMark(size: SettingsDesign.iconSize)
+        case .certificate, .attention:
+            NContainerMark(size: SettingsDesign.iconSize)
         case .app(let key):
             if let app = sharedModel.apps.first(where: { $0.homeKey == key }) {
                 SettingsAppIcon(app: app)

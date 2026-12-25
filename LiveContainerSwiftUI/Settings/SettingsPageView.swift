@@ -21,13 +21,13 @@ struct SettingsPageView: View {
         // resolved inset grouped. The environment carries into every
         // page pushed or presented from here (General/Appearance/
         // Wallpaper/Multitasking/Apps/Advanced/Source Management,
-        // Zeus, an app's page, and their own deeper links and picker
+        // the certificate page, an app's page, and their deeper links
         // pages); a List naming its own style closer in still wins.
         // Forms (Keep Alive, an app's settings, About, storage...)
         // are pinned grouped for the same reason.
         Group {
         switch page {
-        case .zeus, .attention:
+        case .certificate, .attention:
             NContainerPage()
         case .general:
             GeneralSettingsView()

@@ -206,13 +206,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer is a modified version of LiveContainer 3.8.11, changed for Zeus since October 18, 2026. All credit for LiveContainer goes to its authors."
+            "value": "NContainer is a modified version of LiveContainer 3.8.11, changed since October 18, 2026. All credit for LiveContainer goes to its authors."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 是 LiveContainer 3.8.11 的修改版本，自 2026 年 10 月 18 日起为 Zeus 做了改动。LiveContainer 的一切功劳归于其作者。"
+            "value": "NContainer 是 LiveContainer 3.8.11 的修改版本，自 2026 年 10 月 18 日起做了改动。LiveContainer 的一切功劳归于其作者。"
           }
         }
       }
@@ -16549,97 +16549,97 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أفحص [الأسئلة المتكررة LiveContainer]\n(https://github.com/khanhduytran0/LiveContainer/issues/265) للأخطاء الشائعة.\n\nوأذا واجهت مشكله أو مشكله توافق الرجاء إرسال طلب مساعده او شكوى في [Github]\n(https://github.com/getzeusapp/LiveContainer/issues)."
+            "value": "أفحص [الأسئلة المتكررة LiveContainer]\n(https://github.com/khanhduytran0/LiveContainer/issues/265) للأخطاء الشائعة.\n\nوأذا واجهت مشكله أو مشكله توافق الرجاء إرسال طلب مساعده او شكوى في [Github]\n(https://github.com/LiveContainer/LiveContainer/issues)."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "**Häufige Probleme finden Sie unter [LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265).**\n                         \nWenn Sie einen Fehler oder ein Kompatibilitätsproblem feststellen, melden Sie dies bitte unter [GitHub issues](https://github.com/getzeusapp/LiveContainer/issues)."
+            "value": "**Häufige Probleme finden Sie unter [LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265).**\n                         \nWenn Sie einen Fehler oder ein Kompatibilitätsproblem feststellen, melden Sie dies bitte unter [GitHub issues](https://github.com/LiveContainer/LiveContainer/issues)."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "**Check [LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265) for common issues.**\n                         \nIf you encounter a bug or compatibility issue please submit on [GitHub issues](https://github.com/getzeusapp/LiveContainer/issues)."
+            "value": "**Check [LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265) for common issues.**\n                         \nIf you encounter a bug or compatibility issue please submit on [GitHub issues](https://github.com/LiveContainer/LiveContainer/issues)."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "**Comprueba [LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265) para problemas comunes.**\n                         \nSi encuentras un error o un problema de compatibilidad, por favor envíalo en [GitHub issues](https://github.com/getzeusapp/LiveContainer/issues)."
+            "value": "**Comprueba [LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265) para problemas comunes.**\n                         \nSi encuentras un error o un problema de compatibilidad, por favor envíalo en [GitHub issues](https://github.com/LiveContainer/LiveContainer/issues)."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "**Consultez la [FAQ de LiveContainer](https://github.com/khanhduytran0/LiveContainer/issues/265) (en anglais) pour voir les problèmes courants.\n                         \nSi vous rencontrez un bug ou un problème de compatibilité, veuillez le soumettre sur [GitHub](https://github.com/getzeusapp/LiveContainer/issues)."
+            "value": "**Consultez la [FAQ de LiveContainer](https://github.com/khanhduytran0/LiveContainer/issues/265) (en anglais) pour voir les problèmes courants.\n                         \nSi vous rencontrez un bug ou un problème de compatibilité, veuillez le soumettre sur [GitHub](https://github.com/LiveContainer/LiveContainer/issues)."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "**Controlla [LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265) per problemi comuni.**\n                         \nSe riscontri un problema di bug o compatibilità, invia su [problemi GitHub](https://github.com/getzeusapp/LiveContainer/issues)."
+            "value": "**Controlla [LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265) per problemi comuni.**\n                         \nSe riscontri un problema di bug o compatibilità, invia su [problemi GitHub](https://github.com/LiveContainer/LiveContainer/issues)."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "一般的な問題は[LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265)を確認してください。\n\nバグや互換性の問題が発生した場合は[GitHub Issues](https://github.com/getzeusapp/LiveContainer/issues)に報告してください。"
+            "value": "一般的な問題は[LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265)を確認してください。\n\nバグや互換性の問題が発生した場合は[GitHub Issues](https://github.com/LiveContainer/LiveContainer/issues)に報告してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "**자주 묻는 질문은 [LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265)를 확인해주세요.**\n                         \n버그나 호환성 문제는 [GitHub issues](https://github.com/getzeusapp/LiveContainer/issues)에 보고해주세요."
+            "value": "**자주 묻는 질문은 [LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265)를 확인해주세요.**\n                         \n버그나 호환성 문제는 [GitHub issues](https://github.com/LiveContainer/LiveContainer/issues)에 보고해주세요."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "**Zobacz [Często Zadawane Pytania dotyczące problemów z LiveContainer](https://github.com/khanhduytran0/LiveContainer/issues/265)**\n\nJeśli napotkasz błąd czy problem z kompatybilnością, Proszę o złożenie wniosku na portalu [GitHub issues](https://github.com/getzeusapp/LiveContainer/issues)."
+            "value": "**Zobacz [Często Zadawane Pytania dotyczące problemów z LiveContainer](https://github.com/khanhduytran0/LiveContainer/issues/265)**\n\nJeśli napotkasz błąd czy problem z kompatybilnością, Proszę o złożenie wniosku na portalu [GitHub issues](https://github.com/LiveContainer/LiveContainer/issues)."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "**Verifique as [Perguntas frequentes do LiveContainer](https://github.com/khanhduytran0/LiveContainer/issues/265) para as possíveis soluções para seus problemas.**\n\nSe você encontrar um erro técnico ou um problema na compatibilidade do NContainer por favor relate isso na [Página de problemas no GitHub](https://github.com/getzeusapp/LiveContainer/issues)."
+            "value": "**Verifique as [Perguntas frequentes do LiveContainer](https://github.com/khanhduytran0/LiveContainer/issues/265) para as possíveis soluções para seus problemas.**\n\nSe você encontrar um erro técnico ou um problema na compatibilidade do NContainer por favor relate isso na [Página de problemas no GitHub](https://github.com/LiveContainer/LiveContainer/issues)."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "**Загляните в [ЧАВО LiveContainer'а](https://github.com/khanhduytran0/LiveContainer/issues/265) для решений на частые проблемы**\n                      \nЕсли вы обнаружили баг и проблему с совместимостью, то отправьте его на [GitHub issues](https://github.com/getzeusapp/LiveContainer/issues)."
+            "value": "**Загляните в [ЧАВО LiveContainer'а](https://github.com/khanhduytran0/LiveContainer/issues/265) для решений на частые проблемы**\n                      \nЕсли вы обнаружили баг и проблему с совместимостью, то отправьте его на [GitHub issues](https://github.com/LiveContainer/LiveContainer/issues)."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "**Kontrollera [Vanliga frågor om LiveContainer](https://github.com/khanhduytran0/LiveContainer/issues/265) för vanliga problem.**\n                         \nOm du stöter på ett fel eller kompatibilitetsproblem vänligen skicka in [GitHub-problem](https://github.com/getzeusapp/LiveContainer/issues)."
+            "value": "**Kontrollera [Vanliga frågor om LiveContainer](https://github.com/khanhduytran0/LiveContainer/issues/265) för vanliga problem.**\n                         \nOm du stöter på ett fel eller kompatibilitetsproblem vänligen skicka in [GitHub-problem](https://github.com/LiveContainer/LiveContainer/issues)."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "**Sık karşılaşılan sorunlar için [LiveContainer SSS](https://github.com/khanhduytran0/LiveContainer/issues/265) bölümünü kontrol edin.**\n                         \nBir hata veya uyumluluk sorunu ile karşılaşırsanız, lütfen [GitHub sorunları](https://github.com/getzeusapp/LiveContainer/issues) bölümüne bildirin."
+            "value": "**Sık karşılaşılan sorunlar için [LiveContainer SSS](https://github.com/khanhduytran0/LiveContainer/issues/265) bölümünü kontrol edin.**\n                         \nBir hata veya uyumluluk sorunu ile karşılaşırsanız, lütfen [GitHub sorunları](https://github.com/LiveContainer/LiveContainer/issues) bölümüne bildirin."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "**Vào [LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265) để xem các lỗi thường gặp.**\n                         \nNếu bạn gặp lỗi hay vấn đề tương thích vui lòng gửi vào [GitHub issues](https://github.com/getzeusapp/LiveContainer/issues)."
+            "value": "**Vào [LiveContainer FAQ](https://github.com/khanhduytran0/LiveContainer/issues/265) để xem các lỗi thường gặp.**\n                         \nNếu bạn gặp lỗi hay vấn đề tương thích vui lòng gửi vào [GitHub issues](https://github.com/LiveContainer/LiveContainer/issues)."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "**遇到问题时请先查看[LiveContainer常见问题（英语）](https://github.com/khanhduytran0/LiveContainer/issues/265)。**\n                         \n如果你遇到Bug或者App兼容性问题，请到[GitHub issues](https://github.com/getzeusapp/LiveContainer/issues)提交。"
+            "value": "**遇到问题时请先查看[LiveContainer常见问题（英语）](https://github.com/khanhduytran0/LiveContainer/issues/265)。**\n                         \n如果你遇到Bug或者App兼容性问题，请到[GitHub issues](https://github.com/LiveContainer/LiveContainer/issues)提交。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "                         **遇到問題時請先查看[LiveContainer常見問題（英文）](https://github.com/khanhduytran0/LiveContainer/issues/265)。 **\n                         \n如果您遇到Bug或是App相容性問題，請至[GitHub issues](https://github.com/getzeusapp/LiveContainer/issues)提交錯誤。"
+            "value": "                         **遇到問題時請先查看[LiveContainer常見問題（英文）](https://github.com/khanhduytran0/LiveContainer/issues/265)。 **\n                         \n如果您遇到Bug或是App相容性問題，請至[GitHub issues](https://github.com/LiveContainer/LiveContainer/issues)提交錯誤。"
           }
         }
       }
@@ -18421,13 +18421,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The test library failed to load, so the certificate may have a problem. Refresh this app in Zeus, then try again."
+            "value": "The test library failed to load, so the certificate may have a problem. Import the certificate again, then try again."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "测试库加载失败，证书可能有问题。请在 Zeus 中刷新此 App，然后重试。"
+            "value": "测试库加载失败，证书可能有问题。请重新导入证书，然后重试。"
           }
         }
       }
@@ -23857,19 +23857,19 @@
         }
       }
     },
-    "lc.settings.jitLessZeusDesc": {
+    "lc.settings.jitLessCertificateDesc": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Install this app with Zeus and allow it to use Zeus's certificate, or import the certificate that signed it."
+            "value": "Import the certificate that signed this app, or import it from AltStore or SideStore."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用 Zeus 安装此 App 并允许它使用 Zeus 的证书，或导入给它签名的证书。"
+            "value": "导入给此 App 签名的证书，或从 AltStore / SideStore 导入。"
           }
         }
       }
@@ -28264,23 +28264,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "安裝方式不受支援。請使用SideStore或AltStore安裝來使用此功能。"
-          }
-        }
-      }
-    },
-    "lc.settings.useZeusCertificate": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use the Certificate from Zeus"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用来自 Zeus 的证书"
           }
         }
       }
@@ -33860,7 +33843,7 @@
         }
       }
     },
-    "lc.zeusCertificate.expired %@": {
+    "lc.certificate.expired %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -33877,7 +33860,7 @@
         }
       }
     },
-    "lc.zeusCertificate.expires %@": {
+    "lc.certificate.expires %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -33894,92 +33877,7 @@
         }
       }
     },
-    "lc.zeusCertificate.problem.check %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The certificate Zeus included didn't pass the JIT-less check: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus 提供的证书未通过免 JIT 检测：%@"
-          }
-        }
-      }
-    },
-    "lc.zeusCertificate.problem.password": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The certificate Zeus included doesn't open with its password. Install this app again with Zeus."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus 提供的证书无法用其密码打开。请用 Zeus 重新安装此 App。"
-          }
-        }
-      }
-    },
-    "lc.zeusCertificate.problem.protocol": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus included its certificate in a format this version doesn't know. Update this app, then install it again with Zeus."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus 提供的证书格式是本版本无法识别的。请更新此 App，再用 Zeus 安装一次。"
-          }
-        }
-      }
-    },
-    "lc.zeusCertificate.problem.team %@ %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The certificate Zeus included belongs to team %1$@, but team %2$@ signed this app, so it can't sign the apps inside. Install this app again with Zeus."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus 提供的证书属于团队 %1$@，但此 App 由团队 %2$@ 签名，因此无法为其中的 App 签名。请用 Zeus 重新安装此 App。"
-          }
-        }
-      }
-    },
-    "lc.zeusCertificate.problem.unreadable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The certificate Zeus included can't be read. Install this app again with Zeus."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取 Zeus 提供的证书。请用 Zeus 重新安装此 App。"
-          }
-        }
-      }
-    },
-    "lc.zeusCertificate.team %@": {
+    "lc.certificate.team %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -35350,7 +35248,7 @@
       }
     },
     "zc.appIcon.zContainer": {
-      "comment": "Settings > Appearance: name of zContainer’s own icon, the grid of apps on Zeus pink.",
+      "comment": "Settings > Appearance: name of zContainer’s own icon, the grid of apps on pink.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -35392,13 +35290,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This certificate belongs to team %1$@, but team %2$@ signed NContainer, so the apps it signs wouldn’t open. Install NContainer again with Zeus, or use a certificate of team %2$@."
+            "value": "This certificate belongs to team %1$@, but team %2$@ signed NContainer, so the apps it signs wouldn’t open. Use a certificate of team %2$@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此证书属于团队 %1$@，但 NContainer 由团队 %2$@ 签名，它签名的 App 将无法打开。请用 Zeus 重新安装 NContainer，或改用团队 %2$@ 的证书。"
+            "value": "此证书属于团队 %1$@，但 NContainer 由团队 %2$@ 签名，它签名的 App 将无法打开。请改用团队 %2$@ 的证书。"
           }
         }
       }
@@ -35561,24 +35459,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "返回 NContainer。"
-          }
-        }
-      }
-    },
-    "zc.guestTweak.restartToGetFromZeus": {
-      "comment": "Shown inside an app running in zContainer when Zeus sends an app or a certificate, which zContainer picks up once its Home Screen is back.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Go back to NContainer’s Home Screen to get what Zeus sent."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "返回 NContainer 的主屏幕以接收 Zeus 发送的内容。"
           }
         }
       }
@@ -36372,7 +36252,7 @@
       }
     },
     "zc.home.openWithJIT": {
-      "comment": "Home Screen app menu: opens the app with JIT, which the JIT tool chosen in Settings, Zeus at first, gives it.",
+      "comment": "Home Screen app menu: opens the app with JIT, which the JIT tool chosen in Settings, gives it.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -36747,62 +36627,26 @@
         }
       }
     },
-    "zc.onboarding.apps.addFromFiles": {
-      "comment": "Onboarding, Add Apps: button that picks an IPA in the Files app.",
+    "zc.install.downloadFailed %@": {
+      "comment": "Under an app whose download failed. %@ is the error.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add from Files"
+            "value": "Couldn’t download it: %@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "从“文件”添加"
+            "value": "无法下载：%@。"
           }
         }
       }
     },
-    "zc.onboarding.apps.downloadFailed %@": {
-      "comment": "Onboarding, Add Apps: under an app whose download failed. %@ is the error.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t download it: %@. Send it again from Zeus."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法下载：%@。请从 Zeus 重新发送。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.apps.downloading": {
-      "comment": "Onboarding, Add Apps: under an app while it downloads.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Downloading…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在下载…"
-          }
-        }
-      }
-    },
-    "zc.onboarding.apps.failedAlert %@ %@": {
-      "comment": "Alert after onboarding when an app it was adding failed. The first %@ is the app's name, the second why.",
+    "zc.install.failedAlert %@ %@": {
+      "comment": "Alert when an app being added failed. The first %@ is the app's name, the second why.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -36815,996 +36659,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法添加“%1$@”。%2$@"
-          }
-        }
-      }
-    },
-    "zc.onboarding.apps.footer": {
-      "comment": "Onboarding, Add Apps: the note under the apps.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You can add more anytime, from Zeus or from NContainer’s Home Screen."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你可以随时从 Zeus 或 NContainer 的主屏幕添加更多。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.apps.fromZeus": {
-      "comment": "Onboarding, Add Apps: what an app sent from Zeus is called until its own name is known.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "App from Zeus"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "来自 Zeus 的 App"
-          }
-        }
-      }
-    },
-    "zc.onboarding.apps.installed": {
-      "comment": "Onboarding, Add Apps: under an app once it's on the Home Screen.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Installed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已安装"
-          }
-        }
-      }
-    },
-    "zc.onboarding.apps.message": {
-      "comment": "Onboarding, Add Apps: the explanation.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send apps from Zeus, or add an IPA from Files. NContainer installs and signs them right here."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "从 Zeus 发送 App，或从“文件”添加 IPA。NContainer 会直接在这里安装并签名。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.apps.notInstalled": {
-      "comment": "Onboarding, Add Apps: under an app that wasn't added, like when the person kept the copy already installed.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not Installed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未安装"
-          }
-        }
-      }
-    },
-    "zc.onboarding.apps.received": {
-      "comment": "Onboarding, Add Apps: header over the apps being added.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apps"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "App"
-          }
-        }
-      }
-    },
-    "zc.onboarding.apps.title": {
-      "comment": "Onboarding: title of the step where apps sent from Zeus install.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add Apps"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "添加 App"
-          }
-        }
-      }
-    },
-    "zc.onboarding.apps.waiting": {
-      "comment": "Onboarding, Add Apps: under an app that has downloaded and waits for its turn.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting to Install"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待安装"
-          }
-        }
-      }
-    },
-    "zc.onboarding.check.checking": {
-      "comment": "Onboarding, Check Setup: the explanation while the check runs.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer is signing a small test library with its certificate, the way it signs your apps."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 正在用它的证书签名一个小的测试库，方式和给你的 App 签名一样。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.check.failed": {
-      "comment": "Onboarding, Check Setup: the explanation when signing fails.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer can’t sign apps with its certificate yet. Open Zeus to sign NContainer again, so it gets a fresh certificate."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 目前还无法用它的证书签名 App。请打开 Zeus 重新签名 NContainer，以获取新证书。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.check.footer": {
-      "comment": "Onboarding, Check Setup: the note under the checklist.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shared Storage and Separate Logins are optional: NContainer works without them, with fewer features. Zeus sets them up when it signs NContainer."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "共享存储和独立登录是可选项：没有它们 NContainer 也能用，只是功能会少一些。Zeus 为 NContainer 签名时会设置好它们。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.check.optional": {
-      "comment": "Onboarding, Check Setup: beside a part zContainer works without, when it's missing.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optional"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可选"
-          }
-        }
-      }
-    },
-    "zc.onboarding.check.passed": {
-      "comment": "Onboarding, Check Setup: the explanation once signing works.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer can sign your apps, and they’ll open without JIT."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 可以为你的 App 签名，它们无需 JIT 即可打开。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.check.retry": {
-      "comment": "Onboarding, Check Setup: plain button under Open Zeus that runs the check again when signing failed.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check Again"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重新检测"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.checking": {
-      "comment": "Onboarding, Connect to Zeus: the explanation while zContainer reads which team its certificate belongs to.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer is making sure its certificate belongs to the team that signed it."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 正在确认它的证书属于给它签名的团队。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.connected": {
-      "comment": "Onboarding, Connect to Zeus: the explanation when everything is in place.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer is connected to Zeus, and signs your apps with the certificate Zeus gave it."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 已连接到 Zeus，并使用 Zeus 提供的证书为你的 App 签名。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.footer": {
-      "comment": "Onboarding, Connect to Zeus: the note under the checklist.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Each time Zeus signs NContainer, it puts a fresh copy of the certificate inside. If you signed NContainer another way, import the .p12 that signed it."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每次 Zeus 为 NContainer 签名时，都会在里面放一份新的证书。如果你用其他方式签名了 NContainer，请导入给它签名的 .p12。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.import": {
-      "comment": "Onboarding, Connect to Zeus: button that imports a .p12 of the person's own.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import a Certificate"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导入证书"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.notConnected": {
-      "comment": "Onboarding, Connect to Zeus: the explanation when something is missing.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install NContainer from Zeus’s official source. Zeus signs it and puts your certificate inside, so NContainer can sign the apps you add."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请从 Zeus 的官方源安装 NContainer。Zeus 会为它签名并放入你的证书，这样它就能为你添加的 App 签名。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.problem": {
-      "comment": "Onboarding, Connect to Zeus: the explanation when the certificate has a problem, which the checklist below names, or belongs to another team.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer can’t use its certificate, for the reason below. Open Zeus to sign NContainer again, or import the .p12 that signed NContainer."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 无法使用它的证书，原因见下。请打开 Zeus 重新签名 NContainer，或导入给 NContainer 签名的 .p12。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.readyWithoutZeus": {
-      "comment": "Onboarding, Connect to Zeus: the explanation when zContainer has a usable certificate but Zeus isn't installed.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer can sign your apps with its certificate. Without Zeus on this iPhone, you can add them from Files."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 可以用它的证书为你的 App 签名。这台 iPhone 上没有 Zeus，你可以从“文件”添加。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.readyWithoutZeus.ipad": {
-      "comment": "Onboarding, Connect to Zeus: the explanation when zContainer has a usable certificate but Zeus isn't installed. The iPad version of zc.onboarding.connect.readyWithoutZeus, shown on iPad in its place.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer can sign your apps with its certificate. Without Zeus on this iPad, you can add them from Files."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 可以用它的证书为你的 App 签名。这台 iPad 上没有 Zeus，你可以从“文件”添加。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.sameTeam": {
-      "comment": "Onboarding, Connect to Zeus: row checking that the certificate belongs to the developer team that signed zContainer.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Same Team"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同一团队"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.sameTeamMatch %@": {
-      "comment": "Onboarding, Connect to Zeus: under Same Team when the teams match. %@ is the team ID, like A1B2C3D4E5.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer and its certificate are both from team %@."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 及其证书都来自团队 %@。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.sameTeamMismatch %@ %@": {
-      "comment": "Onboarding, Connect to Zeus: under Same Team when the teams differ. The first %@ is the certificate's team ID, the second zContainer's.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The certificate is from team %1$@, but NContainer was signed by team %2$@."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "证书来自团队 %1$@，但 NContainer 由团队 %2$@ 签名。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.sameTeamReading": {
-      "comment": "Onboarding, Connect to Zeus: under Same Team while an imported certificate is read.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reading the certificate’s team…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在读取证书的团队…"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.sameTeamUnknown": {
-      "comment": "Onboarding, Connect to Zeus: under Same Team when there's no certificate.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked once NContainer has a certificate."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 获得证书后将进行检测。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.title": {
-      "comment": "Onboarding: title of the step that checks zContainer got its certificate from Zeus.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect to Zeus"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接 Zeus"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.zeusInstalled": {
-      "comment": "Onboarding, Connect to Zeus: under the Zeus row when Zeus is installed.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Installed on this iPhone"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已安装在这台 iPhone 上"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.zeusInstalled.ipad": {
-      "comment": "Onboarding, Connect to Zeus: under the Zeus row when Zeus is installed. The iPad version of zc.onboarding.connect.zeusInstalled, shown on iPad in its place.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Installed on this iPad"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已安装在这台 iPad 上"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.zeusMissing": {
-      "comment": "Onboarding, Connect to Zeus: under the Zeus row when Zeus isn't installed.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not found on this iPhone"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 iPhone 上未找到"
-          }
-        }
-      }
-    },
-    "zc.onboarding.connect.zeusMissing.ipad": {
-      "comment": "Onboarding, Connect to Zeus: under the Zeus row when Zeus isn't installed. The iPad version of zc.onboarding.connect.zeusMissing, shown on iPad in its place.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not found on this iPad"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 iPad 上未找到"
-          }
-        }
-      }
-    },
-    "zc.onboarding.done.apps": {
-      "comment": "Onboarding, last step: row listing the apps that were added.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apps"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "App"
-          }
-        }
-      }
-    },
-    "zc.onboarding.done.checked": {
-      "comment": "Onboarding, last step: under the Signing row when Check Setup passed.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已检测"
-          }
-        }
-      }
-    },
-    "zc.onboarding.done.connected": {
-      "comment": "Onboarding, last step: under the Zeus row when zContainer is connected to Zeus.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connected"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已连接"
-          }
-        }
-      }
-    },
-    "zc.onboarding.done.later": {
-      "comment": "Onboarding, last step: the explanation when steps were left for later.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Anything you set up later is in Settings, on NContainer’s Home Screen."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "之后再设置的内容都在 NContainer 主屏幕的“设置”里。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.done.noApps": {
-      "comment": "Onboarding, last step: under Apps when none were added.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "None Yet"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没有"
-          }
-        }
-      }
-    },
-    "zc.onboarding.done.notSetUp": {
-      "comment": "Onboarding, last step: under a row that was left for later.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not Set Up"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未设置"
-          }
-        }
-      }
-    },
-    "zc.onboarding.done.ready": {
-      "comment": "Onboarding, last step: the explanation when everything is set up.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer is ready. Send apps from Zeus anytime, and they’ll land on its Home Screen."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 已就绪。随时可从 Zeus 发送 App，它们会出现在主屏幕上。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.done.readyWithoutZeus": {
-      "comment": "Onboarding, last page: the explanation when everything works but Zeus isn't installed.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer is ready. Add apps from Files anytime, and they’ll land on its Home Screen."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 已就绪。随时可从“文件”添加 App，它们会出现在主屏幕上。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.done.start": {
-      "comment": "Onboarding, last step: the button that shows the Home Screen.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start Using NContainer"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开始使用 NContainer"
-          }
-        }
-      }
-    },
-    "zc.onboarding.done.title": {
-      "comment": "Onboarding: title of the last step.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You’re All Set"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一切就绪"
-          }
-        }
-      }
-    },
-    "zc.onboarding.done.zeusMissing": {
-      "comment": "Onboarding, last page: the Zeus row's value when Zeus isn't installed.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not on This iPhone"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不在这台 iPhone 上"
-          }
-        }
-      }
-    },
-    "zc.onboarding.done.zeusMissing.ipad": {
-      "comment": "Onboarding, last page: the Zeus row's value when Zeus isn't installed. The iPad version of zc.onboarding.done.zeusMissing, shown on iPad in its place.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not on This iPad"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不在这台 iPad 上"
-          }
-        }
-      }
-    },
-    "zc.onboarding.doneValue": {
-      "comment": "Onboarding: what VoiceOver reads for a checklist row whose part is done.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Done"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完成"
-          }
-        }
-      }
-    },
-    "zc.onboarding.feature.homeScreen": {
-      "comment": "Onboarding welcome screen: title of the third feature.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your Own Home Screen"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你自己的主屏幕"
-          }
-        }
-      }
-    },
-    "zc.onboarding.feature.homeScreenDetail": {
-      "comment": "Onboarding welcome screen: the line under “Your Own Home Screen”.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arrange your apps on pages and in a dock, just like on your iPhone."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "像在 iPhone 上一样，把 App 排列在多个页面和程序坞里。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.feature.homeScreenDetail.ipad": {
-      "comment": "Onboarding welcome screen: the line under “Your Own Home Screen”. The iPad version of zc.onboarding.feature.homeScreenDetail, shown on iPad in its place.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arrange your apps on pages and in a dock, just like on your iPad."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "像在 iPad 上一样，把 App 排列在多个页面和程序坞里。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.feature.oneSlot": {
-      "comment": "Onboarding welcome screen: title of the first feature. Every app inside zContainer runs under zContainer's one App ID.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "More Apps, One Slot"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更多 App，一个位置"
-          }
-        }
-      }
-    },
-    "zc.onboarding.feature.oneSlotDetail": {
-      "comment": "Onboarding welcome screen: the line under “More Apps, One Slot”.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apps inside NContainer all use its one app slot, so you can keep more apps than your Apple ID allows."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 里的 App 共用它的一个 App 名额，因此你可以保留比 Apple ID 允许数量更多的 App。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.feature.signedByZeus": {
-      "comment": "Onboarding welcome screen: title of the second feature. Zeus is the sideloader that installs zContainer.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Signed by Zeus"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "由 Zeus 签名"
-          }
-        }
-      }
-    },
-    "zc.onboarding.feature.signedByZeusDetail": {
-      "comment": "Onboarding welcome screen: the line under “Signed by Zeus”.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus signs NContainer and hands it your certificate, so it can sign every app you add. There’s nothing to patch."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus 为 NContainer 签名并把你的证书交给它，因此它可以为你添加的每个 App 签名。无需任何补丁。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.sandboxNote": {
-      "comment": "Onboarding welcome screen: the small note above Continue, where Apple's welcome screens note privacy.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apps inside NContainer share one sandbox, so they can see each other’s files and use NContainer’s certificate. Add only apps you trust."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 内的 App 共用一个沙盒，因此它们能看见彼此的文件并使用 NContainer 的证书。请只添加你信任的 App。"
-          }
-        }
-      }
-    },
-    "zc.onboarding.setUpLater": {
-      "comment": "Onboarding: the plain button under a step's main button that leaves the step for later, as in iOS's own setup.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Set Up Later"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "稍后设置"
-          }
-        }
-      }
-    },
-    "zc.onboarding.welcome.title %@": {
-      "comment": "Onboarding: the welcome screen's title, like Apple's own welcome screens. %@ is the app's name, zContainer, which shows in pink. Keep the line break before it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Welcome to\n%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "欢迎使用\n%@"
           }
         }
       }
@@ -38530,7 +37384,7 @@
       }
     },
     "zc.settings.attention.expired": {
-      "comment": "Settings: row under the Zeus card, with a red badge, when the signing certificate has expired.",
+      "comment": "Settings: row under the card at the top, with a red badge, when the signing certificate has expired.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -38548,7 +37402,7 @@
       }
     },
     "zc.settings.attention.notSetUp": {
-      "comment": "Settings: row under the Zeus card, with a red badge, when zContainer has no certificate to sign apps with. Like iOS’s “Finish Setting Up Your iPhone”.",
+      "comment": "Settings: row under the card at the top, with a red badge, when zContainer has no certificate to sign apps with. Like iOS’s “Finish Setting Up Your iPhone”.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -38565,26 +37419,8 @@
         }
       }
     },
-    "zc.settings.attention.problem": {
-      "comment": "Settings: row under the Zeus card, with a red badge, when storing or checking the certificate failed.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Certificate Problem"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "证书有问题"
-          }
-        }
-      }
-    },
     "zc.settings.attention.revoked": {
-      "comment": "Settings: row under the Zeus card, with a red badge, when Apple revoked the signing certificate.",
+      "comment": "Settings: row under the card at the top, with a red badge, when Apple revoked the signing certificate.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -38680,13 +37516,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Exports go to NContainer’s Documents folder, which Files shows. The certificate from Zeus and its password are never exported."
+            "value": "Exports go to NContainer’s Documents folder, which Files shows."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导出的内容会存到 NContainer 的“文稿”文件夹，可在“文件”中查看。来自 Zeus 的证书及其密码永远不会被导出。"
+            "value": "导出的内容会存到 NContainer 的“文稿”文件夹，可在“文件”中查看。"
           }
         }
       }
@@ -38979,80 +37815,8 @@
         }
       }
     },
-    "zc.settings.setup": {
-      "comment": "Settings > Zeus: header of the Check Setup section.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Setup"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设置检查"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.check": {
-      "comment": "Settings > Zeus: button that checks zContainer’s setup, including signing a test library.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check Setup"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "检查设置"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.checking": {
-      "comment": "Settings > Zeus: the Check Setup button while it works.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在检查…"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.noCertificate": {
-      "comment": "Settings > Zeus: why the Signing check failed when no certificate is stored.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer has no certificate to sign with."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 没有可用于签名的证书。"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.notChecked": {
-      "comment": "Settings > Zeus: status of a check that hasn’t run yet.",
+    "zc.settings.certificate.notChecked": {
+      "comment": "Settings > Certificate: status of a check that hasn’t run yet.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39065,150 +37829,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "未检查"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.separateLogins": {
-      "comment": "Settings > Zeus: the keychain groups that keep each container’s sign-ins apart.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Separate Logins"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "独立登录"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.separateLoginsDetail": {
-      "comment": "Settings > Zeus: text under Separate Logins.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Each container of an app keeps its own sign-ins."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "App 的每个容器都保留各自的登录状态。"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.separateLoginsMissing": {
-      "comment": "Settings and onboarding, Check Setup: under Separate Logins when the keychain groups are missing, which zContainer works without.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The apps inside NContainer share their sign-ins with one another."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 内的 App 之间共享登录状态。"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.sharedStorage": {
-      "comment": "Settings > Zeus: the app group zContainer shares with its extensions and Zeus.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shared Storage"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "共享存储"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.sharedStorageDetail": {
-      "comment": "Settings > Zeus: text under Shared Storage.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shared apps, the share sheet, the Launch App shortcut and updates from Zeus use it."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "共享 App、分享面板、“启动 App”快捷指令以及来自 Zeus 的更新都会用到它。"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.sharedStorageMissing": {
-      "comment": "Settings and onboarding, Check Setup: under Shared Storage when zContainer has no app group, which it works without.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer has no app group, so shared apps, the share sheet and updates from Zeus are off. Refresh NContainer in Zeus to add one."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 没有 app group，因此共享 App、分享面板和来自 Zeus 的更新都不可用。请在 Zeus 中刷新 NContainer 以添加。"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.signing": {
-      "comment": "Settings > Zeus: the check that signs and loads a test library.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Signing"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "签名"
-          }
-        }
-      }
-    },
-    "zc.settings.setup.signingDetail": {
-      "comment": "Settings > Zeus: text under Signing.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apps are signed with this certificate and open without JIT."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "App 会用此证书签名，无需 JIT 即可打开。"
           }
         }
       }
@@ -39339,43 +37959,8 @@
         }
       }
     },
-    "zc.settings.zeus": {
-      "comment": "The name of the Zeus app, which signs zContainer. Keep it as is.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.actionsFooterBundled": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To sign with your own certificate, import the .p12 that signs NContainer."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "若要使用你自己的证书签名，请导入给 NContainer 签名的 .p12。"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.actionsFooterImported": {
-      "comment": "Settings > Zeus: footer under the buttons when a certificate imported by hand is in use.",
+    "zc.settings.certificate.actionsFooterImported": {
+      "comment": "Settings > Certificate: footer under the buttons when a certificate imported by hand is in use.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39392,8 +37977,8 @@
         }
       }
     },
-    "zc.settings.zeus.actionsFooterNone": {
-      "comment": "Settings > Zeus: footer under Import Certificate when no certificate is stored.",
+    "zc.settings.certificate.actionsFooterNone": {
+      "comment": "Settings > Certificate: footer under Import Certificate when no certificate is stored.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39410,25 +37995,8 @@
         }
       }
     },
-    "zc.settings.zeus.actionsFooterZeus": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Without a certificate, NContainer cannot sign apps."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有证书时，NContainer 无法为 App 签名。"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.certificate": {
-      "comment": "Settings > Zeus: header of the section about the signing certificate.",
+    "zc.settings.certificate.certificate": {
+      "comment": "Settings > Certificate: header of the section about the signing certificate.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39445,8 +38013,8 @@
         }
       }
     },
-    "zc.settings.zeus.couldNotCheck": {
-      "comment": "Settings > Zeus: certificate status when Apple couldn’t be asked about it.",
+    "zc.settings.certificate.couldNotCheck": {
+      "comment": "Settings > Certificate: certificate status when Apple couldn’t be asked about it.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39463,8 +38031,8 @@
         }
       }
     },
-    "zc.settings.zeus.couldNotCheckReason %@": {
-      "comment": "Settings > Zeus: footer line saying why the certificate status couldn’t be checked. %@ is the error.",
+    "zc.settings.certificate.couldNotCheckReason %@": {
+      "comment": "Settings > Certificate: footer line saying why the certificate status couldn’t be checked. %@ is the error.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39481,62 +38049,8 @@
         }
       }
     },
-    "zc.settings.zeus.discordDetail": {
-      "comment": "Settings > Zeus and the last step of onboarding: line under “Discord” in the row that opens Zeus’s Discord server.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Join the Zeus community"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "加入 Zeus 社区"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.discordHint": {
-      "comment": "VoiceOver hint of the row that opens Zeus’s Discord server, on Settings > Zeus and the last step of onboarding.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opens in Discord or your browser."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "将在 Discord 或浏览器中打开。"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.expiredNotice": {
-      "comment": "Settings > Zeus: notice at the top when the certificate has expired.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The certificate has expired. Open Zeus and sign NContainer again to get a new one."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "证书已过期。请打开 Zeus 重新签名 NContainer 以获取新证书。"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.expires": {
-      "comment": "Settings > Zeus: row with the certificate’s expiry date.",
+    "zc.settings.certificate.expires": {
+      "comment": "Settings > Certificate: row with the certificate’s expiry date.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39553,7 +38067,7 @@
         }
       }
     },
-    "zc.settings.zeus.footerImported": {
+    "zc.settings.certificate.footerImported": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39570,43 +38084,8 @@
         }
       }
     },
-    "zc.settings.zeus.footerZeus": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Provided by the signing service for NContainer."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "由为 NContainer 签名的服务提供。"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.getZeus": {
-      "comment": "Button in the alert saying Zeus isn't installed; opens Zeus's website.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Get Zeus"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "获取 Zeus"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.import": {
-      "comment": "Settings > Zeus: button in the password question that imports the certificate.",
+    "zc.settings.certificate.import": {
+      "comment": "Settings > Certificate: button in the password question that imports the certificate.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39623,8 +38102,8 @@
         }
       }
     },
-    "zc.settings.zeus.importedCertificate": {
-      "comment": "Settings: line under “Zeus” in the card at the top when the certificate was imported by hand.",
+    "zc.settings.certificate.importedCertificate": {
+      "comment": "Settings: line under the card at the top when the certificate was imported by hand.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39641,8 +38120,8 @@
         }
       }
     },
-    "zc.settings.zeus.noCertificate": {
-      "comment": "Settings: line under “Zeus” in the card at the top when no certificate is stored.",
+    "zc.settings.certificate.noCertificate": {
+      "comment": "Settings: line under the card at the top when no certificate is stored.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39659,26 +38138,8 @@
         }
       }
     },
-    "zc.settings.zeus.openZeus": {
-      "comment": "Settings > Zeus: button that opens the Zeus app.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Zeus"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开 Zeus"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.password": {
-      "comment": "Settings > Zeus: placeholder of the certificate password field.",
+    "zc.settings.certificate.password": {
+      "comment": "Settings > Certificate: placeholder of the certificate password field.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39695,8 +38156,8 @@
         }
       }
     },
-    "zc.settings.zeus.passwordMessage": {
-      "comment": "Settings > Zeus: message of the question asking for the certificate’s password.",
+    "zc.settings.certificate.passwordMessage": {
+      "comment": "Settings > Certificate: message of the question asking for the certificate’s password.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39713,8 +38174,8 @@
         }
       }
     },
-    "zc.settings.zeus.passwordTitle": {
-      "comment": "Settings > Zeus: title of the question asking for the certificate’s password.",
+    "zc.settings.certificate.passwordTitle": {
+      "comment": "Settings > Certificate: title of the question asking for the certificate’s password.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39731,8 +38192,8 @@
         }
       }
     },
-    "zc.settings.zeus.removeMessage": {
-      "comment": "Settings > Zeus: message of the question before removing the certificate.",
+    "zc.settings.certificate.removeMessage": {
+      "comment": "Settings > Certificate: message of the question before removing the certificate.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39749,8 +38210,8 @@
         }
       }
     },
-    "zc.settings.zeus.removeTitle": {
-      "comment": "Settings > Zeus: title of the question before removing the certificate.",
+    "zc.settings.certificate.removeTitle": {
+      "comment": "Settings > Certificate: title of the question before removing the certificate.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39767,26 +38228,8 @@
         }
       }
     },
-    "zc.settings.zeus.revokedNotice": {
-      "comment": "Settings > Zeus: notice at the top when Apple revoked the certificate.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple revoked this certificate, so apps signed with it won’t open. Open Zeus and sign NContainer again to get a new one."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple 已吊销此证书，用它签名的 App 将无法打开。请打开 Zeus 重新签名 NContainer 以获取新证书。"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.status": {
-      "comment": "Settings > Zeus: row with what Apple says about the certificate.",
+    "zc.settings.certificate.status": {
+      "comment": "Settings > Certificate: row with what Apple says about the certificate.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -39799,42 +38242,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "状态"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.zeusMissing": {
-      "comment": "Settings > Zeus: alert when Open Zeus can’t open Zeus.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus isn’t installed on this iPhone."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 iPhone 上没有安装 Zeus。"
-          }
-        }
-      }
-    },
-    "zc.settings.zeus.zeusMissing.ipad": {
-      "comment": "Settings > Zeus: alert when Open Zeus can’t open Zeus. The iPad version of zc.settings.zeus.zeusMissing, shown on iPad in its place.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus isn’t installed on this iPad."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 iPad 上没有安装 Zeus。"
           }
         }
       }
@@ -40056,7 +38463,7 @@
       }
     },
     "zc.update.confirm": {
-      "comment": "App sent from Zeus: button that installs the newer version over the copy in zContainer.",
+      "comment": "App update: button that installs the newer version over the copy in zContainer.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -40074,7 +38481,7 @@
       }
     },
     "zc.update.downgradeConfirm": {
-      "comment": "App sent from Zeus that is older than the copy in zContainer: red button that installs it over that copy.",
+      "comment": "App update that is older than the copy in zContainer: red button that installs it over that copy.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -40092,7 +38499,7 @@
       }
     },
     "zc.update.downgradeMessage %@ %@": {
-      "comment": "App sent from Zeus that is older than the copy in zContainer: message of the question whether to replace it. The first %@ is the version Zeus sent, the second the app’s name.",
+      "comment": "App update that is older than the copy in zContainer: message of the question whether to replace it. The first %@ is the incoming version, the second the app’s name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -40110,7 +38517,7 @@
       }
     },
     "zc.update.downgradeTitle %@ %@ %@": {
-      "comment": "App sent from Zeus that is older than the copy in zContainer: title of the question whether to replace it. The first %@ is the app’s name, the second the version in zContainer, the third the version Zeus sent.",
+      "comment": "App update that is older than the copy in zContainer: title of the question whether to replace it. The first %@ is the app’s name, the second the version in zContainer, the third the incoming version.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -40128,7 +38535,7 @@
       }
     },
     "zc.update.message %@": {
-      "comment": "App sent from Zeus to replace the copy in zContainer: message of the question whether to update or reinstall it. %@ is the app’s name.",
+      "comment": "App update to replace the copy in zContainer: message of the question whether to update or reinstall it. %@ is the app’s name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -40146,7 +38553,7 @@
       }
     },
     "zc.update.pickCopyTip": {
-      "comment": "App sent from Zeus while zContainer has more than one copy of it: message of the question which copy it replaces. Each button names a copy’s folder.",
+      "comment": "App update while zContainer has more than one copy of it: message of the question which copy it replaces. Each button names a copy’s folder.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -40164,7 +38571,7 @@
       }
     },
     "zc.update.reinstallConfirm": {
-      "comment": "App sent from Zeus in the version zContainer already has: button that installs it again over the copy in zContainer.",
+      "comment": "App update in the version zContainer already has: button that installs it again over the copy in zContainer.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -40182,7 +38589,7 @@
       }
     },
     "zc.update.reinstallTitle %@ %@": {
-      "comment": "App sent from Zeus in the version zContainer already has: title of the question whether to install it again. The first %@ is the app’s name, the second its version.",
+      "comment": "App update in the version zContainer already has: title of the question whether to install it again. The first %@ is the app’s name, the second its version.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -40218,7 +38625,7 @@
       }
     },
     "zc.update.title %@ %@ %@": {
-      "comment": "App sent from Zeus to replace the copy in zContainer: title of the question whether to update it. The first %@ is the app’s name, the second the version in zContainer, the third the version Zeus sent.",
+      "comment": "App update to replace the copy in zContainer: title of the question whether to update it. The first %@ is the app’s name, the second the version in zContainer, the third the incoming version.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -40919,74 +39326,20 @@
         }
       }
     },
-    "zc.zeusRequest.expired": {
-      "comment": "Zeus sent an app or a certificate through the app group, but it waited too long to be picked up.",
+    "zc.update.mismatch %@ %@": {
+      "comment": "Why an install was turned away: the file holds another app than the one named. The first %@ is the bundle ID named, the second the one found.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What Zeus sent has expired. Send it again from Zeus."
+            "value": "The file holds %2$@ in place of %1$@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zeus 发送的内容已过期。请从 Zeus 重新发送。"
-          }
-        }
-      }
-    },
-    "zc.zeusRequest.mismatch %@ %@": {
-      "comment": "Why zContainer didn’t install an app sent from Zeus: the file holds another app than the one Zeus named. The first %@ is the bundle ID Zeus named, the second the one in the file.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus sent %2$@ in place of %1$@. Send it again from Zeus."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zeus 发送的是 %2$@，而不是 %1$@。请从 Zeus 重新发送。"
-          }
-        }
-      }
-    },
-    "zc.zeusRequest.unreachable": {
-      "comment": "Zeus sent an app or a certificate through the app group it shares with zContainer, but zContainer can’t reach that group.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer can’t reach what Zeus sent. Refresh NContainer in Zeus, then try again."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 无法访问 Zeus 发送的内容。请在 Zeus 中刷新 NContainer，然后重试。"
-          }
-        }
-      }
-    },
-    "zc.zeusRequest.unreadable": {
-      "comment": "Zeus sent an app or a certificate through the app group, but zContainer couldn’t read it.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer couldn’t read what Zeus sent. Send it again from Zeus."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "NContainer 无法读取 Zeus 发送的内容。请从 Zeus 重新发送。"
+            "value": "文件里的是 %2$@，而不是 %1$@。"
           }
         }
       }
@@ -41227,6 +39580,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "允许超出屏幕"
+          }
+        }
+      }
+    },
+    "zc.install.fromThisDevice": {
+      "comment": "Name shown for an app sent by a one-time local install link until it is installed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From This Device"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来自此设备"
           }
         }
       }

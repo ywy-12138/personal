@@ -1,36 +1,35 @@
 //
-//  ZeusCertificateSection.swift
+//  CertificateSection.swift
 //  LiveContainerSwiftUI
 //
 
 import SwiftUI
 
-/// The certificate zContainer signs apps with, on the Zeus page: what Apple
-/// says about it, its team and when it expires. The note under it says where
-/// it came from.
-struct ZeusCertificateSection: View {
-    @Environment(ZeusConnection.self) private var connection
+/// The certificate apps are signed with: what Apple says about it, its team
+/// and when it expires. The note under it says where it came from.
+struct CertificateSection: View {
+    @Environment(CertificateState.self) private var certificate
 
     var body: some View {
         Section {
-            LabeledContent("zc.settings.zeus.status".loc) {
-                ZeusValidityLabel(validity: connection.validity)
+            LabeledContent("zc.settings.certificate.status".loc) {
+                CertificateValidityLabel(validity: certificate.validity)
             }
 
-            if let teamID = connection.teamID {
+            if let teamID = certificate.teamID {
                 LabeledContent("lc.jitlessDiag.teamId".loc, value: teamID)
             }
 
-            if let expiresAt = connection.expiresAt {
-                LabeledContent("zc.settings.zeus.expires".loc) {
+            if let expiresAt = certificate.expiresAt {
+                LabeledContent("zc.settings.certificate.expires".loc) {
                     Text(expiresAt, format: .dateTime.day().month().year())
-                        .foregroundStyle(connection.isExpired ? Color.red : Color.secondary)
+                        .foregroundStyle(certificate.isExpired ? Color.red : Color.secondary)
                 }
             }
         } header: {
-            Text("zc.settings.zeus.certificate".loc)
+            Text("zc.settings.certificate.certificate".loc)
         } footer: {
-            ZeusCertificateFooter()
+            CertificateFooter()
         }
     }
 }

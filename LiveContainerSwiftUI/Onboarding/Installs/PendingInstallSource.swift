@@ -7,9 +7,7 @@ import Foundation
 
 /// Where an app waiting in PendingInstallQueue came from.
 enum PendingInstallSource: Equatable {
-    /// An install link's web address. Zeus sends `zcontainer://install?url=`
-    /// links to an https download, or to a one-time `http://127.0.0.1`
-    /// address that only answers for about a minute.
+    /// An install link's web address.
     case link(URL)
 
     /// An IPA opened with zContainer or shared to it. It may need a bookmark
@@ -19,34 +17,27 @@ enum PendingInstallSource: Equatable {
     /// An IPA picked in Files, which Files copied for zContainer.
     case pickedFile(URL)
 
-    /// An app Zeus left in the app group the two apps share, under the
-    /// request with this id. zContainer copies it into the app's folder and
-    /// checks the copy before installing it.
-    case zeusRequest(UUID)
 
-    /// Whether the IPA is a copy of zContainer's own, which it deletes once
-    /// installed. A downloaded link's copy is, and so are Files' copy and the
-    /// copy of an app from Zeus.
+    /// Whether the IPA is a copy of the app's own, which it deletes once
+    /// installed. A downloaded link's copy is, and so is Files' copy.
     var isOwnCopy: Bool {
         switch self {
-        case .link, .pickedFile, .zeusRequest:
+        case .link, .pickedFile:
             true
         case .openedFile:
             false
         }
     }
 
-    /// What to call the app until it's installed and its own name is known:
-    /// the IPA's file name, or for a link, where it comes from when the link
-    /// doesn't name the IPA. Zeus's one-time links all end in `app.ipa`, so
-    /// they say they're from Zeus instead. An app Zeus left in the app group
-    /// goes by the name its request gives, and by Zeus's only when it gives
-    /// none.
+    /// What to call the app until it's installed and its own name is
+    /// known: the IPA's file name, or for a link, where it comes from when
+    /// the link doesn't name the IPA. A link to this iPhone says so
+    /// instead.
     var name: String {
         switch self {
         case .link(let url):
             if Self.isLocal(url) {
-                "zc.onboarding.apps.fromZeus".loc
+                "zc.install.fromThisDevice".loc
             } else if Self.isIPA(url) {
                 url.deletingPathExtension().lastPathComponent
             } else {
@@ -54,8 +45,6 @@ enum PendingInstallSource: Equatable {
             }
         case .openedFile(let url), .pickedFile(let url):
             url.deletingPathExtension().lastPathComponent
-        case .zeusRequest:
-            "Zeus"
         }
     }
 
@@ -85,7 +74,7 @@ enum PendingInstallSource: Equatable {
         ["ipa", "tipa"].contains(url.pathExtension.lowercased())
     }
 
-    /// Whether a link points at this iPhone, as Zeus's one-time links do.
+    /// Whether a link points at this iPhone, as one-time local links do.
     private static func isLocal(_ url: URL) -> Bool {
         ["127.0.0.1", "localhost", "::1"].contains(url.host?.lowercased() ?? "")
     }

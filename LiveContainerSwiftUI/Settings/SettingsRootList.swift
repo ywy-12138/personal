@@ -14,7 +14,7 @@ struct SettingsRootList: View {
     /// has nothing to pick and each row pushes its page.
     var selection: Binding<SettingsPage?>?
 
-    @Environment(ZeusConnection.self) private var connection
+    @Environment(CertificateState.self) private var certificate
     /// What's typed into the search field, whose results take the list's
     /// place while there's any.
     @State private var query = ""
@@ -37,9 +37,8 @@ struct SettingsRootList: View {
         // top of the sidebar on iPad.
         .searchable(text: $query, placement: SharedModel.isPhone ? .automatic : .navigationBarDrawer(displayMode: .always))
         .settingsBottomSearch()
-        // Zeus may have brought a certificate, or the launch check found a
-        // problem, since Settings last looked.
-        .onAppear(perform: connection.reload)
+        // A certificate may have been stored since Settings last looked.
+        .onAppear(perform: certificate.reload)
     }
 
     @ViewBuilder

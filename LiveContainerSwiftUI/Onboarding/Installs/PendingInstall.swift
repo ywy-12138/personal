@@ -5,9 +5,9 @@
 
 import Foundation
 
-/// One app PendingInstallQueue is bringing in, from an install link, an IPA
-/// or Zeus, as Add Apps lists it. Each row watches its own app, so a
-/// download's progress only redraws that row.
+/// One app PendingInstallQueue is bringing in, from an install link or
+/// an IPA. Each row watches its own app, so a download's progress only
+/// redraws that row.
 @MainActor
 @Observable
 final class PendingInstall: Identifiable {
@@ -30,9 +30,6 @@ final class PendingInstall: Identifiable {
     /// For an opened IPA, the bookmark that finds it again if zContainer
     /// closes before it's installed.
     let bookmark: Data?
-    /// For an app from Zeus, the request Zeus left in the app group: the app
-    /// Zeus says it sends, and the folder of the copy it replaces.
-    let zeusRequest: ZeusRequest?
 
     /// - Parameters:
     ///   - id: The app's id, which one brought back after zContainer closed
@@ -40,26 +37,21 @@ final class PendingInstall: Identifiable {
     ///   - source: Where the app came from.
     ///   - name: What to call it until it's installed, or nil for what the
     ///     source calls it.
-    ///   - downloadedFile: A link's IPA, when it has downloaded already, or
-    ///     the checked copy of an app from Zeus, or nil when it's still to
-    ///     download or copy.
-    ///   - bookmark: For an opened IPA, the bookmark that finds it again.
-    ///   - zeusRequest: For an app from Zeus, the request Zeus left.
+    ///   - downloadedFile: A link's IPA, when it has downloaded already,
+    ///     or nil when it's still to download.
     init(
         id: UUID = UUID(),
         source: PendingInstallSource,
         name: String? = nil,
         downloadedFile: URL? = nil,
-        bookmark: Data? = nil,
-        zeusRequest: ZeusRequest? = nil
+        bookmark: Data? = nil
     ) {
         self.id = id
         self.source = source
         self.placeholderName = name ?? source.name
         self.bookmark = bookmark
-        self.zeusRequest = zeusRequest
         switch source {
-        case .link, .zeusRequest:
+        case .link:
             file = downloadedFile
             state = downloadedFile == nil ? .downloading : .waiting
             downloadProgress = downloadedFile == nil ? 0 : 1

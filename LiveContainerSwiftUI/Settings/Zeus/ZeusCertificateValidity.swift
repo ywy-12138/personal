@@ -1,5 +1,5 @@
 //
-//  ZeusCertificateValidity.swift
+//  CertificateValidity.swift
 //  LiveContainerSwiftUI
 //
 
@@ -7,7 +7,7 @@ import Foundation
 
 /// What Apple says about the certificate, asked over OCSP the way the
 /// JIT-less diagnosis asks.
-enum ZeusCertificateValidity: Equatable {
+enum CertificateValidity: Equatable {
     /// Not asked yet.
     case unknown
     /// Waiting for Apple's answer.

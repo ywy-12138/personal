@@ -372,7 +372,7 @@ struct LCJITLessDiagnoseView : View {
         // finish, since they all sign the same copy of the test library,
         // and waits for ZSign away from the main thread.
         Task {
-            let (success, error) = await ZeusCertificate.validateJITLessSetup()
+            let (success, error) = await JITLessCheck.validateJITLessSetup()
             if success {
                 successInfo = "lc.jitlessSetup.success".loc
                 successShow = true

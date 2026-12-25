@@ -9,16 +9,6 @@ enum AppInstallPolicy: Equatable, Sendable {
     /// as a new app, as installs from links, files and Files do.
     case ask
 
-    /// Replaces the installed copy after a one-tap question, such as "Update
-    /// Delta 1.2 to 1.3?", or installs the app as new without asking when no
-    /// copy is installed. Only the requests Zeus leaves in the app group the
-    /// two apps share install this way: no link makes one.
-    ///
-    /// `bundleIdentifier` is the app Zeus said it sent, and an IPA holding any
-    /// other is turned away. `replacesFolder` is the folder of the copy to
-    /// replace, when Zeus knows it.
-    case fromZeus(bundleIdentifier: String, replacesFolder: String?)
-
     /// An update started from a source's Updates list. The tap on Update is
     /// itself the confirmation, so the installed copy with the same bundle id
     /// is replaced in place without the install-type question or a second

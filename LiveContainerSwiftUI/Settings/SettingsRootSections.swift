@@ -5,8 +5,8 @@
 
 import SwiftUI
 
-/// The rows Settings opens on. The old Zeus account card and its first-run
-/// setup nags are gone: the top is now the plain NContainer brand card, and
+/// The rows Settings opens on: the top is the plain NContainer brand
+/// card, and
 /// the functional pages (general, appearance, wallpaper, apps, sources,
 /// tweaks, signing and advanced) are filled in from the LiveContainer side.
 /// Each row opens a page of its own. Adding an app is not a row here: it is
@@ -22,7 +22,7 @@ struct SettingsRootSections: View {
 
     var body: some View {
         Section {
-            SettingsPageLink(page: .zeus) {
+            SettingsPageLink(page: .certificate) {
                 NContainerCard()
             }
         }

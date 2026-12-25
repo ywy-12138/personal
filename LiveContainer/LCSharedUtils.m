@@ -1,5 +1,4 @@
 #import "LCSharedUtils.h"
-#import "LCZeusCertificate.h"
 #import "FoundationPrivate.h"
 #import "UIKitPrivate.h"
 #import "utils.h"
@@ -17,11 +16,6 @@ extern NSBundle *lcMainBundle;
 
 NSString* FBSOpenApplicationOptionKeyActivateAsClassic = @"__ActivateAsClassic";
 NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
-
-// The app group zContainer shares with Zeus, as the entitlements ask for it.
-// Zeus assigns this name followed by "." and the team when it signs zContainer,
-// and SideStore, AltStore and Impactor append the team the same way.
-static NSString * const LCZeusGroupBase = @"group.app.reiko.zeus";
 
 @implementation LCSharedUtils
 
@@ -72,36 +66,6 @@ static NSString * const LCZeusGroupBase = @"group.app.reiko.zeus";
     return ans;
 }
 
-// The app groups in our own entitlements. Entries that aren't strings are left
-// out; empty when the entitlement is missing or can't be read.
-+ (NSArray<NSString *> *)entitledAppGroups {
-    NSMutableArray<NSString *> *groups = [NSMutableArray array];
-    void* taskSelf = SecTaskCreateFromSelf(NULL);
-    if(!taskSelf) {
-        return groups;
-    }
-    CFErrorRef error = NULL;
-    CFTypeRef value = SecTaskCopyValueForEntitlement(taskSelf, CFSTR("com.apple.security.application-groups"), &error);
-    CFRelease(taskSelf);
-    if(error) {
-        CFRelease(error);
-    }
-    if(!value) {
-        return groups;
-    }
-    if(CFGetTypeID(value) != CFArrayGetTypeID()) {
-        CFRelease(value);
-        return groups;
-    }
-    NSArray *entries = (__bridge_transfer NSArray *)value;
-    for(id entry in entries) {
-        if([entry isKindOfClass:NSString.class] && [entry length] > 0) {
-            [groups addObject:entry];
-        }
-    }
-    return groups;
-}
-
 + (NSString *)appGroupID {
     static dispatch_once_t once;
     // Without an app group, the shared defaults are the suite of this name, kept
@@ -139,38 +103,8 @@ static NSString * const LCZeusGroupBase = @"group.app.reiko.zeus";
                 return;
             }
         }
-        // Then the group shared with Zeus, when the entitlements ask for it:
-        // the installer assigns that name with the team added, and may assign
-        // other groups too. A group only counts when the system gives its
-        // folder, which it does for entitled groups alone.
-        NSArray<NSString *> *entitled = [self entitledAppGroups];
-        NSString *zeusPrefix = [LCZeusGroupBase stringByAppendingString:@"."];
-        NSMutableOrderedSet<NSString *> *candidates = [NSMutableOrderedSet orderedSet];
-        if(team.length > 0) {
-            [candidates addObject:[zeusPrefix stringByAppendingString:team]];
-        }
-        for(NSString *group in entitled) {
-            if([group hasPrefix:zeusPrefix]) {
-                [candidates addObject:group];
-            }
-        }
-        // The group remembered when a certificate was imported, then any group we have.
-        id cached = [lcUserDefaults objectForKey:@"LCAppGroupID"];
-        if([cached isKindOfClass:NSString.class] && [cached length] > 0) {
-            [candidates addObject:cached];
-        }
-        for(NSString *group in entitled) {
-            [candidates addObject:group];
-        }
-        for(NSString *candidate in candidates) {
-            if([candidate isEqualToString:@"Unknown"]) {
-                continue;
-            }
-            if([NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:candidate]) {
-                appGroupID = candidate;
-                return;
-            }
-        }
+        // Only the AltStore/SideStore groups count. With neither, the
+        // "Unknown" suite above stands, as upstream LiveContainer has it.
     });
     return appGroupID;
 }
@@ -188,10 +122,6 @@ static NSString * const LCZeusGroupBase = @"group.app.reiko.zeus";
     return self.appGroupPath != nil;
 }
 
-+ (BOOL)sharesZeusGroup {
-    return self.hasAppGroup && [self.appGroupID hasPrefix:[LCZeusGroupBase stringByAppendingString:@"."]];
-}
-
 // One preferences domain as it is stored. Unlike NSUserDefaults, it leaves out
 // the app's own and the global defaults. Empty when the domain holds nothing.
 + (NSDictionary<NSString *, id> *)preferencesInDomain:(NSString *)domain {
@@ -206,8 +136,8 @@ static NSString * const LCZeusGroupBase = @"group.app.reiko.zeus";
     return (__bridge_transfer NSDictionary *)values;
 }
 
-// Apps inside kept their app groups in Documents/Data/AppGroup while zContainer
-// had none of its own; with one, NSFileManager+GuestHooks looks for them in the
+// Apps inside kept their app groups in Documents/Data/AppGroup while the
+// app had none of its own; with one, NSFileManager+GuestHooks looks for them in the
 // group's LiveContainer/Data/AppGroup. Each moves over once, unless the group
 // already holds one of that name.
 + (void)moveGuestAppGroupsIntoAppGroup {
@@ -250,7 +180,8 @@ static NSString * const LCZeusGroupBase = @"group.app.reiko.zeus";
 
     // The certificate and what is known about it only make sense together, so
     // they are copied as one set, and only into a group that holds none.
-    NSArray<NSString *> *certificateKeys = LCZeusCertificate.certificateKeys;
+    NSArray<NSString *> *certificateKeys = @[@"LCCertificateData", @"LCCertificatePassword",
+                                             @"LCCertificateUpdateDate"];
     // Left behind, with the Launch App shortcut's requests (LCLaunchExtension*):
     // the page to come back to after an app, and caches that are made again.
     NSSet<NSString *> *skipped = [NSSet setWithArray:@[
@@ -348,7 +279,6 @@ static NSString * const LCZeusGroupBase = @"group.app.reiko.zeus";
     NSString* launchBundleId = nil;
     NSString* openUrl = nil;
     NSString* containerFolderName = nil;
-    NSString* jit = nil;
     for (NSURLQueryItem* queryItem in components.queryItems) {
         if ([queryItem.name isEqualToString:@"bundle-name"]) {
             launchBundleId = queryItem.value;
@@ -357,8 +287,6 @@ static NSString * const LCZeusGroupBase = @"group.app.reiko.zeus";
             openUrl = [[NSString alloc] initWithData:decodedData encoding:NSUTF8StringEncoding];
         } else if ([queryItem.name isEqualToString:@"container-folder-name"]) {
             containerFolderName = queryItem.value;
-        } else if ([queryItem.name isEqualToString:@"jit"]) {
-            jit = queryItem.value;
         }
     }
     if(launchBundleId) {
@@ -376,49 +304,10 @@ static NSString * const LCZeusGroupBase = @"group.app.reiko.zeus";
         NSUInteger classicMode = [appInfo[@"classicMode"] boolValue]
             ? [appInfo[@"LCClassicModeCache"][@"defaultClassicMode"] unsignedIntegerValue]
             : 0;
-        // The app opens with JIT when it always does, or when the link says
-        // so with jit=true, as an icon Add to Home Screen made can; jit=false
-        // opens it without.
-        BOOL needsJIT = [appInfo[@"isJITNeeded"] boolValue] || [appInfo[@"is32bit"] boolValue];
-        if ([jit isEqualToString:@"true"]) {
-            needsJIT = YES;
-        } else if ([jit isEqualToString:@"false"]) {
-            needsJIT = NO;
-        }
-        if (needsJIT && [self askZeusForJITWithClassicMode:classicMode]) {
-            return YES;
-        }
         return [self launchToGuestAppWithClassicMode:classicMode];
     }
     
     return NO;
-}
-
-/// Asks Zeus for JIT for the app selected to launch, when Zeus is the tool set
-/// to enable JIT, as it is unless Settings > Advanced > JIT names another:
-/// Zeus relaunches zContainer with the debugger attached and stays with it,
-/// answering what the app asks for as it runs, and zContainer then opens the
-/// app, as Open with JIT does from zContainer's Home Screen. Zeus needs no
-/// script for that, so none goes with the link. When Zeus can't be opened,
-/// zContainer opens the app without JIT instead. Returns NO, asking for
-/// nothing, when another tool is set.
-+ (BOOL)askZeusForJITWithClassicMode:(NSUInteger)classicMode {
-    // JITEnablerType.Zeus, saved under LCJITEnablerType once the person picks a tool.
-    NSNumber* jitEnabler = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCJITEnablerType"];
-    if (jitEnabler && jitEnabler.integerValue != 7) {
-        return NO;
-    }
-    NSURLComponents* zeusLink = [NSURLComponents new];
-    zeusLink.scheme = @"zeus";
-    zeusLink.host = @"enable-jit";
-    zeusLink.queryItems = @[[NSURLQueryItem queryItemWithName:@"bundle-id" value:NSUserDefaults.lcMainBundle.bundleIdentifier]];
-    UIApplication *application = [NSClassFromString(@"UIApplication") sharedApplication];
-    [application openURL:zeusLink.URL options:@{} completionHandler:^(BOOL success) {
-        if (!success) {
-            [self launchToGuestAppWithClassicMode:classicMode];
-        }
-    }];
-    return YES;
 }
 
 + (void)setWebPageUrlForNextLaunch:(NSString*) urlString {

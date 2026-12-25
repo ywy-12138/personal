@@ -18,7 +18,8 @@
 # Output: $ZC_BUILD_DIR/<name>.ipa, with the staged app, objects and logs in
 # $ZC_BUILD_DIR/<name>/. Like the official IPA it is ad-hoc signed, with each
 # target's entitlements, so a sideloader can see what to register; it still has
-# to be signed when installing it (Zeus, xtool install or another sideloader).
+# to be signed when installing it (AltStore, SideStore, xtool install or
+# another sideloader).
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 cd "$ZC_REPO"

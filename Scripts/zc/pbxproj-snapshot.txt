@@ -222,7 +222,7 @@ target LiveProcess type=com.apple.product-type.app-extension
 target LiveContainerShared type=com.apple.product-type.framework
   synced folder Tweaks
   phase PBXHeadersBuildPhase  files=['dyld_bypass_validation.h']
-  phase PBXSourcesBuildPhase  files=['dyld_bypass_validation.m', 'Localization.m', 'LCMachOUtils.m', 'LCSharedUtils.m', 'LCZeusCertificate.m', 'LCBootstrap.m', 'utils.m']
+  phase PBXSourcesBuildPhase  files=['dyld_bypass_validation.m', 'Localization.m', 'LCMachOUtils.m', 'LCSharedUtils.m', 'LCBootstrap.m', 'utils.m']
   phase PBXFrameworksBuildPhase  files=[]
   phase PBXResourcesBuildPhase  files=[]
   CLANG_ENABLE_MODULES = YES

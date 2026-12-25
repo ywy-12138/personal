@@ -265,9 +265,9 @@ extension HomeScreenModel {
         }
     }
 
-    /// Opens an app with JIT, as Open with JIT in its long-press menu does:
-    /// zContainer asks the JIT tool set in Settings, Zeus unless another was
-    /// chosen, to give it JIT, then turns into the app.
+    /// Opens an app with JIT, as Open with JIT in its long-press menu
+    /// does: asks the JIT tool set in Settings to give it JIT, then turns
+    /// into the app.
     func openWithJIT(_ app: LCAppModel) {
         HomeLayoutStorage.saveReturnPage(page ?? 0)
         Task {

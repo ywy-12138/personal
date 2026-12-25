@@ -53,7 +53,7 @@ render 152 "$REPO/Resources/AppIconGrey76x76@2x~ipad.png" "$GREYED"
 # The icons Settings > Home Screen offers instead, at the sizes iOS asks for, in
 # Resources/AppIcons, which the Linux build copies into the app and lists in
 # Info.plist's CFBundleAlternateIcons by name. OG is zContainer's first icon
-# (AppIconOG.svg); the rest are the grid on the colors Zeus offers too. Keep the
+# (AppIconOG.svg); the rest are the grid on other colors. Keep the
 # names in step with AppIconChoice.
 ALTERNATES="$REPO/Resources/AppIcons"
 mkdir -p "$ALTERNATES"

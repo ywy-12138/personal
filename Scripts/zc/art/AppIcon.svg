@@ -3,7 +3,7 @@
   <!--
     zContainer's app icon, the source of every icon PNG (render-icon.sh).
     A full-bleed square: iOS masks it to its own shape, so no corners are drawn.
-    A Home Screen's worth of apps, four by four, in white on Zeus's pink, the
+    A Home Screen's worth of apps, four by four, in white on pink, the
     tiles fading from the top left. render-icon.sh recolors the two gradient
     stops for the tinted and grey icons.
   -->

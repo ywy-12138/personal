@@ -5,15 +5,9 @@
 
 import Foundation
 
-/// A signing certificate sent to zContainer: as a link,
-/// `zcontainer://certificate?cert=<Base64 .p12>&password=<password>`, as a
-/// .p12 opened with zContainer once its password is typed, or as the one Zeus
-/// leaves in the app group the two apps share. The link is read the same on
-/// zContainer's own scheme and on the one Zeus adds when it signs zContainer
-/// (`zeus-` and the bundle ID). Any app can declare either scheme, so another
-/// app may get a link meant for zContainer. Zeus no longer sends its
-/// certificate as a link: it leaves it in the app group, or exports it as a
-/// .p12 when the two apps share none.
+/// A signing certificate sent to the app: as a link,
+/// `livecontainer://certificate?cert=<Base64 .p12>&password=<password>`, or
+/// as a .p12 opened with the app once its password is typed.
 struct CertificateLink: Equatable {
     /// The certificate and its private key, as a .p12.
     let certificateData: Data

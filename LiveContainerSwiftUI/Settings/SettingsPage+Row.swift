@@ -9,7 +9,7 @@ extension SettingsPage {
     /// The page's name, on its row and in search.
     var title: String {
         switch self {
-        case .zeus, .attention:
+        case .certificate, .attention:
             "nc.settings.title".loc
         case .general:
             "zc.settings.general".loc
@@ -30,11 +30,12 @@ extension SettingsPage {
 
     /// The icon on the page's row: the Settings app's own for the same kind
     /// of page, as an IconServices graphic icon, with the symbol and color to
-    /// draw where the system has none. Nil for Zeus and for an app, which
+    /// draw where the system has none. Nil for the certificate page and
+    /// for an app, which
     /// show their own.
     var rowIcon: (systemImage: String, color: Color, graphicIcon: String)? {
         switch self {
-        case .zeus, .attention, .app:
+        case .certificate, .attention, .app:
             nil
         case .general:
             ("gear", .gray, "com.apple.graphic-icon.gear")

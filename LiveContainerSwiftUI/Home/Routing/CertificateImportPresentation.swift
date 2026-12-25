@@ -5,9 +5,9 @@
 
 import SwiftUI
 
-/// Shows the questions a certificate sent to zContainer asks, over the main
-/// window's root: the password of a .p12 file opened with zContainer, whether
-/// zContainer should sign apps with the certificate, and that it's ready once
+/// Shows the questions a certificate sent to the app asks, over the main
+/// window's root: the password of a .p12 file opened with the app, whether
+/// the app should sign apps with the certificate, and that it's ready once
 /// stored and checked. HomeRouter decides which one shows.
 struct CertificateImportPresentation: ViewModifier {
     let router: HomeRouter
@@ -20,17 +20,17 @@ struct CertificateImportPresentation: ViewModifier {
 
         content
             .alert(
-                "zc.settings.zeus.passwordTitle".loc,
+                "zc.settings.certificate.passwordTitle".loc,
                 isPresented: Binding<Bool>.isPresented(for: $router.lockedCertificate),
                 presenting: router.lockedCertificate
             ) { locked in
-                SecureField("zc.settings.zeus.password".loc, text: $password)
+                SecureField("zc.settings.certificate.password".loc, text: $password)
                 Button("lc.common.continue".loc) {
                     unlock(locked)
                 }
                 Button("lc.common.cancel".loc, role: .cancel, action: forgetPassword)
             } message: { locked in
-                Text(locked.isRetry ? "zc.certificateImport.wrongPassword".loc : "zc.settings.zeus.passwordMessage".loc)
+                Text(locked.isRetry ? "zc.certificateImport.wrongPassword".loc : "zc.settings.certificate.passwordMessage".loc)
             }
             .alert(
                 "zc.certificateImport.title".loc,
@@ -88,7 +88,7 @@ struct CertificateImportPresentation: ViewModifier {
 }
 
 extension View {
-    /// Shows the questions a certificate sent to zContainer asks. Apply it
+    /// Shows the questions a certificate sent to the app asks. Apply it
     /// once, on the main window's root.
     func certificateImportPresentation(_ router: HomeRouter) -> some View {
         modifier(CertificateImportPresentation(router: router))

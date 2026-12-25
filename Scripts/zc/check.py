@@ -23,20 +23,18 @@ What it checks:
 - every Info.plist parses and has the keys iOS needs, with no $(...) left, the
   bundle IDs expected for this variant, the SDK the binaries record, and
   LiveProcess's permission strings; *Dictionary keys the build adds hold
-  dictionaries; the main Info.plist carries the ZeusCompanion marker Zeus looks
-  for before it hands over its certificate, and allows local networking, which
-  Zeus's install links to http://127.0.0.1 need;
+  dictionaries; the main Info.plist allows local networking, which
+  one-time install links to http://127.0.0.1 need;
 - LaunchAppExtension's Metadata.appintents parses;
 - the compiled string tables parse, every language has every key, and none of
   them mentions SideStore or AltStore;
 - the license texts the About page shows (LCLicense.swift) are in Licenses/;
 - zContainer's identity: the build's URL scheme (ZC_URL_SCHEME, zcontainer by
   default) comes first and no livecontainer scheme is declared or queried, the
-  queried schemes are only that one and zeus, the name is zContainer (the share
-  extension's too, which the share sheet shows), the keychain groups are
-  <team>.com.kdt.ncontainer.shared and .1 to .127 and the app group is
-  group.app.reiko.zeus, the one zContainer shares with Zeus (installers add the
-  team), and no user-facing string (string tables, InfoPlist.strings,
+  name is zContainer (the share extension's too, which the share sheet shows),
+  the keychain groups are <team>.com.kdt.ncontainer.shared and .1 to .127 and
+  the app groups are the AltStore/SideStore ones (installers add the team),
+  and no user-facing string (string tables, InfoPlist.strings,
   Info.plist values, the Shortcuts action) says LiveContainer, except the About
   page's credits (lc.about.*) and links to LiveContainer's own pages.
 
@@ -87,25 +85,21 @@ EXPORTS = {
     'Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI': ['_main'],
     'Frameworks/ZSign.dylib': ['_OBJC_CLASS_$_ZSigner'],
 }
-# What Zeus checks in the main Info.plist before it puts its certificate in the
-# app (ZContainer.isMarked in Zeus); LCZeusCertificate reads that file.
-ZEUS_COMPANION = {'Kind': 'zContainer', 'Protocol': 1}
 STORES = re.compile(r'(?i)side-?store|alt-?store')
 # The About page's license texts: LCLicense.swift names each file, which the
 # build copies into Licenses/.
 LICENSE_LIST = 'LiveContainerSwiftUI/Views/Settings/About/LCLicense.swift'
 LICENSE_FILE = re.compile(r'fileName:\s*"([^"]+)"')
-# zContainer's identity. The keychain groups don't follow the bundle ID: they are
-# the same for every build, as LiveContainer's are, so a test build under another
-# App ID still finds them. Neither does the app group, the one shared with Zeus:
-# the entitlements ask for the base name and the installer adds the team. The URL
-# scheme is ZC_URL_SCHEME (--url-scheme), and the app queries it (canOpenURL on
-# itself) and Zeus's.
-OTHER_QUERIED_SCHEMES = ['zeus']
+# zContainer's identity. The keychain groups don't follow the bundle ID: they
+# are the same for every build, as LiveContainer's are, so a test build under
+# another App ID still finds them. The app groups are the AltStore/SideStore
+# ones; the entitlements ask for the base names and the installer adds the
+# team. The URL scheme is ZC_URL_SCHEME (--url-scheme).
+OTHER_QUERIED_SCHEMES = []
 NAME = 'zContainer'
 KEYCHAIN_GROUP = 'com.kdt.ncontainer.shared'
 KEYCHAIN_GROUP_COUNT = 128
-APP_GROUP = 'group.app.reiko.zeus'
+APP_GROUPS = ['group.com.SideStore.SideStore', 'group.com.rileytestut.AltStore']
 # The old name, outside URLs and links to LiveContainer's own pages, which may
 # keep it (a link to LiveContainer's FAQ is still called that).
 OLD_NAME = re.compile(r'(?i)live\s?container')
@@ -366,13 +360,11 @@ class Checker:
         self.expect(app_info.get('CFBundleDisplayName') == name, f'display name "{name}"',
                     str(app_info.get('CFBundleDisplayName')))
         self.expect(str(app_info.get('LCVersionInfo', '')).startswith('Release ('), f'LCVersionInfo "{app_info.get("LCVersionInfo")}"')
-        self.expect(app_info.get('ZeusCompanion') == ZEUS_COMPANION, f'ZeusCompanion marker {ZEUS_COMPANION}',
-                    str(app_info.get('ZeusCompanion')))
-        # Zeus hands IPAs over as zcontainer://install?url=http://127.0.0.1:<port>/..., which
+        # One-time install links point at http://127.0.0.1:<port>/..., which
         # App Transport Security only lets through with local networking allowed.
         ats = app_info.get('NSAppTransportSecurity', {})
         self.expect(ats.get('NSAllowsLocalNetworking') is True,
-                    'App Transport Security allows local networking (Zeus\'s http://127.0.0.1 install links)',
+                    'App Transport Security allows local networking (http://127.0.0.1 install links)',
                     str(ats))
         icons = app_info.get('CFBundleIcons', {}).get('CFBundlePrimaryIcon', {}).get('CFBundleIconFiles', [])
         icons += app_info.get('CFBundleIcons~ipad', {}).get('CFBundlePrimaryIcon', {}).get('CFBundleIconFiles', [])
@@ -413,7 +405,7 @@ class Checker:
             return self.fail('no main Info.plist to check')
         schemes = [s for t in info.get('CFBundleURLTypes', []) for s in t.get('CFBundleURLSchemes', [])]
         queried = info.get('LSApplicationQueriesSchemes', [])
-        # LiveContainer reads its own scheme as the first one; Zeus adds its scheme after it.
+        # LiveContainer reads its own scheme as the first one.
         scheme = self.args.url_scheme
         self.expect(schemes[:1] == [scheme], f'first URL scheme {scheme}://', ', '.join(schemes))
         old = [s for s in schemes + queried if OLD_NAME.search(s)]
@@ -435,7 +427,7 @@ class Checker:
                             ', '.join(sorted(set(suffixes) ^ set(wanted_groups))[:5]))
             app_groups = entitlements.get('com.apple.security.application-groups')
             if app_groups is not None:
-                self.expect(app_groups == [APP_GROUP], f'{target}: app group {APP_GROUP}', ', '.join(app_groups))
+                self.expect(app_groups == APP_GROUPS, f'{target}: app groups {APP_GROUPS}', ', '.join(app_groups))
         self.expect(not self.old_names, 'no user-facing string says LiveContainer (credits and links to it aside)',
                     ', '.join(self.old_names[:10]) + (f' and {len(self.old_names) - 10} more'
                                                       if len(self.old_names) > 10 else ''))

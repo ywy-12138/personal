@@ -1,6 +1,6 @@
 """
-zContainer's default wallpaper: the halo behind the phone on Zeus's social
-banner (Zeus Box Scripts/og-banner/banner_halo.py), with no phone, framed for a
+zContainer's default wallpaper: the halo behind the phone on the social
+banner, with no phone, framed for a
 screen. The halo itself, the BACKGROUND section below, is copied unchanged from
 the banner, so the colors, the lens blur and the bloom match it; only where
 its shapes' colors wrap around below their centers, which the banner never
@@ -115,7 +115,7 @@ cam_z = CAM_HEIGHT
 #
 # A soft arch of light rises behind the phone, like a product hero shot: its
 # top is hidden by the phone and its two sides sweep down to the bottom
-# corners, turning from Zeus pink on the left to violet on the right. A fainter
+# corners, turning from pink on the left to violet on the right. A fainter
 # echo of the arch sits further back, a dim plum glow lifts the space right
 # behind the phone so its edges read, and a low pool of light warms the base.
 #

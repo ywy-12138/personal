@@ -615,12 +615,9 @@ BOOL canAppOpenItself(NSURL* url) {
     return [LCSupportedUrlSchemes containsObject:[url.scheme lowercaseString]];
 }
 
-// Whether a URL uses one of the schemes zContainer's own Info.plist declares:
-// its own and the one Zeus adds when it signs zContainer ("zeus-" and the
-// bundle ID), which is how Zeus opens it and sends it requests. Any app can
-// declare those schemes too, so Zeus's links carry nothing secret: they only
-// name what Zeus left in the app group. Links on those are for zContainer and
-// never reach the guest app.
+// Whether a URL uses one of the schemes the host app's own Info.plist
+// declares. Any app can declare those schemes too, so links on them carry
+// nothing secret. They are for the host app and never reach the guest app.
 static BOOL LCIsHostOwnURL(NSURL *url) {
     static NSSet<NSString *> *hostSchemes = nil;
     static dispatch_once_t onceToken;
@@ -792,12 +789,6 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
         return LCControlAppURLHandlingStop;
     }
 
-    // What Zeus sent waits in the app group, and zContainer's Home Screen
-    // takes it once it is back, so the link itself has nothing left to do.
-    if([urlHost.lowercaseString isEqualToString:@"zeus-request"]) {
-        LCShowAlert(@"zc.guestTweak.restartToGetFromZeus".loc);
-        return LCControlAppURLHandlingStop;
-    }
 
     return LCControlAppURLHandlingStop;
 }

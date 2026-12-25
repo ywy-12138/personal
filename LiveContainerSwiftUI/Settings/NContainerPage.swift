@@ -5,14 +5,12 @@
 
 import SwiftUI
 
-/// The page behind the NContainer card at the top of Settings: the mark, the
-/// certificate NContainer signs its apps with (what Apple says about it, its
-/// team and when it expires), the ways to put a certificate in or take it
-/// out, and the JIT-less diagnostics. The old Zeus page's Check Setup step,
-/// Discord row and "what Zeus does" copy are gone — this page is about
-/// NContainer's own signing state.
+/// The page behind the NContainer card at the top of Settings: the mark,
+/// the certificate NContainer signs its apps with (what Apple says about
+/// it, its team and when it expires), the ways to put a certificate in or
+/// take it out, and the JIT-less diagnostics.
 struct NContainerPage: View {
-    @Environment(ZeusConnection.self) private var connection
+    @Environment(CertificateState.self) private var certificate
 
     var body: some View {
         List {
@@ -21,25 +19,22 @@ struct NContainerPage: View {
             }
             .listRowBackground(Color.clear)
 
-            // The Zeus "re-sign in Zeus / open Zeus" pitch is intentionally
-            // absent: this page manages NContainer's own certificate. Current
-            // certificate status and errors still show in the section below.
-            if connection.hasCertificate {
-                ZeusCertificateSection()
+            if certificate.hasCertificate {
+                CertificateSection()
             }
 
-            if connection.isSecondary {
+            if certificate.isSecondary {
                 Section {
                     Text("lc.settings.multiLCIsSecond".loc)
                         .foregroundStyle(.secondary)
                 }
             } else {
-                ZeusCertificateActions()
+                CertificateActions()
             }
 
             // JIT-less signing/diagnostics are a primary-container concern;
             // a secondary copy only reports that it is one.
-            if !connection.isSecondary {
+            if !certificate.isSecondary {
                 Section {
                     NavigationLink {
                         LCJITLessDiagnoseView()
@@ -54,10 +49,10 @@ struct NContainerPage: View {
         .listSectionSpacing(.compact)
         .navigationTitle("nc.settings.title".loc)
         .navigationBarTitleDisplayMode(.inline)
-        .sensoryFeedback(.success, trigger: connection.certificateVersion)
-        .onAppear(perform: connection.reload)
-        .task(id: connection.certificateVersion) {
-            await connection.checkCertificateIfNeeded()
+        .sensoryFeedback(.success, trigger: certificate.certificateVersion)
+        .onAppear(perform: certificate.reload)
+        .task(id: certificate.certificateVersion) {
+            await certificate.checkCertificateIfNeeded()
         }
     }
 }

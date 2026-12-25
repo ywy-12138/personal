@@ -1,22 +1,22 @@
 //
-//  ZeusValidityLabel.swift
+//  CertificateValidityLabel.swift
 //  LiveContainerSwiftUI
 //
 
 import SwiftUI
 
-/// What Apple said about the certificate, on the trailing side of its Status
-/// row: a spinner while asking, then Valid, Revoked, or that it couldn't be
-/// asked. Each answer has its own symbol as well as its color. The symbol
-/// and the word sit in a plain stack, since a Label there would line the
-/// row's separator up with the word.
-struct ZeusValidityLabel: View {
-    let validity: ZeusCertificateValidity
+/// What Apple said about the certificate, on the trailing side of its
+/// Status row: a spinner while asking, then Valid, Revoked, or that it
+/// couldn't be asked. Each answer has its own symbol as well as its color.
+/// The symbol and the word sit in a plain stack, since a Label there would
+/// line the row's separator up with the word.
+struct CertificateValidityLabel: View {
+    let validity: CertificateValidity
 
     var body: some View {
         switch validity {
         case .unknown:
-            Text("zc.settings.setup.notChecked".loc)
+            Text("zc.settings.certificate.notChecked".loc)
                 .foregroundStyle(.secondary)
         case .checking:
             ProgressView()
@@ -27,7 +27,7 @@ struct ZeusValidityLabel: View {
         case .revoked:
             answer("lc.jitlessDiag.certificateRevoked".loc, systemImage: "xmark.seal.fill", color: .red)
         case .unavailable:
-            answer("zc.settings.zeus.couldNotCheck".loc, systemImage: "questionmark.circle", color: .secondary)
+            answer("zc.settings.certificate.couldNotCheck".loc, systemImage: "questionmark.circle", color: .secondary)
         }
     }
 

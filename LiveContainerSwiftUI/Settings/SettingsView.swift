@@ -218,9 +218,9 @@ final class SettingsNavigationStore {
     }
 }
 
-/// zContainer's Settings, opened from the Settings icon on the Home Screen
-/// and laid out like the Settings app: a large "Settings" title over a
-/// grouped list, with Zeus at the top where the Apple Account sits. On iPad
+/// Settings, opened from the Settings icon on the Home Screen and laid
+/// out like the Settings app: a large "Settings" title over a grouped
+/// list, with the brand card at the top. On iPad
 /// the list is a sidebar with the page picked in it beside it, as in the
 /// iPad's Settings app (SettingsSplitView).
 ///
@@ -231,8 +231,8 @@ final class SettingsNavigationStore {
 /// LiveContainer pages reused here do — which SwiftUI carries over a
 /// path-bound stack without entering the path.
 struct SettingsView: View {
-    /// The certificate and setup state the pages share.
-    @State private var connection = ZeusConnection()
+    /// The certificate state the pages share.
+    @State private var certificate = CertificateState()
 
     var body: some View {
         Group {
@@ -244,7 +244,7 @@ struct SettingsView: View {
                 SettingsSplitView()
             }
         }
-        .environment(connection)
+        .environment(certificate)
         // Native green switches across every Settings page (pushed views
         // inherit it), scoped here so Home context menus are unaffected.
         .nativeGreenSwitches()

@@ -24,7 +24,7 @@ extension HomeRouter {
         isShowingCrashReport = true
     }
 
-    /// Remembers the team zContainer is signed by. A secondary zContainer has
+    /// Remembers the team this app is signed by. A secondary copy has
     /// to be signed by the primary one's team, or it reports a mismatch.
     func checkTeamId() {
         if let certificateTeamId = UserDefaults.standard.string(forKey: "LCCertificateTeamId") {
@@ -59,7 +59,7 @@ extension HomeRouter {
         UserDefaults.standard.set(currentTeamId, forKey: "LCCertificateTeamId")
     }
 
-    /// Records a secondary zContainer's bundle ID for the primary one, and
+    /// Records a secondary copy's bundle ID for the primary one, and
     /// checks once that the bundle ID in Info.plist matches the App ID
     /// zContainer was signed with.
     func checkAndSaveBundleId() {
@@ -95,17 +95,7 @@ extension HomeRouter {
         UserDefaults.standard.set(true, forKey: "LCBundleIdChecked")
     }
 
-    /// Checks the certificate Zeus put inside the app once after it's stored,
-    /// quietly, and shows what went wrong if something did, unless onboarding
-    /// shows, whose steps say so themselves.
-    func checkZeusCertificate() async {
-        guard let problem = await ZeusCertificate.checkIfNeeded(), !onboarding.isPresented else {
-            return
-        }
-        launchProblem = problem
-    }
-
-    /// Reports when zContainer isn't signed with a development certificate,
+    /// Reports when this app isn't signed with a development certificate,
     /// which it needs to sign and run the apps inside it.
     func checkGetTaskAllow() {
         let task = SecTaskCreateFromSelf(nil)

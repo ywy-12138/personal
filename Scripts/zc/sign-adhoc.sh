@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Re-signs a copy of a built IPA, ad-hoc, with zsign compiled for this machine
-# (the signer Zeus uses), then checks every signature with verify_sig.py. It shows
+# then checks every signature with verify_sig.py. It shows
 # that zsign replaces the build's own signatures cleanly. zsign signs without
 # entitlements here, so this copy can't be installed and must never be shipped.
 #

@@ -101,7 +101,7 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
             }
         }
 
-        // Zeus's pink in place of iOS's blue, in every window, before the
+        // The brand tint in place of iOS's blue, in every window, before the
         // first one opens.
         AppAccent.tintWindows()
 

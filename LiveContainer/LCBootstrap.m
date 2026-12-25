@@ -1,7 +1,6 @@
 #import "FoundationPrivate.h"
 #import "LCMachOUtils.h"
 #import "LCSharedUtils.h"
-#import "LCZeusCertificate.h"
 #import "UIKitPrivate.h"
 #import "utils.h"
 
@@ -241,6 +240,30 @@ static void *getAppEntryPoint(void *handle) {
     return (void *)header + entryoff;
 }
 
+// A build of this fork briefly kept the shared defaults in the standard ones
+// when the app had no app group. Moves a certificate it stored there to the
+// shared defaults, unless one is stored there already, and leaves no copy
+// behind. Only the certificate keys themselves move.
+static void LCMoveCertificateOutOfStandardDefaults(void) {
+    NSUserDefaults *standard = lcUserDefaults ?: NSUserDefaults.standardUserDefaults;
+    NSUserDefaults *shared = NSUserDefaults.lcSharedDefaults;
+    if (!shared || ![standard objectForKey:@"LCCertificateData"]) {
+        return;
+    }
+    BOOL move = ![shared objectForKey:@"LCCertificateData"];
+    for (NSString *key in @[@"LCCertificateData", @"LCCertificatePassword", @"LCCertificateUpdateDate"]) {
+        if (move) {
+            id value = [standard objectForKey:key];
+            if (value) {
+                [shared setObject:value forKey:key];
+            } else {
+                [shared removeObjectForKey:key];
+            }
+        }
+        [standard removeObjectForKey:key];
+    }
+}
+
 static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, int argc, char *argv[]) {
     NSString *appError = nil;
     if([[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue]) {
@@ -249,7 +272,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if (!LCSharedUtils.certificatePassword) {
 #if !TARGET_OS_SIMULATOR
         if(@available(iOS 26.0 ,*))  {
-            return @"JIT-less mode is required since iOS 26, and it needs the certificate that signed this app. Install this app with Zeus and let it use Zeus's certificate, or import a certificate in Settings.";
+            return @"JIT-less mode is required since iOS 26, and it needs the certificate that signed this app. Import that certificate in Settings, or import it from AltStore or SideStore there.";
         }
 #endif
         // First of all, let's check if we have JIT
@@ -714,11 +737,10 @@ int LiveContainerMain(int argc, char *argv[]) {
         [lcUserDefaults removeObjectForKey:@"selectedContainer"];
     }
     
-    // Take in the certificate Zeus put inside this app, before the UI or a guest
-    // app looks for one. The extensions read it from the app group instead.
+    // Move a certificate an older build left in the standard defaults into
+    // the shared ones, before the UI or a guest app looks for one.
     if(!isLiveProcess) {
-        [LCZeusCertificate moveCertificateOutOfStandardDefaults];
-        [LCZeusCertificate importIfNeeded];
+        LCMoveCertificateOutOfStandardDefaults();
     }
 
     if(selectedApp && !selectedContainer) {

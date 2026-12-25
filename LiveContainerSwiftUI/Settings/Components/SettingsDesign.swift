@@ -91,29 +91,19 @@ enum SettingsDesign {
     /// theme changes under it.
     static let themeSwitchSettling = Duration.milliseconds(300)
 
-    // MARK: The Zeus card
+    // MARK: The brand card
 
-    /// The Zeus mark in the card at the top of Settings, as big as the Apple
+    /// The mark in the card at the top of Settings, as big as the Apple
     /// Account's picture is in the Settings app.
     static let cardMarkSize = 60.0
-    /// The Zeus mark at the top of the Zeus page.
+    /// The mark at the top of the certificate page.
     static let headerMarkSize = 64.0
-    /// How much of the Zeus mark's tile the bolt takes up, top to bottom: 640
-    /// of the 1024 points on Zeus's app icon.
-    static let boltRatio = 0.625
-    /// The tile behind the bolt, as on Zeus's app icon: the pink zContainer's
-    /// own icon has too, fading from the top left corner to the bottom right.
-    static let zeusTile = LinearGradient(
-        colors: [OnboardingDesign.markGradientStart, OnboardingDesign.markGradientEnd],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
     /// Space between the mark and the text beside it, as between the Apple
     /// Account's picture and its name.
     static let cardSpacing = 8.0
     /// Space between a title and the line under it.
     static let subtitleSpacing = 2.0
-    /// Space between the parts of the Zeus page's header.
+    /// Space between the parts of the certificate page's header.
     static let headerSpacing = 8.0
 
     // MARK: Add to Home Screen

@@ -78,7 +78,7 @@ enum NCStoreCertificateImport {
 
     /// Stores a certificate the way the store callback route does.
     static func store(_ data: Data, password: String) {
-        ZeusCertificateImport.store(data, password: password)
+        LCCertificateImport.store(data, password: password)
     }
 
     /// Opens the store's certificate export, which calls back into the
@@ -97,7 +97,7 @@ enum NCStoreCertificateImport {
 /// SideStore installed this copy; once a certificate is stored it offers a
 /// refresh from the same store instead.
 struct NCStoreCertificateButton: View {
-    @Environment(ZeusConnection.self) private var connection
+    @Environment(CertificateState.self) private var certificate
 
     @State private var isWorking = false
     @State private var errorMessage: String?
@@ -131,7 +131,7 @@ struct NCStoreCertificateButton: View {
     /// "Import Certificate from X" until one is stored, then "Refresh
     /// Certificate from X".
     private func title(for store: NCExternalCertStore) -> String {
-        let key = connection.hasCertificate
+        let key = certificate.hasCertificate
             ? "nc.settings.refreshFromStore %@"
             : "nc.settings.importFromStore %@"
         return String(format: key.loc, store.displayName)
@@ -144,7 +144,7 @@ struct NCStoreCertificateButton: View {
 
             if let keychain = NCStoreCertificateImport.readKeychainCertificate() {
                 NCStoreCertificateImport.store(keychain.data, password: keychain.password)
-                connection.reload()
+                certificate.reload()
                 return
             }
             if !NCStoreCertificateImport.openStoreExport(store) {

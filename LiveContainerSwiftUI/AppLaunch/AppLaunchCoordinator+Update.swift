@@ -5,60 +5,10 @@
 
 import Foundation
 
-/// Replacing an installed app with another copy of it: which copy an update
-/// from Zeus replaces, the checks and the question before it, and the swap
-/// that keeps the app's data and settings.
+/// Replacing an installed app with another copy of it: the checks and the
+/// question before it, and the swap that keeps the app's data and
+/// settings.
 extension AppLaunchCoordinator {
-    /// Decides where an app Zeus sent goes. With no copy installed, it
-    /// installs as a new app without asking. Otherwise it replaces the copy in
-    /// `replacesFolder`, else the only copy on the Home Screen, else the only
-    /// hidden copy, else the copy the person picks from several. Face ID comes
-    /// first when that copy is locked or hidden, then the check that it isn't
-    /// open, then the one-tap question, worded as an update, a downgrade or a
-    /// reinstall.
-    /// - Returns: Where the app goes, or nil when the person kept what was
-    ///   installed.
-    /// - Throws: `AppInstallError.running` when the copy is open, or why
-    ///   Face ID couldn't run.
-    func updateTarget(for incoming: LCAppInfo, bundleIdentifier: String, folderStem: String, replacesFolder: String?) async throws -> AppReplaceOption? {
-        let visible = sharedModel.apps.filter { $0.appInfo.bundleIdentifier() == bundleIdentifier }
-        let hidden = sharedModel.hiddenApps.filter { $0.appInfo.bundleIdentifier() == bundleIdentifier }
-
-        let target: LCAppModel
-        if let replacesFolder, let named = (visible + hidden).first(where: { $0.appInfo.relativeBundlePath == replacesFolder }) {
-            guard try await unlock([named]) else {
-                return nil
-            }
-            target = named
-        } else {
-            let copies = visible.isEmpty ? hidden : visible
-            guard !copies.isEmpty else {
-                return AppReplaceOption(isReplace: false, nameOfFolderToInstall: newAppFolderName(for: folderStem))
-            }
-            // The question names every copy, so Face ID comes first.
-            guard try await unlock(copies) else {
-                return nil
-            }
-            if copies.count == 1 {
-                target = copies[0]
-            } else {
-                let options = copies.map {
-                    AppReplaceOption(isReplace: true, nameOfFolderToInstall: $0.appInfo.relativeBundlePath, appToReplace: $0)
-                }
-                guard let picked = await askWhichToReplace(options)?.appToReplace else {
-                    return nil
-                }
-                target = picked
-            }
-        }
-
-        try checkNotRunning(target)
-        guard await confirm(confirmation(forReplacing: target, with: incoming)) else {
-            return nil
-        }
-        return AppReplaceOption(isReplace: true, nameOfFolderToInstall: target.appInfo.relativeBundlePath, appToReplace: target)
-    }
-
     /// Throws `AppInstallError.running` when the app is open through any of
     /// its containers: starting up in zContainer, in a multitasking window, or
     /// in another zContainer.
@@ -127,17 +77,6 @@ extension AppLaunchCoordinator {
         newApp.relativeBundlePath = folderName
         newApp.isShared = target.appInfo.isShared
         return newApp
-    }
-
-    /// Asks for Face ID before an install names a locked or hidden app,
-    /// unless hidden apps are unlocked already. Returns whether the person
-    /// got through.
-    private func unlock(_ apps: [LCAppModel]) async throws -> Bool {
-        guard !sharedModel.isHiddenAppUnlocked,
-              apps.contains(where: { $0.appInfo.isLocked || $0.appInfo.isHidden }) else {
-            return true
-        }
-        return try await LCUtils.authenticateUser()
     }
 
     /// Gives the new app the old one's settings and saves them in one write:
@@ -213,6 +152,7 @@ extension AppLaunchCoordinator {
     /// An app's build (CFBundleVersion), read from its Info.plist, since
     /// LCAppInfo only gives its version. Nil when it has none.
     private static func build(of appInfo: LCAppInfo) -> String? {
-        ZeusGroup.versions(ofAppAt: appInfo.bundlePath()).build
+        let infoPath = (appInfo.bundlePath() as NSString).appendingPathComponent("Info.plist")
+        return NSDictionary(contentsOfFile: infoPath)?["CFBundleVersion"] as? String
     }
 }

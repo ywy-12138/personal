@@ -635,13 +635,12 @@ final class HomeScreenModel {
         }
     }
 
-    /// Follows a link zContainer was opened with: links that do something in
-    /// an app, or bring up zContainer, show the Home Screen, as do
-    /// certificates sent to zContainer and requests from Zeus, whose
-    /// questions show over it.
+    /// Follows a link the app was opened with: links that do something in
+    /// an app, or bring up the app, show the Home Screen, as do
+    /// certificates sent to it, whose questions show over it.
     func handle(_ route: HomeRoute) {
         switch route {
-        case .home, .app, .certificate, .certificateFile, .zeusRequests:
+        case .home, .app, .certificate, .certificateFile, .certificateRequests:
             showHomeScreen()
         }
     }

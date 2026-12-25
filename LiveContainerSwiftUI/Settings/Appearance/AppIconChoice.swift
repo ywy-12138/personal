@@ -5,11 +5,11 @@
 
 import Foundation
 
-/// zContainer's own icon on the iPhone's Home Screen, chosen in Settings > Home
-/// Screen. zContainer starts with its own, the grid of apps on Zeus pink. OG is
-/// the icon it had before, and the rest are the grid on the colors Zeus offers.
+/// The app's own icon on the iPhone's Home Screen, chosen in Settings >
+/// Home Screen. It starts with its own, the grid of apps on pink. OG is
+/// the icon it had before, and the rest are the grid on other colors.
 ///
-/// Every one but zContainer's own is an alternate icon iOS switches to by name,
+/// Every one but the app's own is an alternate icon iOS switches to by name,
 /// which the build lists under CFBundleAlternateIcons from the files
 /// Scripts/zc/art/render-icon.sh renders, under the same names.
 enum AppIconChoice: CaseIterable, Identifiable {

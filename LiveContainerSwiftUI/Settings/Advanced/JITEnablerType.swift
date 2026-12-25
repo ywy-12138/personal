@@ -5,12 +5,12 @@
 
 import Foundation
 
-/// The tool that enables JIT for apps that need it. The raw values are saved
-/// as LCJITEnablerType in the app group's defaults and match upstream
-/// LiveContainer exactly, including SideStore at 4 and the legacy Zeus 7.
+/// The tool that enables JIT for apps that need it. The raw values are
+/// saved as LCJITEnablerType in the app group's defaults and match
+/// upstream LiveContainer exactly, including SideStore at 4. A saved raw
+/// value with no case here (such as the removed 7) decodes to nil and
+/// falls back to the default.
 enum JITEnablerType: Int, CaseIterable, Identifiable {
-    /// Legacy Zeus value, kept only so an old saved choice still decodes.
-    case Zeus = 7
     case SideJITServer = 0
     case StikJIT = 1
     case JITStreamerEBLegacy = 2
@@ -23,10 +23,8 @@ enum JITEnablerType: Int, CaseIterable, Identifiable {
         rawValue
     }
 
-    /// The tools Settings offers. Zeus's case stays so its saved raw value
-    /// still decodes, but zContainer neither ships Zeus nor starts apps
-    /// through it, so it isn't a choice.
-    static let selectable: [JITEnablerType] = allCases.filter { $0 != .Zeus }
+    /// The tools Settings offers: every case.
+    static let selectable: [JITEnablerType] = allCases
 
     /// Upstream LiveContainer's default JIT enabler.
     static let fallback: JITEnablerType = .SideJITServer
@@ -38,9 +36,9 @@ enum JITEnablerType: Int, CaseIterable, Identifiable {
         return JITEnablerType(rawValue: defaults.integer(forKey: storageKey))
     }
 
-    /// The tool set in Settings. Matches upstream's default (SideJITServer)
-    /// when nothing was chosen, and normalizes a removed/unknown choice
-    /// (legacy Zeus, a future raw value) so Picker always has a valid tag.
+    /// The tool set in Settings. Matches upstream's default
+    /// (SideJITServer) when nothing was chosen, and normalizes a
+    /// removed/unknown choice so Picker always has a valid tag.
     static var current: JITEnablerType {
         guard let chosen = stored else { return fallback }
         return selectable.contains(chosen) ? chosen : fallback
@@ -52,7 +50,6 @@ enum JITEnablerType: Int, CaseIterable, Identifiable {
     /// The tool's name.
     var displayName: String {
         switch self {
-        case .Zeus: "Zeus"
         case .StikJIT: "StikDebug"
         case .StikJITLC: "StikDebug (Another LiveContainer/Multitask)"
         case .StosDebug: "StosDebug"

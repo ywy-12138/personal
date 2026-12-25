@@ -7,7 +7,7 @@ import SwiftUI
 
 /// Settings > Advanced > JIT: which tool enables JIT for the apps that need
 /// it. Uses the same direct `@AppStorage` Picker binding as upstream
-/// LiveContainer so a tick moves immediately; a legacy Zeus/unknown stored
+/// LiveContainer so a tick moves immediately; a legacy/unknown stored
 /// value is migrated once on appear so the selection always has a tag.
 struct JITSettingsView: View {
     @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) private var enabler: JITEnablerType = .fallback
@@ -57,8 +57,8 @@ struct JITSettingsView: View {
         .navigationTitle("zc.settings.advanced.jit".loc)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            // Zeus (raw 7) is kept only for decoding and isn't offered; move a
-            // saved Zeus choice to the upstream default so the Picker has a
+            // A saved choice with no case left moves to the upstream
+            // default so the Picker has a
             // matching tag and ticks immediately.
             if !JITEnablerType.selectable.contains(enabler) {
                 enabler = .fallback

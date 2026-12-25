@@ -5,21 +5,18 @@
 
 import Foundation
 
-/// A link that installs, launches or opens something in one of the apps inside
-/// zContainer. HomeRouter reads these from the URLs zContainer is opened with,
-/// and AppLaunchCoordinator carries them out. Zeus's `zeus-request` links,
-/// which name what Zeus left in the app group the two apps share, aren't app
-/// links: HomeRoute reads them.
+/// A link that installs, launches or opens something in one of the apps
+/// inside. HomeRouter reads these from the URLs the app is opened with,
+/// and AppLaunchCoordinator carries them out.
 enum AppLink: Equatable {
-    /// Installs the IPA at this address, a web address or a file URL. Install
-    /// links look like `zcontainer://install?url=<percent-encoded URL>`, the
-    /// form Zeus uses to send a new app (also for `http://127.0.0.1`
-    /// addresses) and the share sheet uses for an IPA shared to zContainer.
-    /// Opening an .ipa file with zContainer makes one too. A link may only
-    /// name a web address, the file the share extension bookmarked, or a file
-    /// in the Inbox (`InstallLinkPolicy`). Any app can open one, so it always
-    /// asks before it replaces an app; updates from Zeus come as
-    /// `zeus-request` links.
+    /// Installs the IPA at this address, a web address or a file URL.
+    /// Install links look like
+    /// `livecontainer://install?url=<percent-encoded URL>`, the form the
+    /// share sheet uses for an IPA shared to the app. Opening an .ipa
+    /// file with the app makes one too. A link may only name a web
+    /// address, the file the share extension bookmarked, or a file in
+    /// the Inbox (`InstallLinkPolicy`). Any app can open one, so it
+    /// always asks before it replaces an app.
     case install(String)
 
     /// Launches the app installed in the folder `bundleName`, from

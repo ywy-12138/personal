@@ -45,7 +45,7 @@ struct AppLaunchPresentations: ViewModifier {
                     installReplacePrompt.answer(nil)
                 }
             } message: {
-                // An update from Zeus offers only the copies it can replace.
+                // An update offers only the copies it can replace.
                 Text(coordinator.installOptions.contains(where: { !$0.isReplace })
                      ? "lc.appList.installReplaceTip".loc
                      : "zc.update.pickCopyTip".loc)

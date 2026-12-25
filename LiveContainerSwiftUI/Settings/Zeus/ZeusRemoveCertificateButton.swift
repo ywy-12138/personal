@@ -1,22 +1,22 @@
 //
-//  ZeusRemoveCertificateButton.swift
+//  RemoveCertificateButton.swift
 //  LiveContainerSwiftUI
 //
 
 import SwiftUI
 
-/// Removes the stored certificate, after asking, so zContainer stops signing
+/// Removes the stored certificate, after asking, so apps stop being signed
 /// apps until it has one again.
-struct ZeusRemoveCertificateButton: View {
-    @Environment(ZeusConnection.self) private var connection
+struct RemoveCertificateButton: View {
+    @Environment(CertificateState.self) private var certificate
     @State private var isConfirming = false
 
     var body: some View {
         Button("lc.settings.removeCertificate".loc, role: .destructive, action: confirm)
-            .confirmationDialog("zc.settings.zeus.removeTitle".loc, isPresented: $isConfirming, titleVisibility: .visible) {
+            .confirmationDialog("zc.settings.certificate.removeTitle".loc, isPresented: $isConfirming, titleVisibility: .visible) {
                 Button("lc.common.remove".loc, role: .destructive, action: remove)
             } message: {
-                Text("zc.settings.zeus.removeMessage".loc)
+                Text("zc.settings.certificate.removeMessage".loc)
             }
     }
 
@@ -25,6 +25,6 @@ struct ZeusRemoveCertificateButton: View {
     }
 
     private func remove() {
-        connection.removeCertificate()
+        certificate.removeCertificate()
     }
 }

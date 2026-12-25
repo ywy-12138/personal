@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// The card at the top of Settings, replacing the old account/Zeus card:
+/// The card at the top of Settings:
 /// one rounded mark carrying an "N", and the NContainer name. It is a plain
 /// brand header — certificate and signing status live in their own rows,
 /// not tied to a store account.

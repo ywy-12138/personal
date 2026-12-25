@@ -5,12 +5,10 @@
 
 /// How far an app in PendingInstallQueue has come.
 enum PendingInstallState: Equatable, Codable {
-    /// Its IPA is downloading, or for an app from Zeus, being copied out of
-    /// the app group and checked.
+    /// Its IPA is downloading.
     case downloading
 
-    /// Its IPA is on this iPhone, waiting for its turn, or for onboarding to
-    /// reach Add Apps.
+    /// Its IPA is on this iPhone, waiting for its turn.
     case waiting
 
     /// It's being unpacked, moved in and signed.

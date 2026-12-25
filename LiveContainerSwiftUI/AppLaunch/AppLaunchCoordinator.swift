@@ -21,9 +21,8 @@ final class AppLaunchCoordinator {
     /// shows its progress.
     @ObservationIgnored let downloadHelper = DownloadHelper()
 
-    /// Runs after every install, replace and removal, so what depends on the
-    /// installed apps follows them. HomeRouter sets it to write the list of
-    /// apps Zeus reads.
+    /// Runs after every install, replace and removal, so what depends on
+    /// the installed apps follows them.
     @ObservationIgnored var onAppsChanged: @MainActor () -> Void = {}
 
     /// The error to show, as the person reads it, or nil when there is none.
@@ -420,10 +419,9 @@ final class AppLaunchCoordinator {
         return outcome
     }
 
-    /// Unpacks an IPA, moves its app into the Applications folder, patches and
-    /// signs it, and adds it to the Home Screen. When an app with the same
-    /// bundle ID is installed, `policy` decides what happens: the three-way
-    /// question, or for an update from Zeus a one-tap one. A replaced app keeps
+    /// Unpacks an IPA, moves its app into the Applications folder, patches
+    /// and signs it, and adds it to the Home Screen. When an app with the
+    /// same bundle ID is installed, `policy` decides what happens. A replaced app keeps
     /// its data and settings, and its folder is swapped in one step, so
     /// zContainer stopping halfway never loses the link to its data. A signing
     /// problem doesn't stop the install: the app stays unsigned and the problem
@@ -527,11 +525,6 @@ final class AppLaunchCoordinator {
         switch policy {
         case .ask:
             choice = try await askWhereToInstall(newAppInfo, bundleIdentifier: bundleIdentifier, folderStem: folderStem)
-        case let .fromZeus(expected, replacesFolder):
-            guard bundleIdentifier == expected else {
-                throw AppInstallError.bundleMismatch(expected: expected, found: bundleIdentifier)
-            }
-            choice = try await updateTarget(for: newAppInfo, bundleIdentifier: bundleIdentifier, folderStem: folderStem, replacesFolder: replacesFolder)
         case let .sourceUpdate(expected):
             guard bundleIdentifier == expected else {
                 throw AppInstallError.bundleMismatch(expected: expected, found: bundleIdentifier)
@@ -599,7 +592,7 @@ final class AppLaunchCoordinator {
             // (HomeIconDots) — marked before the swap below, so the
             // icon that takes the old one's place already carries
             // it. Every update lands here, whichever path asked:
-            // source, link, Files, Zeus, a received app.
+            // source, link, Files, a received app.
             HomeIconDotStore.shared.noteInstalled(newAppModel, isUpdate: true)
             // One change to the list, so the Home Screen sees the app swapped
             // in place and its icon keeps its slot, rather than seeing it
@@ -653,8 +646,8 @@ final class AppLaunchCoordinator {
         return .added(newAppModel)
     }
 
-    /// Asks where an app goes when it's installed already, as every install
-    /// but an update from Zeus does: in place of one of the copies, or as a
+    /// Asks where an app goes when it's installed already: in place of one
+    /// of the copies, or as a
     /// new app in a folder of its own. Replacing a hidden app needs Face ID
     /// first. Choosing a copy checks it isn't open, and asks once more when
     /// the new app is older, since an app may not read data a newer version
@@ -1094,16 +1087,10 @@ extension AppLaunchCoordinator: LCAppModelDelegate {
     }
 
     /// Asks the JIT enabler to attach to an app already running in a
-    /// multitasking window, by its process ID: Zeus, or StikDebug or StosDebug,
-    /// either installed on the iPhone or inside zContainer as a shared app.
+    /// multitasking window, by its process ID: StikDebug or StosDebug,
+    /// either installed on the iPhone or inside as a shared app.
     func jitLaunch(withPID pid: Int, withScript script: String?, appName: String) async {
         let jitEnabler = JITEnablerType.current
-        if jitEnabler == .Zeus {
-            if !(await LCUtils.askZeusForJIT(withScript: script, pid: pid)) {
-                errorMessage = LCUtils.zeusMissingForJIT
-            }
-            return
-        }
         let bundleIdentifier = Bundle.main.bundleIdentifier ?? ""
         let encodedData = script?.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
 

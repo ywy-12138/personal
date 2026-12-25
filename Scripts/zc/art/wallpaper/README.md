@@ -1,6 +1,6 @@
 # LiveContainer's default wallpaper
 
-The halo behind the phone on Zeus's social banner (getzeus.app/banner.png),
+The halo behind the phone on the social banner,
 without the phone, framed for a screen. `wallpaper_halo.py` builds it in
 Blender 5.2 (Cycles, CPU) from the banner script's own BACKGROUND section, so
 the colors, the lens blur and the bloom match the banner. The only change is
@@ -18,7 +18,7 @@ The renders LiveContainer uses (each takes a few minutes on 8 cores):
     mkdir -p build/wallpaper && cd build/wallpaper
     blender -b -P ../../Scripts/zc/art/wallpaper/wallpaper_halo.py -- $PWD/LiveContainer-Wallpaper-iPhone.png 1320 2868 128 18 0 -4
     blender -b -P ../../Scripts/zc/art/wallpaper/wallpaper_halo.py -- $PWD/LiveContainer-Wallpaper-iPad.png 2752 2752 128 25.8 0 -3.5
-    blender -b -P ../../Scripts/zc/art/wallpaper/wallpaper_halo.py -- $PWD/Zeus-Halo-Banner.png 2400 1260 128 25.8 0 0
+    blender -b -P ../../Scripts/zc/art/wallpaper/wallpaper_halo.py -- $PWD/Halo-Banner.png 2400 1260 128 25.8 0 0
 
 The iPad one is square, so it fills the screen in both orientations. The last
 one is the banner itself without the phone.

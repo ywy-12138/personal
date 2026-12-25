@@ -36,7 +36,7 @@ enum SettingsSearch {
     /// Everything search can find.
     @MainActor
     private static func items(apps: [LCAppModel]) -> [SettingsSearchItem] {
-        var pages: [SettingsPage] = [.zeus, .general, .appearance, .wallpaper, .multitasking, .apps, .advanced]
+        var pages: [SettingsPage] = [.certificate, .general, .appearance, .wallpaper, .multitasking, .apps, .advanced]
         // Source management is a primary-container page.
         if DataManager.shared.model.multiLCStatus != 2 {
             pages.insert(.sourceManagement, at: pages.count - 1)
@@ -61,11 +61,11 @@ enum SettingsSearch {
     /// The names of the settings on a page, as the page shows them.
     private static func settings(on page: SettingsPage) -> [String] {
         switch page {
-        case .zeus, .attention:
+        case .certificate, .attention:
             [
-                "zc.settings.zeus.certificate",
-                "zc.settings.zeus.status",
-                "zc.settings.zeus.expires",
+                "zc.settings.certificate.certificate",
+                "zc.settings.certificate.status",
+                "zc.settings.certificate.expires",
                 "lc.jitlessDiag.teamId",
                 "zc.settings.setup",
             ]

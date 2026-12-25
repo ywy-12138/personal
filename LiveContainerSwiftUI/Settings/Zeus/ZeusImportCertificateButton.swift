@@ -1,5 +1,5 @@
 //
-//  ZeusImportCertificateButton.swift
+//  ImportCertificateButton.swift
 //  LiveContainerSwiftUI
 //
 
@@ -8,13 +8,13 @@ import UniformTypeIdentifiers
 
 /// Imports a certificate of the person's own: picks a .p12 in Files, asks for
 /// its password, and stores it once ZSign opens it with that password. The
-/// certificate has to belong to the team that signed zContainer for the apps
+/// certificate has to belong to the team that signed this app for the apps
 /// it signs to open.
-struct ZeusImportCertificateButton: View {
+struct ImportCertificateButton: View {
     /// The button's text, already localized.
     let title: String
 
-    @Environment(ZeusConnection.self) private var connection
+    @Environment(CertificateState.self) private var certificate
 
     @State private var isPickingFile = false
     /// The .p12 picked in Files, while its password is asked for.
@@ -28,17 +28,17 @@ struct ZeusImportCertificateButton: View {
             .disabled(isImporting)
             .fileImporter(isPresented: $isPickingFile, allowedContentTypes: [.p12], onCompletion: filePicked)
             .alert(
-                "zc.settings.zeus.passwordTitle".loc,
+                "zc.settings.certificate.passwordTitle".loc,
                 isPresented: Binding<Bool>.isPresented(for: $pickedCertificate),
                 presenting: pickedCertificate
             ) { certificate in
-                SecureField("zc.settings.zeus.password".loc, text: $password)
-                Button("zc.settings.zeus.import".loc) {
+                SecureField("zc.settings.certificate.password".loc, text: $password)
+                Button("zc.settings.certificate.import".loc) {
                     importCertificate(certificate)
                 }
                 Button("lc.common.cancel".loc, role: .cancel, action: forgetPassword)
             } message: { _ in
-                Text("zc.settings.zeus.passwordMessage".loc)
+                Text("zc.settings.certificate.passwordMessage".loc)
             }
             .alert(
                 "lc.common.error".loc,
@@ -81,7 +81,7 @@ struct ZeusImportCertificateButton: View {
                 isImporting = false
             }
             do {
-                try await connection.importCertificate(certificate, password: password)
+                try await certificate.importCertificate(certificate, password: password)
             } catch {
                 errorMessage = error.localizedDescription
             }

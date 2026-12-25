@@ -5,13 +5,8 @@
 
 import Foundation
 
-/// Where PendingInstallQueue keeps the apps on their way in, so they outlast
-/// zContainer closing, as it does when Zeus signs and installs it again or
-/// iOS ends it while the person is in Zeus. Zeus counts an app as sent once
-/// its one-time link has been read, so an IPA lost here is lost for good. An
-/// app Zeus left in the app group the two apps share is the exception: its
-/// request stays there until zContainer answers it or it expires, so it's
-/// read again from there.
+/// Where PendingInstallQueue keeps the apps on their way in, so they
+/// outlast the app closing.
 ///
 /// Application Support/ReceivedApps, which updates keep and backups leave
 /// out, holds a folder for each app's IPA, named by the app's id, and a
@@ -66,16 +61,23 @@ enum PendingInstallStore {
         }
     }
 
-    /// The apps that were still on their way in when zContainer last closed,
+    /// The apps that were still on their way in when the app last closed,
     /// as long as their IPAs can still be found. A link whose download
-    /// hadn't finished comes back downloading. An app from Zeus comes back
-    /// only while its request can still be read from the app group, and is
-    /// copied again unless its copy had been checked. Folders no app refers
-    /// to any more are deleted.
+    /// hadn't finished comes back downloading. Folders no app refers to
+    /// any more are deleted.
     static func restore() -> [PendingInstall] {
-        let records = (try? Data(contentsOf: manifest)).flatMap {
-            try? JSONDecoder().decode([PendingInstallRecord].self, from: $0)
+        // Decoded one record at a time, so a record this build no longer
+        // understands is dropped on its own instead of taking the rest of
+        // the queue down with it.
+        let raw = (try? Data(contentsOf: manifest)).flatMap {
+            try? JSONSerialization.jsonObject(with: $0) as? [Any]
         } ?? []
+        let records = raw.compactMap { entry -> PendingInstallRecord? in
+            guard let data = try? JSONSerialization.data(withJSONObject: entry) else {
+                return nil
+            }
+            return try? JSONDecoder().decode(PendingInstallRecord.self, from: data)
+        }
         let items = records.compactMap(item(from:))
         removeFolders(keeping: Set(items.map(\.id.uuidString)))
         save(items)
@@ -139,20 +141,10 @@ enum PendingInstallStore {
                 state: item.state,
                 bookmark: bookmark
             )
-        case .zeusRequest(let requestID):
-            return PendingInstallRecord(
-                id: item.id,
-                kind: .zeusRequest,
-                name: item.placeholderName,
-                state: item.state,
-                fileName: item.file?.lastPathComponent,
-                zeusRequestID: requestID
-            )
         }
     }
 
-    /// The app a record describes, or nil when its IPA can't be found, or
-    /// for an app from Zeus, when its request can't be read any more.
+    /// The app a record describes, or nil when its IPA can't be found.
     private static func item(from record: PendingInstallRecord) -> PendingInstall? {
         guard !record.state.isFinished else {
             return nil
@@ -184,25 +176,6 @@ enum PendingInstallStore {
                 return nil
             }
             return PendingInstall(id: record.id, source: .openedFile(file), name: record.name, bookmark: bookmark)
-        case .zeusRequest:
-            // Read again, like any request, so one that expired or that Zeus
-            // took back doesn't come back.
-            guard let requestID = record.zeusRequestID,
-                  let request = try? ZeusGroup.readRequest(requestID, fromLink: true),
-                  request.kind == .app else {
-                return nil
-            }
-            // The copy takes its final name before it's checked, so only one
-            // noted as checked counts; any other is copied again.
-            let file = file(for: record, otherwise: ZeusGroupLayout.appPayloadFileName)
-            let isCopied = record.state != .downloading && FileManager.default.fileExists(atPath: file.path)
-            return PendingInstall(
-                id: record.id,
-                source: .zeusRequest(requestID),
-                name: record.name,
-                downloadedFile: isCopied ? file : nil,
-                zeusRequest: request
-            )
         }
     }
 
