@@ -157,78 +157,44 @@ private struct HomeWidgetHandleGlassHost: UIViewControllerRepresentable {
     let isHighlighted: Bool
     let isDark: Bool
 
-    func makeUIViewController(context: Context) -> HomeWidgetHandleGlassController {
-        let controller = HomeWidgetHandleGlassController(rootView: glass)
+    /// The inputs the hosted glass actually reads. SwiftUI
+    /// calls update on every parent pass; rebuilding the root
+    /// view each time re-made the glass under the jiggle.
+    struct Inputs: Equatable {
+        var edge: Double
+        var isHighlighted: Bool
+        var isDark: Bool
+    }
+
+    final class Coordinator {
+        var lastInputs: Inputs?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    private var inputs: Inputs {
+        Inputs(edge: metrics.edge, isHighlighted: isHighlighted, isDark: isDark)
+    }
+
+    func makeUIViewController(context: Context) -> UIHostingController<HomeWidgetHandleGlass> {
+        let controller = UIHostingController(rootView: glass)
         controller.view.backgroundColor = .clear
         controller.view.isUserInteractionEnabled = false
         controller.sizingOptions = []
         controller.safeAreaRegions = []
+        context.coordinator.lastInputs = inputs
         return controller
     }
 
-    func updateUIViewController(_ controller: HomeWidgetHandleGlassController, context: Context) {
+    func updateUIViewController(_ controller: UIHostingController<HomeWidgetHandleGlass>,
+                                context: Context) {
+        guard context.coordinator.lastInputs != inputs else { return }
+        context.coordinator.lastInputs = inputs
         controller.rootView = glass
-        controller.tuneGlassSoon()
     }
 
     private var glass: HomeWidgetHandleGlass {
         HomeWidgetHandleGlass(shape: HomeWidgetHandleShape(edge: metrics.edge), isHighlighted: isHighlighted, isDark: isDark)
-    }
-}
-
-/// Hosts the handle's glass and makes it SpringBoard's: SwiftUI only offers
-/// glass the size of a button, which bends what's behind it like a lens,
-/// while SpringBoard's handle uses the small size, made for handles and
-/// badges, which bends it about a quarter as much, with a smaller shadow and
-/// a flatter face. Core Animation draws the glass with a filter on a
-/// backdrop layer, whose settings are set to SpringBoard's once SwiftUI has
-/// made it, and again whenever it may have made it anew.
-private final class HomeWidgetHandleGlassController: UIHostingController<HomeWidgetHandleGlass> {
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        HomeWidgetHandleGlassTuning.apply(to: view.layer)
-    }
-
-    /// Tunes the glass after SwiftUI's next update, which may replace it.
-    func tuneGlassSoon() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, isViewLoaded else {
-                return
-            }
-            HomeWidgetHandleGlassTuning.apply(to: view.layer)
-        }
-    }
-}
-
-/// The settings of SpringBoard's resize handle glass that differ from
-/// SwiftUI's clear glass, as iOS 26.5 sets them on the glass filter: the
-/// refraction and shadow of its small size, a quarter of a button's, and the
-/// flatter face of its "homescreenResizeHandle" kind.
-private enum HomeWidgetHandleGlassTuning {
-    static let filterName = "glassBackground"
-    static let settings: [String: Double] = [
-        "inputInnerRefractionAmount": -8,
-        "inputInnerRefractionHeight": 2.88,
-        "inputOuterRefractionAmount": 1.6,
-        "inputOuterRefractionHeight": 1,
-        "inputShadowAmount": 5,
-        "inputShadowHeight": 3.2,
-        "inputFaceColorMatrixBlack": 0.15,
-        "inputFaceColorMatrixWhite": 0.96,
-        "inputClamp": 1,
-    ]
-
-    /// Sets the settings on every glass filter in `layer`'s tree, leaving
-    /// it alone where there's none, as before iOS 26.
-    static func apply(to layer: CALayer) {
-        if layer.filters?.contains(where: { ($0 as AnyObject).value(forKey: "name") as? String == filterName }) == true {
-            for (key, value) in settings where (layer.value(forKeyPath: "filters.\(filterName).\(key)") as? Double) != value {
-                layer.setValue(value, forKeyPath: "filters.\(filterName).\(key)")
-            }
-        }
-        for sublayer in layer.sublayers ?? [] {
-            apply(to: sublayer)
-        }
     }
 }
 

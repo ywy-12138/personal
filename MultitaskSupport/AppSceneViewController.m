@@ -166,15 +166,24 @@
     // At this point, the process is spawned and we're ready to create a scene to render in our app
     RBSProcessHandle* processHandle = [PrivClass(RBSProcessHandle) handleForPredicate:predicate error:nil];
     [manager registerProcessForAuditToken:processHandle.auditToken];
-    UIApplicationSceneSpecification *specification = [UIApplicationSceneSpecification specification];
+    Class specificationClass = NSClassFromString(@"UIApplicationSceneSpecification");
+    UIApplicationSceneSpecification *specification =
+        [specificationClass respondsToSelector:@selector(specification)]
+            ? [specificationClass specification] : nil;
     
     void (^updateSceneSettings)(id) = ^void(UIMutableApplicationSceneSettings *settings) {
         settings.canShowAlerts = YES;
         [self applyCornerRadiusConfigurationToSettings:settings];
-        settings.displayConfiguration = UIScreen.mainScreen.displayConfiguration;
-        settings.foreground = YES;
+        if ([settings respondsToSelector:@selector(setDisplayConfiguration:)]) {
+            settings.displayConfiguration = UIScreen.mainScreen.displayConfiguration;
+        }
+        if ([settings respondsToSelector:@selector(setForeground:)]) {
+            settings.foreground = YES;
+        }
         //settings.interruptionPolicy = 2; // reconnect
-        settings.level = 1;
+        if ([settings respondsToSelector:@selector(setLevel:)]) {
+            settings.level = 1;
+        }
         settings.persistenceIdentifier = self.dataUUID;
         settings.statusBarDisabled = !self.isNativeWindow;
         //settings.previewMaximumSize =
@@ -190,15 +199,30 @@
 
     if (@available(iOS 18.0, *)) {
         // Use new API for iOS 18+. While some of these APIs are available since 17.0, we're only interested in fixing event deferring issue
-        _UISceneHostingControllerAdvancedConfiguration *config = [[_UISceneHostingControllerAdvancedConfiguration alloc] initWithProcessIdentity:processHandle.identity];
-        config.sceneSpecification = specification;
-        if (@available(iOS 27.0, *)) {} else {
-            // on 27 manually adding this is not need, also setAdditionalExtensions: doesn't exist for some reason
-            config.additionalExtensions = [NSOrderedSet orderedSetWithArray:@[
-                PrivClass(_UISceneHostingEventDeferringExtension),
-            ]];
+        // Symbol classes by name, responds-checked: a renamed
+        // private class degrades to the delegate error path
+        // instead of a link-time symbol or a crash.
+        Class configClass = NSClassFromString(@"_UISceneHostingControllerAdvancedConfiguration");
+        Class hostingClass = NSClassFromString(@"_UISceneHostingController");
+        if (!configClass || !hostingClass
+            || ![configClass instancesRespondToSelector:@selector(initWithProcessIdentity:)]
+            || ![hostingClass instancesRespondToSelector:@selector(initWithAdvancedConfiguration:)]) {
+            NSError *error = [NSError errorWithDomain:@"LiveProcess" code:4 userInfo:@{NSLocalizedDescriptionKey: @"Scene hosting classes unavailable on this iOS version"}];
+            [self.delegate appSceneVC:self didInitializeWithError:error];
+            return;
         }
-        self.hostingController = [[_UISceneHostingController alloc] initWithAdvancedConfiguration:config];
+        _UISceneHostingControllerAdvancedConfiguration *config = [[configClass alloc] initWithProcessIdentity:processHandle.identity];
+        if ([config respondsToSelector:@selector(setSceneSpecification:)]) {
+            config.sceneSpecification = specification;
+        }
+        if (@available(iOS 27.0, *)) {} else if ([config respondsToSelector:@selector(setAdditionalExtensions:)]) {
+            // on 27 manually adding this is not need, also setAdditionalExtensions: doesn't exist for some reason
+            Class extensionClass = PrivClass(_UISceneHostingEventDeferringExtension);
+            if (extensionClass) {
+                config.additionalExtensions = [NSOrderedSet orderedSetWithArray:@[extensionClass]];
+            }
+        }
+        self.hostingController = [[hostingClass alloc] initWithAdvancedConfiguration:config];
         /// !! do NOT use self.hostingController.sceneView here as it breaks keyboard focus on iOS 26 below. I have no idea why this happens even though both return the same object. Maybe sceneView didn't initialize its ViewController properly?
         self.contentView = self.hostingController.sceneViewController.view;
         // _scenePresenter was a property in 26, but made only ivar in 27.
@@ -431,8 +455,12 @@
             return;
         }
         [self updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-            settings.deviceOrientation = UIDevice.currentDevice.orientation;
-            settings.interfaceOrientation = self.view.window.windowScene.interfaceOrientation;
+            if ([settings respondsToSelector:@selector(setDeviceOrientation:)]) {
+                settings.deviceOrientation = UIDevice.currentDevice.orientation;
+            }
+            if ([settings respondsToSelector:@selector(setInterfaceOrientation:)]) {
+                settings.interfaceOrientation = self.view.window.windowScene.interfaceOrientation;
+            }
             CGRect frame = self.view.frame;
             if(!self.usesHostingControllerAPI) {
                 frame.size.width /= self.scaleRatio;
@@ -443,7 +471,9 @@
                 frame.size.width = size.height;
                 frame.size.height = size.width;
             }
-            settings.frame = frame;
+            if ([settings respondsToSelector:@selector(setFrame:)]) {
+                settings.frame = frame;
+            }
             if(block) {
                 block(settings);
             }
@@ -545,8 +575,12 @@
         /// Issue with new API: FBSSceneObserver takes priority over to send UIApplicationWillResignActiveNotification regressed #942,
         /// so here we make it foreground (UIApplicationDidBecomeActiveNotification) again.
         [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-            settings.foreground = YES;
-            settings.deactivationReasons = 0;
+            if ([settings respondsToSelector:@selector(setForeground:)]) {
+                settings.foreground = YES;
+            }
+            if ([settings respondsToSelector:@selector(setDeactivationReasons:)]) {
+                settings.deactivationReasons = 0;
+            }
         }];
         return;
     }

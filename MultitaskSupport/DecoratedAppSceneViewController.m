@@ -859,7 +859,7 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 - (void)cancelSplitPicker;
 - (void)lightsCapsuleTapped;
 - (UIView *)scaleSliderViewWithTitle:(NSString *)title min:(CGFloat)minValue max:(CGFloat)maxValue value:(CGFloat)initialValue stepInterval:(CGFloat)step;
-- (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider;
+- (void)scaleSliderChanged:(UISlider *)slider;
 - (void)showSnapPreviewForSlot:(NSInteger)slot;
 - (BOOL)isSnapSlotOccupied:(NSInteger)slot;
 - (void)splitPickerPickedContainer:(NSString *)container bundlePath:(NSString *)bundlePath slot:(NSInteger)slot;
@@ -2827,11 +2827,16 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     label.font = [UIFont boldSystemFontOfSize:12.0];
     [stackView addArrangedSubview:label];
 
-    _UIPrototypingMenuSlider *slider = [[_UIPrototypingMenuSlider alloc] init];
+    // Private slider by name; a plain UISlider stands in
+    // where the class is gone (stepping is its only extra).
+    Class sliderClass = NSClassFromString(@"_UIPrototypingMenuSlider");
+    UISlider *slider = [[(sliderClass ?: UISlider.class) alloc] init];
     slider.minimumValue = minValue;
     slider.maximumValue = maxValue;
     slider.value = initialValue;
-    slider.stepSize = step;
+    if ([slider respondsToSelector:@selector(setStepSize:)]) {
+        ((_UIPrototypingMenuSlider *)slider).stepSize = step;
+    }
 
     NSLayoutConstraint *sliderHeight = [slider.heightAnchor constraintEqualToConstant:40.0];
     sliderHeight.active = YES;
@@ -2843,7 +2848,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     return containerView;
 }
 
-- (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider {
+- (void)scaleSliderChanged:(UISlider *)slider {
     self.scaleRatio = slider.value;
     self.appSceneVC.scaleRatio = _scaleRatio;
     // The menu shows the scale as it changes, as in the screenshot.
@@ -5938,10 +5943,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
         CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height);
 
-        if (UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
-            settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
-        } else {
-            settings.frame = CGRectMake(0, 0, newFrame.size.width, newFrame.size.height);
+        if ([settings respondsToSelector:@selector(setFrame:)]) {
+            settings.frame = UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)
+                ? CGRectMake(0, 0, newFrame.size.height, newFrame.size.width)
+                : CGRectMake(0, 0, newFrame.size.width, newFrame.size.height);
         }
     }];
     // No delegate answer pin after the write-back: a

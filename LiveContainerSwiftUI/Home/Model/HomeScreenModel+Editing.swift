@@ -1202,35 +1202,6 @@ extension HomeScreenModel {
         }
     }
 
-    /// Opens the folder a dragged icon has hovered over, so it can be dropped
-    /// in at a place of its choosing. The icon goes in at the folder's end
-    /// to begin with, so it stays in wherever it's let go while the folder is
-    /// open; held outside the folder, the folder lets it out again.
-    private func openFolderWithDrag(_ id: String) {
-        // An icon dragged out of a folder has its drag in that folder's view,
-        // which another folder opening would take away, freezing the drag.
-        // It goes into the end of the folder it's held over instead, when let
-        // go there.
-        guard openFolderID == nil || openFolderID == id else {
-            return
-        }
-        guard var drag, let items = layout.folders[id]?.items else {
-            return
-        }
-        pendingMerge = nil
-        mergeTask = nil
-        reflowTask?.cancel()
-        reflowTask = nil
-        stopPageTurn()
-        let target = HomeSlot.folder(id, index: items.count(where: { $0 != drag.item }))
-        drag.mergeTarget = nil
-        drag.target = target
-        drag.preview = layout.moving(drag.item, with: drag.extras, to: target)
-        pendingTarget = target
-        self.drag = drag
-        openFolder(id)
-    }
-
     // MARK: Turning pages while dragging
 
     /// Starts turning pages while the finger holds the icon at the left or
