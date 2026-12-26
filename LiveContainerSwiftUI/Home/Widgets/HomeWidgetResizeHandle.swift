@@ -13,9 +13,8 @@ import UIKit
 /// is a little bigger and brighter, and it springs back when let go.
 /// Dragging it pulls the corner with the finger.
 ///
-/// Its glass is drawn in a hosting view of its own, as SpringBoard's is, so
-/// it tilts as one with the widget as it jiggles: SwiftUI draws the glass of
-/// a tilted view as the upright box around it, which grows and shrinks.
+/// Drawn directly in the tile's own tree, so it tilts as one
+/// with the widget as it jiggles, like the minus badge.
 struct HomeWidgetResizeHandle: View {
     /// The widget's size on screen and its corner radius.
     let size: CGSize
@@ -38,7 +37,7 @@ struct HomeWidgetResizeHandle: View {
         let hitOutset = min(HomeWidgetDesign.resizeHandleHitOutset,
                             max(shortestSide * 0.09, 4.0))
 
-        HomeWidgetHandleGlassHost(metrics: metrics, isHighlighted: isTouched, isDark: system?.isDark ?? true)
+        HomeWidgetHandleGlass(shape: HomeWidgetHandleShape(edge: metrics.edge), isHighlighted: isTouched, isDark: system?.isDark ?? true)
             .frame(width: metrics.side, height: metrics.side)
             .scaleEffect(isTouched ? HomeWidgetDesign.resizeHandlePressedScale : 1)
             .animation(isTouched ? HomeWidgetDesign.resizeHandlePress : HomeWidgetDesign.resizeHandleRelease, value: isTouched)
@@ -124,88 +123,6 @@ private struct HomeWidgetHandleHitShape: Shape {
     }
 }
 
-/// The handle's glass in a hosting view of its own, which the handle tilts
-/// and scales as a whole.
-private struct HomeWidgetHandleGlassHost: UIViewControllerRepresentable {
-    let metrics: HomeWidgetHandleMetrics
-    let isHighlighted: Bool
-    let isDark: Bool
-
-    func makeUIViewController(context: Context) -> HomeWidgetHandleGlassController {
-        let controller = HomeWidgetHandleGlassController(rootView: glass)
-        controller.view.backgroundColor = .clear
-        controller.view.isUserInteractionEnabled = false
-        controller.sizingOptions = []
-        controller.safeAreaRegions = []
-        return controller
-    }
-
-    func updateUIViewController(_ controller: HomeWidgetHandleGlassController, context: Context) {
-        controller.rootView = glass
-        controller.tuneGlassSoon()
-    }
-
-    private var glass: HomeWidgetHandleGlass {
-        HomeWidgetHandleGlass(shape: HomeWidgetHandleShape(edge: metrics.edge), isHighlighted: isHighlighted, isDark: isDark)
-    }
-}
-
-/// Hosts the handle's glass and makes it SpringBoard's: SwiftUI only offers
-/// glass the size of a button, which bends what's behind it like a lens,
-/// while SpringBoard's handle uses the small size, made for handles and
-/// badges, which bends it about a quarter as much, with a smaller shadow and
-/// a flatter face. Core Animation draws the glass with a filter on a
-/// backdrop layer, whose settings are set to SpringBoard's once SwiftUI has
-/// made it, and again whenever it may have made it anew.
-private final class HomeWidgetHandleGlassController: UIHostingController<HomeWidgetHandleGlass> {
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        HomeWidgetHandleGlassTuning.apply(to: view.layer)
-    }
-
-    /// Tunes the glass after SwiftUI's next update, which may replace it.
-    func tuneGlassSoon() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, isViewLoaded else {
-                return
-            }
-            HomeWidgetHandleGlassTuning.apply(to: view.layer)
-        }
-    }
-}
-
-/// The settings of SpringBoard's resize handle glass that differ from
-/// SwiftUI's clear glass, as iOS 26.5 sets them on the glass filter: the
-/// refraction and shadow of its small size, a quarter of a button's, and the
-/// flatter face of its "homescreenResizeHandle" kind.
-private enum HomeWidgetHandleGlassTuning {
-    static let filterName = "glassBackground"
-    static let settings: [String: Double] = [
-        "inputInnerRefractionAmount": -8,
-        "inputInnerRefractionHeight": 2.88,
-        "inputOuterRefractionAmount": 1.6,
-        "inputOuterRefractionHeight": 1,
-        "inputShadowAmount": 5,
-        "inputShadowHeight": 3.2,
-        "inputFaceColorMatrixBlack": 0.15,
-        "inputFaceColorMatrixWhite": 0.96,
-        "inputClamp": 1,
-    ]
-
-    /// Sets the settings on every glass filter in `layer`'s tree, leaving
-    /// it alone where there's none, as before iOS 26.
-    static func apply(to layer: CALayer) {
-        if layer.filters?.contains(where: { ($0 as AnyObject).value(forKey: "name") as? String == filterName }) == true {
-            for (key, value) in settings where (layer.value(forKeyPath: "filters.\(filterName).\(key)") as? Double) != value {
-                layer.setValue(value, forKeyPath: "filters.\(filterName).\(key)")
-            }
-        }
-        for sublayer in layer.sublayers ?? [] {
-            apply(to: sublayer)
-        }
-    }
-}
-
 /// The handle's glass: iOS 26's clear Liquid Glass in the handle's shape,
 /// in the Home Screen's appearance, brightened while touched as SpringBoard
 /// lights it, or before iOS 26, a light gray curve with a glossy edge.
@@ -225,8 +142,16 @@ private struct HomeWidgetHandleGlass: View {
     @ViewBuilder
     private var glass: some View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-            Color.clear
-                .glassEffect(.clear, in: shape)
+            // Drawn directly, not glassEffect in a hosting view:
+            // the glass backdrop stayed upright while the tile
+            // tilted, so the handle wobbled on its own. This
+            // shape transforms with the tile, like the badge.
+            shape
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    shape.stroke(.white.opacity(0.65), lineWidth: 1)
+                }
+                .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
         } else {
             shape
                 .fill(LinearGradient(colors: [Color(white: 0.84), Color(white: 0.5)], startPoint: .top, endPoint: .bottom))

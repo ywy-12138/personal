@@ -700,6 +700,8 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 @property(nonatomic) BOOL zoomFinishPending;
 /// The transparent drag strip over the content's top edge.
 @property(nonatomic) UIView *topStripView;
+@property(nonatomic) UIGestureRecognizer *topStripGesture;
+@property(nonatomic) BOOL topStripClaimInstalled;
 /// The half this window was dragged out of, while a drag runs, so
 /// letting go over the other half swaps with its window.
 @property(nonatomic) NSInteger dragOriginSlot;
@@ -2252,6 +2254,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// space; full screen there is no strip and the capsule alone
 /// floats over the app's top-left, below the time.
 - (void)updateLightsVisibility {
+    [self lc_claimStripLongPress];
     if (self.isStashed) {
         // Tucked into a side: the handle covers the sliver the controls
         // would sit on; they come back with the window.
@@ -2394,6 +2397,26 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// controls shrink back to the small capsule, full screen
 /// included; the small capsule itself stays. Touches inside the
 /// guest app arrive through guestAppWasTouched instead.
+/// The desktop's long-press menus live on an ancestor of this
+/// window stack, so a stationary press on the strip or capsule
+/// reached the icon underneath however the strip claimed its
+/// own touch. Those ancestor recognizers now wait for the
+/// strip's and capsule's own recognizers to fail: a press on
+/// either is theirs, a press anywhere else never reaches
+/// them and the dependency does not apply. Installed once,
+/// when the window first stands in its hierarchy.
+- (void)lc_claimStripLongPress {
+    if (self.topStripClaimInstalled || !self.view.window) return;
+    self.topStripClaimInstalled = YES;
+    for (UIView *ancestor = self.view.superview; ancestor; ancestor = ancestor.superview) {
+        for (UIGestureRecognizer *recognizer in ancestor.gestureRecognizers) {
+            if (![recognizer isKindOfClass:UILongPressGestureRecognizer.class]) continue;
+            if (self.topStripGesture) [recognizer requireGestureRecognizerToFail:self.topStripGesture];
+            if (self.lightsMenuLongPress) [recognizer requireGestureRecognizerToFail:self.lightsMenuLongPress];
+        }
+    }
+}
+
 - (void)hostViewDidReceiveTouchAtPoint:(CGPoint)point isFrontmost:(BOOL)isFrontmost {
     if (self.view.hidden || self.view.alpha < 0.1 || !self.lightsView || self.lightsMenuUp) return;
     if (!self.lightsExpanded) return;
@@ -2743,6 +2766,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     moveGesture.delaysTouchesBegan = NO;
     moveGesture.delaysTouchesEnded = NO;
     topStrip.exclusiveTouch = YES;
+    self.topStripGesture = moveGesture;
     [topStrip addGestureRecognizer:moveGesture];
     [self.view addSubview:topStrip];
     self.topStripView = topStrip;
@@ -3425,7 +3449,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // The menu's small window is the green dot's shrink by another
     // name, and stands under the same hold from before the cover
     // comes down or the frame moves (see maximizeWindow).
-    NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
     if (self.zoomSnapshotVC) {
         __weak typeof(self) weakSelf = self;
         [self lc_dismissZoomAnimated:NO goesHome:NO completion:^{
@@ -3470,7 +3493,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.isWindowFrameTransitioning = YES;
     // The resize sync inside the animation, not debounced into it
     // (see maximizeWindow).
-    self.appSceneVC.shouldSkipDebounceOnce = YES;
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.frame = frame;
         self.view.layer.borderWidth = 1;
@@ -3490,7 +3512,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
-        [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
     }];
 }
 
@@ -4734,7 +4755,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // and the placement's first frame sync skips the resize
         // debounce, so the guest is told its new size in the turn the
         // frame starts moving instead of 50ms into the animation.
-        [self lc_beginSceneForegroundHold];
         __weak typeof(self) weakDownSelf = self;
         void (^placeAndRelease)(void) = ^{
             typeof(self) strongSelf = weakDownSelf;
@@ -4742,9 +4762,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                 if (completion) completion();
                 return;
             }
-            strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
             if (completion) completion();
-            [strongSelf lc_scheduleSceneForegroundHoldReleaseAfter:0.8];
         };
         UIView *host = [MultitaskDockManager shared].windowHostingView;
         BOOL hostInWindow = host.window != nil;
@@ -4758,7 +4776,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [self lc_cleanupZoomGoesHome:NO];
             vc.view.hidden = YES;
             [vc dismissZoomAnimated:NO completion:nil];
-            [self.appSceneVC lc_pinSceneForeground];
             placeAndRelease();
             return;
         }
@@ -4778,7 +4795,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [window addSubview:shield];
         }
         [self lc_cleanupZoomGoesHome:NO];
-        [self.appSceneVC lc_pinSceneForeground];
         [vc dismissZoomAnimated:NO completion:nil];
         [self lc_settleZoomSwapShield:shield host:host attemptsLeft:20 completion:placeAndRelease];
         return;
@@ -4809,7 +4825,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         LCNavLogF(@"[LCNav] zoom swap settled hostInWindow=%@ attemptsLeft=%ld",
               host.window ? @"yes" : @"no", (long)attemptsLeft);
         [shield removeFromSuperview];
-        [self.appSceneVC lc_pinSceneForeground];
         if (completion) completion();
         return;
     }
@@ -5688,7 +5703,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // call below each open a newer generation over this one, which
     // is why the releases name theirs. A hidden window is not
     // woken: whatever is placing it, it is not on stage.
-    NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
     [self cancelLightsAutoDismiss];
     [self hideSnapPreview];
     [self dismissSplitPicker];
@@ -5720,7 +5734,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
         [self updateVerticalConstraints];
         [self refreshSplitDivider];
-        __weak typeof(self) weakSelf = self;
         self.isWindowFrameTransitioning = YES;
         // The guest told its new size inside the animation, not 50ms
         // into it. On the hosting-controller path the settings write
@@ -5732,22 +5745,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // the debounce once runs that sync from layoutIfNeeded
         // inside the animation block, so the guest's frame animates
         // with the window's.
-        self.appSceneVC.shouldSkipDebounceOnce = YES;
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
             self.view.frame = newFrame;
             self.view.layer.borderWidth = 1;
             self.view.layer.cornerRadius = LCWindowCornerRadius;
             self.resizeHandle.alpha = self.snapSlot != 0 ? 0 : 1;
             [self updateWindowCornerMask];
-            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-                [weakSelf applyWindowedInsetsToSettings:settings];
-            }];
             [self.view layoutIfNeeded];
             [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
-            // Unconditional clear, and the settled frame
-            // written back over anything a settings sync
-            // tried to place mid-flight.
             self.isWindowFrameTransitioning = NO;
             if (self.isMaximized) {
                 CGRect hostBounds = self.view.superview.bounds;
@@ -5759,7 +5765,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [self updateLightsVisibility];
             [self refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
-            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
+            __weak typeof(self) weakSelf2 = self;
+            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+                [weakSelf2 applyWindowedInsetsToSettings:settings];
+            }];
         }];
     } else {
         if (self.isStashed) {
@@ -5773,7 +5782,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.isWindowFrameTransitioning = YES;
         // As shrinking above: the resize sync inside the animation,
         // never a debounced jump 50ms into it.
-        self.appSceneVC.shouldSkipDebounceOnce = YES;
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
             self.isMaximized = YES;
             [self setLightsExpanded:NO animated:NO];
@@ -5784,11 +5792,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             self.view.layer.cornerRadius = 0;
             self.resizeHandle.alpha = 0;
             [self updateWindowCornerMask];
-
-            __weak typeof(self) weakSelf = self;
-            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-                [weakSelf updateMaximizedFrameWithSettings:settings];
-            }];
 
             [self.view layoutIfNeeded];
             [self layoutTrafficLightsAnimated:NO];
@@ -5810,12 +5813,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             // Full screen however it was reached — green dot, a partner
             // promoted, a split picker cancelled: the presentation and its
             // edge swipes go up under the settled window, unanimated.
+            __weak typeof(self) weakSelf = self;
+            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+                [weakSelf updateMaximizedFrameWithSettings:settings];
+            }];
             [self lc_syncZoomPresentationForFullScreen];
             // A cover that went up opened its own generation and
             // releases that; this timer then finds nothing of its
             // own. No cover (refused, no icon, Reduce Motion) and
             // this is the release.
-            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
         }];
     }
 }

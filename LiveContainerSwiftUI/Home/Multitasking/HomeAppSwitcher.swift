@@ -1954,14 +1954,14 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         guard isPeeking, !entranceBegun else { return }
         // Continuous from the finger's first points: travel
         // maps to how far the stack has slid in from the
-        // left, how large the cards stand (small at first,
-        // stack size as the hand reaches in), and how soft
+        // left, how large the cards stand (a little over stack
+        // size at first, shrinking to it as the hand reaches in), and how soft
         // the ground is, all on the one progress. The pause
         // haptic only locks what the hand already holds;
         // nothing stands whole at it.
         let progress = min(max((travel - 4) / 150, 0), 1)
         let eased = progress * progress * (3 - 2 * progress)
-        applyPeek(shift: eased * 170, scale: 0.68 + 0.32 * eased)
+        applyPeek(shift: eased * 170, scale: 1.18 - 0.18 * eased)
         HomeWallpaperLayer.scrubDesktopBlur(progress: eased)
     }
 
@@ -1978,7 +1978,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         isPeeking = false
         UIView.animate(withDuration: 0.24, delay: 0,
                        options: [.curveEaseIn, .beginFromCurrentState]) {
-            self.applyPeek(shift: 0, scale: 0.68)
+            self.applyPeek(shift: 0, scale: 1.18)
         } completion: { _ in then() }
     }
 
