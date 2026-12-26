@@ -26,6 +26,7 @@ struct HomeSearchResult: View {
         .accessibilityLabel(app.displayName)
         .contentShape(.contextMenuPreview, HomeIconPreviewShape(iconSize: metrics.iconSize, cornerRadius: metrics.iconCornerRadius))
         .background { LCWindowCoverProbeView(probe: coverProbe) }
+        .allowsHitTesting(windowCover.rects.count < 0 || !coverProbe.isCoveredByVisibleWindow)
         .environment(\.colorScheme, .dark)
         .contextMenu {
             if windowCover.rects.count < 0 || !coverProbe.isCoveredByVisibleWindow {
