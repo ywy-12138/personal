@@ -4241,6 +4241,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         /// the same tuning the in-app edge driver reads where
         /// its touch lands, so both doors dwell alike.
         private var dwellDuration = HomeZoomAnimationSettings.defaults.holdDuration
+        private var lockShare = HomeZoomAnimationSettings.defaults.holdLockShare
         /// This finger already asked — the cards are up, refused,
         /// or answered with two taps — and is not asked again
         /// under the same hand.
@@ -4395,6 +4396,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 guard activePan == nil || activePan === gesture else { return }
                 activePan = gesture
                 dwellDuration = HomeZoomAnimationSettings.tuning.holdDuration
+                lockShare = HomeZoomAnimationSettings.tuning.holdLockShare
                 firedThisTouch = false
                 holdArmed = false
                 peekUp = false
@@ -4506,14 +4508,16 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             let translation = gesture.translation(in: window)
             let travel = gesture.isLeft ? translation.x : -translation.x
             let point = gesture.location(in: window)
-            // A little way in is enough (the user asked for a
-            // short pull and a pause, not a haul well across):
-            // 16 points arms, 8 disarms. A fast page swipe is
-            // never stolen — it either keeps travelling (every
-            // 12 points re-anchors and re-times the dwell) or
-            // lifts well inside the dwell, which cancels
-            // it whole; only a hand that actually stopped fires.
-            let armingTravel: CGFloat = 16
+            // Position plus pause, as iOS 27 reads its bottom
+            // swipe and the in-app door reads its edge: stopped
+            // at or past the lock position (the tuning's share
+            // of the width, 25% by default) for the dwell locks
+            // multitasking; short of it a pause is just a pause.
+            // A fast page swipe is never stolen — it either
+            // keeps travelling (every 12 points re-anchors and
+            // re-times the dwell) or lifts well inside the
+            // dwell, which cancels it whole.
+            let armingTravel = window.bounds.width * lockShare
             if holdArmed {
                 // Armed and still down: the desktop stands still
                 // however far the hand travels, and only pulling
@@ -4531,7 +4535,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 }
                 return
             }
-            if travel < 8 || abs(translation.y) > 120 {
+            if travel < armingTravel * 0.6 || abs(translation.y) > 120 {
                 cancelDwell()
                 return
             }

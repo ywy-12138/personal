@@ -32,6 +32,7 @@ enum HomeZoomAnimationSettings {
     static let flickTravelKey = "LCZoomAnimationFlickTravelPoints"
     static let flickVelocityKey = "LCZoomAnimationFlickVelocity"
     static let holdDurationKey = "LCZoomAnimationHoldDuration"
+    static let holdLockShareKey = "LCZoomAnimationHoldLockShare"
     static let followRatioKey = "LCZoomAnimationFollowRatio"
     static let defaultsVersionKey = "LCZoomAnimationDefaultsVersion"
 
@@ -53,11 +54,16 @@ enum HomeZoomAnimationSettings {
     static let defaultFlickTravelPoints: CGFloat = 64
     static let defaultFlickVelocity: CGFloat = 1.80
     static let defaultHoldDuration: CGFloat = 0.12
+    /// iOS 27 reads position plus pause: the swipe must be
+    /// this far in (share of the width) and then stop for
+    /// `holdDuration` before multitasking locks.
+    static let defaultHoldLockShare: CGFloat = 0.25
     static let defaultFollowRatio: CGFloat = 1.0
     static let deepCloseRange: ClosedRange<CGFloat> = 0.15...0.60
     static let flickTravelRange: ClosedRange<CGFloat> = 12...80
     static let flickVelocityRange: ClosedRange<CGFloat> = 0.50...2.50
     static let holdDurationRange: ClosedRange<CGFloat> = 0.05...0.50
+    static let holdLockShareRange: ClosedRange<CGFloat> = 0.10...0.50
     static let followRatioRange: ClosedRange<CGFloat> = 0.50...1.50
 
     struct Tuning {
@@ -76,6 +82,7 @@ enum HomeZoomAnimationSettings {
         /// decision velocity against the negative of this.
         var flickVelocity: CGFloat
         var holdDuration: TimeInterval
+        var holdLockShare: CGFloat
         /// Picture travel per point of finger travel, fitted
         /// to the room on the glass after it is applied.
         var followRatio: CGFloat
@@ -93,6 +100,7 @@ enum HomeZoomAnimationSettings {
                                  flickTravelPoints: defaultFlickTravelPoints,
                                  flickVelocity: defaultFlickVelocity,
                                  holdDuration: TimeInterval(defaultHoldDuration),
+                                 holdLockShare: defaultHoldLockShare,
                                  followRatio: defaultFollowRatio)
 
     /// The defaults changed twice (1.40/22%/edge share to
@@ -133,6 +141,7 @@ enum HomeZoomAnimationSettings {
             flickTravelPoints: value(flickTravelKey, defaultFlickTravelPoints, flickTravelRange),
             flickVelocity: value(flickVelocityKey, defaultFlickVelocity, flickVelocityRange),
             holdDuration: TimeInterval(value(holdDurationKey, defaultHoldDuration, holdDurationRange)),
+            holdLockShare: value(holdLockShareKey, defaultHoldLockShare, holdLockShareRange),
             followRatio: value(followRatioKey, defaultFollowRatio, followRatioRange))
     }
 }
@@ -1996,6 +2005,12 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private var dwellWork: DispatchWorkItem?
     private var dwellGeneration = 0
     private var dwellAnchor: CGPoint?
+    /// Re-lock while armed: the hand carried on deeper and
+    /// stopped again, so the armed mark moves to where it
+    /// stopped (no second haptic) instead of the release
+    /// reading the whole haul past the first pause as home.
+    private var relockWork: DispatchWorkItem?
+    private var relockAnchor: CGPoint?
     /// This touch may dwell at all, decided where it landed: for
     /// a guest, a strip claimed it, outside the entrance; for a
     /// built-in screen, this driver claimed an edge at all (its
@@ -2073,6 +2088,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         dwellWork?.cancel()
         dwellWork = nil
         dwellAnchor = nil
+        relockWork?.cancel()
+        relockWork = nil
+        relockAnchor = nil
     }
 
     /// One moved frame's worth of dwell, after the frame itself has
@@ -2100,6 +2118,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // off the glass, so a pause the hand felt could be
             // disarmed by the lift itself.
             if travel < 10 {
+                relockWork?.cancel()
+                relockWork = nil
+                relockAnchor = nil
                 holdArmed = false
                 HomeWallpaperLayer.restoreDesktopBlurForCover()
                 HomeAppSwitcher.cancelPrewarmedWindow()
@@ -2107,27 +2128,57 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             } else {
                 armedScale = currentScale
                 onHoldArmedMoved?(currentScale, heldRect())
+                // Position plus pause, iOS 27's reading: carried
+                // on past the first lock and stopped again well
+                // in, the lock moves to this stop. Still means
+                // inside 16 points for the same dwell; travelling
+                // re-anchors, so a flick home never re-locks.
+                let lockTravel = width * zoomTuning.holdLockShare
+                if travel >= lockTravel {
+                    let movedFar: Bool
+                    if let anchor = relockAnchor {
+                        let dx = point.x - anchor.x
+                        let dy = point.y - anchor.y
+                        movedFar = (dx * dx + dy * dy).squareRoot() > 16
+                    } else {
+                        movedFar = true
+                    }
+                    if movedFar {
+                            relockAnchor = point
+                            relockWork?.cancel()
+                            var work: DispatchWorkItem?
+                            work = DispatchWorkItem { [weak self] in
+                                guard let self, self.holdArmed,
+                                      self.trackedTouch != nil else { return }
+                                self.relockWork = nil
+                                self.relockAnchor = nil
+                                self.armedTravel = self.startEdge == .right
+                                    ? self.startPoint.x - self.latestPoint.x
+                                    : self.latestPoint.x - self.startPoint.x
+                                self.armedScale = self.currentScale
+                                _ = work
+                            }
+                            relockWork = work
+                            if let work {
+                                DispatchQueue.main.asyncAfter(
+                                    deadline: .now() + zoomTuning.holdDuration,
+                                    execute: work)
+                            }
+                    }
+                }
             }
             return
         }
-        // 40 points, not 18% of the width (72 on a 402 phone,
-        // measured from wherever inside the 34-point edge the
-        // finger landed — the haul that made Settings/Sources
-        // above all hard to pause in, since their edge is the
-        // whole 34 points and a finger landing deep in it had
-        // that much further to go). The swipe's own mathematics
-        // are untouched: travel, scale, commit line and
-        // velocities are exactly the accepted ones; only where a
-        // pause may be read moved in. 24 disarms, so a finger
-        // resting near the line does not arm and disarm by
-        // trembling. `width` no longer enters into it.
-        _ = width
-        // 32, was 40: Settings/Sources above all were hard to
-        // pause in (their edge is the whole 34 points, a finger
-        // landing deep in it had that much further to go, and
-        // the release sprang straight back to full screen).
-        let armingTravel: CGFloat = 32
-        if travel < 18 {
+        // Position plus pause, as iOS 27 reads its bottom
+        // swipe: only a hand stopped at or past the lock
+        // position (the tuning's share of the width, 25% by
+        // default) locks multitasking; a pause short of it
+        // is just a pause, and letting go there is the
+        // ordinary release. Inside 60% of the lock position
+        // the dwell cancels, so trembling near the line does
+        // not arm and disarm.
+        let armingTravel = width * zoomTuning.holdLockShare
+        if travel < armingTravel * 0.6 {
             cancelDwell(reason: "pulled back inside the line")
             return
         }

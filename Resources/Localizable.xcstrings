@@ -29966,6 +29966,24 @@
         }
       }
     },
+    "zc.settings.appearance.zoomHoldLockShare": {
+      "comment": "Settings > Appearance: slider for how far in an edge swipe must stop before multitasking locks, as a share of the width.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multitasking Lock Position"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多任务锁定位置"
+          }
+        }
+      }
+    },
     "zc.settings.appearance.zoomFollowRatio": {
       "comment": "Settings > Appearance: slider for how far the screen moves per point of finger travel during an edge swipe.",
       "extractionState": "manual",
