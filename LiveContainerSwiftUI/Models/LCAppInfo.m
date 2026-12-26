@@ -655,7 +655,7 @@ static UIImage* LCDrawHomeScreenIcon(NSString* bundlePath, BOOL isDarkIcon) {
     }
 
     NSError *error = nil;
-    NSNumber *mode = LCGetDefaultClassicMode([NSURL fileURLWithPath:self.bundlePath]);
+    NSNumber *mode = LCGetDefaultClassicMode([NSURL fileURLWithPath:self.bundlePath]) ?: @0;
 
     _info[@"LCClassicModeCache"] = @{
         @"defaultClassicMode": mode,

@@ -333,6 +333,8 @@ enum HomeCrossPageClose {
         shrink.keyTimes = keyTimes
         shrink.calculationMode = .linear
         shrink.duration = duration
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { overlay.removeFromSuperview() }
         overlay.layer.add(shrink, forKey: "crossPageShrink")
         let fade = CAKeyframeAnimation(keyPath: "opacity")
         fade.values = opacities
@@ -340,12 +342,7 @@ enum HomeCrossPageClose {
         fade.calculationMode = .linear
         fade.duration = duration
         overlay.layer.add(fade, forKey: "crossPageFade")
-        // Gone whole when the trip lands, as before: the model
-        // already stands faded at the landing, so this only
-        // takes the empty picture off the window.
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
-            overlay.removeFromSuperview()
-        }
+        CATransaction.commit()
         LCNavLog("[LCNav] cross-page close entered: from=%.0f,%.0f %.0fx%.0f startScale=%.3f endScale=%.3f centre=0.50,0.30 duration=0.35 exponential-ease-out fade=smoothstep-from-0.22 cover=%@",
                  rect.origin.x, rect.origin.y, rect.width, rect.height,
                  startScaleX, endScale, cover != nil ? "isolated" : "MISSING")

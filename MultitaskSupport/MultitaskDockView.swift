@@ -737,19 +737,14 @@ class AppInfoProvider {
         guard isDockEnabled() else { return }
 
         DispatchQueue.main.async {
-            withAnimation(Constants.appsAnimation) {
+            withAnimation(Constants.appsAnimation, completionCriteria: .removed) {
                 self.apps.removeAll { $0.appUUID == appUUID }
+            } completion: {
+                if !self.apps.isEmpty && self.isVisible { self.updateDockFrame(animated: false) }
             }
 
             if self.apps.isEmpty {
                 self.hideDock()
-            } else if self.isVisible {
-                // The panel shrinks toward the edge the dock keeps to as the
-                // icon goes, inside the frame it has, which then catches up,
-                // so nothing jumps.
-                DispatchQueue.main.asyncAfter(deadline: .now() + Constants.appsAnimationDuration) {
-                    self.updateDockFrame(animated: false)
-                }
             }
             self.updateStatusBarFix()
         }
@@ -1501,7 +1496,6 @@ public struct MultitaskDockSwiftView: View {
                 self.isMoving = true
                 let frame = dockManager.hostingController?.view.frame ?? .zero
                 let settle = Animation.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping)
-                let duration = MultitaskDockManager.Constants.longAnimationDuration
 
                 // Tucked away, a pull back onto the screen brings it out.
                 // Anything else leaves it where it is.
@@ -1510,10 +1504,9 @@ public struct MultitaskDockSwiftView: View {
                         dockManager.showDockFromHidden()
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     }
-                    withAnimation(settle) {
+                    withAnimation(settle, completionCriteria: .removed) {
                         self.dragOffset = .zero
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+                    } completion: {
                         self.isMoving = false
                     }
                     return
@@ -1524,10 +1517,9 @@ public struct MultitaskDockSwiftView: View {
                 if dockManager.dragTucksDock(from: frame, translation: value.translation, predicted: value.predictedEndTranslation) {
                     dockManager.hideDockToSide()
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    withAnimation(settle) {
+                    withAnimation(settle, completionCriteria: .removed) {
                         self.dragOffset = .zero
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+                    } completion: {
                         self.isMoving = false
                     }
                     return
@@ -1538,11 +1530,10 @@ public struct MultitaskDockSwiftView: View {
                 let projected = frame.offsetBy(dx: value.predictedEndTranslation.width, dy: value.predictedEndTranslation.height)
                 let origin = dockManager.snapOrigin(forProjected: projected)
                 let newOffset = CGSize(width: origin.x - frame.origin.x, height: origin.y - frame.origin.y)
-                withAnimation(settle) {
-                    self.dragOffset = newOffset
-                }
                 UISelectionFeedbackGenerator().selectionChanged()
-                DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+                withAnimation(settle, completionCriteria: .removed) {
+                    self.dragOffset = newOffset
+                } completion: {
                     dockManager.updateFrameAfterAnimation(finalOffset: newOffset)
                     self.dragOffset = .zero
                     self.isMoving = false

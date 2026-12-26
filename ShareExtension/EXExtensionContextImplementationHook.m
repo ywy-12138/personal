@@ -20,13 +20,16 @@ static void hook__willPerformHostCallback(NSExtensionContext* self, SEL _cmd, id
         });
     }
 
-    orig__willPerformHostCallback(self, _cmd, callback);
+    if (orig__willPerformHostCallback) orig__willPerformHostCallback(self, _cmd, callback);
 }
 
 __attribute__((constructor))
 static void ExtensionHookInit(void) {
     Class class = objc_lookUpClass("EXExtensionContextImplementation");
+    if (!class) return;
     Method method = class_getInstanceMethod(class, NSSelectorFromString(@"_willPerformHostCallback:"));
+    if (!method) return;
     orig__willPerformHostCallback = (void *)method_getImplementation(method);
+    if (!orig__willPerformHostCallback) return;
     method_setImplementation(method, (IMP)hook__willPerformHostCallback);
 }

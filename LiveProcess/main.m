@@ -101,7 +101,8 @@ static void* hook_dlopen(void* dyldApiInstancePtr, const char* path, int mode) {
 int NSExtensionMain(int argc, char *argv[], char *envp[], char *apple[]) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wundeclared-selector"
-    method_setImplementation(class_getInstanceMethod(NSClassFromString(@"NSXPCDecoder"), @selector(_validateAllowedClass:forKey:allowingInvocations:)), (IMP)hook_do_nothing);
+    Method validateMethod = class_getInstanceMethod(NSClassFromString(@"NSXPCDecoder"), @selector(_validateAllowedClass:forKey:allowingInvocations:));
+    if (validateMethod) method_setImplementation(validateMethod, (IMP)hook_do_nothing);
 #pragma clang diagnostic pop
     // hook dlopen UIKit
     performHookDyldApi("dlopen", 2, (void**)&orig_dlopen, hook_dlopen);

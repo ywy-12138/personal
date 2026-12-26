@@ -229,8 +229,7 @@ void LCLoadSpringBoardFramework(void) {
         void *springBoard = dlopen("/System/Library/PrivateFrameworks/SpringBoard.framework/SpringBoard",
                                    RTLD_LAZY | RTLD_GLOBAL);
         
-        NSCAssert(springBoard, @"Cannot load SpringBoard.framework: %s",
-                  dlerror() ?: "unknown dlopen error");
+        (void)springBoard; // missing framework degrades to no classic-mode probe below
     });
 }
 
@@ -242,7 +241,7 @@ static NSString *LCVersionString(uint32_t version) {
 NSNumber *LCGetDefaultClassicMode(NSURL *appURL) {
     NSBundle *bundle = [NSBundle bundleWithURL:appURL];
     NSURL *executableURL = bundle.executableURL;
-    assert(bundle && executableURL);
+    if (!bundle || !executableURL) return nil;
     
     static Class SBApplicationClass;
     static Class SBApplicationInfoClass;
@@ -270,9 +269,9 @@ NSNumber *LCGetDefaultClassicMode(NSURL *appURL) {
     } else {
         sbAppInfo = [[SBApplicationInfoClass alloc] _initWithApplicationProxy:proxy overrideURL:appURL];
     }
-    assert(sbAppInfo);
+    if (!sbAppInfo || !SBApplicationClass) return nil;
     SBApplication* sbApp = [[SBApplicationClass alloc] initWithApplicationInfo:sbAppInfo];
-    assert(sbApp);
+    if (!sbApp || ![sbApp respondsToSelector:@selector(_defaultClassicMode)]) return nil;
     NSInteger mode = [sbApp _defaultClassicMode];
     return @(mode);
 }
