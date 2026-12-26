@@ -828,12 +828,3 @@ enum HomeAppSwitcher {
     }
 }
 
-/// One noted built-in: Settings or Sources as a card can know it
-/// — an id its opener answers to, a name, an icon, and a picture
-/// of it as it was left where one was handed over.
-struct HomeAppSwitcherBuiltIn {
-    let id: String
-    let title: String
-    let icon: UIImage?
-    let picture: UIImage?
-}
