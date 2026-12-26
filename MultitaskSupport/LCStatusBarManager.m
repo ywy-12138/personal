@@ -110,7 +110,7 @@ static BOOL LCStatusBarViewControllerRoute = NO;
     }
     UIUserInterfaceStyle style = keyWindow
         ? keyWindow.traitCollection.userInterfaceStyle
-        : UITraitCollection.current.userInterfaceStyle;
+        : UITraitCollection.currentTraitCollection.userInterfaceStyle;
     return style == UIUserInterfaceStyleDark
         ? UIStatusBarStyleLightContent
         : UIStatusBarStyleDarkContent;
