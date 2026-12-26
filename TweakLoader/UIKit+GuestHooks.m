@@ -180,7 +180,7 @@ static void LCGuestNavWebViewDealloc(id self, SEL _cmd) {
 static BOOL LCInstallGuestNavWebViewDeallocHook(Class webViewClass) {
     static BOOL installed = NO;
     if (installed) return YES;
-    Method deallocMethod = class_getInstanceMethod(webViewClass, @selector(dealloc));
+    Method deallocMethod = class_getInstanceMethod(webViewClass, NSSelectorFromString(@"dealloc"));
     if (!deallocMethod) return NO;
     IMP original = method_getImplementation(deallocMethod);
     if (!original) return NO;
@@ -188,7 +188,7 @@ static BOOL LCInstallGuestNavWebViewDeallocHook(Class webViewClass) {
     Method *methods = class_copyMethodList(webViewClass, &count);
     BOOL ownDealloc = NO;
     for (unsigned int i = 0; i < count; i++) {
-        if (method_getName(methods[i]) == @selector(dealloc)) ownDealloc = YES;
+        if (method_getName(methods[i]) == NSSelectorFromString(@"dealloc")) ownDealloc = YES;
     }
     free(methods);
     LCGuestNavWebViewOriginalDealloc = original;
@@ -198,7 +198,7 @@ static BOOL LCInstallGuestNavWebViewDeallocHook(Class webViewClass) {
         ok = YES;
     } else {
         const char *types = method_getTypeEncoding(deallocMethod);
-        ok = class_addMethod(webViewClass, @selector(dealloc),
+        ok = class_addMethod(webViewClass, NSSelectorFromString(@"dealloc"),
                              (IMP)LCGuestNavWebViewDealloc,
                              types ?: "v@:");
     }
