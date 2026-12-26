@@ -939,17 +939,6 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     // same instance, material and dim the whole way, so nothing
     // here can swap it, stack on it or change its tone. This
     // window stays clear over it, as run #47's did.
-    /// Every touch, swallowed, only once the hand has committed
-    /// — a card growing into its app, or the ground tapped for
-    /// home — so no second answer lands on a switcher already
-    /// leaving. Never for a cover merely standing under the
-    /// cards: that was the dead beat after every entrance from
-    /// an app, the spring-back's whole settle poll (asked every
-    /// 80ms, deadline 0.9s, plus the teardown) with the cards
-    /// settled on the glass and answering nothing. A shield
-    /// rather than interaction switched off: a disabled window
-    /// hands its touches to whatever stands under it.
-    private let touchShield = UIView()
     /// A hidden cover is still springing back / being torn down
     /// under the cards. The cards themselves — the stack pan, a
     /// card under the finger, its flight up, a tapped card's
@@ -2014,10 +2003,15 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         super.init(nibName: nil, bundle: nil)
     }
 
-    /// The shield stands exactly while the hand is committed,
-    /// never while a cover merely stands.
-    private func updateTouchShield() {
-        if isViewLoaded { touchShield.isHidden = !(isOpeningCard || handCommitted) }
+    /// The stack answers touches only while the hand is free:
+    /// once committed — a card growing into its app, or the
+    /// ground tapped for home — the stack stops answering and
+    /// the switcher's own root view takes the touch, so no
+    /// second answer lands on a switcher already leaving and
+    /// nothing falls through to the app underneath. Never
+    /// while a cover merely stands under the cards.
+    private func updateStackInteraction() {
+        if isViewLoaded { stackView.isUserInteractionEnabled = !(isOpeningCard || handCommitted) }
     }
 
     /// Work that touches the stage, now where no cover stands,
@@ -2031,7 +2025,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     }
 
     /// A committed hand with no growth to show — the ground
-    /// tapped, a small window's restore: shielded from here so
+    /// tapped, a small window's restore: committed from here so
     /// nothing answers twice, its stage work now or queued.
     /// Said plainly: queued, the cards stand still for the
     /// teardown's remainder rather than leaving over a cover
@@ -2039,10 +2033,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// shrink and still that only exist once it is gone, and
     /// starting it early is the entrance flash returning) —
     /// but the tap is honoured without being asked for again,
-    /// where the shield used to swallow it whole.
+    /// where it used to be swallowed whole.
     private func commitToStage(_ label: String, _ work: @escaping () -> Void) {
         handCommitted = true
-        updateTouchShield()
+        updateStackInteraction()
         whenStageReady(label, work)
     }
 
@@ -2108,11 +2102,6 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             card.onSwipeAway = { [weak self] card in self?.swipeAway(card) }
             stackView.addSubview(card)
         }
-        touchShield.frame = view.bounds
-        touchShield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        touchShield.backgroundColor = .clear
-        touchShield.isHidden = true
-        view.addSubview(touchShield)
         // Whole at once, never faded up: from an edge pause the
         // frozen picture has to cover the spring-back from the
         // first frame, and a view fading in would show it through
@@ -3094,12 +3083,11 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // already live. An open that fails and puts the cards back
         // fades it away again there.
         HomeAppSwitcher.setStatusBarHidden(false, duration: 0.46)
-        // The shield, not interaction off: a disabled view hands
-        // its touches to the app opening underneath. It stands
-        // for the committed growth alone (`updateTouchShield`),
-        // and the teardown landing mid-growth cannot take it
-        // down — `noteStageReady` never touches it.
-        updateTouchShield()
+        // The stack stops answering for the committed growth
+        // alone (`updateStackInteraction`); the root view takes
+        // the touch, and the teardown landing mid-growth cannot
+        // re-enable it — `noteStageReady` never touches it.
+        updateStackInteraction()
 
         // The full screen, scaled down onto the card: one
         // transform to animate to identity, the picture at its
@@ -3538,7 +3526,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                     // under them stands as the app left it.
                     self.holdDesktopShrink()
                     self.isOpeningCard = false
-                    self.updateTouchShield()
+                    self.updateStackInteraction()
                     // The neighbours back in from whichever
                     // edge they left by: only their exit
                     // offset ever moved, so the stack they
