@@ -207,6 +207,16 @@ struct HomeIconCell: View {
             }
         }
         .background { LCWindowCoverProbeView(probe: coverProbe) }
+        // Covered by a visible window, this icon takes no
+        // touch at all: empty menu items alone still let
+        // the system lift the icon under the window's top
+        // strip (the press that kept reaching it). The
+        // published rects re-evaluate this at touch-down,
+        // before any long press can ask. A menu drag in
+        // flight keeps its hand.
+        .allowsHitTesting(windowCover.rects.count < 0
+            || !coverProbe.isCoveredByVisibleWindow
+            || model.isMenuDragging || model.keepsClosingMenuActions)
         .highPriorityGesture(editGesture, including: model.isEditing && !isRecent ? .all : .subviews)
         .onChange(of: isHeld) { wasHeld, isHeld in
             if wasHeld && !isHeld {
