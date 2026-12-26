@@ -252,6 +252,14 @@ static const CGFloat LCZoomEdgeStripWidth = 24;
 
 extern CGFloat LCSplitRatio;
 
+// The green dot's glyph image, drawn in the main file and used by the
+// traffic-lights file as well (see its definition for the drawing).
+UIImage *LCTrafficGreenGlyph(BOOL inward);
+
+// The one window whose zoom presentation is up, set by the zoom file and
+// read wherever windows are gathered. Weak: a closed window drops out.
+extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
+
 @interface LCWindowView : UIStackView
 @property(nonatomic, weak) UIView *resizeHandle;
 /// The drag strip and the capsule, the window's chrome.

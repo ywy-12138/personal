@@ -119,7 +119,7 @@ CGFloat LCSplitRatio = 0.5;
 /// template image, so the dot's existing tint colours it,
 /// no asset ships, and nothing redraws per layout: two
 /// 10pt images for the process's life.
-static UIImage *LCTrafficGreenGlyph(BOOL inward) {
+UIImage *LCTrafficGreenGlyph(BOOL inward) {
     static UIImage *outwardImage;
     static UIImage *inwardImage;
     static dispatch_once_t once;
@@ -331,7 +331,7 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// a child of the snapshot controller, not of the Home Screen, so scanning
 /// the window host alone cannot find it (another app opening, a split
 /// partner, a picker pick). Weak: a closed window drops out by itself.
-static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
+__weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 @implementation DecoratedAppSceneViewController
 
