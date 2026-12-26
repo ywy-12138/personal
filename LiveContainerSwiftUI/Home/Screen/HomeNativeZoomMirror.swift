@@ -2768,6 +2768,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // above) begins: no timed pinch gate. A second finger
             // landing after began is refused by the checks above
             // on its own frame, not by making every swipe wait.
+        }
         samples.append((time, point))
         samples.removeAll { time - $0.time > 0.06 }
 
