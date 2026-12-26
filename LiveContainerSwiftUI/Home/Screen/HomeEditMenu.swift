@@ -32,7 +32,8 @@ struct HomeEditMenu: View {
                     .disabled(coordinator.isInstalling)
             }
         } label: {
-            HomeEditCapsule(title: "zc.home.edit".loc, size: size)
+            HomeEditCapsule(systemName: "paintbrush.fill",
+                            accessibilityTitle: "zc.home.edit".loc, size: size)
         }
         // Its items' symbols white, as iOS's are, not in the accent.
         .tint(.primary)
@@ -52,20 +53,20 @@ struct HomeEditMenu: View {
     }
 }
 
-/// One of edit mode's glass capsules, Edit or Done, with its word in white,
-/// as iOS draws them, at least `size` across, wider for a longer word. It
-/// lights up under a trackpad or mouse pointer, and takes touches across the
-/// least touch size.
+/// One of edit mode's glass capsules, Edit or Done, with its symbol in
+/// white, as iOS draws them, at least `size` across. It lights up under
+/// a trackpad or mouse pointer, and takes touches across the least
+/// touch size. The word it used to carry is its accessibility title.
 struct HomeEditCapsule: View {
-    let title: String
+    let systemName: String
+    let accessibilityTitle: String
     let size: CGSize
 
     var body: some View {
-        Text(title)
-            .font(.system(size: HomeDesign.editCapsuleFontSize, weight: .semibold))
+        Image(systemName: systemName)
+            .font(.system(size: HomeDesign.editCapsuleIconSize, weight: .semibold))
             .foregroundStyle(.white)
-            .lineLimit(1)
-            .padding(.horizontal, HomeDesign.editCapsulePadding)
+            .accessibilityLabel(accessibilityTitle)
             .frame(minWidth: size.width, minHeight: size.height, maxHeight: size.height)
             .homeGlass(.capsule, isInteractive: true)
             .contentShape(.hoverEffect, .capsule)

@@ -553,13 +553,13 @@
     if(!self.presenter.scene) return;
     // Already foreground and active: nothing to pin, and no diff
     // sent for it. A window switch calls this at every step of the
-    // swap (adopted, cleaned up, settled), and under the hold the
-    // scene is already standing there at each of them — three
-    // settings updates for nothing, in the turns the guest is
-    // relaying itself out at a new size, read on device as part of
-    // the switch's hitch. A scene really left in the background or
-    // deactivated still gets the write, which is the case this
-    // exists for.
+    // swap (each settings update while the hold flag stands,
+    // adopted, settled), and where the scene already stands
+    // foreground each call is this no-op — no settings updates
+    // for nothing, in the turns the guest is relaying itself out
+    // at a new size. A scene a swap diff really left in the
+    // background or deactivated still gets the write, which is
+    // the case this exists for.
     id current = [self.presenter.scene settings];
     if([current respondsToSelector:@selector(isForeground)] && [current isForeground]
        && (![current respondsToSelector:@selector(deactivationReasons)]

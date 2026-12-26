@@ -344,6 +344,11 @@ NSUInteger LCSceneHoldForeground(FBScene *scene);
 NSUInteger LCSceneHoldDeactivated(FBScene *scene);
 void LCSceneHoldBackground(FBScene *scene);
 BOOL LCSceneIsBackgroundHeld(FBScene *scene);
+/// A foreground hold stands over a swap: a deactivation diff
+/// landing now is answered after the fact with a foreground
+/// pin (see appSceneVC:didUpdateFromSettings:), there being
+/// no intercepted door to answer it inside its own update.
+BOOL LCSceneIsForegroundHoldActive(FBScene *scene);
 BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);
 BOOL LCSceneClearHold(FBScene *scene);
 /// The background write again, as the last word after staging

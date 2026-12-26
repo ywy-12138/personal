@@ -41,16 +41,17 @@ enum HomeZoomAnimationSettings {
     static let shrinkRange: ClosedRange<CGFloat> = 0.9...1.8
     static let minimumScaleRange: ClosedRange<CGFloat> = 0.15...0.45
     static let marginRange: ClosedRange<CGFloat> = 0...40
-    /// The release's closing line as it stood before these
-    /// sliders: a deep pull of 30% of the width, or a flick of
-    /// 36 points at 1.29 screen-widths a second (about 519
-    /// points a second on a 402-point phone, through the 1.0
-    /// default shrink — the same hand the old -1.8 named
-    /// through 1.4). The pause dwelt 0.12 seconds, and the
-    /// picture moved point for point with the finger.
+    /// The release's closing line: a deep pull of 30% of the
+    /// width, or a flick of 64 points at 1.80 screen-widths a
+    /// second (about 724 points a second on a 402-point phone,
+    /// through the 1.0 default shrink). The earlier 36 points
+    /// at 1.29 read a light edge swipe — and a hand that had
+    /// stopped before lifting — as a flick home. The pause
+    /// dwells 0.12 seconds, and the picture moves point for
+    /// point with the finger.
     static let defaultDeepCloseShare: CGFloat = 0.30
-    static let defaultFlickTravelPoints: CGFloat = 36
-    static let defaultFlickVelocity: CGFloat = 1.29
+    static let defaultFlickTravelPoints: CGFloat = 64
+    static let defaultFlickVelocity: CGFloat = 1.80
     static let defaultHoldDuration: CGFloat = 0.12
     static let defaultFollowRatio: CGFloat = 1.0
     static let deepCloseRange: ClosedRange<CGFloat> = 0.15...0.60
@@ -94,17 +95,24 @@ enum HomeZoomAnimationSettings {
                                  holdDuration: TimeInterval(defaultHoldDuration),
                                  followRatio: defaultFollowRatio)
 
-    /// The defaults changed once (1.40/22%/edge share to
-    /// 1.00/30%/5pt): values stored under the old defaults
-    /// are dropped once so the sliders open at the new
-    /// defaults; the switch itself is kept.
+    /// The defaults changed twice (1.40/22%/edge share to
+    /// 1.00/30%/5pt, then the flick line to 64pt at 1.80):
+    /// values stored under the old defaults are dropped once
+    /// so the sliders open at the new defaults; the switch
+    /// itself, and every other slider a later version did not
+    /// move, is kept.
     static func migrateIfNeeded() {
         let store = UserDefaults.standard
-        guard store.integer(forKey: defaultsVersionKey) < 2 else { return }
-        store.removeObject(forKey: shrinkKey)
-        store.removeObject(forKey: minimumScaleKey)
-        store.removeObject(forKey: marginKey)
-        store.set(2, forKey: defaultsVersionKey)
+        let version = store.integer(forKey: defaultsVersionKey)
+        guard version < 3 else { return }
+        if version < 2 {
+            store.removeObject(forKey: shrinkKey)
+            store.removeObject(forKey: minimumScaleKey)
+            store.removeObject(forKey: marginKey)
+        }
+        store.removeObject(forKey: flickTravelKey)
+        store.removeObject(forKey: flickVelocityKey)
+        store.set(3, forKey: defaultsVersionKey)
     }
 
     static var tuning: Tuning {
@@ -1900,6 +1908,43 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     private func decisionVelocity(_ velocity: CGFloat) -> CGFloat {
         velocity * HomeZoomAnimationSettings.defaultShrinkPerWidth / shrinkPerWidth
     }
+
+    /// How much faster than the finger the picture's leading
+    /// side travels horizontally while the offscreen allowance
+    /// stands, from the last fitted frame (see
+    /// `fittedTranslation`): the follow ratio, plus the
+    /// compensation's and the excess's own growth while either
+    /// is still growing. The translation velocity handed to
+    /// the system is the finger's times this, or the picture
+    /// would be reported slower than it is plainly moving.
+    private var offscreenTranslationVelocityFactor: CGFloat = 1
+
+    /// The one release velocity both closing lines read — the
+    /// ordinary release and a pause taken back by swiping on —
+    /// so the two can never judge the same hand differently.
+    /// Only the last 30ms count, the touch-down sample never
+    /// does, and a hand with fewer than two samples in that
+    /// window, or under 8ms of span, let go from rest: the
+    /// old 60ms window, landing sample and all, read a light
+    /// swipe that had already stopped as still flicking home.
+    /// Signed as `currentVelocity` is: negative closing. The
+    /// velocity reported while dragging keeps its 60ms window;
+    /// only the release's decision reads this.
+    private func releaseDecisionVelocity(edge: LCEdgeSide, width: CGFloat,
+                                         releasePoint: CGPoint,
+                                         releaseTimestamp: TimeInterval) -> CGFloat {
+        var windowSamples = samples.filter {
+            releaseTimestamp - $0.time <= 0.03 && $0.time != startTimestamp
+        }
+        windowSamples.append((releaseTimestamp, releasePoint))
+        guard windowSamples.count >= 2,
+              let first = windowSamples.first, let last = windowSamples.last,
+              last.time - first.time >= 0.008 else { return 0 }
+        let outward: CGFloat = edge == .left ? 1 : -1
+        let dt = CGFloat(last.time - first.time)
+        return -((outward * (last.point.x - first.point.x) / dt) / width)
+            * shrinkPerWidth
+    }
     private var hasBegun = false
     private var currentTranslation: CGPoint = .zero
     /// The native pinch-dismiss targets, also called directly with the
@@ -2239,7 +2284,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// whole by the ordinary closing line:
     /// - a flick: at least 24 points past the pause AND the
     ///   ordinary flick velocity itself (the tuning's),
-    ///   about 520 points a second on a 402 phone). 24 is past
+    ///   about 724 points a second on a 402 phone). 24 is past
     ///   the dwell's own 16-point still radius and a lifting
     ///   finger's roll, so letting go briskly from the pause
     ///   cannot read as swiping on; a real flick across is
@@ -2253,11 +2298,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// - and either way the release must stand where the
     ///   ordinary line already closes (deep, or flick travel at
     ///   flick velocity), read with the ordinary release's own
-    ///   numbers: the same width, the same last-60ms samples
-    ///   with the release point in, the same formula. The
-    ///   samples are copied, not touched, so the ordinary
-    ///   release below re-reads them and finds exactly this
-    ///   velocity — a pause taken back here can only land in
+    ///   numbers: the same width and the shared release
+    ///   velocity (last 30ms, landing sample out). The samples
+    ///   are only read, not touched, so the ordinary release
+    ///   below re-reads them and finds exactly this velocity —
+    ///   a pause taken back here can only land in
     ///   its close (icon, or the cross-page shrink where the
     ///   icon is not on this page), never a spring-back.
     /// A pause taken deep is the case the relative mark exists
@@ -2276,17 +2321,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                                       travel: CGFloat) -> Bool {
         guard hasBegun, let window else { return false }
         let width = max(window.bounds.width, 320)
-        let outward: CGFloat = edge == .left ? 1 : -1
-        var velocity = currentVelocity
-        var windowSamples = samples
-        windowSamples.append((timestamp, point))
-        windowSamples.removeAll { timestamp - $0.time > 0.06 }
-        if let last = windowSamples.last, let first = windowSamples.first,
-           last.time - first.time > 0.008 {
-            let dt = CGFloat(last.time - first.time)
-            velocity = -((outward * (last.point.x - first.point.x) / dt) / width)
-                * shrinkPerWidth
-        }
+        let velocity = releaseDecisionVelocity(edge: edge, width: width,
+                                               releasePoint: point,
+                                               releaseTimestamp: timestamp)
         let delta = travel - armedTravel
         let closes = travel >= width * zoomTuning.deepCloseShare
             || (travel >= zoomTuning.flickTravelPoints
@@ -2800,8 +2837,15 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             let dt = CGFloat(last.time - first.time)
             let speed = outward / dt
             currentVelocity = -(speed / width) * shrinkPerWidth
-            currentTranslationVelocity = CGPoint(x: deltaX / dt,
-                                                 y: (last.point.y - first.point.y) / dt)
+            // Offscreen, the picture outruns the finger by the
+            // fitted factor horizontally and follows it at the
+            // follow ratio vertically; on screen, the finger's
+            // own velocity whole, exactly as before.
+            currentTranslationVelocity = zoomTuning.allowOffscreen
+                ? CGPoint(x: deltaX / dt * offscreenTranslationVelocityFactor,
+                          y: (last.point.y - first.point.y) / dt * zoomTuning.followRatio)
+                : CGPoint(x: deltaX / dt,
+                          y: (last.point.y - first.point.y) / dt)
         }
         if !hasBegun {
             hasBegun = true
@@ -2927,20 +2971,60 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // The follow ratio first, the fit after: past 1 the
         // picture simply reaches the parked margin sooner,
         // under 1 it trails the finger the whole way.
-        let dx = dx * zoomTuning.followRatio
-        let dy = dy * zoomTuning.followRatio
+        let follow = zoomTuning.followRatio
+        let dy = dy * follow
         let marginX = zoomTuning.margin(width: width)
         let minX = marginX - anchorX * (1 - scale)
         let maxX = (width - anchorX) * (1 - scale) - marginX
         let x: CGFloat
         if zoomTuning.allowOffscreen {
-            // Only the far side is let go: the screen may
-            // slide out past the rim it is heading for,
-            // while the starting side stays parked at the
-            // margin, so pulling back past the start still
-            // cannot carry it out the wrong way.
-            x = anchorX <= width / 2 ? max(dx, minX) : min(dx, maxX)
+            // Only the far side is let go, and it goes as the
+            // screen shrinks, not only as the finger travels:
+            // following the finger alone pinned the far edge
+            // at the rim (shrink and follow both 1.0, the far
+            // edge never left the glass however deep the pull).
+            // Two additions carry it out. The compensation
+            // repays what the shrink pulled in beyond the
+            // follow — shrinkPull less the followed travel,
+            // capped where the shrink itself stops at the
+            // minimum scale, so past there it stands and
+            // pulling back only ever retraces. The excess is
+            // half the shrink pull again, capped at 16% of
+            // the width: the plain out-the-far-side drift.
+            // The starting side stays parked at the margin
+            // either way, so pulling back past the start still
+            // cannot carry it out the wrong way, and every
+            // term grows or stands with the travel, so the
+            // picture never moves against the finger.
+            let outward: CGFloat = anchorX <= width / 2 ? 1 : -1
+            let rawTravel = max(0, outward * dx)
+            let shrinkTravel = min(rawTravel,
+                (1 - zoomTuning.minimumScale) * width / shrinkPerWidth)
+            let shrinkPull = shrinkTravel * shrinkPerWidth
+            let compensationCap = max(0, (1 - zoomTuning.minimumScale) * width
+                - follow * (1 - zoomTuning.minimumScale) * width / shrinkPerWidth)
+            let compensation = min(max(0, shrinkPull - follow * shrinkTravel),
+                                   compensationCap)
+            let excessCap = width * 0.16
+            let excess = min(0.5 * shrinkPull, excessCap)
+            let candidate = follow * dx + outward * (compensation + excess)
+            x = outward > 0 ? max(candidate, minX) : min(candidate, maxX)
+            // The picture's horizontal speed over the finger's,
+            // for the velocity reported beside this frame:
+            // each addition contributes its own growth while
+            // it is still growing and the shrink still runs.
+            var factor = follow
+            if scale > zoomTuning.minimumScale {
+                if shrinkPerWidth > follow && compensation < compensationCap {
+                    factor += shrinkPerWidth - follow
+                }
+                if excess < excessCap {
+                    factor += 0.5 * shrinkPerWidth
+                }
+            }
+            offscreenTranslationVelocityFactor = factor
         } else {
+            let dx = dx * follow
             x = minX <= maxX ? min(max(dx, minX), maxX) : (minX + maxX) / 2
         }
         let minY = -anchorY * (1 - scale)
@@ -3039,26 +3123,34 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // event: the same scale and fitted translation the
                 // drag itself would have reported there, centroid
                 // still on its edge at the height it landed.
-                // The hand's real release velocity, release point
-                // included and only the last ~60ms: averaging 100ms
-                // (landing included) diluted a flick to a drag, and
-                // the last moved event can be a frame stale.
+                currentScale = max(zoomTuning.minimumScale, 1 - travel / width * shrinkPerWidth)
+                currentTranslation = fittedTranslation(
+                    dx: dx, dy: dy, scale: currentScale,
+                    anchorX: anchorX(for: edge, width: width),
+                    anchorY: startPoint.y, width: width, height: height)
+                // The decision velocity is the shared one: last
+                // 30ms, landing sample out, rest where the hand
+                // had stopped (see `releaseDecisionVelocity`).
+                // The translation velocity the system is handed
+                // keeps the drag's own 60ms window, release point
+                // in, scaled by the fitted factor offscreen.
+                currentVelocity = releaseDecisionVelocity(
+                    edge: edge, width: width,
+                    releasePoint: latestPoint,
+                    releaseTimestamp: touch.timestamp)
+                releaseVelocity = currentVelocity
                 samples.append((touch.timestamp, latestPoint))
                 samples.removeAll { touch.timestamp - $0.time > 0.06 }
                 if let last = samples.last, let first = samples.first,
                    last.time - first.time > 0.008 {
                     let dt = CGFloat(last.time - first.time)
                     let deltaX = last.point.x - first.point.x
-                    currentVelocity = -((outward * deltaX / dt) / width) * shrinkPerWidth
-                    currentTranslationVelocity = CGPoint(x: deltaX / dt,
-                                                         y: (last.point.y - first.point.y) / dt)
-                    releaseVelocity = currentVelocity
+                    currentTranslationVelocity = zoomTuning.allowOffscreen
+                        ? CGPoint(x: deltaX / dt * offscreenTranslationVelocityFactor,
+                                  y: (last.point.y - first.point.y) / dt * zoomTuning.followRatio)
+                        : CGPoint(x: deltaX / dt,
+                                  y: (last.point.y - first.point.y) / dt)
                 }
-                currentScale = max(zoomTuning.minimumScale, 1 - travel / width * shrinkPerWidth)
-                currentTranslation = fittedTranslation(
-                    dx: dx, dy: dy, scale: currentScale,
-                    anchorX: anchorX(for: edge, width: width),
-                    anchorY: startPoint.y, width: width, height: height)
                 // The one line between closing and springing back, and
                 // it is the hand's, not the system's: a swipe that
                 // travelled this far and let go meant to go home, and

@@ -58,11 +58,15 @@ API_AVAILABLE(ios(17.0))
 /// What is left of the hold: a flag per scene saying it was sent
 /// home and not yet reopened, so frame syncs that arrive while it
 /// is home do not write foreground back on (see
-/// appSceneVC:didUpdateFromSettings:), and a generation so a
-/// stale release timer cannot lift a newer foreground mark.
-/// No door is intercepted; the flag answers nothing by itself.
+/// appSceneVC:didUpdateFromSettings:), a flag saying a foreground
+/// hold is standing over a swap — the delegate answers a
+/// deactivation diff that lands in that window with a foreground
+/// pin after the fact, since no door is intercepted to answer it
+/// inside its own update — and a generation so a stale release
+/// timer cannot lift a newer foreground mark.
 @interface LCSceneState : NSObject
 @property(nonatomic) BOOL backgroundHeld;
+@property(nonatomic) BOOL foregroundHoldActive;
 @property(nonatomic) NSUInteger foregroundGeneration;
 /// Last nonzero deactivation reasons a settings diff really
 /// carried, noted by the delegate path — the only reasons a
@@ -148,6 +152,7 @@ NSUInteger LCSceneHoldForeground(FBScene *scene) {
     NSUInteger generation;
     @synchronized(state) {
         state.backgroundHeld = NO;
+        state.foregroundHoldActive = YES;
         state.foregroundGeneration++;
         if(state.foregroundGeneration == 0) state.foregroundGeneration++;
         generation = state.foregroundGeneration;
@@ -169,6 +174,7 @@ NSUInteger LCSceneHoldDeactivated(FBScene *scene) {
     NSUInteger generation;
     @synchronized(state) {
         state.backgroundHeld = NO;
+        state.foregroundHoldActive = YES;
         state.foregroundGeneration++;
         if(state.foregroundGeneration == 0) state.foregroundGeneration++;
         generation = state.foregroundGeneration;
@@ -217,6 +223,7 @@ void LCSceneHoldBackground(FBScene *scene) {
     LCSceneState *state = LCSceneStateForScene(scene, YES);
     @synchronized(state) {
         state.backgroundHeld = YES;
+        state.foregroundHoldActive = NO;
         state.foregroundGeneration++;
         if(state.foregroundGeneration == 0) state.foregroundGeneration++;
     }
@@ -234,11 +241,18 @@ BOOL LCSceneIsBackgroundHeld(FBScene *scene) {
     @synchronized(state) { return state.backgroundHeld; }
 }
 
+BOOL LCSceneIsForegroundHoldActive(FBScene *scene) {
+    LCSceneState *state = LCSceneStateForScene(scene, NO);
+    if(!state) return NO;
+    @synchronized(state) { return state.foregroundHoldActive; }
+}
+
 BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation) {
     LCSceneState *state = LCSceneStateForScene(scene, NO);
     if(!state || generation == 0) return NO;
     @synchronized(state) {
         if(state.backgroundHeld || state.foregroundGeneration != generation) return NO;
+        state.foregroundHoldActive = NO;
         state.foregroundGeneration++;
         if(state.foregroundGeneration == 0) state.foregroundGeneration++;
     }
@@ -254,6 +268,7 @@ BOOL LCSceneClearHold(FBScene *scene) {
     @synchronized(state) {
         if(!state.backgroundHeld) return NO;
         state.backgroundHeld = NO;
+        state.foregroundHoldActive = NO;
         state.foregroundGeneration++;
         if(state.foregroundGeneration == 0) state.foregroundGeneration++;
     }

@@ -910,10 +910,11 @@ class AppInfoProvider {
                 // scheme the fresh launch is about to need.
                 passURLSchemeToView(targetView)
                 // A PiP window is a hidden one; only then is PiPManager even
-                // asked (its shared instance sets up an audio session, which
-                // the plain entrance also only reaches for a hidden window).
+                // asked, and asked without creating it: no instance yet is
+                // plainly not in picture in picture, and the first reopen
+                // must not pay for an audio session it never uses.
                 let inPiP = (targetView.isHidden || targetView.alpha < 0.1)
-                    && decorated.map { PiPManager.shared?.isPiP(withDecoratedVC: $0) } == true
+                    && decorated.map { PiPManager.lc_isPiP(withDecoratedVC: $0) } == true
                 if #available(iOS 18.0, *),
                    let decoratedVC = decorated,
                    decoratedVC.isMaximized, !inPiP,
@@ -980,10 +981,10 @@ class AppInfoProvider {
             view.layer.removeAllAnimations()
             view.isHidden = true
             view.transform = .identity
-            if let decoratedVC, let pipManager = PiPManager.shared,
-               pipManager.isPiP(withDecoratedVC: decoratedVC) {
+            if let decoratedVC,
+               PiPManager.lc_isPiP(withDecoratedVC: decoratedVC) {
                 bringViewToFront(view, in: window)
-                pipManager.stopPiP()
+                PiPManager.shared?.stopPiP()
                 return
             }
             if let decoratedVC {
