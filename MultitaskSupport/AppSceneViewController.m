@@ -54,6 +54,7 @@
 @property(nonatomic) NSString *sceneID;
 @property(nonatomic) NSExtension* extension;
 @property(nonatomic) bool isAppTerminationCleanUpCalled;
+@property(nonatomic) BOOL lcPresenterSetupFailed;
 @end
 
 @implementation AppSceneViewController
