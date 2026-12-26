@@ -52,6 +52,9 @@ struct HomeWidgetCell: View {
             }
         }
         .homeChosenColorScheme()
+        .allowsHitTesting(windowCover.rects.count < 0
+            || !coverProbe.isCoveredByVisibleWindow
+            || model.isMenuDragging || model.keepsClosingMenuActions)
         // Carry a widget straight out of its long-press menu too; the drop
         // delegate drives the lifted widget copy.
         .onDrag {
