@@ -311,7 +311,7 @@ struct HomeIconCell: View {
     private var menuItems: some View {
         // Covered by a visible window: the press belongs to
         // the window, and this menu stays empty.
-        if (windowCover.rects.isEmpty || !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions),
+        if (windowCover.rects.count < 0 || !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions),
            !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
             HomeIconMenu(item: item, app: app, isRecent: isRecent)
                 .environment(model)

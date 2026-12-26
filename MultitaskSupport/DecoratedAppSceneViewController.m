@@ -4019,36 +4019,25 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self lc_logSwitch:@"shrink-in-cover begin"];
     self.isWindowFrameTransitioning = YES;
     self.appSceneVC.shouldSkipDebounceOnce = YES;
-    // The picture shrinks, not the live window: animating
-    // the live frame re-armed the guest's 50ms size-sync
-    // debounce every frame, so the window shrank first and
-    // its content jumped after — the stutter and reload
-    // look. A snapshot transform is the compositor's alone;
-    // the live frame lands once, under the picture, and
-    // the guest syncs its size exactly once.
-    UIView *picture = [self.view snapshotViewAfterScreenUpdates:NO];
-    CGRect fromFrame = self.view.frame;
-    picture.frame = fromFrame;
-    picture.clipsToBounds = YES;
-    [cover.view addSubview:picture];
-    self.view.hidden = YES;
-    self.view.frame = frame;
-    self.view.layer.borderWidth = 1;
-    self.view.layer.cornerRadius = LCWindowCornerRadius;
-    [self updateWindowCornerMask];
-    [self.view layoutIfNeeded];
-    [self layoutTrafficLightsAnimated:NO];
-    CGFloat scaleX = fromFrame.size.width > 0 ? frame.size.width / fromFrame.size.width : 1;
-    CGFloat scaleY = fromFrame.size.height > 0 ? frame.size.height / fromFrame.size.height : 1;
+    // Official LiveContainer way: animate the live window
+    // frame, tell the guest its size inside the animation
+    // (updateSettings + layoutIfNeeded), debounce skipped
+    // once above so the sync is not a 50ms-late jump. No
+    // snapshot: a non-uniform snapshot transform stretches.
+    __weak typeof(self) weakSelf = self;
     [UIView animateWithDuration:0.3 delay:0
                         options:UIViewAnimationOptionCurveEaseOut
                      animations:^{
-        picture.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
-        picture.transform = CGAffineTransformMakeScale(scaleX, scaleY);
-        picture.layer.cornerRadius = LCWindowCornerRadius / MAX(scaleX, 0.01);
+        self.view.frame = frame;
+        self.view.layer.borderWidth = 1;
+        self.view.layer.cornerRadius = LCWindowCornerRadius;
+        [self updateWindowCornerMask];
+        [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+            [weakSelf applyWindowedInsetsToSettings:settings];
+        }];
+        [self.view layoutIfNeeded];
+        [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
-        [picture removeFromSuperview];
-        self.view.hidden = NO;
         self.isWindowFrameTransitioning = NO;
         self.view.frame = frame;
         [self lc_logSwitch:finished ? @"shrink-in-cover landed" : @"shrink-in-cover interrupted"];

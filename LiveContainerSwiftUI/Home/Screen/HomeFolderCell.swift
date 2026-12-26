@@ -140,7 +140,7 @@ struct HomeFolderCell: View {
             .environment(\.colorScheme, .dark)
             .background { LCWindowCoverProbeView(probe: coverProbe) }
             .contextMenu {
-                if (windowCover.rects.isEmpty || !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions),
+                if (windowCover.rects.count < 0 || !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions),
                    !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
                     HomeIconMenu(item: item, app: nil)
                 }

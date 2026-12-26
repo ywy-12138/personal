@@ -28,7 +28,7 @@ struct HomeSearchResult: View {
         .background { LCWindowCoverProbeView(probe: coverProbe) }
         .environment(\.colorScheme, .dark)
         .contextMenu {
-            if windowCover.rects.isEmpty || !coverProbe.isCoveredByVisibleWindow {
+            if windowCover.rects.count < 0 || !coverProbe.isCoveredByVisibleWindow {
                 HomeAppMenu(app: app, showsEditHomeScreen: false)
             }
         }

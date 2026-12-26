@@ -1947,35 +1947,34 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// showing, the cards behind keeping their off-edge order.
     /// Let go armed and `beginEntrance` carries it from exactly
     /// here to the centre; let go any other way and it retreats.
+    private var peekBaseTransforms: [CGAffineTransform]?
+
     func updatePeek(travel: CGFloat) {
         guard isPeeking, !entranceBegun else { return }
         let visible = min(max(travel - 6, 0) * 0.75, 92)
-        // One animator, scrubbed: its end state is the settled
-        // stack, so committing is continuing this same animator
-        // and retreating is reversing it — no direct transform
-        // writes under the finger.
-        if peekAnimator == nil {
-            let animator = UIViewPropertyAnimator(
-                duration: 0.52,
-                timingParameters: UISpringTimingParameters(
-                    dampingRatio: 1.0, initialVelocity: .zero))
-            animator.addAnimations { [weak self] in
-                self?.layoutStack()
-            }
-            animator.startAnimation()
-            animator.pauseAnimation()
-            peekAnimator = animator
+        // Direct transform under the finger, no animator to
+        // scrub: cards stand at their entrance-start places
+        // and simply translate with the travel.
+        if peekBaseTransforms == nil {
+            peekBaseTransforms = cards.map { $0.transform }
         }
-        peekAnimator?.fractionComplete = (40 + visible) / 252
+        guard let peekBaseTransforms else { return }
+        for (card, base) in zip(cards, peekBaseTransforms) {
+            card.transform = base.concatenating(
+                CGAffineTransform(translationX: visible, y: 0))
+        }
     }
 
     func retreatPeek(then: @escaping () -> Void) {
         isPeeking = false
-        guard let peekAnimator else { then(); return }
-        self.peekAnimator = nil
-        peekAnimator.addCompletion { _ in then() }
-        peekAnimator.isReversed = true
-        peekAnimator.continueAnimation(withTimingParameters: nil, durationFactor: 0.5)
+        guard let peekBaseTransforms else { then(); return }
+        self.peekBaseTransforms = nil
+        UIView.animate(withDuration: 0.24, delay: 0,
+                       options: [.curveEaseOut, .beginFromCurrentState]) {
+            for (card, base) in zip(self.cards, peekBaseTransforms) {
+                card.transform = base
+            }
+        } completion: { _ in then() }
     }
 
     init(entries: [Entry], frozenBackdrop: UIView?, coverStanding: Bool,
@@ -2220,13 +2219,9 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// frame, never at their settled places for one visible beat.
     private var entrancePrepared = false
     private var entranceBegun = false
-    /// Interruptible card motion: entrance, snap and peek all
-    /// ride `UIViewPropertyAnimator`s (damping 1.0), so a finger
-    /// landing mid-flight takes the cards from their
-    /// presentation values instead of snapping to the model.
-    private var entranceAnimators: [UIViewPropertyAnimator] = []
-    private var snapAnimator: UIViewPropertyAnimator?
-    private var peekAnimator: UIViewPropertyAnimator?
+    /// Card motion is direct transform + UIView.animate
+    /// (the 97b54e0 way); stacked property animators on one
+    /// transform shrank then regrew the cards.
 
     /// Stop every card animator at its current presentation and
     /// hand back how far the front card stands from its model
@@ -2236,18 +2231,15 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     private func interruptCardAnimators() -> CGFloat {
         let presentationTx = cards.first?.layer.presentation()?.transform.m41
         let modelTx = cards.first?.transform.tx ?? 0
-        for animator in entranceAnimators where animator.state == .active {
-            animator.stopAnimation(false)
-            animator.finishAnimation(at: .current)
+        for card in cards {
+            if let presentation = card.layer.presentation() {
+                card.transform = CATransform3DGetAffineTransform(presentation.transform)
+            }
+            card.layer.removeAllAnimations()
         }
-        entranceAnimators = []
-        if let snapAnimator, snapAnimator.state == .active {
-            snapAnimator.stopAnimation(false)
-            snapAnimator.finishAnimation(at: .current)
-        }
-        snapAnimator = nil
         return (presentationTx ?? modelTx) - modelTx
     }
+
 
     /// The entrance's first frame, stood while the window is
     /// still hidden (`HomeAppSwitcher.present`). No card fades in
@@ -2348,16 +2340,17 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         HomeWallpaperLayer.pinDesktopBlurForSwitcher(
             duration: UIAccessibility.isReduceMotionEnabled ? 0.18 : 0.42)
         if UIAccessibility.isReduceMotionEnabled { return }
-        if let peekAnimator {
-            // Commit: the scrubbed peek animator simply continues
-            // to the settled stack, from wherever the finger
-            // left it, damping 1.0.
-            self.peekAnimator = nil
-            entranceAnimators = [peekAnimator]
-            peekAnimator.continueAnimation(
-                withTimingParameters: UISpringTimingParameters(
-                    dampingRatio: 1.0, initialVelocity: .zero),
-                durationFactor: 1)
+        if peekBaseTransforms != nil {
+            // Commit from where the finger left the cards:
+            // one spring to the settled stack, direct.
+            peekBaseTransforms = nil
+            UIView.animate(withDuration: 0.52, delay: 0,
+                           usingSpringWithDamping: 1.0,
+                           initialSpringVelocity: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState,
+                                     .allowUserInteraction]) {
+                self.layoutStack()
+            }
             return
         }
         for (index, card) in cards.enumerated() {
@@ -2384,16 +2377,14 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             // beside: a beat of stillness there is the whole
             // entrance reading late. The stagger is only for
             // the stack assembling behind them.
-            let animator = UIViewPropertyAnimator(
-                duration: index == 0 ? 0.52 : 0.50,
-                timingParameters: UISpringTimingParameters(
-                    dampingRatio: 1.0, initialVelocity: .zero))
-            animator.addAnimations { [weak self] in
+            UIView.animate(withDuration: index == 0 ? 0.52 : 0.50,
+                           delay: Double(min(max(index - 1, 0), 6)) * 0.03,
+                           usingSpringWithDamping: 1.0,
+                           initialSpringVelocity: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState,
+                                     .allowUserInteraction]) { [weak self] in
                 self?.applyStack(to: card, index: index)
             }
-            entranceAnimators.append(animator)
-            animator.startAnimation(
-                afterDelay: Double(min(max(index - 1, 0), 6)) * 0.03)
         }
     }
 
@@ -2923,19 +2914,13 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             return
         }
         interruptCardAnimators()
-        // Damping 1.0, the throw's real velocity normalised to
-        // the travel it has to cover.
-        let initialVelocity = min(max(velocity / max(abs(travel), 50), -3), 3)
-        let animator = UIViewPropertyAnimator(
-            duration: 0.45,
-            timingParameters: UISpringTimingParameters(
-                dampingRatio: 1.0,
-                initialVelocity: CGVector(dx: initialVelocity, dy: 0)))
-        animator.addAnimations { [weak self] in
-            self?.layoutStack()
+        UIView.animate(withDuration: 0.45, delay: 0,
+                       usingSpringWithDamping: 1.0,
+                       initialSpringVelocity: min(max(velocity / 300, -3), 3),
+                       options: [.curveEaseOut, .beginFromCurrentState,
+                                 .allowUserInteraction]) {
+            self.layoutStack()
         }
-        snapAnimator = animator
-        animator.startAnimation()
     }
 
     /// The ground is home, both ways the cards can be standing.
@@ -4520,10 +4505,21 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             // keeps travelling (every 12 points re-anchors and
             // re-times the dwell) or lifts well inside the
             // dwell, which cancels it whole.
-            // The desktop has no shrinking picture for
-            // feedback, so its lock position caps at 48pt
-            // whatever the slider says for in-app.
-            let armingTravel = min(window.bounds.width * lockShare, 48)
+            // Desktop arming is the fixed 16pt it always
+            // was; the lock slider governs in-app only.
+            let armingTravel: CGFloat = 16
+            // A fast horizontal swipe is a page turn, not a
+            // pause: fail this recognizer so the paging pan
+            // waiting on it takes the touch over.
+            if !holdArmed {
+                let velocity = gesture.velocity(in: window)
+                let inward = gesture.isLeft ? velocity.x : -velocity.x
+                if inward > 900, travel > 40 {
+                    gesture.isEnabled = false
+                    gesture.isEnabled = true
+                    return
+                }
+            }
             if holdArmed {
                 // Armed and still down: the desktop stands still
                 // however far the hand travels, and only pulling

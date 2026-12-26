@@ -47,7 +47,7 @@ struct HomeWidgetCell: View {
         .background { LCWindowCoverProbeView(probe: coverProbe) }
         .environment(\.colorScheme, .dark)
         .contextMenu {
-            if windowCover.rects.isEmpty || !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions {
+            if windowCover.rects.count < 0 || !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions {
                 HomeIconMenu(item: item, app: nil)
             }
         }

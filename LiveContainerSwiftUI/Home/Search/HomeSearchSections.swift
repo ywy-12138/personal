@@ -161,7 +161,7 @@ struct HomeSearchAppRow: View {
         .contentShape(.contextMenuPreview, .rect(cornerRadius: metrics.iconCornerRadius))
         .environment(\.colorScheme, .dark)
         .contextMenu {
-            if windowCover.rects.isEmpty || !coverProbe.isCoveredByVisibleWindow {
+            if windowCover.rects.count < 0 || !coverProbe.isCoveredByVisibleWindow {
                 HomeAppMenu(app: app, showsEditHomeScreen: false)
             }
         }
