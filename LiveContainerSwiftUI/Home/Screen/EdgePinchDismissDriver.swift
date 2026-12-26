@@ -1,0 +1,1352 @@
+//
+//  EdgePinchDismissDriver.swift
+//  LiveContainerSwiftUI
+//
+
+import SwiftUI
+import UIKit
+import ObjectiveC
+import Darwin
+
+/// 左右边缘单指滑动，伪装成系统的“捏合缩小”：scale 从 1 递减、
+/// velocity 为负、中心点就是手指真实位置。它把系统的 `handlePinch:` 当作
+/// 自己的 target，所以缩放、跟手、松手回图标全部由系统原生 zoom 关闭交互完成。
+final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
+    /// Guest only: this window driver takes a touch only when a sensor
+    /// strip claimed it (`touch.view` is one of the two strips, which is
+    /// also what names the edge). Every other host touch — traffic lights,
+    /// the dock, the desktop under the cover — is ignored outright, so
+    /// moving the driver back to the window cannot widen what it claims.
+    /// False for Settings/Sources, where the touch's x decides, exactly as
+    /// it always has.
+    var claimsOnlyStrips = false
+    weak var leftStrip: LCEdgeSensorView?
+    weak var rightStrip: LCEdgeSensorView?
+    var isTrackingEnabled = true
+    /// Guest entrance only (see the mirror's `entranceInProgress`):
+    /// a touch on the window's own edge counts too, since the strips
+    /// are hidden with the live window inside the scaling cover.
+    var acceptsWindowEdges = false
+    /// Fired once when the edge swipe turns into a real gesture (before the
+    /// state change hands the system its first pinch), and again when the
+    /// finger leaves.
+    var onBegan: (() -> Void)?
+    /// Release progress (a share of the span) and velocity; (0, 0) when
+    /// the touch was cancelled rather than let go.
+    var onEnded: ((HomeEdgeReleaseOutcome, CGFloat) -> Void)?
+    /// The release crossed the commit line (see the mirror's
+    /// `onEdgeInteractionCommitted`): fired once, at the decision,
+    /// before the drive home or the ended that follows it.
+    var onCommitted: (() -> Void)?
+    /// A finger just landed on a strip: the owner's chance for one last,
+    /// surest scan for the system's dismissal interaction.
+    var onTouchBegan: ((UIWindow) -> Void)?
+    /// Guest: the mirror's cached edge-pan suppression, so a touch never
+    /// pays a whole-window scan for pans already known.
+    var onSuppressEdgePans: ((UIWindow) -> Void)?
+    /// A claimed finger left, or was abandoned, before the swipe
+    /// began (see the mirror's `onEdgeTouchAbandoned`).
+    var onTouchAbandoned: (() -> Void)?
+    /// The swipe held still well in (see the mirror's
+    /// `onEdgeInteractionHeld`): true when the switcher took the
+    /// screen, and this driver is cancelled under it.
+    var onHold: ((CGFloat) -> Bool)?
+    var onHoldArmedMoved: ((CGFloat, CGRect?) -> Void)?
+    /// The release committed home, offered to the owner first
+    /// with the held geometry (see the mirror's
+    /// `onEdgeCrossPageClose`): true only when the icon is not
+    /// on the page showing and the owner took the close whole.
+    var onCrossPageClose: ((CGRect?) -> Bool)?
+    /// Somebody really answers that hold. Separate from `onHold`,
+    /// which the mirror always installs: without this an app's
+    /// settings would dwell, be refused, and log a switcher that
+    /// was never offered the screen.
+    var holdSupported = false
+    var diagnosticLabel = "settings"
+    /// The system's pinch targets are on this driver — logged at every
+    /// claimed touch and every began, so a device log separates "no
+    /// system interaction was ever copied" from "copied, and it did not
+    /// follow the finger".
+    var pinchTargetsInstalled = false
+    weak var driverWindow: UIWindow?
+    /// The system zoom-dismiss recognizer this driver feeds when a single
+    /// finger swipes in from an edge. While our edge swipe owns the gesture
+    /// it is paused, so a second finger landing later (a pinch started from an
+    /// edge) cannot also drive the same interaction and leave an enlarged
+    /// ghost layer.
+    weak var systemPinch: UIGestureRecognizer?
+    var trackedTouch: UITouch?
+    /// A finger is on this driver right now, swipe begun or not. The
+    /// mirror must never add the system's pinch targets in this state
+    /// (see `attempt`).
+    var isTrackingTouch: Bool { trackedTouch != nil }
+    var startPoint: CGPoint = .zero
+    var latestPoint: CGPoint = .zero
+    /// The point reported to the native pinch-dismiss interaction while the
+    /// edge swipe is driving it: the far side of the screen from the edge
+    /// being pulled from, so the whole screen shrinks toward the direction
+    /// the finger is travelling (left→right swipe shrinks and drifts right,
+    /// right→left shrinks and drifts left) instead of collapsing around the
+    /// finger/center. Not all the way at the opposite edge: pinning the very
+    /// edge kept that side from shrinking at all, so 0.78 leaves it moving a
+    /// little too while the near side leads.
+    var reportedPoint: CGPoint = .zero
+    /// Pivot the shrink on the edge the swipe starts from. With a shrink of
+    /// one screen-width the fitted translation then equals the finger travel
+    /// for the entire swipe, keeping the leading edge under the finger and
+    /// the far edge pinned inside the screen, instead of the translation
+    /// saturating a sixth of the way across.
+    func anchorX(for edge: LCEdgeSide, width: CGFloat) -> CGFloat {
+        // One pivot for guest and Settings: the very edge. Settings
+        // has always reported x = 0 / width and is accepted on
+        // device, so a centroid on the rim cannot be what ran the
+        // guest's picture to the corner -- the guest's clamp to 12
+        // was twelve points *safer* than the working path. Every
+        // guest-only correction below went the same way (frozen
+        // centroid y, re-based start, capped travel, capped
+        // velocity, flipped velocity sign): device frames showed
+        // them all producing smooth, sane numbers while the picture
+        // still ran off, so none of them was the cause and none is
+        // kept. The driver math is now Settings' verbatim; the only
+        // guest difference left is touch arbitration (the strips),
+        // which decides whose finger this is, never what is reported.
+        edge == .left ? 0 : width
+    }
+    /// Drive diagnostics, guest and Settings in the same format,
+    /// buffered and written as one line when the
+    /// finger leaves: `LCNavLog` opens, writes and closes a file per
+    /// call, and a line per frame would stall the very gesture it is
+    /// measuring. Frames and getter callers, both capped.
+    /// One frame's diagnostic numbers, kept raw: formatting the line
+    /// (`String(format:)` over twenty values) ran on every frame of the
+    /// gesture being measured. The numbers are formatted in
+    /// `diagFlush`'s async block instead, into the identical line.
+    struct DiagFrame {
+        var index: Int
+        var state: Int
+        var scale: CGFloat
+        var translation: CGPoint
+        var converted: CGPoint
+        var presentedFrame: CGRect
+        var hostFrame: CGRect
+        var reported: CGPoint
+        var velocity: CGFloat
+        var travel: CGFloat
+        var point: CGPoint
+
+        var line: String {
+            String(
+                format: "f%d st=%d s=%.3f t=(%.1f,%.1f) tc=(%.1f,%.1f) pf=(%.0f,%.0f,%.0f,%.0f) hf=(%.0f,%.0f,%.0f,%.0f) c=(%.0f,%.0f) v=%.2f travel=%.0f x=%.0f y=%.0f",
+                index, state, scale,
+                translation.x, translation.y,
+                converted.x, converted.y,
+                presentedFrame.origin.x, presentedFrame.origin.y,
+                presentedFrame.width, presentedFrame.height,
+                hostFrame.origin.x, hostFrame.origin.y,
+                hostFrame.width, hostFrame.height,
+                reported.x, reported.y, velocity,
+                travel, point.x, point.y)
+        }
+    }
+    var diagFrames: [DiagFrame] = []
+    var diagGetters: [(kind: String, view: String, near: UInt, far: UInt)] = []
+
+    @inline(never)
+    func diagRecordGetter(_ kind: String, view: UIView?) {
+        guard hasBegun, diagGetters.count < 8 else { return }
+        // Return addresses only, resolved at flush: `callStackSymbols`
+        // symbolicates the whole stack here, mid-gesture. Two frames
+        // up is the getter's caller on one path and the getter itself
+        // on the other (`translation` passes through `translation(in:)`),
+        // so both are kept and the log can tell.
+        let stack = Thread.callStackReturnAddresses
+        diagGetters.append((kind,
+                            view.map { NSStringFromClass(type(of: $0)) } ?? "nil",
+                            stack.count > 2 ? stack[2].uintValue : 0,
+                            stack.count > 3 ? stack[3].uintValue : 0))
+    }
+
+    func diagFlush(_ label: String) {
+        guard !diagFrames.isEmpty || !diagGetters.isEmpty else {
+            diagFrames = []; diagGetters = []; return
+        }
+        // Symbolication and the synchronous log write happen
+        // after this turn: on the hold-release path this ran
+        // between the cards being stood and their entrance
+        // starting, a beat of main-thread work the release
+        // paid for before anything moved. The arrays are
+        // taken whole here, so nothing is lost or mixed
+        // with the next gesture's.
+        let frames = diagFrames
+        let pendingGetters = diagGetters
+        let owner = diagnosticLabel
+        diagFrames = []
+        diagGetters = []
+        DispatchQueue.main.async {
+            func symbol(_ address: UInt) -> String {
+                guard address != 0, let pointer = UnsafeRawPointer(bitPattern: address) else { return "-" }
+                var info = Dl_info()
+                guard dladdr(pointer, &info) != 0, let name = info.dli_sname else {
+                    return String(format: "%#lx", address)
+                }
+                return String(cString: name)
+            }
+            let getters = pendingGetters.map {
+                "\($0.kind)[view=\($0.view) \(symbol($0.near)) <- \(symbol($0.far))]"
+            }.joined(separator: " ")
+            LCNavLog("[LCNav] %@ drive %@: %@ || getters: %@", owner, label,
+                     frames.map(\.line).joined(separator: " | "),
+                     getters.isEmpty ? "none" : getters)
+        }
+    }
+    /// View whose flipped coordinate space the native zoom interaction reads
+    /// translation in.
+    weak var coordinateView: UIView?
+    var hasLocation = false
+    var startTimestamp: TimeInterval = 0
+    var startEdge: LCEdgeSide?
+    /// This touch landed on the right rim of Settings > Apps while
+    /// the system's section index of letters stood there (see
+    /// `AppsSectionIndexEdge`): the rim was claimed wider for it,
+    /// the delegate arbitrates it by the public answers there,
+    /// and `touchesMoved` asks it for the ordinary page's angle
+    /// alone, so a tap on a letter or a scrub down the letters
+    /// is the index's, and a swipe across is the driver's.
+    var startOverSectionIndex = false
+    /// The same fact for the delegate, which UIKit asks while
+    /// this touch is live and which answers by
+    /// `AppsSectionIndexEdge`'s arbitration only then.
+    var isOverSectionIndex: Bool { startOverSectionIndex }
+    /// The letters are showing, and this is Settings' own driver:
+    /// named as well as counted, so a Settings kept alive for the
+    /// cards can never lend its wide rim to Sources or an app's
+    /// settings if its disappear was never called.
+    var appsSectionIndexShowing: Bool {
+        guard !claimsOnlyStrips, diagnosticLabel == "settings" else { return false }
+        if AppsSectionIndexEdge.isShowing { return true }
+        // The appear/disappear counter is not the only witness,
+        // and on device (2026-12-21, right edge of Apps still
+        // hard to swipe home after the wide rim shipped) it
+        // cannot be trusted as one: Settings is a kept hosting
+        // controller parked parent-to-parent in no window
+        // (`HomeBuiltInScreenKeepAlive`), its graph taken out of
+        // the window and stood back whole, and SwiftUI promises
+        // a graph in that state no balanced appear/disappear --
+        // the same unpromise that lost the navigation stack
+        // itself. A counter left at zero loses the wide rim AND
+        // `canBePrevented` together, which is the index eating
+        // the edge exactly as it did before either existed. So
+        // where Settings stands is asked of the data that
+        // already answers it for the reopen: the typed path says
+        // Apps, and the stack is two deep -- three is an app's
+        // settings pushed over the letters, which keeps the
+        // ordinary rim whole. Asked at touch-down and at
+        // arbitration only, and only when the counter already
+        // said no; nothing per frame, nothing standing.
+        guard #available(iOS 26.0, *),
+              SettingsNavigationStore.shared.path.last == .apps,
+              let window else { return false }
+        return HomeNativeZoomMirror.navigationDepth(in: window) == 2
+    }
+    /// One refused section-index touch, measured for one log line
+    /// when it leaves: the furthest inboard it ever got, the
+    /// vertical travel standing beside that frame, and how many
+    /// moved events the driver was actually offered. Together
+    /// they separate the three ways this edge can still fail --
+    /// no moves at all (the touch never reached the window
+    /// driver, or was cancelled out from under it), moves that
+    /// never travelled (a tap), and travel the angle refused.
+    var indexDiagMaxInboard: CGFloat = 0
+    var indexDiagDyAtMax: CGFloat = 0
+    var indexDiagMoves = 0
+    /// What this index touch landed on, and the chain recognizers
+    /// stopped when it plainly came across (see
+    /// `AppsSectionIndexEdge`): restored whole in `clearTracking`,
+    /// the one door every exit of a touch already goes through —
+    /// ended, cancelled, reset, abandoned, cards — so no path can
+    /// leave the list's own recognizers off.
+    weak var indexHitView: UIView?
+    var indexStoppedRecognizers: [UIGestureRecognizer] = []
+
+    func logSectionIndexRefusal(_ how: String) {
+        guard startOverSectionIndex, !hasBegun else { return }
+        LCNavLog("[LCNav] apps index right edge REFUSED how=%@ startX=%.0f moves=%d maxInboard=%.0f dyAtMax=%.0f state=%d",
+                 how, startPoint.x, indexDiagMoves,
+                 indexDiagMaxInboard, indexDiagDyAtMax, state.rawValue)
+    }
+    var samples: [(time: TimeInterval, point: CGPoint)] = []
+    var currentScale: CGFloat = 1
+    var currentVelocity: CGFloat = 0
+    /// Finger velocity in window points/second, sign and all: a left-edge
+    /// swipe moving right reports +x. This used to be derived in
+    /// `velocityInView` from the pinch velocity, which is negative while
+    /// closing on EITHER edge -- so the left edge told the system the
+    /// picture was flying back toward the rim at the very moment it was
+    /// deciding whether to finish the dismissal.
+    var currentTranslationVelocity: CGPoint = .zero
+    /// Shrink per screen-width of travel. 1.0 pinned the far edge but put
+    /// the system's finish line (scale ~0.5) past mid-screen, so even a
+    /// fast swipe that let go at a third sprang back. 1.4 reaches that
+    /// scale at about a third of the width; the leading edge still sits
+    /// exactly under the finger (translation is the raw travel, inside
+    /// the fitted room), the far edge only gives back 0.4 of the travel,
+    /// and a short pull (under ~15% of the width, scale >0.79) still
+    /// springs back.
+    /// The tuning this touch rides, read where it lands (see
+    /// `HomeZoomAnimationSettings`): a slider moved mid-swipe
+    /// could only make the picture jump under the finger.
+    var zoomTuning = HomeZoomAnimationSettings.defaults
+    var shrinkPerWidth: CGFloat { zoomTuning.shrinkPerWidth }
+
+    /// A pinch velocity as the commit lines were tuned against
+    /// it, through the default shrink. The hand that closes is
+    /// the same hand whatever the slider says, so slowing the
+    /// shrink must not quietly demand a harder flick; what the
+    /// system is handed stays the real velocity of the picture
+    /// it is actually holding.
+    func decisionVelocity(_ velocity: CGFloat) -> CGFloat {
+        velocity * HomeZoomAnimationSettings.defaultShrinkPerWidth / shrinkPerWidth
+    }
+    var hasBegun = false
+    var currentTranslation: CGPoint = .zero
+    /// The native pinch-dismiss targets, also called directly with the
+    /// changed updates of a release completion (see below), which run
+    /// after the finger has left and so cannot ride a touch event.
+    var systemTargets: [(target: AnyObject, action: Selector)] = []
+
+    /// A committed release the hand did not carry far enough, being
+    /// driven the rest of the way.
+    /// While one stands, this recognizer is still mid-gesture as far
+    /// as the system is concerned: the tracked touch is kept, new
+    /// touches are turned away, and `reset` leaves the values alone.
+    struct ReleaseCompletion {
+        let edge: LCEdgeSide
+        let width: CGFloat
+        let height: CGFloat
+        /// Outward travel at release, and the travel being driven to.
+        let startTravel: CGFloat
+        let targetTravel: CGFloat
+        /// The hand's vertical offset at release, held: the screen
+        /// keeps the height it was let go at while it shrinks, the
+        /// fitted room under it only growing.
+        let dy: CGFloat
+        let startedAt: TimeInterval
+        let duration: TimeInterval
+        /// What the owner is told when the gesture really ends.
+        let progress: CGFloat
+        let releaseVelocity: CGFloat
+    }
+    var releaseCompletion: ReleaseCompletion?
+    var releaseDisplayLink: CADisplayLink?
+
+    var window: UIWindow? {
+        (view as? UIWindow) ?? view?.window ?? driverWindow
+    }
+
+    func clearTracking() {
+        trackedTouch = nil
+        samples.removeAll()
+        // The letters' chain back exactly as it stood, whichever
+        // exit this was; only what we stopped, never a recognizer
+        // that was already off.
+        for recognizer in indexStoppedRecognizers { recognizer.isEnabled = true }
+        indexStoppedRecognizers = []
+        indexHitView = nil
+    }
+
+    // MARK: The hold that opens the app switcher
+
+    /// A pause well into an edge swipe, iOS's own: swipe fast
+    /// or let go and the swipe is exactly the accepted one — same
+    /// math, same commit line, same velocities, nothing below
+    /// touches any of it — but travel in and hold still and the
+    /// cards come up instead. The dwell is read off the finger
+    /// alone, at the end of `touchesMoved`, after the system has
+    /// already been handed that frame unchanged.
+    ///
+    /// Armed only past 18% of the width (clamped to 64...120
+    /// points, so a small screen is not asked for a proportionally
+    /// longer pull than a large one), disarmed again inside 14% —
+    /// the gap is hysteresis, so a finger resting near the line
+    /// does not arm and disarm by trembling. Still means inside 12
+    /// points of where the timer was set for the dwell:
+    /// leaving that radius re-anchors and re-times it, so a drag
+    /// travelling at any real speed never fires mid-travel, however
+    /// long it takes, and only a hand that actually stopped does.
+    /// Both edges, guest and built-in screen alike, read this one
+    /// number. It was 0.45, then 0.25, and 0.25 still read as a
+    /// wait on device: the timer only starts at the last
+    /// re-anchor (every 16 points of travel re-times it), so a
+    /// hand easing to a stop pays its deceleration AND the whole
+    /// timer after it. 0.17 puts the felt pause after the hand
+    /// actually stops at about that, at the stated cost that a
+    /// crawl slower than the 16-point radius per pause (under
+    /// about 94 points a second) counts as stopped. A quick
+    /// swipe is untouched either way: it travels far faster than
+    /// the radius, re-anchoring as it goes, or lifts well inside
+    /// the timer, which cancels it whole.
+    /// The number itself is the tuning's `holdDuration`, read
+    /// where the touch landed; the desktop's own edge, in
+    /// HomeAppSwitcher, reads the same tuning where its pan
+    /// begins, so the two doors dwell alike.
+    var dwellWork: DispatchWorkItem?
+    var dwellGeneration = 0
+    var dwellAnchor: CGPoint?
+    /// This touch may dwell at all, decided where it landed: for
+    /// a guest, a strip claimed it, outside the entrance; for a
+    /// built-in screen, this driver claimed an edge at all (its
+    /// left already refused a pushed page). Decided then and not
+    /// re-read, so a swipe that began mid-entrance cannot become
+    /// eligible when the entrance lands under it.
+    var holdEligibleThisTouch = false
+    /// The switcher refused this touch once (no cards to show, no
+    /// window to show them for): the swipe is unlocked whole and
+    /// not asked again under the same finger, or a hand resting
+    /// there would re-ask every half second.
+    var holdDeclinedThisTouch = false
+    /// The switcher took the screen. Sticky for this driver's whole
+    /// life on purpose: the cover it drove is torn down under the
+    /// cards and this driver removed with it, and until then no
+    /// finger — the one still down, a second one landing on a
+    /// strip through the cards' shield, one arriving after UIKit
+    /// resets the cancelled recognizer — may drive the picture
+    /// under the cards or report an ended for a gesture the
+    /// switcher owns.
+    var holdConsumed = false
+    /// The pause happened and was answered in the hand alone:
+    /// one light tap, nothing on the glass moved, the picture
+    /// still the finger's whole. The cards are for the release
+    /// — let go still armed and the picture springs from where
+    /// the hand held it to its card. Two hands take the pause
+    /// back first, as iOS's own gesture reads them: pulling
+    /// back inside the disarming line, and carrying on across
+    /// plainly — a flick or a long haul past where the pause
+    /// armed, let go still meaning home (see
+    /// `holdTakenBackBySwipe`). Either way the swipe is simply
+    /// the accepted one again. (The cards rising at the pause
+    /// itself, picture growing and stack spreading under a
+    /// finger still down, is what the device refused.)
+    var holdArmed = false
+    /// The scale the hand last held while armed, kept apart from
+    /// `currentScale`: UIKit may move this recognizer's state on
+    /// (ended, failed, reset under the finger) and `reset` puts
+    /// `currentScale` back to 1, but the cards must still start
+    /// from the picture the hand was actually holding.
+    var armedScale: CGFloat = 1
+    /// Where the pause armed, outward travel and all: the one
+    /// mark a hand carrying on across is measured from, never
+    /// the rim — a pause taken deep and let go from rest is
+    /// past every absolute closing line and is still the cards,
+    /// so only what the hand did AFTER the haptic may take the
+    /// pause back. Written in `fireHold`, read only while
+    /// `holdArmed` stands, so no exit has to clear it.
+    var armedTravel: CGFloat = 0
+    /// The ordinary release's closing line, named once because
+    /// two readers must never drift apart: the release itself,
+    /// and the armed pause asking whether the hand that carried
+    /// on would really close there. A pause may only be taken
+    /// back into a close this line already commits — never into
+    /// a spring-back nobody asked for.
+    /// The line's numbers are the tuning's, read where the
+    /// touch landed (see `HomeZoomAnimationSettings` for the
+    /// defaults they replace).
+
+    /// Never the entrance (`acceptsWindowEdges` is the mirror's
+    /// `entranceInProgress`, mirrored in), and only while somebody
+    /// really answers the hold — a guest cover, or Settings/Sources
+    /// on a phone. Which touches were eligible was decided where
+    /// they landed; nothing here widens that.
+    var holdEnabled: Bool {
+        holdSupported && !acceptsWindowEdges && holdEligibleThisTouch
+            && !holdDeclinedThisTouch && onHold != nil
+    }
+
+
+    /// While the section index of Settings > Apps shows, nothing
+    /// but the system's own pinch may prevent this driver. The
+    /// index recognises at touch-down; this driver, on purpose,
+    /// not for 45ms — and the delegate's simultaneous recognition
+    /// alone did not keep it standing on device, where the right
+    /// edge of that one page simply never swiped. Scoped to that
+    /// page whole: a guest's strips, every other Settings page and
+    /// Sources arbitrate exactly as they always have, and the
+    /// system pinch keeps its exclusivity everywhere, this page
+    /// included (two drivers on one zoom interaction is the
+    /// enlarged ghost the delegate exists to refuse).
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool {
+        if appsSectionIndexShowing,
+           preventingGestureRecognizer !== systemPinch {
+            return false
+        }
+        return super.canBePrevented(by: preventingGestureRecognizer)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        // 不调用 super：单指捏合会被系统判失败，这里自己驱动状态。
+        // A release is still being driven to its close: a finger
+        // landing inside those few frames is landing on a cover that
+        // is already leaving, and must not restart the driver under it.
+        if releaseCompletion != nil {
+            for touch in touches { ignore(touch, for: event) }
+            return
+        }
+        // The cards stand over this cover and it is being torn down
+        // under them: no new finger drives it meanwhile.
+        if holdConsumed {
+            for touch in touches { ignore(touch, for: event) }
+            return
+        }
+        guard let window else { return }
+        zoomTuning = HomeZoomAnimationSettings.tuning
+        guard isTrackingEnabled else {
+            // The entrance is still running. The strip has claimed the
+            // touch, so nothing else gets it either; it simply does not
+            // become a dismissal the system is still growing.
+            if claimsOnlyStrips { for touch in touches { ignore(touch, for: event) } }
+            return
+        }
+        let touch: UITouch
+        var entranceEdge: LCEdgeSide?
+        if claimsOnlyStrips {
+            guard trackedTouch == nil else {
+                for other in touches { ignore(other, for: event) }
+                return
+            }
+            if let claimed = touches.first(where: { stripEdge(for: $0) != nil }) {
+                touch = claimed
+            } else if acceptsWindowEdges,
+                      let claimed = touches.first(where: { windowEdge(for: $0, in: window) != nil }) {
+                // Mid-entrance: the cover is a scaling picture, the
+                // live window and its strips hidden inside it, so
+                // this touch landed on the transition container or
+                // the desktop showing around the picture. The driver
+                // is on the window and is offered it like any other
+                // host touch — the same door Settings' opening is
+                // interrupted through. Whether the system's pinch
+                // dismissal exists yet decides only follow-finger
+                // versus the release fallback's animated close.
+                touch = claimed
+                entranceEdge = windowEdge(for: claimed, in: window)
+            } else {
+                for other in touches { ignore(other, for: event) }
+                return
+            }
+            for other in touches where other !== touch { ignore(other, for: event) }
+        } else {
+            guard let first = touches.first else { return }
+            touch = first
+        }
+        guard let point = point(of: touch) else { return }
+        if !claimsOnlyStrips {
+            // 真正的双指捏合必须交给系统自己的捏合识别器：已经在跟踪一根
+            // 手指时来了第二根，还没开始驱动就悄悄让给系统（已经开始则继续
+            // 跟第一根，绝不能 cancel 让画面跳回）；同时落下多根、或系统捏合
+            // 已在驱动，同样放弃。Guest 不走这里：条带只认领一根手指，场景
+            // 里的触摸根本到不了宿主。
+            if trackedTouch != nil {
+                if !hasBegun { abandonBeforeDriving() }
+                return
+            }
+            if touches.count > 1 || (event.allTouches?.count ?? 0) > 1 {
+                abandonBeforeDriving()
+                return
+            }
+            if let systemPinch, systemPinch.numberOfTouches > 1
+                || systemPinch.state == .began || systemPinch.state == .changed {
+                abandonBeforeDriving()
+                return
+            }
+        }
+        latestPoint = point
+        reportedPoint = point
+        hasLocation = true
+        startOverSectionIndex = false
+        indexHitView = nil
+        indexDiagMaxInboard = 0
+        indexDiagDyAtMax = 0
+        indexDiagMoves = 0
+        if claimsOnlyStrips {
+            // A sensor strip claimed it: its hit test already arbitrated
+            // this touch (left unless the guest is confirmed able to go
+            // back, right always), so the edge is known and no position or
+            // host-navigation check applies. One last scan, now that the
+            // presentation has certainly settled, then the system's own
+            // zoom edge pans back off — exactly matched, pinch untouched —
+            // before this touch can be arbitrated against them. If no pinch
+            // was ever found the release fallback still closes the cover,
+            // so a native pan left on would only be a second driver.
+            guard let edge = stripEdge(for: touch) ?? entranceEdge else { return }
+            // Suppression before the snapshot and the pinch scan: both
+            // are slow, and a system dismissal gesture still enabled
+            // through them has that much longer to claim this touch
+            // before our driver, 45ms behind on purpose, ever begins.
+            // Always the mirror's: suppression walks this cover's
+            // ancestor chain only, which only the mirror knows.
+            onSuppressEdgePans?(window)
+            onTouchBegan?(window)
+            startEdge = edge
+        } else {
+            let width = window.bounds.width
+            let edgeWidth: CGFloat = 34
+            if point.x <= edgeWidth {
+                if HomeNativeZoomMirror.hasPushedNavigation(in: window) { return }
+                // 左缘手指刚落下就再压一次系统左缘 pan，防止它晚到抢手势。
+                HomeNativeZoomMirror.disableNativeLeftEdgePans(in: window)
+                startEdge = .left
+            } else if point.x >= width - (appsSectionIndexShowing
+                                            ? AppsSectionIndexEdge.claimWidth
+                                            : edgeWidth) {
+                // The letters of Settings > Apps, when they show,
+                // stand inboard of the ordinary rim and their touch
+                // target further inboard still, so the rim claimed
+                // here covers that target whole — and the touch is
+                // marked, so only a swipe across ever
+                // takes it from the index (see `AppsSectionIndexEdge`).
+                startEdge = .right
+                // The wide rim above is the letters' witnesses';
+                // the arbitration bypass is wider on purpose — any
+                // Settings right edge while the typed path says
+                // Apps — so a counter left at zero by a parked
+                // hierarchy, or a depth read off some other stack
+                // in this window, cannot leave the fix unentered,
+                // which is how earlier rounds changed nothing on
+                // device. An app's settings pushed over Apps gets
+                // it too, harmlessly: the gate is the ordinary
+                // page's own, and the chain is only stopped once a
+                // hand has plainly come across, then restored.
+                startOverSectionIndex = appsSectionIndexShowing
+                    || (diagnosticLabel == "settings"
+                        && SettingsNavigationStore.shared.path.last == .apps)
+                if startOverSectionIndex, let hitView = touch.view {
+                    indexHitView = hitView
+                    // Arbitration for this touch is the delegate's
+                    // public answers (see `AppsSectionIndexEdge`),
+                    // given while `startOverSectionIndex` stands;
+                    // nothing is installed or modified here. The
+                    // chain line says who was already driving.
+                    LCNavLog("[LCNav] apps index touch-down chain: %@",
+                             AppsSectionIndexEdge.describedChain(over: hitView))
+                }
+            } else {
+                return
+            }
+        }
+        // One line per claimed edge swipe, so a device log says which edge
+        // the driver actually took, whether the window driver was offered
+        // the strip's touch at all, and whether the system's targets are
+        // on it by then.
+        // `hit` names who the touch landed on — on Settings > Apps
+        // the system's own index view, by its real class — so one
+        // device log separates "the driver was never offered the
+        // letters' touch" from "offered it, and out-arbitrated".
+        LCNavLog("[LCNav] driver touchesBegan edge=%@ guest=%@ x=%.0f pinchTargets=%@ index=%@ hit=%@",
+              startEdge == .left ? "left" : "right", claimsOnlyStrips ? "yes" : "no",
+              point.x, pinchTargetsInstalled ? "installed" : "MISSING",
+              startOverSectionIndex ? "yes" : "no",
+              touch.view.map { NSStringFromClass(type(of: $0)) } ?? "none")
+        trackedTouch = touch
+        startPoint = point
+        startTimestamp = touch.timestamp
+        let startWidth = max(window.bounds.width, 320)
+        diagFrames = []
+        diagGetters = []
+        let anchorX = anchorX(for: startEdge ?? .left, width: startWidth)
+        reportedPoint = CGPoint(x: anchorX, y: point.y)
+        samples = [(touch.timestamp, point)]
+        hasBegun = false
+        currentScale = 1
+        currentVelocity = 0
+        currentTranslation = .zero
+        cancelDwell()
+        holdArmed = false
+        holdDeclinedThisTouch = false
+        // Either edge, and the levels come free from who claimed
+        // this touch. A guest's left strip only claims at level 1
+        // (its gate, and the window hiding it when the guest can
+        // go back), its right strip always claims; Settings'
+        // driver refused a pushed page's left edge above and took
+        // its right at any level. So a left pause at level 2+
+        // cannot reach here — that finger is the back swipe's,
+        // never tracked — and a right pause can, at any level.
+        // The entrance is out whole: a cover still growing has no
+        // settled picture to card, and its window-edge touch is
+        // not a strip's. No haptic anywhere in this driver: the
+        // switcher taps once, when its cards really stand.
+        holdEligibleThisTouch = holdSupported && !acceptsWindowEdges
+            && (!claimsOnlyStrips || stripEdge(for: touch) != nil)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        // The switcher owns this finger now; the picture under the
+        // cards is springing back on the system's own, and a moved
+        // frame fed into a cancelled recognizer could only fight it.
+        if holdConsumed { return }
+        // 只跟着开始跟踪的那根手指，别的手指移动一律忽略。
+        guard let tracked = touches.first(where: { $0 === trackedTouch }),
+              let window, let edge = startEdge else { return }
+        let touch = tracked
+        guard let point = point(of: touch) else { return }
+        latestPoint = point
+        let time = touch.timestamp
+        let dx = point.x - startPoint.x
+        let dy = point.y - startPoint.y
+        let width = max(window.bounds.width, 320)
+        let height = max(window.bounds.height, 320)
+        let anchorX = anchorX(for: edge, width: width)
+        // The centroid never moves for the whole swipe: the edge the
+        // finger came from, at the height it landed. On device the
+        // interaction plainly anchors on the centroid it is handed at
+        // began and does not re-read it while changing — mirroring the
+        // finger's vertical offset into the centroid (with translation
+        // y cleared) left the shrunken screen unable to move up or
+        // down at all, however far the hand travelled. Vertical
+        // following therefore belongs in the translation, the one
+        // input proven to move the picture (see `fittedTranslation`),
+        // and a centroid that stays put is also the fixed pivot that
+        // translation is fitted against.
+        reportedPoint = CGPoint(x: anchorX, y: startPoint.y)
+
+        let isHorizontal: Bool
+        switch edge {
+        case .right:
+            // Over the section index, the ANGLE is the ordinary
+            // page's own again, and that is the fix, not a
+            // loosening for its own sake. The first version asked
+            // 12 points and |dx| > 1.1|dy| CUMULATIVE from
+            // touch-down -- and cumulative is what made it hard
+            // on device (2026-12-21): a thumb leaving the right
+            // rim travels an arc, down or up as it comes across,
+            // and any swipe steeper than about 42 degrees, or one
+            // whose first frames slid a little along the letters
+            // before turning across, could travel the whole
+            // screen without the ratio ever coming true, because
+            // the early vertical is never given back. The
+            // ordinary pages prove 0.8 daily against a vertical
+            // scroll on this very rim, and a scrub down the
+            // letters is that scroll: its dy grows by hundreds
+            // while its inboard drift stays a thumb's few points,
+            // so the same angle refuses it whole. The inboard
+            // slop this page used to ask on top (8 points, 3 on
+            // the outermost 18) is gone: it was the last way this
+            // rim differed from an ordinary page's in the hand,
+            // and the audit that found the veto and the failure
+            // requirement (see `AppsSectionIndexEdge`) left it
+            // with nothing to protect — a letter tapped moves
+            // less than the ordinary 3, exactly as a row tapped
+            // at any other rim does. What stays is the arc's
+            // rescue: 28 points plainly inboard at better than
+            // 0.55 of the vertical is a hand coming across however
+            // it started -- a scrub that drifted 28 inboard has
+            // travelled far past 51 down the letters by then and
+            // still refuses. Until one of these is true the index
+            // is never touched, delayed or required to fail, so
+            // its scrub and haptics stay the system's whole.
+            if startOverSectionIndex {
+                if !hasBegun {
+                    indexDiagMoves += 1
+                    if -dx > indexDiagMaxInboard {
+                        indexDiagMaxInboard = -dx
+                        indexDiagDyAtMax = dy
+                    }
+                }
+                isHorizontal = (dx < -3 && abs(dx) > abs(dy) * 0.8)
+                    || (dx < -28 && abs(dx) > abs(dy) * 0.55)
+            } else {
+                isHorizontal = dx < -3 && abs(dx) > abs(dy) * 0.8
+            }
+        case .left:
+            isHorizontal = dx > 3 && abs(dx) > abs(dy) * 0.8
+        }
+        if !isHorizontal, !hasBegun {
+            currentTranslation = CGPoint(x: dx * zoomTuning.followRatio,
+                                         y: dy * zoomTuning.followRatio)
+            return
+        }
+        // Once begun, every move is driven, horizontal or not. This
+        // gate used to return here for a begun swipe too, values
+        // updated but no changed ever dispatched, so the moment the
+        // hand travelled more up or down than across — exactly the
+        // move that should carry the shrunken screen with it — the
+        // system simply stopped hearing from the finger. Pulling
+        // back toward the edge was silenced the same way, freezing
+        // the scale wherever the last horizontal frame left it
+        // instead of growing the screen back to full.
+
+        if !hasBegun {
+            // 还没开始驱动系统前，如果第二根手指也在场就是双指捏合，安静放弃。
+            if (event.allTouches?.count ?? 0) > 1 {
+                abandonBeforeDriving()
+                return
+            }
+            if let systemPinch, systemPinch.numberOfTouches > 1
+                || systemPinch.state == .began || systemPinch.state == .changed {
+                abandonBeforeDriving()
+                return
+            }
+            // 边缘按住至少 45ms（或已明显横滑）才接管：双指捏合的第二根
+            // 手指几乎总是 20–40ms 内落下的，这样永远不会先启动再被抢走
+            // 造成系统关闭交互跳一下。
+            let travelNow = abs(dx)
+            // Guest waits behind the same gate: no second finger can
+            // land over a strip, but the gate also shapes the first
+            // frame the system sees, and Settings' shape is the one
+            // proven on device.
+            // Over the letters, 10 points of already-angled
+            // travel is intent enough to not wait the pinch gate
+            // out: the index recognised at touch-down, and every
+            // frame spent still-possible is a frame arbitration
+            // can still take. Ordinary pages and the guest keep
+            // 16 whole.
+            if time - startTimestamp < 0.045
+                && travelNow < (startOverSectionIndex ? 10 : 16) {
+                currentTranslation = CGPoint(x: dx * zoomTuning.followRatio,
+                                         y: dy * zoomTuning.followRatio)
+                return
+            }
+        }
+
+        samples.append((time, point))
+        samples.removeAll { time - $0.time > 0.06 }
+
+        // Outward only, signed by the edge: identical to `abs(dx)` for
+        // every frame of a swipe heading across, but a hand pulled
+        // back past where it landed now reads as no travel and a
+        // scale of 1, instead of shrinking the screen again on the
+        // wrong side of its own starting point.
+        let travel = max(0, edge == .left ? dx : -dx)
+        // Constant, modest shrink: the screen follows the finger through the
+        // translation, and the pivot adds a steady fraction of opposite-side
+        // drift for the whole swipe.
+        currentScale = max(zoomTuning.minimumScale, 1 - travel / width * shrinkPerWidth)
+        // The system applies the shrink around the pivot and then adds the
+        // translation. Left unbounded, translation + pivot push the whole
+        // screen off the display halfway through a long swipe, which also
+        // made the release bounce. Fit the translation to the remaining room
+        // so even the smallest style stays wholly on screen, pinned near the
+        // far side, while still following the finger as far as it can.
+        currentTranslation = fittedTranslation(
+            dx: dx,
+            dy: dy,
+            scale: currentScale,
+            anchorX: anchorX, anchorY: startPoint.y,
+            width: width, height: height)
+        if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
+            // Signed by the swipe direction so pulling back toward the edge
+            // reports opening velocity and can cancel the dismissal.
+            let deltaX = last.point.x - first.point.x
+            let outward = edge == .left ? deltaX : -deltaX
+            let dt = CGFloat(last.time - first.time)
+            let speed = outward / dt
+            currentVelocity = -(speed / width) * shrinkPerWidth
+            currentTranslationVelocity = CGPoint(x: deltaX / dt,
+                                                 y: (last.point.y - first.point.y) / dt)
+        }
+        if !hasBegun {
+            hasBegun = true
+            // The dismissal gives the presenting root back; the
+            // one live blur layer is re-placed over it at the
+            // hand's first move, where the setting allows, and
+            // follows it into the system's transition container,
+            // so the screen shrinks over a blurred desktop.
+            if HomeWallpaperLayer.zoomBlurEnabled {
+                HomeWallpaperLayer.setDesktopBlur(true, duration: 0.18)
+            } else {
+                // Clear and in place from the first move, so a
+                // pause haptic can blur gradually instead of
+                // inserting a layer and animating it in one
+                // breath, which landed whole in one frame.
+                HomeWallpaperLayer.warmDesktopBlur()
+            }
+            LCNavLog("[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f",
+                  edge == .left ? "left" : "right",
+                  pinchTargetsInstalled ? "installed" : "MISSING",
+                  state.rawValue, currentScale)
+            onBegan?()
+            // Began carries the finger's real scale, translation and
+            // velocity, guest and Settings alike. The guest used to
+            // report an identity began (scale 1, no translation) and
+            // flush the transaction here, on the theory that its
+            // same-event hierarchy swap needed settling before the
+            // system anchored — on device the first left swipe still
+            // ran to the top-left, and it left the guest the only
+            // path whose first frame the system could not read a
+            // dismissal from at all (a real pinch that has not moved
+            // is also a dismissal that has not started, and whatever
+            // the interaction lazily builds on its first began was
+            // built from that). The swap itself now happens whole at
+            // touch-down (see LCZoomSnapshotViewController), so this
+            // event changes nothing in the hierarchy, exactly as
+            // Settings' began never has, and there is nothing left
+            // to flush or to disguise.
+            if startOverSectionIndex, let indexHitView {
+                // The hand has plainly come across, and only now:
+                // the letters' chain stopped for the rest of this
+                // touch, so a failure requirement held by any of
+                // it cannot keep this driver in `.possible`, and
+                // the list stops scrubbing under the picture (see
+                // `AppsSectionIndexEdge`). Restored in
+                // `clearTracking`, every exit alike.
+                indexStoppedRecognizers = AppsSectionIndexEdge.stopCompetingRecognizers(
+                    over: indexHitView, driver: self,
+                    systemPinch: systemPinch, event: event)
+            }
+            if state == .possible { state = .began }
+            if startOverSectionIndex {
+                // The line that convicts whatever is left: began
+                // (1) is the swipe working, failed (5) a veto
+                // still standing somewhere, possible (0) a
+                // requirement still holding — never again a
+                // driver silently `hasBegun` over a dead state.
+                LCNavLog("[LCNav] apps index driver state after began=%d moves=%d maxInboard=%.0f",
+                         state.rawValue, indexDiagMoves, indexDiagMaxInboard)
+            }
+        } else if state == .began || state == .changed {
+            state = .changed
+        }
+        if diagFrames.count < 12 {
+            // tc is what bare `translation` hands the system -- the
+            // fitted vector converted through `coordinateView` -- so
+            // one log compares guest against Settings on the input
+            // that used to diverge, not just on our own numbers.
+            // Converted inline: `translation(in:)` would record a
+            // diagnostic getter call of our own making.
+            let converted: CGPoint = {
+                guard let coordinateView, coordinateView !== window else { return currentTranslation }
+                let origin = window.convert(CGPoint.zero, to: coordinateView)
+                let moved = window.convert(currentTranslation, to: coordinateView)
+                return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
+            }()
+            // pf/hf: where the presented view and its hosting
+            // superview really are in the window as this frame is
+            // handed over (the previous frame's result) — the
+            // picture's own geometry beside the inputs, so one log
+            // says outright whether the system is placing it where
+            // the inputs put it or anchoring it somewhere else.
+            let presentedFrame = coordinateView.map { $0.convert($0.bounds, to: window) } ?? .zero
+            let hostFrame = coordinateView?.superview.map { $0.convert($0.bounds, to: window) } ?? .zero
+            diagFrames.append(DiagFrame(
+                index: diagFrames.count, state: state.rawValue, scale: currentScale,
+                translation: currentTranslation, converted: converted,
+                presentedFrame: presentedFrame, hostFrame: hostFrame,
+                reported: reportedPoint, velocity: currentVelocity,
+                travel: travel, point: point))
+        }
+        // Last, after the system has this frame whole: the dwell
+        // reads the finger and changes nothing it was handed.
+        updateDwell(point: point, travel: travel, width: width)
+    }
+
+    /// Translation that keeps the scaled screen inside the display:
+    /// horizontally with a small margin, vertically the finger's own
+    /// `dy`, whole, until the shrunken screen's top or bottom would
+    /// leave the display. That is the system's own pinch behaviour —
+    /// the content under the centroid travels with the hand — with
+    /// the room to travel growing exactly as the screen shrinks, and
+    /// no extra attenuation: `translation(in:)` already converts
+    /// this window-space vector through `coordinateView`, the same
+    /// conversion the accepted horizontal following rides, so up and
+    /// down match across in sign and size by construction.
+    ///
+    /// `anchorY` must be the fixed pivot the interaction anchored on
+    /// at began (`startPoint.y`), never the finger's current height.
+    /// Fitting against the moving finger is what ran the screen
+    /// backwards on device: every point the hand moved down raised
+    /// the anchor, which shrank the room below by that point times
+    /// `1 - scale`, so past the clamp the reported y *fell* as the
+    /// finger descended. Clearing y and mirroring the centroid
+    /// instead only traded backwards for frozen, because the
+    /// centroid is not re-read while changing. No vertical margin,
+    /// unlike x: the bounds then always contain zero, so a purely
+    /// horizontal swipe reports y = 0 at every scale and the screen
+    /// never drifts toward the middle on its own.
+    func fittedTranslation(dx: CGFloat, dy: CGFloat, scale: CGFloat,
+                                   anchorX: CGFloat, anchorY: CGFloat,
+                                   width: CGFloat, height: CGFloat) -> CGPoint {
+        // The follow ratio first, the fit after: past 1 the
+        // picture simply reaches the parked margin sooner,
+        // under 1 it trails the finger the whole way.
+        let dx = dx * zoomTuning.followRatio
+        let dy = dy * zoomTuning.followRatio
+        let marginX = zoomTuning.margin(width: width)
+        let minX = marginX - anchorX * (1 - scale)
+        let maxX = (width - anchorX) * (1 - scale) - marginX
+        let x: CGFloat
+        if zoomTuning.allowOffscreen {
+            // Only the far side is let go: the screen may
+            // slide out past the rim it is heading for,
+            // while the starting side stays parked at the
+            // margin, so pulling back past the start still
+            // cannot carry it out the wrong way.
+            x = anchorX <= width / 2 ? max(dx, minX) : min(dx, maxX)
+        } else {
+            x = minX <= maxX ? min(max(dx, minX), maxX) : (minX + maxX) / 2
+        }
+        let minY = -anchorY * (1 - scale)
+        let maxY = (height - anchorY) * (1 - scale)
+        let y = min(max(dy, minY), maxY)
+        return CGPoint(x: x, y: y)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        // A finger we never tracked (e.g. a second finger during an already
+        // committed edge swipe) lifting must not finish the gesture.
+        guard let touch = touches.first(where: { $0 === trackedTouch }) else { return }
+        cancelDwell(reason: "finger lifted")
+        if holdConsumed {
+            // Let go over the cards: cleared, and nothing reported.
+            // An ended here would settle the cover as a spring-back
+            // or a close under a teardown already running.
+            hasBegun = false
+            clearTracking()
+            releaseSystemPinchIfNeeded()
+            return
+        }
+        if holdArmed {
+            // The release point read for two questions only —
+            // did the hand plainly pull back to the rim in a
+            // final frame no moved event carried, or carry on
+            // across past the pause meaning home (see
+            // `holdTakenBackBySwipe`) — never into the geometry:
+            // the cards start from the last frame the hand
+            // actually held. Anything else, a still lift or a
+            // slight drift either way, is the cards. A refusal
+            // falls through to the ordinary release below, whole.
+            if let edge = startEdge, let point = point(of: touch) {
+                let travel = edge == .left ? point.x - startPoint.x : startPoint.x - point.x
+                if travel < 10 {
+                    holdArmed = false
+                    HomeWallpaperLayer.restoreDesktopBlurForCover()
+                    HomeAppSwitcher.cancelPrewarmedWindow()
+                    LCNavLog("[LCNav] %@ hold cancelled at release: back on the rim travel=%.0f",
+                             diagnosticLabel, travel)
+                } else if holdTakenBackBySwipe(edge: edge, point: point,
+                                               timestamp: touch.timestamp,
+                                               travel: travel) {
+                    // Home, through the ordinary release below,
+                    // whole — its close is guaranteed by the gate
+                    // that just read its own line. The warmed
+                    // window goes and the status bar the haptic
+                    // faded comes back with it (the one door,
+                    // `cancelPrewarmedWindow`); the blur is NOT
+                    // restored here, because that close fades it
+                    // out on the dismissal's own clock a breath
+                    // later, and asking it up or down first could
+                    // only restart or shorten that fade. The
+                    // held rect the owner noted while armed is
+                    // simply never asked for — the next pause
+                    // overwrites it where it arms.
+                    holdArmed = false
+                    HomeAppSwitcher.cancelPrewarmedWindow()
+                }
+            }
+            if commitHoldOnRelease(source: "ended") {
+                hasBegun = false
+                diagFlush("hold-release")
+                clearTracking()
+                releaseSystemPinchIfNeeded()
+                return
+            }
+        }
+        if let point = point(of: touch) {
+            latestPoint = point
+        }
+        // `hasBegun` alone, never the recognizer's state besides: a state
+        // the system had already moved on (failed, reset under the finger)
+        // used to swallow the release whole, leaving the guest cover with
+        // an unsettled interaction, a hidden live scene and no fallback.
+        if hasBegun {
+            // The guest cover's own measure of the swipe, taken before
+            // anything below touches the velocity: progress over the
+            // span its fallback was tuned against, and the hand's real
+            // release velocity.
+            var outcome: HomeEdgeReleaseOutcome = .springBack
+            var releaseVelocity = currentVelocity
+            var crossPageTook = false
+            if let window, let edge = startEdge {
+                let width = max(window.bounds.width, 320)
+                let height = max(window.bounds.height, 320)
+                let dx = latestPoint.x - startPoint.x
+                let dy = latestPoint.y - startPoint.y
+                let outward: CGFloat = edge == .left ? 1 : -1
+                // Outward, signed, as in touchesMoved: a hand pulled
+                // back to the edge it came from has travelled nothing,
+                // whatever side of its landing point it stops on.
+                let travel = max(0, outward * dx)
+                // The natural values where the finger actually left,
+                // which a fast hand can be a frame past its last moved
+                // event: the same scale and fitted translation the
+                // drag itself would have reported there, centroid
+                // still on its edge at the height it landed.
+                // The hand's real release velocity, release point
+                // included and only the last ~60ms: averaging 100ms
+                // (landing included) diluted a flick to a drag, and
+                // the last moved event can be a frame stale.
+                samples.append((touch.timestamp, latestPoint))
+                samples.removeAll { touch.timestamp - $0.time > 0.06 }
+                if let last = samples.last, let first = samples.first,
+                   last.time - first.time > 0.008 {
+                    let dt = CGFloat(last.time - first.time)
+                    let deltaX = last.point.x - first.point.x
+                    currentVelocity = -((outward * deltaX / dt) / width) * shrinkPerWidth
+                    currentTranslationVelocity = CGPoint(x: deltaX / dt,
+                                                         y: (last.point.y - first.point.y) / dt)
+                    releaseVelocity = currentVelocity
+                }
+                currentScale = max(zoomTuning.minimumScale, 1 - travel / width * shrinkPerWidth)
+                currentTranslation = fittedTranslation(
+                    dx: dx, dy: dy, scale: currentScale,
+                    anchorX: anchorX(for: edge, width: width),
+                    anchorY: startPoint.y, width: width, height: height)
+                // The one line between closing and springing back, and
+                // it is the hand's, not the system's: a swipe that
+                // travelled this far and let go meant to go home, and
+                // one pulled back inside it meant to stay. Twelve
+                // points is past a landing finger's wander and well
+                // inside the smallest deliberate swipe; because it is
+                // read off the travel at release, dragging halfway
+                // across and back to the edge springs back to full
+                // screen exactly as before, guest resuming with it.
+                // About a third of the width, or a real flick: with
+                // the 1.4 shrink that is scale ~0.53 or a closing
+                // velocity the system finishes from. No synthetic
+                // release drive any more -- direct handler calls
+                // after the finger left only delayed the ended by
+                // up to a quarter second while the system watched a
+                // parked recognizer, and fast swipes sprang back.
+                let deep = travel >= width * zoomTuning.deepCloseShare
+                let committed = deep
+                    || (travel >= zoomTuning.flickTravelPoints
+                        && decisionVelocity(currentVelocity) <= -zoomTuning.flickVelocity)
+                if committed {
+                    outcome = deep ? .deepClose : .flickClose
+                    // Home for good: the blurred desktop clears
+                    // on the dismissal's own clock, so the icon
+                    // lands on the sharp desktop. A spring-back
+                    // leaves it standing, as the cover does.
+                    HomeWallpaperLayer.setDesktopBlur(false, duration: 0.45)
+                    // Home, but perhaps not to an icon on this
+                    // glass: the owner is asked once, with the
+                    // geometry the hand just left the picture at,
+                    // and only a plain cross-page answer takes
+                    // the close from the system. Everything else
+                    // — the icon here, in the dock, in a folder,
+                    // nobody sure — falls through to the accepted
+                    // close below, mathematics untouched.
+                    crossPageTook = onCrossPageClose?(heldRect()) == true
+                    if crossPageTook {
+                        LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f decision=cross-page-shrink-fade",
+                                 diagnosticLabel, edge == .left ? "left" : "right",
+                                 travel, currentScale)
+                    } else {
+                        onCommitted?()
+                        currentVelocity = min(currentVelocity, -2.5)
+                        LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f tv=(%.0f,%.0f) decision=close-now",
+                                 diagnosticLabel, edge == .left ? "left" : "right",
+                                 travel, currentScale, currentVelocity,
+                                 currentTranslationVelocity.x, currentTranslationVelocity.y)
+                    }
+                } else {
+                    outcome = .springBack
+                    LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f decision=spring-back",
+                             diagnosticLabel, edge == .left ? "left" : "right",
+                             travel, currentScale, currentVelocity)
+                }
+            } else {
+                reportedPoint = latestPoint
+            }
+            if crossPageTook {
+                // As an accepted pause: the owner's picture
+                // committed to the render server first, then
+                // this driver cancelled at rest, so the system
+                // springs the hidden cover back unseen rather
+                // than flying it to another page, and no ended
+                // is reported for a finger the owner now owns.
+                CATransaction.flush()
+                currentVelocity = 0
+                currentTranslationVelocity = .zero
+                if state == .began || state == .changed { state = .cancelled }
+                hasBegun = false
+                diagFlush("cross-page")
+                clearTracking()
+                releaseSystemPinchIfNeeded()
+                return
+            }
+            if outcome == .springBack {
+                // A cancellation at rest, exactly as an accepted
+                // pause hands the system: an `ended` carrying the
+                // hand's real closing velocity and a shrunken
+                // scale left the system's own threshold free to
+                // finish a swipe this driver had just kept --
+                // one decision, made above, and the system is
+                // told that one. It springs the picture back
+                // from rest, as it does under the cards.
+                currentVelocity = 0
+                currentTranslationVelocity = .zero
+                if state == .began || state == .changed { state = .cancelled }
+            } else if state == .began || state == .changed {
+                state = .ended
+            }
+            hasBegun = false
+            onEnded?(outcome, releaseVelocity)
+        } else {
+            // A tap, or a hold that never swiped: the swap armed at
+            // touch-down goes back before anything else reads state.
+            logSectionIndexRefusal("ended")
+            onTouchAbandoned?()
+        }
+        diagFlush("ended")
+        clearTracking()
+        releaseSystemPinchIfNeeded()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        // The tracked finger already lifted and its release is being
+        // driven home; a bystander touch cancelling now does not get
+        // to cancel a close the hand already committed to.
+        if releaseCompletion != nil { return }
+        if claimsOnlyStrips, let trackedTouch, !touches.contains(trackedTouch) { return }
+        cancelDwell(reason: "touch cancelled")
+        // A cancelled touch is a lifted one for an armed pause:
+        // the system taking the finger (its own interaction
+        // settling, a recognizer above cancelling) must not be
+        // one more door the cards are swallowed through. Only a
+        // refusal falls through to the ordinary cancelled below.
+        if commitHoldOnRelease(source: "cancelled") {
+            hasBegun = false
+            clearTracking()
+            releaseSystemPinchIfNeeded()
+            return
+        }
+        if holdConsumed {
+            hasBegun = false
+            clearTracking()
+            releaseSystemPinchIfNeeded()
+            return
+        }
+        if hasBegun {
+            if state == .began || state == .changed { state = .cancelled }
+            hasBegun = false
+            onEnded?(.springBack, 0)
+        } else if trackedTouch != nil {
+            // Cancelled before ever beginning, over the letters:
+            // the one line that convicts arbitration outright if
+            // it is arbitration, moves and all.
+            logSectionIndexRefusal("cancelled")
+            onTouchAbandoned?()
+        }
+        diagFlush("cancelled")
+        clearTracking()
+        releaseSystemPinchIfNeeded()
+    }
+
+    override func reset() {
+        // Mid-completion the values are the gesture: a reset here
+        // (UIKit tidying up after the last touch left, say) must not
+        // hand the interaction scale 1 and no translation halfway
+        // through its close. The completion clears itself before it
+        // ends the gesture, so the reset that follows a real ended
+        // runs whole.
+        if releaseCompletion != nil { return }
+        super.reset()
+        cancelDwell()
+        // An armed pause stands through the reset, and is
+        // committed a runloop later if no ended/cancelled ever
+        // came for it: reset is UIKit tidying a terminal
+        // recognizer, and clearing the flag here was a second way
+        // a felt pause could vanish before any release path read
+        // it. The ordinary paths clear it in the commit itself,
+        // so this breath then finds nothing; a new touch clears
+        // it where it lands. A refusal here still settles the
+        // owner, whom no release ever told.
+        if holdArmed {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.holdArmed else { return }
+                if !self.commitHoldOnRelease(source: "reset-fallback") {
+                    self.onEnded?(.springBack, 0)
+                }
+            }
+        }
+        // `holdConsumed` stands through the reset UIKit runs after
+        // the hold's own cancelled: this driver dies with its cover
+        // under the cards, and must not come back eligible first.
+        diagFlush("reset")
+        clearTracking()
+        hasBegun = false
+        currentScale = 1
+        currentVelocity = 0
+        currentTranslation = .zero
+        startEdge = nil
+        releaseSystemPinchIfNeeded()
+    }
+
+    override var scale: CGFloat {
+        get { currentScale }
+        set { currentScale = newValue }
+    }
+
+    // `_UITransformGestureRecognizer` 的 handlePinch: 会读取 translation / rotation
+    // 等组合手势属性；补上这些 selector，避免 unrecognized selector 崩溃。
+    @objc var translation: CGPoint {
+        get { translation(in: coordinateView) }
+        set { currentTranslation = newValue }
+    }
+
+    @objc func translationInView(_ view: UIView?) -> CGPoint {
+        translation(in: view)
+    }
+
+    /// Reports the translation in the requested view's coordinate space. The
+    /// SwiftUI-hosted Settings/Sources view is vertically flipped, so returning
+    /// the window-space y directly made the zoomed screen move opposite the
+    /// finger vertically while horizontal movement stayed correct.
+    func translation(in view: UIView?) -> CGPoint {
+        diagRecordGetter("translation", view: view)
+        guard let window, let view, view !== window else { return currentTranslation }
+        let origin = window.convert(CGPoint.zero, to: view)
+        let moved = window.convert(currentTranslation, to: view)
+        return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
+    }
+
+    @objc func setTranslation(_ translation: CGPoint, in view: UIView?) {
+        currentTranslation = translation
+    }
+
+    @objc var rotation: CGFloat {
+        get { 0 }
+        set { _ = newValue }
+    }
+
+    @objc func velocityInView(_ view: UIView?) -> CGPoint {
+        // The finger's own velocity, correct sign per edge, converted
+        // through the requested view like the translation is.
+        guard let window, let view, view !== window else { return currentTranslationVelocity }
+        let origin = window.convert(CGPoint.zero, to: view)
+        let moved = window.convert(currentTranslationVelocity, to: view)
+        return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
+    }
+
+    override var velocity: CGFloat {
+        get { currentVelocity }
+    }
+
+    override var numberOfTouches: Int {
+        get { trackedTouch != nil ? 2 : 0 }
+    }
+
+    override func location(ofTouch touchIndex: Int, in view: UIView?) -> CGPoint {
+        // 和 3.8.88 一样：只要收到过触摸，结束时也持续返回最后的手指位置。
+        // 松手后系统收尾动画仍会读取这个位置来决定图标落点，结束后清掉
+        // 就会退回 super（0,0 左上角），让缩回图标的动画变得很别扭。
+        diagRecordGetter("locationOfTouch", view: view)
+        guard hasLocation, let window else { return super.location(ofTouch: touchIndex, in: view) }
+        guard let view, view !== window else { return reportedPoint }
+        return window.convert(reportedPoint, to: view)
+    }
+
+    override func location(in view: UIView?) -> CGPoint {
+        diagRecordGetter("location", view: view)
+        guard hasLocation, let window else { return super.location(in: view) }
+        guard let view, view !== window else { return reportedPoint }
+        return window.convert(reportedPoint, to: view)
+    }
+}

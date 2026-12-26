@@ -1,0 +1,187 @@
+//
+//  HomeNativeZoomHost.swift
+//  LiveContainerSwiftUI
+//
+
+import SwiftUI
+import UIKit
+import ObjectiveC
+import Darwin
+
+/// 允许边缘驱动与滚动/导航等其它识别器同时识别，避免手势途中被抢而取消回弹；
+/// 但绝不允许它和系统真正的双指捏合关闭识别器同时驱动同一个 zoom 关闭交互
+/// （两者同时驱动会让缩放互相叠加，出现放大虚影）。边缘单指一旦开始驱动，
+/// 后落下的第二根手指不会再唤醒系统捏合，松手时也不会触发系统取消回弹。
+final class EdgePinchGestureDelegate: NSObject, UIGestureRecognizerDelegate {
+    /// The driver this delegate speaks for, whichever side of
+    /// the question UIKit puts it on.
+    func driver(in pair: (UIGestureRecognizer, UIGestureRecognizer))
+        -> EdgePinchDismissDriver? {
+        (pair.0 as? EdgePinchDismissDriver) ?? (pair.1 as? EdgePinchDismissDriver)
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Over the section index the answer is
+        // `AppsSectionIndexEdge`'s; everywhere else it is the
+        // ordinary yes it has always been.
+        if let driver = gestureRecognizer as? EdgePinchDismissDriver,
+           driver.isOverSectionIndex {
+            return AppsSectionIndexEdge.driverShouldBegin()
+        }
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        if let driver = driver(in: (gestureRecognizer, otherGestureRecognizer)),
+           driver.isOverSectionIndex {
+            // The letters' arbitration: simultaneous with the
+            // index and the scroll pan, never with the system's
+            // own pinch (see `AppsSectionIndexEdge`).
+            let other = gestureRecognizer === driver
+                ? otherGestureRecognizer : gestureRecognizer
+            return AppsSectionIndexEdge.shouldRecognizeSimultaneously(
+                with: other, systemPinch: driver.systemPinch)
+        }
+        if let driver = gestureRecognizer as? EdgePinchDismissDriver,
+           let systemPinch = driver.systemPinch, systemPinch === otherGestureRecognizer {
+            return false
+        }
+        if let driver = otherGestureRecognizer as? EdgePinchDismissDriver,
+           let systemPinch = driver.systemPinch, systemPinch === gestureRecognizer {
+            return false
+        }
+        return true
+    }
+
+    /// No failure requirement in either direction over the
+    /// letters: the driver does not wait for the index to
+    /// fail, and the index may not require the driver to fail
+    /// first (see `AppsSectionIndexEdge`). Off that rim the
+    /// answers are the defaults they have always been, so no
+    /// other page's arbitration changes.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let driver = driver(in: (gestureRecognizer, otherGestureRecognizer)),
+              driver.isOverSectionIndex else { return false }
+        let other = gestureRecognizer === driver
+            ? otherGestureRecognizer : gestureRecognizer
+        return AppsSectionIndexEdge.shouldRequireFailure(
+            of: other, systemPinch: driver.systemPinch)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let driver = driver(in: (gestureRecognizer, otherGestureRecognizer)),
+              driver.isOverSectionIndex else { return false }
+        let other = gestureRecognizer === driver
+            ? otherGestureRecognizer : gestureRecognizer
+        return AppsSectionIndexEdge.shouldBeRequiredToFail(
+            by: other, systemPinch: driver.systemPinch)
+    }
+}
+
+/// SwiftUI bridge that installs the edge driver on the presented
+/// Settings/Sources screen.
+@MainActor
+struct HomeNativeZoomHost: UIViewRepresentable {
+    let enabled: Bool
+    var diagnosticLabel = "settings"
+    /// The edge pause that opens the cards, for a screen that has
+    /// a card to open them from (Settings/Sources on a phone);
+    /// nil leaves the driver never dwelling, as before.
+    var onHold: ((CGFloat) -> Bool)? = nil
+    var onHoldArmedMoved: ((CGFloat, CGRect?) -> Void)? = nil
+    var onCrossPageClose: ((CGRect?) -> Bool)? = nil
+    /// Who was presented and in which window, each time the host
+    /// attaches: the card session's way to the view it pictures
+    /// and the coordinator it waits on, neither of which SwiftUI
+    /// hands the screen itself.
+    var onInstall: ((UIViewController?, UIWindow) -> Void)? = nil
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> HostView {
+        let view = HostView()
+        view.coordinator = context.coordinator
+        context.coordinator.enabled = enabled
+        context.coordinator.mirror.diagnosticLabel = diagnosticLabel
+        context.coordinator.onHold = onHold
+        context.coordinator.mirror.onEdgeHoldArmedMoved = onHoldArmedMoved
+        context.coordinator.mirror.onEdgeCrossPageClose = onCrossPageClose
+        context.coordinator.onInstall = onInstall
+        context.coordinator.hostView = view
+        return view
+    }
+
+    func updateUIView(_ view: HostView, context: Context) {
+        context.coordinator.enabled = enabled
+        context.coordinator.onHold = onHold
+        context.coordinator.mirror.onEdgeHoldArmedMoved = onHoldArmedMoved
+        context.coordinator.mirror.onEdgeCrossPageClose = onCrossPageClose
+        context.coordinator.onInstall = onInstall
+        context.coordinator.hostView = view
+        view.attachIfNeeded()
+        view.ensureOpaqueBacking()
+    }
+
+    static func dismantleUIView(_ view: HostView, coordinator: Coordinator) {
+        coordinator.remove()
+    }
+
+    final class HostView: UIView {
+        weak var coordinator: Coordinator?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil {
+                coordinator?.remove()
+            } else {
+                attachIfNeeded()
+                ensureOpaqueBacking()
+            }
+        }
+
+        func attachIfNeeded() {
+            guard let window else { return }
+            coordinator?.install(on: window, presentedController: enclosingViewController())
+        }
+
+        func enclosingViewController() -> UIViewController? {
+            var responder: UIResponder? = next
+            while let current = responder {
+                if let controller = current as? UIViewController { return controller }
+                responder = current.next
+            }
+            return nil
+        }
+
+        func ensureOpaqueBacking() {
+            guard let controller = enclosingViewController() else { return }
+            controller.view.backgroundColor = .systemBackground
+        }
+    }
+
+    @MainActor
+    final class Coordinator {
+        weak var hostView: HostView?
+        var enabled = false
+        let mirror = HomeNativeZoomMirror()
+        /// Kept in step with the representable's, and handed to
+        /// the mirror at once: the driver may already stand, and
+        /// its `holdSupported` follows this through the mirror.
+        var onHold: ((CGFloat) -> Bool)? {
+            didSet { mirror.onEdgeInteractionHeld = onHold }
+        }
+        var onInstall: ((UIViewController?, UIWindow) -> Void)?
+
+        func install(on window: UIWindow, presentedController: UIViewController?) {
+            guard enabled else { return }
+            _ = mirror.install(in: window, presentedController: presentedController)
+            onInstall?(presentedController, window)
+        }
+
+        func remove() {
+            mirror.remove()
+        }
+    }
+}

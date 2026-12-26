@@ -1,0 +1,130 @@
+//
+//  HomeZoomAnimationSettings.swift
+//  LiveContainerSwiftUI
+//
+
+import SwiftUI
+import UIKit
+import ObjectiveC
+import Darwin
+
+enum LCEdgeSide { case left, right }
+
+/// Settings > Appearance > Adjust System Animation. The picture,
+/// its corners and its flight into the icon are drawn by iOS's own
+/// zoom either way; all this holds is the input the driver below
+/// feeds that zoom while the finger is down — how fast the screen
+/// shrinks per screen-width of travel, how small it may get, how
+/// far from the rim a deep pull parks it, where the release
+/// commits home (deep, or a flick's travel and speed), how long
+/// the multitasking pause dwells, and how far the picture moves
+/// per point of finger. Off, the proven values stand exactly
+/// as they did before the sliders existed,
+/// the rim margin a share of the width and all. Read once where a
+/// touch lands, never per frame.
+enum HomeZoomAnimationSettings {
+    static let enabledKey = "LCZoomAnimationCustomEnabled"
+    static let shrinkKey = "LCZoomAnimationShrinkPerWidth"
+    static let minimumScaleKey = "LCZoomAnimationMinimumScale"
+    static let marginKey = "LCZoomAnimationMarginPoints"
+    static let allowOffscreenKey = "LCZoomAnimationAllowOffscreen"
+    static let deepCloseKey = "LCZoomAnimationDeepCloseShare"
+    static let flickTravelKey = "LCZoomAnimationFlickTravelPoints"
+    static let flickVelocityKey = "LCZoomAnimationFlickVelocity"
+    static let holdDurationKey = "LCZoomAnimationHoldDuration"
+    static let followRatioKey = "LCZoomAnimationFollowRatio"
+    static let defaultsVersionKey = "LCZoomAnimationDefaultsVersion"
+
+    static let defaultShrinkPerWidth: CGFloat = 1.0
+    static let defaultMinimumScale: CGFloat = 0.30
+    static let defaultMarginPoints: CGFloat = 5
+    static let shrinkRange: ClosedRange<CGFloat> = 0.9...1.8
+    static let minimumScaleRange: ClosedRange<CGFloat> = 0.15...0.45
+    static let marginRange: ClosedRange<CGFloat> = 0...40
+    /// The release's closing line as it stood before these
+    /// sliders: a deep pull of 30% of the width, or a flick of
+    /// 36 points at 1.29 screen-widths a second (about 519
+    /// points a second on a 402-point phone, through the 1.0
+    /// default shrink — the same hand the old -1.8 named
+    /// through 1.4). The pause dwelt 0.12 seconds, and the
+    /// picture moved point for point with the finger.
+    static let defaultDeepCloseShare: CGFloat = 0.30
+    static let defaultFlickTravelPoints: CGFloat = 36
+    static let defaultFlickVelocity: CGFloat = 1.29
+    static let defaultHoldDuration: CGFloat = 0.12
+    static let defaultFollowRatio: CGFloat = 1.0
+    static let deepCloseRange: ClosedRange<CGFloat> = 0.15...0.60
+    static let flickTravelRange: ClosedRange<CGFloat> = 12...80
+    static let flickVelocityRange: ClosedRange<CGFloat> = 0.50...2.50
+    static let holdDurationRange: ClosedRange<CGFloat> = 0.05...0.50
+    static let followRatioRange: ClosedRange<CGFloat> = 0.50...1.50
+
+    struct Tuning {
+        var shrinkPerWidth: CGFloat
+        var minimumScale: CGFloat
+        var marginPoints: CGFloat
+        /// On, a deep pull may carry the shrunken screen past
+        /// the far rim; the starting side stays parked at
+        /// `marginPoints`, so the margin slider keeps its
+        /// meaning either way.
+        var allowOffscreen: Bool
+        var deepCloseShare: CGFloat
+        var flickTravelPoints: CGFloat
+        /// Closing speed a flick must reach, in screen-widths
+        /// a second, positive; the driver compares its signed
+        /// decision velocity against the negative of this.
+        var flickVelocity: CGFloat
+        var holdDuration: TimeInterval
+        /// Picture travel per point of finger travel, fitted
+        /// to the room on the glass after it is applied.
+        var followRatio: CGFloat
+
+        func margin(width: CGFloat) -> CGFloat {
+            marginPoints
+        }
+    }
+
+    static let defaults = Tuning(shrinkPerWidth: defaultShrinkPerWidth,
+                                 minimumScale: defaultMinimumScale,
+                                 marginPoints: defaultMarginPoints,
+                                 allowOffscreen: false,
+                                 deepCloseShare: defaultDeepCloseShare,
+                                 flickTravelPoints: defaultFlickTravelPoints,
+                                 flickVelocity: defaultFlickVelocity,
+                                 holdDuration: TimeInterval(defaultHoldDuration),
+                                 followRatio: defaultFollowRatio)
+
+    /// The defaults changed once (1.40/22%/edge share to
+    /// 1.00/30%/5pt): values stored under the old defaults
+    /// are dropped once so the sliders open at the new
+    /// defaults; the switch itself is kept.
+    static func migrateIfNeeded() {
+        let store = UserDefaults.standard
+        guard store.integer(forKey: defaultsVersionKey) < 2 else { return }
+        store.removeObject(forKey: shrinkKey)
+        store.removeObject(forKey: minimumScaleKey)
+        store.removeObject(forKey: marginKey)
+        store.set(2, forKey: defaultsVersionKey)
+    }
+
+    static var tuning: Tuning {
+        migrateIfNeeded()
+        let store = UserDefaults.standard
+        guard store.bool(forKey: enabledKey) else { return defaults }
+        func value(_ key: String, _ fallback: CGFloat,
+                   _ range: ClosedRange<CGFloat>) -> CGFloat {
+            guard let stored = store.object(forKey: key) as? Double else { return fallback }
+            return min(max(CGFloat(stored), range.lowerBound), range.upperBound)
+        }
+        return Tuning(
+            shrinkPerWidth: value(shrinkKey, defaultShrinkPerWidth, shrinkRange),
+            minimumScale: value(minimumScaleKey, defaultMinimumScale, minimumScaleRange),
+            marginPoints: value(marginKey, defaultMarginPoints, marginRange),
+            allowOffscreen: store.bool(forKey: allowOffscreenKey),
+            deepCloseShare: value(deepCloseKey, defaultDeepCloseShare, deepCloseRange),
+            flickTravelPoints: value(flickTravelKey, defaultFlickTravelPoints, flickTravelRange),
+            flickVelocity: value(flickVelocityKey, defaultFlickVelocity, flickVelocityRange),
+            holdDuration: TimeInterval(value(holdDurationKey, defaultHoldDuration, holdDurationRange)),
+            followRatio: value(followRatioKey, defaultFollowRatio, followRatioRange))
+    }
+}

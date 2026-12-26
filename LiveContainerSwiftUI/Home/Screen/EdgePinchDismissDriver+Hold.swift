@@ -1,0 +1,381 @@
+//
+//  EdgePinchDismissDriver+Hold.swift
+//  LiveContainerSwiftUI
+//
+
+import SwiftUI
+import UIKit
+import ObjectiveC
+import Darwin
+
+extension EdgePinchDismissDriver {
+    func cancelDwell(reason: String? = nil) {
+        if dwellAnchor != nil, let reason {
+            LCNavLog("[LCNav] %@ hold dwell cancelled: %@", diagnosticLabel, reason)
+        }
+        dwellGeneration += 1
+        dwellWork?.cancel()
+        dwellWork = nil
+        dwellAnchor = nil
+    }
+
+    /// One moved frame's worth of dwell, after the frame itself has
+    /// been driven. No log here, armed or re-anchored: a log line
+    /// opens and closes a file, and this runs inside the gesture
+    /// it would be describing.
+    func updateDwell(point: CGPoint, travel: CGFloat, width: CGFloat) {
+        guard hasBegun, holdEnabled, !holdConsumed else {
+            if dwellAnchor != nil { cancelDwell() }
+            return
+        }
+        if holdArmed {
+            // Still the finger's picture, however far it travels
+            // now; pulling back inside the disarming line takes
+            // the pause back here, and a hand carrying on across
+            // is judged once, where it lets go — not mid-drag,
+            // where taking the blur and the bar back and then
+            // dwelling again could flicker both and tap twice
+            // for one hand. No new dwell while armed, so no
+            // second tap in the hand for one pause either way.
+            // 10, not 24: only a hand plainly back on the rim it
+            // came from takes the pause back. 24 was inside the
+            // drift of a hand that paused just past the 40-point
+            // arming line and then settled or rolled on its way
+            // off the glass, so a pause the hand felt could be
+            // disarmed by the lift itself.
+            if travel < 10 {
+                holdArmed = false
+                HomeWallpaperLayer.restoreDesktopBlurForCover()
+                HomeAppSwitcher.cancelPrewarmedWindow()
+                LCNavLog("[LCNav] %@ hold disarmed: pulled back to the rim travel=%.0f", diagnosticLabel, travel)
+            } else {
+                armedScale = currentScale
+                onHoldArmedMoved?(currentScale, heldRect())
+            }
+            return
+        }
+        // 40 points, not 18% of the width (72 on a 402 phone,
+        // measured from wherever inside the 34-point edge the
+        // finger landed — the haul that made Settings/Sources
+        // above all hard to pause in, since their edge is the
+        // whole 34 points and a finger landing deep in it had
+        // that much further to go). The swipe's own mathematics
+        // are untouched: travel, scale, commit line and
+        // velocities are exactly the accepted ones; only where a
+        // pause may be read moved in. 24 disarms, so a finger
+        // resting near the line does not arm and disarm by
+        // trembling. `width` no longer enters into it.
+        _ = width
+        // 32, was 40: Settings/Sources above all were hard to
+        // pause in (their edge is the whole 34 points, a finger
+        // landing deep in it had that much further to go, and
+        // the release sprang straight back to full screen).
+        let armingTravel: CGFloat = 32
+        if travel < 18 {
+            cancelDwell(reason: "pulled back inside the line")
+            return
+        }
+        if let anchor = dwellAnchor {
+            let dx = point.x - anchor.x
+            let dy = point.y - anchor.y
+            guard (dx * dx + dy * dy).squareRoot() > 16 else { return }
+            // Out of the radius: a hand still travelling re-anchors
+            // where it is, one that has drifted back under the
+            // arming line (but not yet inside the disarming one)
+            // simply disarms — the cards are for a pause well in,
+            // not for one on the way back out.
+            guard travel >= armingTravel else {
+                cancelDwell(reason: "drifted back under the arming line")
+                return
+            }
+        } else {
+            guard travel >= armingTravel else { return }
+        }
+        dwellGeneration += 1
+        let generation = dwellGeneration
+        dwellWork?.cancel()
+        dwellAnchor = point
+        var work: DispatchWorkItem?
+        work = DispatchWorkItem { [weak self] in
+            guard let self, self.dwellGeneration == generation else { return }
+            self.fireHold()
+            _ = work
+        }
+        dwellWork = work
+        if let work {
+            DispatchQueue.main.asyncAfter(deadline: .now() + zoomTuning.holdDuration, execute: work)
+        }
+    }
+
+    /// Where the picture stands on the glass this instant, from
+    /// this driver's own inputs and nothing else: the system
+    /// applies the shrink about the fixed pivot and then adds the
+    /// fitted translation, whole (checked against device frames
+    /// 2026-12-20: a left pause held at scale 0.652 stood at
+    /// x=100pt, a right one at 0.70 at x=35pt — both this
+    /// formula to the point). The presentation layers were asked
+    /// before and answered the full screen — the zoom's transform
+    /// does not stand in this hierarchy's presentation — so the
+    /// front card started full-size and shrank: the
+    /// enlarge-then-shrink jitter, with a model snapshot of the
+    /// window flashing full-screen for one frame ahead of it.
+    /// Neither is consulted any more.
+    func heldRect() -> CGRect? {
+        guard let window, let edge = startEdge else { return nil }
+        let width = window.bounds.width
+        let height = window.bounds.height
+        guard width > 8, height > 8 else { return nil }
+        let scale = currentScale
+        return CGRect(x: anchorX(for: edge, width: width) * (1 - scale)
+                          + currentTranslation.x,
+                      y: startPoint.y * (1 - scale) + currentTranslation.y,
+                      width: width * scale, height: height * scale)
+    }
+
+    /// The hand stopped, well in, for long enough. Nothing on
+    /// the glass answers — no cards, no growth, no spread under
+    /// a finger still down — only one light tap in the hand says
+    /// the pause was read, and the picture goes on following the
+    /// finger exactly as before. `commitHoldOnRelease` is where
+    /// the cards actually rise, if the hand lets go still armed.
+    func fireHold() {
+        dwellWork = nil
+        dwellAnchor = nil
+        dwellGeneration += 1
+        // No recognizer-state gate, the release's own lesson
+        // (5bd8536) applied one step earlier: in Settings/Sources
+        // this driver shares the window with scroll and SwiftUI
+        // recognizers (a guest's strips are exclusive), and UIKit
+        // may have moved its state on while the touch is still
+        // tracked and the picture still following the finger.
+        // Begun, tracking and eligible is the pause's whole truth.
+        guard hasBegun, trackedTouch != nil, holdEnabled, !holdConsumed, !holdArmed else {
+            LCNavLog("[LCNav] %@ hold dropped: begun=%@ tracking=%@ state=%d",
+                     diagnosticLabel, hasBegun ? "yes" : "no",
+                     trackedTouch != nil ? "yes" : "no", state.rawValue)
+            return
+        }
+        let travel = startEdge == .right
+            ? startPoint.x - latestPoint.x : latestPoint.x - startPoint.x
+        holdArmed = true
+        armedScale = currentScale
+        armedTravel = travel
+        onHoldArmedMoved?(currentScale, heldRect())
+        HomeAppSwitcher.pauseArmedHaptic()
+        // The ground blurs from the haptic itself, not from the
+        // release: the same one live layer the cards will stand
+        // on, faded in under the held screen (already standing
+        // where the zoom-blur setting put it there, in which
+        // case this changes nothing). Taken back whole if the
+        // pause is — rim, refusal or a close.
+        // Gradual, on the search pull's clock, where the zoom
+        // setting had left the desktop sharp; already standing
+        // where it had not, and then this changes nothing.
+        // 0.55, the search pull's pace, and it truly
+        // travels now: the fraction is the layer's own and
+        // the release's pin takes it over mid-travel instead
+        // of the reparent snapping it whole (run #59).
+        HomeWallpaperLayer.setDesktopBlur(true, duration: 0.55)
+        LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f; picture still the finger's",
+                 diagnosticLabel, startEdge == .left ? "left" : "right",
+                 travel, currentScale)
+    }
+
+    /// The pause armed, and then the hand carried on across
+    /// anyway — iOS's own reading, asked once where the finger
+    /// leaves: a swipe that pauses and then flicks or hauls on
+    /// home goes home, into its icon, and only a hand that lets
+    /// go from the pause (from rest, or after a slow small
+    /// adjustment) gets the cards. Before this, an armed
+    /// release was the cards whatever the hand did after the
+    /// haptic, which is what the device refused (2026-12-21).
+    ///
+    /// Measured from `armedTravel`, never the rim, and gated
+    /// whole by the ordinary closing line:
+    /// - a flick: at least 24 points past the pause AND the
+    ///   ordinary flick velocity itself (the tuning's),
+    ///   about 520 points a second on a 402 phone). 24 is past
+    ///   the dwell's own 16-point still radius and a lifting
+    ///   finger's roll, so letting go briskly from the pause
+    ///   cannot read as swiping on; a real flick across is
+    ///   several times it at several times the speed.
+    /// - a haul: 16% of the width past the pause (about 64
+    ///   points on that phone, twice the arming travel), at
+    ///   any speed — a hand that dragged that much further and
+    ///   let go meant the desktop, however slowly it got there,
+    ///   while the slow tens of points of settling after a
+    ///   haptic stay the cards.
+    /// - and either way the release must stand where the
+    ///   ordinary line already closes (deep, or flick travel at
+    ///   flick velocity), read with the ordinary release's own
+    ///   numbers: the same width, the same last-60ms samples
+    ///   with the release point in, the same formula. The
+    ///   samples are copied, not touched, so the ordinary
+    ///   release below re-reads them and finds exactly this
+    ///   velocity — a pause taken back here can only land in
+    ///   its close (icon, or the cross-page shrink where the
+    ///   icon is not on this page), never a spring-back.
+    /// A pause taken deep is the case the relative mark exists
+    /// for: armed at 180 and let go from rest, delta nothing,
+    /// the cards, although every absolute line says deep.
+    /// Judged at the lift alone, on purpose: nothing per frame,
+    /// no timer, no link, and the blur and status bar the
+    /// haptic moved are never flickered mid-drag or dwelt over
+    /// twice. A cancelled touch or a reset never asks this —
+    /// the system taking the finger is not a hand meaning home,
+    /// and those doors keep the cards exactly as before.
+    /// One line per armed lift, cards or home, so one device
+    /// log convicts a threshold that read a hand wrong.
+    func holdTakenBackBySwipe(edge: LCEdgeSide, point: CGPoint,
+                                      timestamp: TimeInterval,
+                                      travel: CGFloat) -> Bool {
+        guard hasBegun, let window else { return false }
+        let width = max(window.bounds.width, 320)
+        let outward: CGFloat = edge == .left ? 1 : -1
+        var velocity = currentVelocity
+        var windowSamples = samples
+        windowSamples.append((timestamp, point))
+        windowSamples.removeAll { timestamp - $0.time > 0.06 }
+        if let last = windowSamples.last, let first = windowSamples.first,
+           last.time - first.time > 0.008 {
+            let dt = CGFloat(last.time - first.time)
+            velocity = -((outward * (last.point.x - first.point.x) / dt) / width)
+                * shrinkPerWidth
+        }
+        let delta = travel - armedTravel
+        let closes = travel >= width * zoomTuning.deepCloseShare
+            || (travel >= zoomTuning.flickTravelPoints
+                && decisionVelocity(velocity) <= -zoomTuning.flickVelocity)
+        let flick = delta >= 24 && decisionVelocity(velocity) <= -zoomTuning.flickVelocity
+        let haul = delta >= width * 0.16
+        let goesHome = closes && (flick || haul)
+        LCNavLog("[LCNav] %@ hold release edge=%@ armedTravel=%.0f travel=%.0f delta=%.0f v=%.2f closes=%@ decision=%@",
+                 diagnosticLabel, edge == .left ? "left" : "right",
+                 armedTravel, travel, delta, velocity,
+                 closes ? "yes" : "no",
+                 goesHome ? (flick ? "home-flick" : "home-haul") : "cards")
+        return goesHome
+    }
+
+    /// Let go still armed: now the cards. The switcher is asked
+    /// first, with the picture standing exactly where the hand
+    /// last held it (the last moved frame's scale and geometry,
+    /// never recomputed from the release point, so the frozen
+    /// screen, the presentation rect and the front card all
+    /// agree), and this driver cancelled only once its window
+    /// really stands over the picture — the front card then
+    /// springs from that held geometry to its card size in the
+    /// open, which is the whole entrance. Velocities are cleared
+    /// before the cancelled is handed over, so the system
+    /// springs back from rest under the cards rather than
+    /// flinging a dismissal. False when the switcher refuses:
+    /// the release then runs whole as the ordinary one, commit
+    /// line and all, so a refusal costs the hand nothing.
+    func commitHoldOnRelease(source: String) -> Bool {
+        // Our own armed flag alone, never the recognizer's state
+        // or `hasBegun` besides. That gate was the bug the device
+        // reported (pause felt in the hand, release straight back
+        // to full screen): by the time `touchesEnded` runs, UIKit
+        // has already moved a continuous recognizer whose last
+        // touch ended on from began/changed — the ordinary release
+        // below says the same of a state "the system had already
+        // moved on (failed, reset under the finger)" — so the
+        // armed commit refused itself, fell through to the
+        // ordinary release, and a paused hand (well inside the
+        // commit line, no velocity) is exactly a spring-back.
+        // Eligibility was decided where the touch landed and
+        // again when the pause armed; nothing at release may
+        // re-ask it. The state is logged, so one device log proves
+        // which shape the release arrived in.
+        guard holdArmed, !holdConsumed, onHold != nil else { return false }
+        holdArmed = false
+        LCNavLog("[LCNav] %@ hold commit source=%@ state=%d begun=%@ armedScale=%.3f",
+                 diagnosticLabel, source, state.rawValue,
+                 hasBegun ? "yes" : "no", armedScale)
+        holdConsumed = true
+        // No frozen glass, no snapshot of the window: that
+        // snapshot was the model tree — the app full-screen,
+        // whatever the hand was holding — and on device it was
+        // itself the one-frame jump to full size (frames of
+        // 2026-12-20: held at 0.65, one frame at 0.99, then the
+        // card shrinking from 0.94). The system interaction is
+        // in this process and hears nothing until the cancelled
+        // below, after the cards stand and are flushed, so its
+        // spring-back cannot run ahead of them; the owner hides
+        // the cover in the same transaction the cards appear in,
+        // so it cannot show behind them either.
+        guard onHold?(armedScale) == true else {
+            holdConsumed = false
+            HomeWallpaperLayer.restoreDesktopBlurForCover()
+            HomeAppSwitcher.cancelPrewarmedWindow()
+            LCNavLog("[LCNav] %@ hold declined at release; ordinary release runs", diagnosticLabel)
+            return false
+        }
+        // The cards committed to the render server before the
+        // system hears the cancelled, not in the same transaction
+        // as it: one transaction carrying both could composite
+        // the spring-back's first frame and the cards' first
+        // frame in either order the server pleases, and that
+        // order is the one-frame flash this whole dance exists
+        // to not show.
+        CATransaction.flush()
+        currentVelocity = 0
+        currentTranslationVelocity = .zero
+        if state == .began || state == .changed { state = .cancelled }
+        LCNavLog("[LCNav] %@ hold accepted at release; driver cancelled at rest under the cards", diagnosticLabel)
+        return true
+    }
+
+    /// Teardown's way out of a release completion: the cover is going
+    /// away under it, so the drive stops where it stands and nobody
+    /// is told a gesture ended — the owner tearing this down already
+    /// knows. A no-op on every ordinary path, which clears the
+    /// completion before it can be called.
+    func releaseSystemPinchIfNeeded() {
+        cancelDwell()
+        releaseDisplayLink?.invalidate()
+        releaseDisplayLink = nil
+        releaseCompletion = nil
+    }
+
+    /// 尚未开始驱动系统关闭交互时悄悄放弃跟踪（例如第二根手指落下，这是
+    /// 真正的双指捏合）。绝不能把 state 设成 .cancelled：那会通知系统
+    /// `_UIPinchDismissSubInteraction` 取消并瞬间跳回 1.0，造成画面闪一下。
+    func abandonBeforeDriving() {
+        // A claimed guest touch armed the picture swap at touch-down;
+        // abandoning it must put the live window back, or a second
+        // finger would leave a still picture holding the screen.
+        let wasTracking = trackedTouch != nil
+        cancelDwell()
+        clearTracking()
+        if wasTracking { onTouchAbandoned?() }
+        startEdge = nil
+        currentScale = 1
+        currentVelocity = 0
+        currentTranslation = .zero
+        if state == .possible { state = .failed }
+    }
+
+    func point(of touch: UITouch) -> CGPoint? {
+        guard let window else { return nil }
+        return touch.location(in: window)
+    }
+
+    func stripEdge(for touch: UITouch) -> LCEdgeSide? {
+        if let leftStrip, touch.view === leftStrip { return .left }
+        if let rightStrip, touch.view === rightStrip { return .right }
+        return nil
+    }
+
+    /// The window's own edge, entrance only, at the width Settings'
+    /// driver has always claimed. The left asks the strip's own gate
+    /// — the guest confirmed able to go back keeps its edge even
+    /// mid-entrance, where no strip is there to decline for it.
+    func windowEdge(for touch: UITouch, in window: UIWindow) -> LCEdgeSide? {
+        let x = touch.location(in: window).x
+        let edgeWidth: CGFloat = 34
+        if x <= edgeWidth { return (leftStrip?.shouldClaim?() ?? false) ? .left : nil }
+        if x >= window.bounds.width - edgeWidth { return .right }
+        return nil
+    }
+}
