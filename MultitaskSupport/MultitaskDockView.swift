@@ -144,6 +144,39 @@ class AppInfoProvider {
 }
 
 
+/// A desktop item's own place in the window, read live when
+/// its long-press menu is asked for: a clear probe view in
+/// the item's background, whose frame at that moment is the
+/// item's. Covered by a visible window (the manager's
+/// published rects, read live), the item's menu items are
+/// empty, so a press on the window over it opens nothing.
+/// No state is published from the probe and nothing redraws
+/// as pages scroll; the frame is only ever read at a press.
+final class LCWindowCoverProbe {
+    weak var view: UIView?
+
+    var isCoveredByVisibleWindow: Bool {
+        guard let view, view.window != nil, !view.bounds.isEmpty else { return false }
+        return MultitaskDockManager.shared.isCoveredByVisibleWindow(view.convert(view.bounds, to: nil))
+    }
+}
+
+struct LCWindowCoverProbeView: UIViewRepresentable {
+    let probe: LCWindowCoverProbe
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        probe.view = view
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        probe.view = uiView
+    }
+}
+
 // MARK: - MultitaskDockView Manager
 @available(iOS 16.0, *)
 @objc public class MultitaskDockManager: NSObject, ObservableObject {
@@ -210,6 +243,40 @@ class AppInfoProvider {
     /// MultitaskDockManager.hasWindows, which the Home Screen reads).
     @objc public static var hasWindows: Bool {
         !shared.apps.isEmpty
+    }
+
+    /// The visible windows' rects in window coordinates,
+    /// published on every visibility refresh. A desktop
+    /// icon/folder/widget/search item whose own rect
+    /// intersects one of these returns empty menu items, and
+    /// the wallpaper's long press checks its touch point
+    /// against them — a long press on a window must not fall
+    /// through to the desktop underneath it. That replaces
+    /// the shield long press that used to stand on every
+    /// window itself. The check below reads the rects live
+    /// at press time (a drag or resize publishes nothing),
+    /// so the published set is the standing record and the
+    /// live read is the answer.
+    @Published private(set) var visibleWindowRects: [CGRect] = []
+
+    func currentVisibleWindowRects() -> [CGRect] {
+        apps.compactMap { app in
+            guard let view = app.view, !view.isHidden, view.alpha >= 0.1,
+                  view.window != nil, !view.bounds.isEmpty else { return nil }
+            return view.convert(view.bounds, to: nil)
+        }
+    }
+
+    func isCoveredByVisibleWindow(_ rect: CGRect) -> Bool {
+        guard !rect.isEmpty else { return false }
+        return currentVisibleWindowRects().contains { windowRect in
+            let overlap = windowRect.intersection(rect)
+            return overlap.width > 2 && overlap.height > 2
+        }
+    }
+
+    func isPointCoveredByVisibleWindow(_ point: CGPoint) -> Bool {
+        currentVisibleWindowRects().contains { $0.contains(point) }
     }
 
     /// Puts the apps' windows back above the Home Screen, after a screen
@@ -1145,6 +1212,10 @@ class AppInfoProvider {
             })
             if hidden != self.hiddenAppUUIDs {
                 self.hiddenAppUUIDs = hidden
+            }
+            let rects = self.currentVisibleWindowRects()
+            if rects != self.visibleWindowRects {
+                self.visibleWindowRects = rects
             }
             // The green dot before a desktop name (HomeIconDots),
             // read on this same refresh — which already runs

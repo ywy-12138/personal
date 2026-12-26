@@ -55,19 +55,15 @@ API_AVAILABLE(ios(17.0))
 
 #pragma mark - One-shot scene state
 
-/// What is left of the hold: a flag per scene saying it was sent
-/// home and not yet reopened, so frame syncs that arrive while it
-/// is home do not write foreground back on (see
-/// appSceneVC:didUpdateFromSettings:), a flag saying a foreground
-/// hold is standing over a swap — the delegate answers a
-/// deactivation diff that lands in that window with a foreground
-/// pin after the fact, since no door is intercepted to answer it
-/// inside its own update — and a generation so a stale release
-/// timer cannot lift a newer foreground mark.
+/// One boolean per scene saying it was sent home and not yet
+/// reopened, so frame syncs that arrive while it is home do
+/// not write foreground back on (see
+/// appSceneVC:didUpdateFromSettings:). Nothing else: no
+/// foreground hold, no generation, no release timer — a swap
+/// is answered by nobody after the fact, and reopening lets
+/// the hosting controller activate as upstream.
 @interface LCSceneState : NSObject
-@property(nonatomic) BOOL backgroundHeld;
-@property(nonatomic) BOOL foregroundHoldActive;
-@property(nonatomic) NSUInteger foregroundGeneration;
+@property(nonatomic) BOOL backgroundMarked;
 /// Last nonzero deactivation reasons a settings diff really
 /// carried, noted by the delegate path — the only reasons a
 /// deactivated pause may write, never an invented bit.
@@ -146,41 +142,18 @@ void LCSceneNoteDeactivationReasons(FBScene *scene, NSUInteger reasons) {
     @synchronized(state) { state.lastNonzeroDeactivationReasons = reasons; }
 }
 
-NSUInteger LCSceneHoldForeground(FBScene *scene) {
-    if(!scene) return 0;
-    LCSceneState *state = LCSceneStateForScene(scene, YES);
-    NSUInteger generation;
-    @synchronized(state) {
-        state.backgroundHeld = NO;
-        state.foregroundHoldActive = YES;
-        state.foregroundGeneration++;
-        if(state.foregroundGeneration == 0) state.foregroundGeneration++;
-        generation = state.foregroundGeneration;
-    }
-    LCSceneWriteOnce(scene, YES, YES, 0);
-    return generation;
-}
-
-/// Foreground but deactivated, iOS's own home-gesture pause —
-/// only with reasons the scene really stands in or a diff
-/// really carried (noted by the delegate path). None seen:
-/// refuses, and the caller falls back to the background
-/// write; the resume pin brings the guest back.
-NSUInteger LCSceneHoldDeactivated(FBScene *scene) {
-    if(!scene) return 0;
+/// Foreground but deactivated, iOS's own home-gesture pause,
+/// written once — only with reasons the scene really stands
+/// in or a diff really carried (noted by the delegate path).
+/// None seen: refuses, and the caller falls back to the
+/// background write. No state is kept: a spring-back's
+/// resume is the hosting controller's own activation.
+BOOL LCSceneWriteDeactivatedOnce(FBScene *scene) {
+    if(!scene) return NO;
     NSUInteger deactivation = 0;
-    if(!LCSceneCurrentDeactivation(scene, &deactivation)) return 0;
-    LCSceneState *state = LCSceneStateForScene(scene, YES);
-    NSUInteger generation;
-    @synchronized(state) {
-        state.backgroundHeld = NO;
-        state.foregroundHoldActive = YES;
-        state.foregroundGeneration++;
-        if(state.foregroundGeneration == 0) state.foregroundGeneration++;
-        generation = state.foregroundGeneration;
-    }
+    if(!LCSceneCurrentDeactivation(scene, &deactivation)) return NO;
     LCSceneWriteOnce(scene, YES, YES, deactivation);
-    return generation;
+    return YES;
 }
 
 /// Sent home: flag it, write foreground off once. The caller
@@ -192,7 +165,7 @@ NSUInteger LCSceneHoldDeactivated(FBScene *scene) {
 /// guest sent home (a device-proven wake-up). No hook answers
 /// it; this one notification re-writes background once, only
 /// where the scene really stands foreground again.
-static void LCSceneRegisterBackgroundHeld(FBScene *scene) {
+static void LCSceneRegisterBackgroundMarked(FBScene *scene) {
     static NSHashTable<FBScene *> *scenes;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -204,7 +177,7 @@ static void LCSceneRegisterBackgroundHeld(FBScene *scene) {
             NSArray<FBScene *> *snapshot;
             @synchronized(scenes) { snapshot = scenes.allObjects; }
             for(FBScene *held in snapshot) {
-                if(!LCSceneIsBackgroundHeld(held)) continue;
+                if(!LCSceneIsBackgroundMarked(held)) continue;
                 id current = [held settings];
                 if([current respondsToSelector:@selector(isForeground)] && [current isForeground]) {
                     NSUInteger deactivation = 0;
@@ -218,59 +191,33 @@ static void LCSceneRegisterBackgroundHeld(FBScene *scene) {
     @synchronized(scenes) { [scenes addObject:scene]; }
 }
 
-void LCSceneHoldBackground(FBScene *scene) {
+void LCSceneMarkBackground(FBScene *scene) {
     if(!scene) return;
     LCSceneState *state = LCSceneStateForScene(scene, YES);
-    @synchronized(state) {
-        state.backgroundHeld = YES;
-        state.foregroundHoldActive = NO;
-        state.foregroundGeneration++;
-        if(state.foregroundGeneration == 0) state.foregroundGeneration++;
-    }
+    @synchronized(state) { state.backgroundMarked = YES; }
     NSUInteger deactivation = 0;
     BOOL hasDeactivation = LCSceneCurrentDeactivation(scene, &deactivation);
     LCNavLogF(@"[LCNav] scene background written once scene=%p deactivationReasons=%lu",
               scene, (unsigned long)deactivation);
     LCSceneWriteOnce(scene, NO, hasDeactivation, deactivation);
-    LCSceneRegisterBackgroundHeld(scene);
+    LCSceneRegisterBackgroundMarked(scene);
 }
 
-BOOL LCSceneIsBackgroundHeld(FBScene *scene) {
+BOOL LCSceneIsBackgroundMarked(FBScene *scene) {
     LCSceneState *state = LCSceneStateForScene(scene, NO);
     if(!state) return NO;
-    @synchronized(state) { return state.backgroundHeld; }
-}
-
-BOOL LCSceneIsForegroundHoldActive(FBScene *scene) {
-    LCSceneState *state = LCSceneStateForScene(scene, NO);
-    if(!state) return NO;
-    @synchronized(state) { return state.foregroundHoldActive; }
-}
-
-BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation) {
-    LCSceneState *state = LCSceneStateForScene(scene, NO);
-    if(!state || generation == 0) return NO;
-    @synchronized(state) {
-        if(state.backgroundHeld || state.foregroundGeneration != generation) return NO;
-        state.foregroundHoldActive = NO;
-        state.foregroundGeneration++;
-        if(state.foregroundGeneration == 0) state.foregroundGeneration++;
-    }
-    return YES;
+    @synchronized(state) { return state.backgroundMarked; }
 }
 
 /// A reopen taking off what a trip home left. Nothing was
 /// swallowed, so nothing is repaid: unhiding earns the hosting
 /// controller's own activation, as upstream.
-BOOL LCSceneClearHold(FBScene *scene) {
+BOOL LCSceneClearBackgroundMark(FBScene *scene) {
     LCSceneState *state = LCSceneStateForScene(scene, NO);
     if(!state) return NO;
     @synchronized(state) {
-        if(!state.backgroundHeld) return NO;
-        state.backgroundHeld = NO;
-        state.foregroundHoldActive = NO;
-        state.foregroundGeneration++;
-        if(state.foregroundGeneration == 0) state.foregroundGeneration++;
+        if(!state.backgroundMarked) return NO;
+        state.backgroundMarked = NO;
     }
     LCNavLogF(@"[LCNav] scene background flag cleared scene=%p", scene);
     return YES;
@@ -308,7 +255,12 @@ void hook_FBScene_performUpdateWithoutActivation(FBScene* self, SEL _cmd, void (
             // apps with glass has an extra top safe area space, so clear it (will it cause inconsistencies?)
             orig.top = 0;
         }
-        UIEdgeInsets insets = UIEdgeInsetsMake(orig.top / transform.d, orig.left / transform.a, orig.bottom / transform.d, orig.right / transform.a);
+        // A degenerate transform (mid-teardown scale 0) must
+        // not divide by zero into inf/nan insets the guest
+        // then lays out against; unscaled is the safe answer.
+        CGFloat scaleX = transform.a != 0 && isfinite(transform.a) ? transform.a : 1;
+        CGFloat scaleY = transform.d != 0 && isfinite(transform.d) ? transform.d : 1;
+        UIEdgeInsets insets = UIEdgeInsetsMake(orig.top / scaleY, orig.left / scaleX, orig.bottom / scaleY, orig.right / scaleX);
         if(@available(iOS 19.0, *)) {
             settings.safeAreaEdgeInsets = insets;
             // fix orientation

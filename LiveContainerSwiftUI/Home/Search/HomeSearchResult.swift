@@ -15,6 +15,7 @@ struct HomeSearchResult: View {
     let darkModeIcon: Bool
 
     @Environment(HomeScreenModel.self) private var model
+    @State private var coverProbe = LCWindowCoverProbe()
 
     var body: some View {
         Button(action: open) {
@@ -23,9 +24,12 @@ struct HomeSearchResult: View {
         .buttonStyle(HomeIconButtonStyle())
         .accessibilityLabel(app.displayName)
         .contentShape(.contextMenuPreview, HomeIconPreviewShape(iconSize: metrics.iconSize, cornerRadius: metrics.iconCornerRadius))
+        .background { LCWindowCoverProbeView(probe: coverProbe) }
         .environment(\.colorScheme, .dark)
         .contextMenu {
-            HomeAppMenu(app: app, showsEditHomeScreen: false)
+            if !coverProbe.isCoveredByVisibleWindow {
+                HomeAppMenu(app: app, showsEditHomeScreen: false)
+            }
         }
         .homeChosenColorScheme()
     }

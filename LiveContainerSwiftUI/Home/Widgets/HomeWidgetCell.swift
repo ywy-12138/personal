@@ -33,6 +33,7 @@ struct HomeWidgetCell: View {
     @GestureState private var isHeld = false
     /// The widget showing at the top of a stack.
     @State private var shownKind: HomeWidgetKind?
+    @State private var coverProbe = LCWindowCoverProbe()
 
     var body: some View {
         let kind = shownKind ?? widget.kinds.first ?? .calendar
@@ -42,9 +43,12 @@ struct HomeWidgetCell: View {
         content(shown: shown)
             .contentShape(shape)
             .contentShape(.contextMenuPreview, shape)
+        .background { LCWindowCoverProbeView(probe: coverProbe) }
         .environment(\.colorScheme, .dark)
         .contextMenu {
-            HomeIconMenu(item: item, app: nil)
+            if !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions {
+                HomeIconMenu(item: item, app: nil)
+            }
         }
         .homeChosenColorScheme()
         // Carry a widget straight out of its long-press menu too; the drop

@@ -735,11 +735,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         if isViewLoaded { view.layoutIfNeeded() }
     }
 
-    /// The mirror's half of the post-opening prewarm (see there).
-    @objc func prewarmInteraction() {
-        if let window = viewIfLoaded?.window { mirror.prewarm(in: window) }
-    }
-
     /// The live window is back above the picture: the picture goes out of
     /// the render tree instead of sitting full-screen under a running
     /// guest for the presentation's whole life, composited every frame

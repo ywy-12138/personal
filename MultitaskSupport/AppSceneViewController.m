@@ -201,8 +201,19 @@
         self.hostingController = [[_UISceneHostingController alloc] initWithAdvancedConfiguration:config];
         /// !! do NOT use self.hostingController.sceneView here as it breaks keyboard focus on iOS 26 below. I have no idea why this happens even though both return the same object. Maybe sceneView didn't initialize its ViewController properly?
         self.contentView = self.hostingController.sceneViewController.view;
-        // _scenePresenter was a property in 26, but made only ivar in 27
-        self.presenter = [self.contentView valueForKey:@"_scenePresenter"];
+        // _scenePresenter was a property in 26, but made only ivar in 27.
+        // KVC on a renamed ivar raises; degrade to no presenter
+        // (the delegate error path) instead of crashing.
+        @try {
+            self.presenter = [self.contentView valueForKey:@"_scenePresenter"];
+        } @catch (NSException *exception) {
+            self.presenter = nil;
+        }
+        if (!self.presenter) {
+            NSError *error = [NSError errorWithDomain:@"LiveProcess" code:3 userInfo:@{NSLocalizedDescriptionKey: @"Scene presenter unavailable on this iOS version"}];
+            [self.delegate appSceneVC:self didInitializeWithError:error];
+            return;
+        }
         self.sceneID = self.presenter.identifier;
         FBScene *scene = self.presenter.scene;
         [scene configureParameters:^(FBSMutableSceneParameters *parameters) {
@@ -295,7 +306,11 @@
     self.contentView.layer.anchorPoint = CGPointMake(0, 0);
     self.contentView.layer.position = CGPointMake(0, 0);
     
-    [self.view.window.windowScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
+    UIWindowScene *windowScene = self.view.window.windowScene;
+    if (self.sceneID
+        && [windowScene respondsToSelector:@selector(_registerSettingsDiffActionArray:forKey:)]) {
+        [windowScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
+    }
 }
 
 /// Clips this controller's view and the scene's content
@@ -547,38 +562,16 @@
     }
 }
 
-- (void)lc_pinSceneForeground {
-    // No presenter (the guest has exited, or has not landed yet):
-    // nothing to pin, and no scene to wake.
-    if(!self.presenter.scene) return;
-    // Already foreground and active: nothing to pin, and no diff
-    // sent for it. A window switch calls this at every step of the
-    // swap (each settings update while the hold flag stands,
-    // adopted, settled), and where the scene already stands
-    // foreground each call is this no-op — no settings updates
-    // for nothing, in the turns the guest is relaying itself out
-    // at a new size. A scene a swap diff really left in the
-    // background or deactivated still gets the write, which is
-    // the case this exists for.
-    id current = [self.presenter.scene settings];
-    if([current respondsToSelector:@selector(isForeground)] && [current isForeground]
-       && (![current respondsToSelector:@selector(deactivationReasons)]
-           || [current deactivationReasons] == 0)) {
-        return;
-    }
-    if(![self.presenter.scene respondsToSelector:@selector(updateSettingsWithBlock:)]) return;
-    [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-        if([settings respondsToSelector:@selector(setForeground:)]) settings.foreground = YES;
-        if([settings respondsToSelector:@selector(setDeactivationReasons:)]) settings.deactivationReasons = 0;
-    }];
-    LCNavLogF(@"[LCNav] scene pinned foreground bundleId=%@", self.bundleId);
-}
-
 - (void)viewDidMoveToWindow:(UIWindow *)newWindow shouldAppearOrDisappear:(BOOL)appear {
+    // Captured before super: once out of the window,
+    // self.view.window is nil and the unregister below
+    // would silently address nobody.
+    UIWindowScene *windowScene = self.view.window.windowScene;
     [super viewDidMoveToWindow:newWindow shouldAppearOrDisappear:appear];
     if(!newWindow) {
-        if(self.sceneID) {
-            [self.view.window.windowScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
+        if(self.sceneID
+           && [windowScene respondsToSelector:@selector(_unregisterSettingsDiffActionArrayForKey:)]) {
+            [windowScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
         }
         self.delegate = nil;
     }

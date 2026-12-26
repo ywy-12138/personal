@@ -51,6 +51,9 @@ struct HomeIconCell: View {
     /// Keeps the system's own context-menu platter over this dock icon's
     /// slot, one press at a time; see HomeDockContextMenuCalibrator.
     @State private var dockMenuCalibrator = HomeDockContextMenuCalibrator()
+    /// This icon's place in the window, for the covered-by-a-
+    /// window menu gate (see LCWindowCoverProbe).
+    @State private var coverProbe = LCWindowCoverProbe()
 
     /// The parallel-download queue job updating this exact app, while it
     /// downloads, waits or installs.
@@ -202,6 +205,7 @@ struct HomeIconCell: View {
                     .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
             }
         }
+        .background { LCWindowCoverProbeView(probe: coverProbe) }
         .highPriorityGesture(editGesture, including: model.isEditing && !isRecent ? .all : .subviews)
         .onChange(of: isHeld) { wasHeld, isHeld in
             if wasHeld && !isHeld {
@@ -304,7 +308,10 @@ struct HomeIconCell: View {
     /// being dragged out of its menu, for the reason where it is attached.
     @ViewBuilder
     private var menuItems: some View {
-        if !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
+        // Covered by a visible window: the press belongs to
+        // the window, and this menu stays empty.
+        if (!coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions),
+           !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
             HomeIconMenu(item: item, app: app, isRecent: isRecent)
                 .environment(model)
                 .environment(\.prefersDarkAppIcons, darkModeIcon)

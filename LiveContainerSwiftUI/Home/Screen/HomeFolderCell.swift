@@ -96,6 +96,7 @@ struct HomeFolderCell: View {
     @Environment(HomeScreenModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
+    @State private var coverProbe = LCWindowCoverProbe()
 
     /// The status dots (HomeIconDots): before a 1x1 folder's name,
     /// and centred under each place of a larger tile. Read in the
@@ -136,8 +137,10 @@ struct HomeFolderCell: View {
             // wrapper rebuilt the folder's glass on entering edit mode and
             // made its edges flash. Menu items are empty while editing.
             .environment(\.colorScheme, .dark)
+            .background { LCWindowCoverProbeView(probe: coverProbe) }
             .contextMenu {
-                if !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
+                if (!coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions),
+                   !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
                     HomeIconMenu(item: item, app: nil)
                 }
             }

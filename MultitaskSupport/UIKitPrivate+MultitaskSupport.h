@@ -337,20 +337,18 @@ void UIKitFixesInit(void);
 /// writing foreground back on while a window is home, and a
 /// reopen clears it and unhides, letting the hosting
 /// controller activate as upstream.
-NSUInteger LCSceneHoldForeground(FBScene *scene);
-/// Foreground but deactivated, with reasons the scene really
-/// stood in or a diff really carried; 0 when none were ever
-/// seen, and the caller falls back to the background write.
-NSUInteger LCSceneHoldDeactivated(FBScene *scene);
-void LCSceneHoldBackground(FBScene *scene);
-BOOL LCSceneIsBackgroundHeld(FBScene *scene);
-/// A foreground hold stands over a swap: a deactivation diff
-/// landing now is answered after the fact with a foreground
-/// pin (see appSceneVC:didUpdateFromSettings:), there being
-/// no intercepted door to answer it inside its own update.
-BOOL LCSceneIsForegroundHoldActive(FBScene *scene);
-BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);
-BOOL LCSceneClearHold(FBScene *scene);
+/// Foreground but deactivated, written once, with reasons the
+/// scene really stood in or a diff really carried; NO when
+/// none were ever seen, and the caller falls back to the
+/// background write. No hold, generation or release timer:
+/// the hosting controller's own activation is the resume.
+BOOL LCSceneWriteDeactivatedOnce(FBScene *scene);
+/// Sent home: one background write plus a boolean mark (only
+/// a boolean — no generation) stopping our own frame sync
+/// from writing foreground back on while the window is home.
+void LCSceneMarkBackground(FBScene *scene);
+BOOL LCSceneIsBackgroundMarked(FBScene *scene);
+BOOL LCSceneClearBackgroundMark(FBScene *scene);
 /// The background write again, as the last word after staging
 /// that may have provoked an activating diff.
 void LCSceneWriteBackgroundOnce(FBScene *scene);

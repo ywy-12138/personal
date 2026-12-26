@@ -902,18 +902,6 @@ final class HomeNativeZoomMirror {
         didSet { driver?.acceptsWindowEdges = entranceInProgress }
     }
 
-    /// Everything the first swipe would otherwise be the first to
-    /// pay for, done with no finger anywhere: the pan cache settled,
-    /// the system's pinch targets joined to the driver if they exist
-    /// by now. Called by the cover a beat after the live window
-    /// stands; the timed retries still cover an interaction the
-    /// system installs later than this.
-    func prewarm(in window: UIWindow) {
-        guard !strips.isEmpty else { return }
-        suppressZoomEdgePans(in: window)
-        attempt(in: window)
-    }
-
     /// The two edge sensors for a guest window, for the window to place inside
     /// its own container above the scene (left first). They claim touches
     /// only; the driver is made on the window at `install` and knows a strip
