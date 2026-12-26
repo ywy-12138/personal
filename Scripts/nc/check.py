@@ -3,20 +3,20 @@
 one) without Apple tools. build.sh runs it on every build; run it by hand on an
 IPA with the same settings the build used, e.g.
 
-    ZC_BUNDLE_ID=com.example.app ZC_EXTENSIONS=0 Scripts/nc/check.py build/zc/X.ipa
+    NC_BUNDLE_ID=com.example.app NC_EXTENSIONS=0 Scripts/nc/check.py build/nc/X.ipa
 
 What it checks:
 - layout: the frameworks, extensions and resources that should be in the bundle
-  (and none of the extensions when ZC_EXTENSIONS=0), no headers left in it, and
+  (and none of the extensions when NC_EXTENSIONS=0), no headers left in it, and
   nothing of SideStore or AltStore in it (file names, Info.plists, entitlements);
-- every Mach-O we build is arm64 iOS with minos ZC_MIN_IOS and sdk
-  ZC_RECORDED_SDK (the prebuilt OpenSSL and CydiaSubstrate are listed but not
+- every Mach-O we build is arm64 iOS with minos NC_MIN_IOS and sdk
+  NC_RECORDED_SDK (the prebuilt OpenSSL and CydiaSubstrate are listed but not
   judged);
 - every @rpath dependency is embedded, the main executable loads only libSystem,
   LiveContainerShared and LiveProcess don't load UIKit, every extension starts in
   NSExtensionMain, and the symbols looked up by name at run time are exported
   (LiveContainerMain, the SwiftUI app's main, ZSigner);
-- signing (--signing, from ZC_ADHOC_SIGN): "adhoc", the build's own signatures:
+- signing (--signing, from NC_ADHOC_SIGN): "adhoc", the build's own signatures:
   everything Xcode signs is signed, TestJITLess.dylib isn't, and the app and its
   extensions carry their targets' entitlements; "none", an unsigned build;
   "other", a copy re-signed by another tool, where every binary must be signed;
@@ -29,7 +29,7 @@ What it checks:
 - the compiled string tables parse, every language has every key, and none of
   them mentions SideStore or AltStore;
 - the license texts the About page shows (LCLicense.swift) are in Licenses/;
-- Ncontainer's identity: the build's URL scheme (ZC_URL_SCHEME, ncontainer by
+- Ncontainer's identity: the build's URL scheme (NC_URL_SCHEME, ncontainer by
   default) comes first and no livecontainer scheme is declared or queried, the
   name is Ncontainer (the share extension's too, which the share sheet shows),
   the keychain groups are <team>.com.kdt.ncontainer.shared and .1 to .127 and
@@ -94,7 +94,7 @@ LICENSE_FILE = re.compile(r'fileName:\s*"([^"]+)"')
 # are the same for every build, as LiveContainer's are, so a test build under
 # another App ID still finds them. The app groups are the AltStore/SideStore
 # ones; the entitlements ask for the base names and the installer adds the
-# team. The URL scheme is ZC_URL_SCHEME (--url-scheme).
+# team. The URL scheme is NC_URL_SCHEME (--url-scheme).
 OTHER_QUERIED_SCHEMES = []
 NAME = 'Ncontainer'
 KEYCHAIN_GROUP = 'com.kdt.ncontainer.shared'
@@ -138,7 +138,7 @@ class Checker:
     def __init__(self, app, args):
         self.app, self.args = app, args
         self.failures = 0
-        self.repo = os.environ.get('ZC_REPO') or os.path.abspath(os.path.join(HERE, '..', '..'))
+        self.repo = os.environ.get('NC_REPO') or os.path.abspath(os.path.join(HERE, '..', '..'))
         self.old_names = []  # user-facing strings that still say LiveContainer
         self.signer = codesign.Signer(self.repo, args.bundle_id)
 
@@ -171,7 +171,7 @@ class Checker:
         if not want_ext:
             present = [p for p in EXTENSIONS if os.path.exists(os.path.join(self.app, os.path.dirname(p)))]
             present += [d for d in ('PlugIns', 'Extensions') if os.path.exists(os.path.join(self.app, d))]
-            self.expect(not present, 'no extensions (ZC_EXTENSIONS=0)', ', '.join(present))
+            self.expect(not present, 'no extensions (NC_EXTENSIONS=0)', ', '.join(present))
         leftovers, unsealed = [], []
         signed = self.args.signing != 'none'
         for root, dirs, _ in os.walk(self.app):
@@ -480,21 +480,21 @@ def main():
     env = os.environ
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('path', help='LiveContainer.app or an .ipa')
-    parser.add_argument('--bundle-id', default=env.get('ZC_BUNDLE_ID', 'com.kdt.ncontainer'))
-    parser.add_argument('--extensions', default=env.get('ZC_EXTENSIONS', '1'), choices=['0', '1'])
-    parser.add_argument('--display-name', default=env.get('ZC_DISPLAY_NAME', ''))
-    parser.add_argument('--url-scheme', default=env.get('ZC_URL_SCHEME') or 'ncontainer')
-    parser.add_argument('--min-ios', default=env.get('ZC_MIN_IOS', '17.0'))
-    parser.add_argument('--sdk', default=env.get('ZC_RECORDED_SDK', '26.2'), help='SDK version the binaries record')
+    parser.add_argument('--bundle-id', default=env.get('NC_BUNDLE_ID', 'com.kdt.ncontainer'))
+    parser.add_argument('--extensions', default=env.get('NC_EXTENSIONS', '1'), choices=['0', '1'])
+    parser.add_argument('--display-name', default=env.get('NC_DISPLAY_NAME', ''))
+    parser.add_argument('--url-scheme', default=env.get('NC_URL_SCHEME') or 'ncontainer')
+    parser.add_argument('--min-ios', default=env.get('NC_MIN_IOS', '17.0'))
+    parser.add_argument('--sdk', default=env.get('NC_RECORDED_SDK', '26.2'), help='SDK version the binaries record')
     parser.add_argument('--signing', choices=['adhoc', 'none', 'other'],
-                        default='none' if env.get('ZC_ADHOC_SIGN') == '0' else 'adhoc',
+                        default='none' if env.get('NC_ADHOC_SIGN') == '0' else 'adhoc',
                         help='adhoc: the build\'s own signatures; none: unsigned; other: re-signed by another tool')
     args = parser.parse_args()
 
     tmp = None
     app = args.path
     if app.endswith('.ipa'):
-        tmp = tempfile.mkdtemp(prefix='zc-check-')
+        tmp = tempfile.mkdtemp(prefix='nc-check-')
         with zipfile.ZipFile(app) as z:
             z.extractall(tmp)
         apps = [e for e in os.listdir(os.path.join(tmp, 'Payload')) if e.endswith('.app')]

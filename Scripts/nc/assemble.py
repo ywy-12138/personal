@@ -6,7 +6,7 @@ resource steps Xcode would:
   variables filled in from project.pbxproj and its xcconfig files, the
   INFOPLIST_KEY_* settings merged for targets that generate their Info.plist, and
   the keys Xcode adds to every bundle (MinimumOSVersion, platform, device family,
-  required arm64, and the SDK the binaries record, ZC_RECORDED_SDK).
+  required arm64, and the SDK the binaries record, NC_RECORDED_SDK).
 - Localizable.xcstrings compiled into <lang>.lproj/Localizable.strings and
   .stringsdict, with English filling in any string a language is missing.
 - The app's resources from the Resources folder, the *.lproj folders the Xcode Run
@@ -16,15 +16,15 @@ resource steps Xcode would:
 - The prebuilt OpenSSL and CydiaSubstrate frameworks, without headers.
 - The license texts the About page shows, in Licenses/, as the Xcode target's Run
   Script copies them.
-- ZC_URL_SCHEME as the main app's first URL scheme, and ZC_DISPLAY_NAME as the
+- NC_URL_SCHEME as the main app's first URL scheme, and NC_DISPLAY_NAME as the
   name of the app and of its share extension, which the share sheet shows.
 - LaunchAppExtension's Metadata.appintents, which Xcode extracts from the
   extension's App Intents code and no Linux tool can; it is kept by hand in
   gen/LaunchAppExtension (build.sh stops when that code changes).
 
-Settings come from the environment (see env.sh): ZC_REPO, ZC_BUNDLE_ID,
-ZC_DISPLAY_NAME, ZC_URL_SCHEME, ZC_MIN_IOS, ZC_SDK, ZC_SDK_VERSION,
-ZC_RECORDED_SDK, ZC_OPENSSL, ZC_VERSION_INFO.
+Settings come from the environment (see env.sh): NC_REPO, NC_BUNDLE_ID,
+NC_DISPLAY_NAME, NC_URL_SCHEME, NC_MIN_IOS, NC_SDK, NC_SDK_VERSION,
+NC_RECORDED_SDK, NC_OPENSSL, NC_VERSION_INFO.
 
 Usage: assemble.py <path to LiveContainer.app>
 """
@@ -41,15 +41,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pbxproj  # noqa: E402
 
 ENV = os.environ
-REPO = ENV['ZC_REPO']
-MIN_IOS = ENV['ZC_MIN_IOS']
-SDK_VERSION = ENV['ZC_SDK_VERSION']
-RECORDED_SDK = ENV['ZC_RECORDED_SDK']
+REPO = ENV['NC_REPO']
+MIN_IOS = ENV['NC_MIN_IOS']
+SDK_VERSION = ENV['NC_SDK_VERSION']
+RECORDED_SDK = ENV['NC_RECORDED_SDK']
 GEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gen')
 PROJECT = pbxproj.Project(REPO)
 # The app's bundle ID comes from this xcconfig variable; extensions append to it.
-OVERRIDES = {'LIVECONTAINER_BUNDLE_IDENTIFIER': ENV['ZC_BUNDLE_ID']}
-URL_SCHEME = ENV.get('ZC_URL_SCHEME') or 'ncontainer'
+OVERRIDES = {'LIVECONTAINER_BUNDLE_IDENTIFIER': ENV['NC_BUNDLE_ID']}
+URL_SCHEME = ENV.get('NC_URL_SCHEME') or 'ncontainer'
 # The license texts the About page shows (LCLicense.swift), named as the app's
 # Licenses folder holds them, from each project's own LICENSE file. The Xcode
 # target's Run Script copies the same files, and every .txt in Resources/Licenses
@@ -91,7 +91,7 @@ def read_plist(path):
 
 def sdk_build():
     try:
-        return read_plist(os.path.join(ENV['ZC_SDK'], 'System/Library/CoreServices/SystemVersion.plist'))['ProductBuildVersion']
+        return read_plist(os.path.join(ENV['NC_SDK'], 'System/Library/CoreServices/SystemVersion.plist'))['ProductBuildVersion']
     except (OSError, KeyError):
         return None
 
@@ -138,7 +138,7 @@ def infoplist_keys(settings):
 
 def bundle_keys(settings):
     """Keys Xcode adds to every bundle's Info.plist when it processes it. The SDK
-    keys name the SDK the binaries record (ZC_RECORDED_SDK); its build number is
+    keys name the SDK the binaries record (NC_RECORDED_SDK); its build number is
     only known when that is the SDK in use."""
     keys = {
         'CFBundleSupportedPlatforms': ['iPhoneOS'],
@@ -198,9 +198,9 @@ def main_app_plist(app):
             name: {'CFBundleIconFiles': [f'AppIcon{name}60x60', f'AppIcon{name}76x76', f'AppIcon{name}83.5x83.5']}
             for name in names}
     # What the Xcode target's Run Script adds: "$CONFIGURATION ($BRANCH/$COMMIT)".
-    info['LCVersionInfo'] = ENV.get('ZC_VERSION_INFO') or 'Release (unknown/unknown)'
-    if ENV.get('ZC_DISPLAY_NAME'):
-        info['CFBundleDisplayName'] = ENV['ZC_DISPLAY_NAME']
+    info['LCVersionInfo'] = ENV.get('NC_VERSION_INFO') or 'Release (unknown/unknown)'
+    if ENV.get('NC_DISPLAY_NAME'):
+        info['CFBundleDisplayName'] = ENV['NC_DISPLAY_NAME']
     set_url_scheme(info)
     write_plist(os.path.join(app, 'Info.plist'), info)
     with open(os.path.join(app, 'PkgInfo'), 'w') as f:
@@ -210,7 +210,7 @@ def main_app_plist(app):
 
 
 def set_url_scheme(info):
-    """ZC_URL_SCHEME in place of the scheme the Info.plist declares first, which
+    """NC_URL_SCHEME in place of the scheme the Info.plist declares first, which
     the app reads as its own (LCSharedUtils.hostAppUrlScheme), and in the
     queried schemes, where the app asks about itself."""
     types = info.get('CFBundleURLTypes') or [{}]
@@ -239,7 +239,7 @@ def nested_bundles(app):
 # Prebuilt frameworks, embedded the way Xcode's "Remove Headers on Copy" does.
 
 def copy_prebuilt(app):
-    prebuilt = [os.path.join(ENV['ZC_OPENSSL'], 'OpenSSL.framework'),  # OpenSSL.xcframework's ios-arm64 slice
+    prebuilt = [os.path.join(ENV['NC_OPENSSL'], 'OpenSSL.framework'),  # OpenSSL.xcframework's ios-arm64 slice
                 os.path.join(REPO, 'Resources/Frameworks/CydiaSubstrate.framework')]
     for src in prebuilt:
         dst = os.path.join(app, 'Frameworks', os.path.basename(src))
@@ -474,8 +474,8 @@ def main():
     copy_prebuilt(app)
     for target_name, bundle in nested_bundles(app):
         info = make_info_plist(target_name, bundle)
-        if target_name == 'ShareExtension' and ENV.get('ZC_DISPLAY_NAME'):
-            info['CFBundleDisplayName'] = ENV['ZC_DISPLAY_NAME']  # the share sheet names the app by it
+        if target_name == 'ShareExtension' and ENV.get('NC_DISPLAY_NAME'):
+            info['CFBundleDisplayName'] = ENV['NC_DISPLAY_NAME']  # the share sheet names the app by it
         write_plist(os.path.join(bundle, 'Info.plist'), info)
         note(f'{os.path.relpath(bundle, app)}: {info["CFBundleIdentifier"]}')
         intents = os.path.join(GEN, target_name, 'Metadata.appintents')

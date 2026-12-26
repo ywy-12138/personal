@@ -19,7 +19,7 @@ its own. xtool and other sideloaders read the entitlements from them to decide
 what to register (app groups, keychain groups, increased memory limit), which is
 why the build signs at all.
 
-Settings come from the environment (see env.sh): ZC_REPO, ZC_BUNDLE_ID.
+Settings come from the environment (see env.sh): NC_REPO, NC_BUNDLE_ID.
 
 Usage: codesign.py <path to LiveContainer.app>
 """
@@ -428,7 +428,7 @@ def main():
     if len(sys.argv) != 2 or not os.path.isdir(sys.argv[1]):
         sys.exit(__doc__.strip())
     app = os.path.abspath(sys.argv[1])
-    signer = Signer(os.environ['ZC_REPO'], os.environ['ZC_BUNDLE_ID'])
+    signer = Signer(os.environ['NC_REPO'], os.environ['NC_BUNDLE_ID'])
     try:
         signer.sign_app(app)
     except SignError as e:

@@ -10,7 +10,7 @@ of the same name, which mac-app-icon.swift turns into iOS icon files.
 
 usage: Scripts/simulator/seed-home-screen.py [device]
   device               a simulator's UDID or name; the booted one by default
-  ZC_SIM_BUNDLE_ID     Ncontainer's bundle ID (com.kdt.ncontainer.AAAAA11111)
+  NC_SIM_BUNDLE_ID     Ncontainer's bundle ID (com.kdt.ncontainer.AAAAA11111)
 
 Running it again replaces the placeholders and the layout; other apps stay.
 """
@@ -24,7 +24,7 @@ import sys
 import tempfile
 
 DEVICE = sys.argv[1] if len(sys.argv) > 1 else "booted"
-BUNDLE_ID = os.environ.get("ZC_SIM_BUNDLE_ID", "com.kdt.ncontainer.AAAAA11111")
+BUNDLE_ID = os.environ.get("NC_SIM_BUNDLE_ID", "com.kdt.ncontainer.AAAAA11111")
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Left in each placeholder, so a second run knows which apps are its own.
 MARKER = ".nc-placeholder"

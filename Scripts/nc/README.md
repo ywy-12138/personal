@@ -13,7 +13,7 @@ entitlements and Info.plist settings, so the Xcode project stays the reference.
   (`xtool setup`), by default at `~/.swiftpm/swift-sdks/darwin.artifactbundle`. It
   provides the iPhoneOS SDK, Apple's Swift libraries, `ld64.lld` and the SwiftUI and
   App Intents macro plugins. `@Observable` expands with the Linux toolchain's own
-  `libObservationMacros.so`, found next to `swiftc` (`ZC_SWIFT_PLUGINS` names
+  `libObservationMacros.so`, found next to `swiftc` (`NC_SWIFT_PLUGINS` names
   another folder).
 - The submodules: `git submodule update --init --recursive`.
 
@@ -23,42 +23,42 @@ entitlements and Info.plist settings, so the Xcode project stays the reference.
 Scripts/nc/build.sh
 ```
 
-builds `build/zc/LiveContainer.ipa` with every extension. Settings come from the
+builds `build/nc/LiveContainer.ipa` with every extension. Settings come from the
 environment (all of them are listed in `env.sh`):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ZC_BUNDLE_ID` | `com.kdt.ncontainer` | Main app bundle ID; the extension IDs are derived from it |
-| `ZC_EXTENSIONS` | `1` | `0` leaves out every `.appex` |
-| `ZC_DISPLAY_NAME` | (from Info.plist) | Home Screen name, and the share extension's (the name the share sheet shows) |
-| `ZC_URL_SCHEME` | `livecontainer` | URL scheme the app declares first and makes its own links with |
-| `ZC_IPA_NAME` | `LiveContainer.ipa` | Output file in `build/zc/` |
-| `ZC_MIN_IOS` | `17.0` | Deployment target of every binary |
-| `ZC_RECORDED_SDK` | `26.2` | SDK version the binaries and Info.plists record (see below) |
-| `ZC_ADHOC_SIGN` | `1` | `0` leaves the IPA unsigned |
-| `ZC_JOBS` | number of CPUs | Parallel compile jobs |
+| `NC_BUNDLE_ID` | `com.kdt.ncontainer` | Main app bundle ID; the extension IDs are derived from it |
+| `NC_EXTENSIONS` | `1` | `0` leaves out every `.appex` |
+| `NC_DISPLAY_NAME` | (from Info.plist) | Home Screen name, and the share extension's (the name the share sheet shows) |
+| `NC_URL_SCHEME` | `livecontainer` | URL scheme the app declares first and makes its own links with |
+| `NC_IPA_NAME` | `LiveContainer.ipa` | Output file in `build/nc/` |
+| `NC_MIN_IOS` | `17.0` | Deployment target of every binary |
+| `NC_RECORDED_SDK` | `26.2` | SDK version the binaries and Info.plists record (see below) |
+| `NC_ADHOC_SIGN` | `1` | `0` leaves the IPA unsigned |
+| `NC_JOBS` | number of CPUs | Parallel compile jobs |
 
 For example, a test build without extensions under an App ID it borrows:
 
 ```sh
-ZC_BUNDLE_ID=com.rileytestut.Delta ZC_EXTENSIONS=0 ZC_DISPLAY_NAME="LiveContainer Test" \
-ZC_IPA_NAME=LiveContainer-Test.ipa Scripts/nc/build.sh
+NC_BUNDLE_ID=com.rileytestut.Delta NC_EXTENSIONS=0 NC_DISPLAY_NAME="LiveContainer Test" \
+NC_IPA_NAME=LiveContainer-Test.ipa Scripts/nc/build.sh
 ```
 
-`ZC_BUNDLE_ID` sets the app's bundle ID and its extensions' (`<ID>.LiveProcess`
+`NC_BUNDLE_ID` sets the app's bundle ID and its extensions' (`<ID>.LiveProcess`
 and so on). The app groups are the AltStore/SideStore ones
 (`group.com.rileytestut.AltStore`, `group.com.SideStore.SideStore`) for every
 build; installers append the team. LiveContainer picks between them in
 `LCSharedUtils.appGroupID`. The 128 keychain groups
 (`<team>.com.kdt.ncontainer.shared` and `.1` to `.127`) stay the same for every
 build too, as LiveContainer's do. So does the URL scheme, `livecontainer`, unless
-`ZC_URL_SCHEME` names another: the app reads its scheme from its own Info.plist
+`NC_URL_SCHEME` names another: the app reads its scheme from its own Info.plist
 (`LCSharedUtils.hostAppUrlScheme`) for every link it makes or takes as its own.
 
 Don't install a test build and LiveContainer on one iPhone together. Both answer to
 `livecontainer://`, so iOS may hand either one install links, web clips, the Launch
 App shortcut, or the links LiveProcess sends back to its app. A scheme of its own,
-for example `ZC_URL_SCHEME=livecontainer-test`, stops the two from taking each
+for example `NC_URL_SCHEME=livecontainer-test`, stops the two from taking each
 other's links. It keeps nothing private: any app can declare a scheme, which is
 why install links carry nothing secret. Installed by one team, both builds also
 share the store app group, so they see the same shared apps and settings. A build under another App ID never borrows LiveContainer's
@@ -72,8 +72,8 @@ groups, increased memory limit). Those can't be installed as they are; sign the
 IPA when installing it (AltStore, SideStore, `xtool install` or another
 sideloader). xtool and other sideloaders read the entitlements from the
 executables to decide what to register, so an unsigned build
-(`ZC_ADHOC_SIGN=0`) would install without them.
-Objects, logs and the staged app are kept in `build/zc/<name>/`.
+(`NC_ADHOC_SIGN=0`) would install without them.
+Objects, logs and the staged app are kept in `build/nc/<name>/`.
 
 ## Files
 
@@ -103,14 +103,14 @@ Objects, logs and the staged app are kept in `build/zc/<name>/`.
   Info.plists, the App Intents metadata and
   the string tables, that nothing of SideStore or AltStore is left in the bundle,
   the license texts the About page names, and LiveContainer's identity: the build's
-  scheme (`ZC_URL_SCHEME`) first and no `livecontainer` scheme, the name (the
+  scheme (`NC_URL_SCHEME`) first and no `livecontainer` scheme, the name (the
   share extension's too), the keychain groups and app group, and no user-facing string
   that still says LiveContainer (the About page's credits, `lc.about.*`, and links
   to LiveContainer's own pages aside). `build.sh` runs it on every build.
 - `verify_sig.py`: checks every code signature and CodeResources seal against the
   files they cover. `build.sh` runs it on every signed build.
 - `sign-adhoc.sh` and `tools/zsign-adhoc.cpp`: re-sign a copy of an IPA with
-  zsign built for Linux (`ZC_ZSIGN_SRC` names zsign's `src/` folder), then run
+  zsign built for Linux (`NC_ZSIGN_SRC` names zsign's `src/` folder), then run
   `verify_sig.py` on it. Only a test of re-signing: never
   install or share that copy.
 - `gen/LaunchAppExtension/Metadata.appintents`: the App Intents metadata Xcode
@@ -128,7 +128,7 @@ Objects, logs and the staged app are kept in `build/zc/<name>/`.
 ## Differences from an Xcode build
 
 - The headers and Swift modules come from the SDK in the bundle (iOS 27.1), but
-  every binary and Info.plist records `ZC_RECORDED_SDK`, the SDK of the official
+  every binary and Info.plist records `NC_RECORDED_SDK`, the SDK of the official
   build (Xcode 26.2). iOS picks "linked on or after" behavior by the main
   executable's SDK, for LiveContainer and for every guest app that doesn't spoof
   its own, so a newer SDK would change how guest apps run (for example, apps

@@ -371,7 +371,7 @@ def main(argv):
     print('\nerror: LiveContainer.xcodeproj changed since Scripts/nc was last synced with it.\n'
           'Check whether build.sh or assemble.py need the same change, then refresh the snapshot:\n'
           f'  python3 Scripts/nc/pbxproj.py snapshot > Scripts/nc/pbxproj-snapshot.txt\n'
-          'Set ZC_ALLOW_PBXPROJ_DRIFT=1 to build anyway.', file=sys.stderr)
+          'Set NC_ALLOW_PBXPROJ_DRIFT=1 to build anyway.', file=sys.stderr)
     return 1
 
 

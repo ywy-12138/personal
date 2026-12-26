@@ -2,9 +2,9 @@
 # Builds a Ncontainer IPA on Linux, without Xcode, from this checkout.
 #
 #   Scripts/nc/build.sh
-#       The app with all its extensions: build/zc/Ncontainer.ipa
-#   ZC_BUNDLE_ID=com.example.app ZC_EXTENSIONS=0 ZC_DISPLAY_NAME="My Name" \
-#   ZC_IPA_NAME=Custom.ipa Scripts/nc/build.sh
+#       The app with all its extensions: build/nc/Ncontainer.ipa
+#   NC_BUNDLE_ID=com.example.app NC_EXTENSIONS=0 NC_DISPLAY_NAME="My Name" \
+#   NC_IPA_NAME=Custom.ipa Scripts/nc/build.sh
 #       Another bundle ID (extension IDs follow it), no extensions, another name.
 #
 # See env.sh for every setting and what the build needs installed.
@@ -15,42 +15,42 @@
 # pbxproj-snapshot.txt and stops if it changed, because a setting this script
 # doesn't copy would only show up as a crash on the device.
 #
-# Output: $ZC_BUILD_DIR/<name>.ipa, with the staged app, objects and logs in
-# $ZC_BUILD_DIR/<name>/. Like the official IPA it is ad-hoc signed, with each
+# Output: $NC_BUILD_DIR/<name>.ipa, with the staged app, objects and logs in
+# $NC_BUILD_DIR/<name>/. Like the official IPA it is ad-hoc signed, with each
 # target's entitlements, so a sideloader can see what to register; it still has
 # to be signed when installing it (AltStore, SideStore, xtool install or
 # another sideloader).
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
-cd "$ZC_REPO"
+cd "$NC_REPO"
 started=$SECONDS
 GIT_BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 GIT_COMMIT="$(git log -1 --format=%h 2>/dev/null || echo unknown)"
 
-if ! "$PYTHON" "$ZC_SCRIPTS/pbxproj.py" check "$ZC_REPO"; then
-    [[ "${ZC_ALLOW_PBXPROJ_DRIFT:-0}" == 1 ]] || exit 1
-    echo "warning: building anyway because ZC_ALLOW_PBXPROJ_DRIFT=1" >&2
+if ! "$PYTHON" "$NC_SCRIPTS/pbxproj.py" check "$NC_REPO"; then
+    [[ "${NC_ALLOW_PBXPROJ_DRIFT:-0}" == 1 ]] || exit 1
+    echo "warning: building anyway because NC_ALLOW_PBXPROJ_DRIFT=1" >&2
 fi
 # LaunchAppExtension's App Intents metadata (gen/LaunchAppExtension) is written by
 # hand, since only Xcode can extract it. Stop when the intent's source changed.
-INTENT_SOURCES="$ZC_SCRIPTS/gen/LaunchAppExtension/sources.sha256"
-if [[ "$ZC_EXTENSIONS" == 1 ]] && ! sha256sum LaunchAppExtension/*.swift | diff -u "$INTENT_SOURCES" - >&2; then
+INTENT_SOURCES="$NC_SCRIPTS/gen/LaunchAppExtension/sources.sha256"
+if [[ "$NC_EXTENSIONS" == 1 ]] && ! sha256sum LaunchAppExtension/*.swift | diff -u "$INTENT_SOURCES" - >&2; then
     echo "error: LaunchAppExtension's Swift sources changed since gen/LaunchAppExtension/Metadata.appintents was" \
         "written. Update it to match (or copy it from an Xcode build of this commit), then run" \
         "sha256sum LaunchAppExtension/*.swift > Scripts/nc/gen/LaunchAppExtension/sources.sha256" >&2
-    [[ "${ZC_ALLOW_PBXPROJ_DRIFT:-0}" == 1 ]] || exit 1
-    echo "warning: building anyway because ZC_ALLOW_PBXPROJ_DRIFT=1" >&2
+    [[ "${NC_ALLOW_PBXPROJ_DRIFT:-0}" == 1 ]] || exit 1
+    echo "warning: building anyway because NC_ALLOW_PBXPROJ_DRIFT=1" >&2
 fi
 
-NAME="${ZC_IPA_NAME%.ipa}"
-WORK="$ZC_BUILD_DIR/$NAME"
+NAME="${NC_IPA_NAME%.ipa}"
+WORK="$NC_BUILD_DIR/$NAME"
 APP="$WORK/Payload/LiveContainer.app"
-CACHE="$ZC_BUILD_DIR/cache"
-rm -rf "$WORK" "$ZC_BUILD_DIR/$ZC_IPA_NAME"
+CACHE="$NC_BUILD_DIR/cache"
+rm -rf "$WORK" "$NC_BUILD_DIR/$NC_IPA_NAME"
 mkdir -p "$WORK"/{obj,gen,include,modules,logs,failed} "$APP/Frameworks" "$CACHE"
 
-echo "Building $ZC_IPA_NAME: $ZC_BUNDLE_ID, extensions=$ZC_EXTENSIONS, iOS $ZC_MIN_IOS," \
-    "SDK $ZC_SDK_VERSION (recorded as $ZC_RECORDED_SDK), ad-hoc signing=$ZC_ADHOC_SIGN, $ZC_JOBS jobs"
+echo "Building $NC_IPA_NAME: $NC_BUNDLE_ID, extensions=$NC_EXTENSIONS, iOS $NC_MIN_IOS," \
+    "SDK $NC_SDK_VERSION (recorded as $NC_RECORDED_SDK), ad-hoc signing=$NC_ADHOC_SIGN, $NC_JOBS jobs"
 
 # Which folders each product is built from. A folder holding a kind of file its
 # product doesn't compile stops the build instead of leaving the file out.
@@ -70,7 +70,7 @@ declare -A KINDS=(
     [LaunchAppExtension]="swift m"
 )
 PRODUCTS=(LiveContainerShared LiveContainerSwiftUI TweakLoader TestJITLess ZSign)
-if [[ "$ZC_EXTENSIONS" == 1 ]]; then
+if [[ "$NC_EXTENSIONS" == 1 ]]; then
     PRODUCTS+=(LiveProcess ShareExtension LaunchAppExtension)
 fi
 
@@ -86,12 +86,12 @@ for product in "${!FOLDERS[@]}"; do
     while IFS= read -r file; do
         ext="${file##*.}"
         [[ " ${KINDS[$product]} " == *" $ext "* ]] ||
-            zc_die "$file: $product is not set up to compile .$ext files (Scripts/nc/build.sh)"
+            nc_die "$file: $product is not set up to compile .$ext files (Scripts/nc/build.sh)"
     done < <(find "${dirs[@]}" -type f \( -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.c' \
         -o -name '*.cpp' -o -name '*.cc' -o -name '*.s' -o -name '*.S' \) ! -path LiveContainer/main.c)
     unsupported="$(find "${dirs[@]}" \( -name '*.storyboard' -o -name '*.xib' -o -name '*.xcassets' -o -name '*.xcstrings' \
         -o -name '*.xcdatamodeld' -o -name '*.metal' -o -name '*.intentdefinition' \))"
-    [[ -z "$unsupported" ]] || zc_die "the Linux build can't compile these resources yet: $unsupported"
+    [[ -z "$unsupported" ]] || nc_die "the Linux build can't compile these resources yet: $unsupported"
 done
 
 # Xcode's header maps let any project header be included by name; list every
@@ -99,16 +99,16 @@ done
 # include/openssl points at OpenSSL's headers (Linux paths are case-sensitive).
 INCLUDES=(-I "$WORK/gen" -I "$WORK/include")
 while IFS= read -r dir; do
-    INCLUDES+=(-I "$ZC_REPO/$dir")
+    INCLUDES+=(-I "$NC_REPO/$dir")
 done < <(find LiveContainer LiveContainerSwiftUI MultitaskSupport TweakLoader TestJITLess ZSign \
     LiveProcess ShareExtension LaunchAppExtension litehook/src litehook/external -name '*.h' -printf '%h\n' | LC_ALL=C sort -u)
-ln -sfn "$ZC_OPENSSL/OpenSSL.framework/Headers" "$WORK/include/openssl"
+ln -sfn "$NC_OPENSSL/OpenSSL.framework/Headers" "$WORK/include/openssl"
 XCC=()
 for flag in "${INCLUDES[@]}"; do XCC+=(-Xcc "$flag"); done
 
 # Compiler flags (Release: -Os, NS_BLOCK_ASSERTIONS). compile() adds ARC and weak
 # references for Objective-C files.
-CFLAGS=(-target "arm64-apple-ios$ZC_MIN_IOS" -isysroot "$ZC_SDK" -Os -g0 -std=gnu17
+CFLAGS=(-target "arm64-apple-ios$NC_MIN_IOS" -isysroot "$NC_SDK" -Os -g0 -std=gnu17
     -fmodules "-fmodules-cache-path=$CACHE/clang-modules" -DNS_BLOCK_ASSERTIONS=1 "${INCLUDES[@]}")
 SHARED_CFLAGS=("${CFLAGS[@]}" -fcommon)                  # OTHER_CFLAGS of LiveContainerShared
 VERSION_DEFINES=(-DCONFIG_TYPE='"Release"' -DCONFIG_BRANCH="\"$GIT_BRANCH\"" -DCONFIG_COMMIT="\"$GIT_COMMIT\"")
@@ -116,16 +116,16 @@ UI_CFLAGS=("${CFLAGS[@]}" "${VERSION_DEFINES[@]}")       # OTHER_CFLAGS of LiveC
 EXT_CFLAGS=("${CFLAGS[@]}" -fapplication-extension)
 # ZSign's C++ and Objective-C++ build without modules: with them, clang hides
 # Foundation's methods from gnu++20 Objective-C++. compile() adds ARC for .mm.
-CXXFLAGS=(-target "arm64-apple-ios$ZC_MIN_IOS" -isysroot "$ZC_SDK" -Os -g0 -std=gnu++20 -stdlib=libc++
-    -DNS_BLOCK_ASSERTIONS=1 -F "$ZC_OPENSSL" "${INCLUDES[@]}")
+CXXFLAGS=(-target "arm64-apple-ios$NC_MIN_IOS" -isysroot "$NC_SDK" -Os -g0 -std=gnu++20 -stdlib=libc++
+    -DNS_BLOCK_ASSERTIONS=1 -F "$NC_OPENSSL" "${INCLUDES[@]}")
 
-SWIFTFLAGS=(-target "arm64-apple-ios$ZC_MIN_IOS" -sdk "$ZC_SDK" -resource-dir "$ZC_SWIFT_RESOURCES"
+SWIFTFLAGS=(-target "arm64-apple-ios$NC_MIN_IOS" -sdk "$NC_SDK" -resource-dir "$NC_SWIFT_RESOURCES"
     -module-cache-path "$CACHE/swift-modules" -swift-version 5 -O -wmo
     -parse-as-library  # LCBootstrap looks up the SwiftUI app's `main` by name
     -Xfrontend -enable-cross-import-overlays
-    -load-plugin-executable "$ZC_MACROS#SwiftUIMacros"
-    -load-plugin-library "$ZC_SWIFT_PLUGINS/libObservationMacros.so"
-    -load-plugin-executable "$ZC_MACROS#AppIntentsMacros"
+    -load-plugin-executable "$NC_MACROS#SwiftUIMacros"
+    -load-plugin-library "$NC_SWIFT_PLUGINS/libObservationMacros.so"
+    -load-plugin-executable "$NC_MACROS#AppIntentsMacros"
     "${XCC[@]}")
 # SWIFT_APPROACHABLE_CONCURRENCY and SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY,
 # set on ShareExtension and LaunchAppExtension.
@@ -134,18 +134,18 @@ APPROACHABLE=(-enable-upcoming-feature DisableOutwardActorInference
     -enable-upcoming-feature InferSendableFromCaptures -enable-upcoming-feature NonisolatedNonsendingByDefault
     -enable-upcoming-feature MemberImportVisibility)
 
-# Every link records ZC_RECORDED_SDK (env.sh), the SDK of the official build.
+# Every link records NC_RECORDED_SDK (env.sh), the SDK of the official build.
 # Without it, binaries linked through swiftc claim the deployment target as their
 # SDK and lose the iOS 26+ design; with the real SDK (27.x) iOS would apply its
 # newer "linked on or after" rules to Ncontainer and the guest apps it runs.
-PLATFORM=(-Xlinker -platform_version -Xlinker ios -Xlinker "$ZC_MIN_IOS" -Xlinker "$ZC_RECORDED_SDK")
-BASE_LINKFLAGS=(-target "arm64-apple-ios$ZC_MIN_IOS" -isysroot "$ZC_SDK" "--ld-path=$ZC_LD" -mlinker-version=1200
+PLATFORM=(-Xlinker -platform_version -Xlinker ios -Xlinker "$NC_MIN_IOS" -Xlinker "$NC_RECORDED_SDK")
+BASE_LINKFLAGS=(-target "arm64-apple-ios$NC_MIN_IOS" -isysroot "$NC_SDK" "--ld-path=$NC_LD" -mlinker-version=1200
     "${PLATFORM[@]}")
 LINKFLAGS=("${BASE_LINKFLAGS[@]}" -fobjc-arc -fobjc-link-runtime)
 CLINK=("$CLANG" "${LINKFLAGS[@]}")
 CXXLINK=("$CLANGXX" "${LINKFLAGS[@]}" -stdlib=libc++)
-SLINK=("$SWIFTC" -target "arm64-apple-ios$ZC_MIN_IOS" -sdk "$ZC_SDK" -resource-dir "$ZC_SWIFT_RESOURCES"
-    "-ld-path=$ZC_LD" -Xclang-linker -mlinker-version=1200 "${PLATFORM[@]}" -Xlinker "$ZC_CLANG_RT")
+SLINK=("$SWIFTC" -target "arm64-apple-ios$NC_MIN_IOS" -sdk "$NC_SDK" -resource-dir "$NC_SWIFT_RESOURCES"
+    "-ld-path=$NC_LD" -Xclang-linker -mlinker-version=1200 "${PLATFORM[@]}" -Xlinker "$NC_CLANG_RT")
 FRAMEWORK_RPATHS=(-Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -rpath -Xlinker @loader_path/Frameworks)
 EXTENSION_RPATHS=(-Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -rpath -Xlinker @executable_path/../../Frameworks)
 DYLIB_VERSIONS=(-Xlinker -compatibility_version -Xlinker 1 -Xlinker -current_version -Xlinker 1)
@@ -154,7 +154,7 @@ DYLIB_VERSIONS=(-Xlinker -compatibility_version -Xlinker 1 -Xlinker -current_ver
 # its log and leaves a marker, and `finish` stops the build if any job failed.
 job() {
     local name=$1; shift
-    while (( $(jobs -rp | wc -l) >= ZC_JOBS )); do wait -n || true; done
+    while (( $(jobs -rp | wc -l) >= NC_JOBS )); do wait -n || true; done
     (
         if ! "$@" > "$WORK/logs/$name.log" 2>&1; then
             { echo "error: $name failed:"; echo "  $*" | cut -c1-600
@@ -167,7 +167,7 @@ finish() {
     wait
     local failed
     failed="$(ls "$WORK/failed")"
-    [[ -z "$failed" ]] || zc_die "$(wc -l <<< "$failed") step(s) failed: $(tr '\n' ' ' <<< "$failed")(logs in $WORK/logs)"
+    [[ -z "$failed" ]] || nc_die "$(wc -l <<< "$failed") step(s) failed: $(tr '\n' ' ' <<< "$failed")(logs in $WORK/logs)"
     echo "  $1 ($((SECONDS - started))s)"
 }
 
@@ -189,7 +189,7 @@ compile() {
 }
 
 # swift_module <product> <bridging header> <extra swiftc flags...> -- <files...>
-# One whole-module job; its code generation runs on ZC_JOBS threads, one object
+# One whole-module job; its code generation runs on NC_JOBS threads, one object
 # per source file, as Xcode does for whole-module builds.
 swift_module() {
     local product=$1 header=$2 extra=()
@@ -197,7 +197,7 @@ swift_module() {
     while [[ $1 != -- ]]; do extra+=("$1"); shift; done
     shift
     mkdir -p "$WORK/obj/$product"
-    "$PYTHON" - "$WORK/obj/$product" "$ZC_REPO" "$@" > "$WORK/obj/$product.swift-outputs.json" <<'PY'
+    "$PYTHON" - "$WORK/obj/$product" "$NC_REPO" "$@" > "$WORK/obj/$product.swift-outputs.json" <<'PY'
 import json, os, sys
 out, repo, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 name = lambda f: os.path.relpath(os.path.abspath(f), repo).replace('/', '_')
@@ -208,7 +208,7 @@ PY
     job "$product-swift" "$SWIFTC" "${SWIFTFLAGS[@]}" "${extra[@]}" -module-name "$product" \
         -import-objc-header "$header" -emit-objc-header-path "$WORK/gen/$product-Swift.h" \
         -emit-module-path "$WORK/modules/$product.swiftmodule" \
-        -num-threads "$ZC_JOBS" -output-file-map "$WORK/obj/$product.swift-outputs.json" -c "$@"
+        -num-threads "$NC_JOBS" -output-file-map "$WORK/obj/$product.swift-outputs.json" -c "$@"
 }
 
 # objects <array name> <product>: that product's object files.
@@ -249,7 +249,7 @@ mkdir -p "$F/LiveContainerShared.framework" "$F/LiveContainerSwiftUI.framework"
 objects o LiveContainerShared
 job link-LiveContainerShared "${CLINK[@]}" -dynamiclib "${DYLIB_VERSIONS[@]}" "${FRAMEWORK_RPATHS[@]}" \
     -install_name @rpath/LiveContainerShared.framework/LiveContainerShared \
-    -framework Foundation -framework Security "${o[@]}" "$ZC_CLANG_RT" \
+    -framework Foundation -framework Security "${o[@]}" "$NC_CLANG_RT" \
     -o "$F/LiveContainerShared.framework/LiveContainerShared"
 finish "linked LiveContainerShared"
 
@@ -260,7 +260,7 @@ finish "linked LiveContainerShared"
 objects o LiveContainer
 job link-LiveContainer "$CLANG" "${BASE_LINKFLAGS[@]}" -Xlinker -e -Xlinker _LiveContainerMainC \
     -Xlinker -exported_symbol -Xlinker __mh_execute_header \
-    -Xlinker -rpath -Xlinker @executable_path/Frameworks "${o[@]}" "$ZC_CLANG_RT" -o "$APP/LiveContainer"
+    -Xlinker -rpath -Xlinker @executable_path/Frameworks "${o[@]}" "$NC_CLANG_RT" -o "$APP/LiveContainer"
 objects o LiveContainerSwiftUI
 job link-LiveContainerSwiftUI "${SLINK[@]}" -emit-library -module-name LiveContainerSwiftUI "${DYLIB_VERSIONS[@]}" \
     "${FRAMEWORK_RPATHS[@]}" -Xlinker -install_name -Xlinker @rpath/LiveContainerSwiftUI.framework/LiveContainerSwiftUI \
@@ -270,21 +270,21 @@ objects o TweakLoader
 job link-TweakLoader "${CLINK[@]}" -dynamiclib "${DYLIB_VERSIONS[@]}" -install_name @rpath/TweakLoader.dylib \
     -Xlinker -U -Xlinker '_OBJC_CLASS_$_FBSSceneParameters' -Xlinker -U -Xlinker '_OBJC_CLASS_$_LSApplicationWorkspace' \
     -Xlinker -U -Xlinker '_OBJC_CLASS_$_DOCConfiguration' -framework Foundation -framework UIKit \
-    "${o[@]}" "$ZC_CLANG_RT" -o "$F/TweakLoader.dylib"
+    "${o[@]}" "$NC_CLANG_RT" -o "$F/TweakLoader.dylib"
 objects o TestJITLess
 job link-TestJITLess "${CLINK[@]}" -dynamiclib "${DYLIB_VERSIONS[@]}" -install_name @rpath/TestJITLess.dylib \
-    -framework Foundation "${o[@]}" "$ZC_CLANG_RT" -o "$F/TestJITLess.dylib"
+    -framework Foundation "${o[@]}" "$NC_CLANG_RT" -o "$F/TestJITLess.dylib"
 objects o ZSign
 job link-ZSign "${CXXLINK[@]}" -dynamiclib "${DYLIB_VERSIONS[@]}" \
-    -install_name @rpath/ZSign.dylib -F "$ZC_OPENSSL" -framework OpenSSL -framework Foundation \
-    "${o[@]}" "$ZC_CLANG_RT" -o "$F/ZSign.dylib"
+    -install_name @rpath/ZSign.dylib -F "$NC_OPENSSL" -framework OpenSSL -framework Foundation \
+    "${o[@]}" "$NC_CLANG_RT" -o "$F/ZSign.dylib"
 if has LiveProcess; then
     # DEAD_CODE_STRIPPING = NO in the Xcode project; nothing here is dead-stripped.
     mkdir -p "$APP/PlugIns/LiveProcess.appex"
     objects o LiveProcess
     job link-LiveProcess "${CLINK[@]}" -fapplication-extension -Xlinker -e -Xlinker _NSExtensionMain \
         "${EXTENSION_RPATHS[@]}" -F "$F" -framework LiveContainerShared -framework Foundation \
-        "${o[@]}" "$ZC_CLANG_RT" -o "$APP/PlugIns/LiveProcess.appex/LiveProcess"
+        "${o[@]}" "$NC_CLANG_RT" -o "$APP/PlugIns/LiveProcess.appex/LiveProcess"
 fi
 if has ShareExtension; then
     mkdir -p "$APP/PlugIns/ShareExtension.appex"
@@ -317,27 +317,27 @@ strip_style() {
 }
 while IFS= read -r -d '' bin; do
     if [[ "$(head -c 4 "$bin" | od -An -tx1 | tr -d ' \n')" == cffaedfe ]]; then
-        llvm-strip "$(strip_style "$bin")" "$bin" || zc_die "llvm-strip failed on $bin"
+        llvm-strip "$(strip_style "$bin")" "$bin" || nc_die "llvm-strip failed on $bin"
     fi
 done < <(find "$APP" -type f -print0)
 echo "  stripped"
 
 # 5. Info.plists, resources, strings, icons and the prebuilt frameworks.
 # LCVersionInfo is what the Xcode target's Run Script writes.
-export ZC_VERSION_INFO="Release ($GIT_BRANCH/$GIT_COMMIT)"
-"$PYTHON" "$ZC_SCRIPTS/assemble.py" "$APP"
+export NC_VERSION_INFO="Release ($GIT_BRANCH/$GIT_COMMIT)"
+"$PYTHON" "$NC_SCRIPTS/assemble.py" "$APP"
 
 # 6. Ad-hoc sign like Xcode's archive, so the entitlements travel with the IPA.
-if [[ "$ZC_ADHOC_SIGN" == 1 ]]; then
-    "$PYTHON" "$ZC_SCRIPTS/codesign.py" "$APP"
+if [[ "$NC_ADHOC_SIGN" == 1 ]]; then
+    "$PYTHON" "$NC_SCRIPTS/codesign.py" "$APP"
 fi
 
 # 7. Check the bundle and its signatures before packaging it.
-"$PYTHON" "$ZC_SCRIPTS/check.py" "$APP"
-if [[ "$ZC_ADHOC_SIGN" == 1 ]]; then
-    "$PYTHON" "$ZC_SCRIPTS/verify_sig.py" --unsigned-ok "$APP"
+"$PYTHON" "$NC_SCRIPTS/check.py" "$APP"
+if [[ "$NC_ADHOC_SIGN" == 1 ]]; then
+    "$PYTHON" "$NC_SCRIPTS/verify_sig.py" --unsigned-ok "$APP"
 fi
 
 # 8. Package.
-(cd "$WORK" && zip -qrX -y "$ZC_BUILD_DIR/$ZC_IPA_NAME" Payload)
-echo "Built $ZC_BUILD_DIR/$ZC_IPA_NAME ($(du -h "$ZC_BUILD_DIR/$ZC_IPA_NAME" | cut -f1)) in $((SECONDS - started))s"
+(cd "$WORK" && zip -qrX -y "$NC_BUILD_DIR/$NC_IPA_NAME" Payload)
+echo "Built $NC_BUILD_DIR/$NC_IPA_NAME ($(du -h "$NC_BUILD_DIR/$NC_IPA_NAME" | cut -f1)) in $((SECONDS - started))s"

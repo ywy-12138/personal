@@ -182,7 +182,7 @@
     [[MultitaskDockManager shared] toggleDockCollapse];
 }
 
-#pragma mark - Tucking away (zc2.0 side pull)
+#pragma mark - Tucking away (Ncontainer side pull)
 
 /// The screen's safe area, in the view the windows are in.
 - (CGRect)lc_screenSafeArea {
@@ -512,7 +512,7 @@
             }
         } else {
             // Flung to a side, or mostly past it: tuck into the edge like
-            // zc2.0. Otherwise it settles wholly back on screen.
+            // Ncontainer. Otherwise it settles wholly back on screen.
             NSInteger side = [self stashSideForVelocity:velocity flung:isFlungSideways];
             if (side != 0) {
                 [self stashIntoLeftSide:side < 0];

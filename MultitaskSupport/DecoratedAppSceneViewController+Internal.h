@@ -139,7 +139,7 @@ static inline CGFloat LCDisplayCornerRadius(void) {
     }
     return radius;
 }
-// Tucking a floating window into the screen edge (zc2.0 side pull): past
+// Tucking a floating window into the screen edge (Ncontainer side pull): past
 // half the window out of the safe area, or flung sideways, it tucks away
 // leaving a sliver with a glass handle; a tap or pull brings it back.
 static const CGFloat LCStashTabWidth = 30.0;
