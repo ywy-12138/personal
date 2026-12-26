@@ -1961,7 +1961,11 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // nothing stands whole at it.
         let progress = min(max((travel - 4) / 150, 0), 1)
         let eased = progress * progress * (3 - 2 * progress)
-        applyPeek(shift: eased * 170, scale: 1.18 - 0.18 * eased)
+        // No stop a third of the way in: past the shrink the
+        // stack keeps travelling with the finger until the
+        // entrance takes it to the centre, as iOS does.
+        let extra = max(travel - 154, 0) * 0.75
+        applyPeek(shift: eased * 170 + extra, scale: 1.18 - 0.18 * eased)
         HomeWallpaperLayer.scrubDesktopBlur(progress: eased)
     }
 
