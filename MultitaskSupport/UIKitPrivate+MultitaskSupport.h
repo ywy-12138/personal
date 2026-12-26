@@ -354,3 +354,11 @@ BOOL LCSceneClearBackgroundMark(FBScene *scene);
 void LCSceneWriteBackgroundOnce(FBScene *scene);
 /// Note real deactivation reasons a settings diff carried.
 void LCSceneNoteDeactivationReasons(FBScene *scene, NSUInteger reasons);
+
+/// `_viewDelegate`, responds-checked: a system that drops or
+/// renames the private accessor degrades to nil here instead
+/// of an unrecognized-selector crash at every call site.
+static inline id LCViewDelegate(UIView *view) {
+    return [view respondsToSelector:@selector(_viewDelegate)]
+        ? view._viewDelegate : nil;
+}

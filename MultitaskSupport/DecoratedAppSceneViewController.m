@@ -913,7 +913,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 + (NSArray<DecoratedAppSceneViewController *> *)lc_allWindows {
     NSMutableArray<DecoratedAppSceneViewController *> *windows = [NSMutableArray array];
     for (UIView *subview in [MultitaskDockManager shared].windowHostingView.subviews) {
-        DecoratedAppSceneViewController *vc = (id)subview._viewDelegate;
+        DecoratedAppSceneViewController *vc = LCViewDelegate(subview);
         if ([vc isKindOfClass:DecoratedAppSceneViewController.class]) [windows addObject:vc];
     }
     if (LCZoomPresentedWindow && ![windows containsObject:LCZoomPresentedWindow]) {
@@ -2882,7 +2882,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 + (DecoratedAppSceneViewController *)windowInSnapSlot:(NSInteger)slot hostView:(UIView *)hostView excluding:(DecoratedAppSceneViewController *)excluded {
     for (UIView *subview in hostView.subviews) {
         if (subview.hidden || subview.alpha < 0.1) continue;
-        DecoratedAppSceneViewController *other = (id)subview._viewDelegate;
+        DecoratedAppSceneViewController *other = LCViewDelegate(subview);
         if ([other isKindOfClass:DecoratedAppSceneViewController.class]
             && other != excluded && !other.isMaximized && other.snapSlot == slot) {
             return other;

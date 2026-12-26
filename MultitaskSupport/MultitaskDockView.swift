@@ -19,6 +19,28 @@ import SwiftUI
 import UIKit
 import Combine
 
+/// The decorated window owning a view, without trusting the
+/// private `_viewDelegate` blindly: responds-checked on first
+/// sight, then held in a weak view->controller map, so a
+/// system that drops or renames the private accessor degrades
+/// to nil instead of crashing, and no view or controller is
+/// kept alive by the map.
+extension UIView {
+    private static let lcDecoratedWindows =
+        NSMapTable<UIView, DecoratedAppSceneViewController>.weakToWeakObjects()
+
+    var lc_decoratedWindow: DecoratedAppSceneViewController? {
+        if let known = Self.lcDecoratedWindows.object(forKey: self) {
+            return known
+        }
+        guard responds(to: Selector(("_viewDelegate"))),
+              let decorated = _viewDelegate() as? DecoratedAppSceneViewController
+        else { return nil }
+        Self.lcDecoratedWindows.setObject(decorated, forKey: self)
+        return decorated
+    }
+}
+
 // MARK: - App Info Provider
 class AppInfoProvider {
     
@@ -338,7 +360,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
     /// closing behaviour included.
     @objc public func lc_restoreSceneDelegates() {
         for subview in windowHostingView.subviews {
-            if let vc = subview._viewDelegate() as? DecoratedAppSceneViewController {
+            if let vc = subview.lc_decoratedWindow {
                 vc.appSceneVC.delegate = vc
             }
         }
@@ -927,7 +949,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
                 // The window may already be frontmost inside its host while
                 // the host itself has been buried under the desktop by a
                 // re-render; bring the host back above the desktop too.
-                let decorated = targetView._viewDelegate() as? DecoratedAppSceneViewController
+                let decorated = targetView.lc_decoratedWindow
                 if let decorated, decorated.lc_isDead {
                     // A window whose termination was asked for, or whose
                     // process is gone and whose exit report was lost:
@@ -1024,7 +1046,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
     private func passURLSchemeToView(_ view: UIView) {
         if let launchUrl = UserDefaults.standard.string(forKey: "launchAppUrlScheme") {
             UserDefaults.standard.removeObject(forKey: "launchAppUrlScheme")
-            if let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController {
+            if let decoratedVC = view.lc_decoratedWindow {
                 decoratedVC.appSceneVC.openURLScheme(launchUrl)
             }
         }
@@ -1032,7 +1054,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
 
     private func animateViewAppearance(_ view: UIView, from sourceRect: CGRect?, in window: UIWindow) {
         let isHidden = view.isHidden || view.alpha < 0.1
-        let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController
+        let decoratedVC = view.lc_decoratedWindow
         let isMaximized = decoratedVC?.isMaximized ?? false
 
         // when a fullscreen multitask app is brought to front, optionally hide other windows
@@ -1147,7 +1169,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
     @objc public func minimizeAllWindows(except: DecoratedAppSceneViewController? = nil) {
         DispatchQueue.main.async {
             self.apps.forEach { app in
-                if let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController,
+                if let vc = app.view?.lc_decoratedWindow,
                    vc != except {
                     app.view?.layer.removeAllAnimations()
                     vc.minimizeWindow()
@@ -1239,7 +1261,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
             // goes with it.
             let smallOpen = Set(self.apps.compactMap { app -> String? in
                 guard let view = app.view,
-                      let decorated = view._viewDelegate() as? DecoratedAppSceneViewController,
+                      let decorated = view.lc_decoratedWindow,
                       !decorated.isMaximized, decorated.snapSlot == 0,
                       !decorated.lc_isDead else { return nil }
                 return app.appUUID
@@ -1380,7 +1402,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
             let app = apps[index]
             frontUUID = app.appUUID
             if let info = app.appInfo, info.statusBarFix,
-               let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController {
+               let vc = app.view?.lc_decoratedWindow {
                 hide = vc.isMaximized
             }
         }
@@ -1858,7 +1880,7 @@ struct AppIconView: View {
     /// Closes the app's window, as its red dot does, which also takes the
     /// app out of the dock.
     private func closeAppWindow() {
-        (app.view?._viewDelegate() as? DecoratedAppSceneViewController)?.closeWindow()
+        (app.view?.lc_decoratedWindow)?.closeWindow()
     }
 
     /// Shows the app's Home Screen icon: the app's own image, unmasked, so
