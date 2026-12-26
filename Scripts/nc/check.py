@@ -3,7 +3,7 @@
 one) without Apple tools. build.sh runs it on every build; run it by hand on an
 IPA with the same settings the build used, e.g.
 
-    ZC_BUNDLE_ID=com.example.app ZC_EXTENSIONS=0 Scripts/zc/check.py build/zc/X.ipa
+    ZC_BUNDLE_ID=com.example.app ZC_EXTENSIONS=0 Scripts/nc/check.py build/zc/X.ipa
 
 What it checks:
 - layout: the frameworks, extensions and resources that should be in the bundle

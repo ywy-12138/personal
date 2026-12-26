@@ -82,7 +82,7 @@ extension LCLicense {
     /// The open source software inside the app, in the order of the
     /// acknowledgements. Each license asks for its text to come with every copy,
     /// so the build copies them into the app's Licenses folder: the Xcode
-    /// target's Run Script and Scripts/zc/assemble.py, from the projects' own
+    /// target's Run Script and Scripts/nc/assemble.py, from the projects' own
     /// LICENSE files, or from Resources/Licenses for those the source doesn't
     /// otherwise hold. Update the copy and its link along with the project.
     static let thirdParty = [

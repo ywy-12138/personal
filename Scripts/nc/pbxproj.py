@@ -10,7 +10,7 @@ As a library (used by assemble.py):
 As a command:
     pbxproj.py snapshot [repo]   prints what the hand-written build depends on
                                  (targets, phases, synced folders, Release settings)
-    pbxproj.py check [repo]      compares that with Scripts/zc/pbxproj-snapshot.txt
+    pbxproj.py check [repo]      compares that with Scripts/nc/pbxproj-snapshot.txt
                                  and exits 1 with a diff when they differ
 
 build.sh runs `check` first, so an upstream change to the Xcode project stops the
@@ -368,9 +368,9 @@ def main(argv):
         return 0
     sys.stderr.writelines(difflib.unified_diff(expected.splitlines(True), current.splitlines(True),
                                                'pbxproj-snapshot.txt', 'project.pbxproj (now)'))
-    print('\nerror: LiveContainer.xcodeproj changed since Scripts/zc was last synced with it.\n'
+    print('\nerror: LiveContainer.xcodeproj changed since Scripts/nc was last synced with it.\n'
           'Check whether build.sh or assemble.py need the same change, then refresh the snapshot:\n'
-          f'  python3 Scripts/zc/pbxproj.py snapshot > Scripts/zc/pbxproj-snapshot.txt\n'
+          f'  python3 Scripts/nc/pbxproj.py snapshot > Scripts/nc/pbxproj-snapshot.txt\n'
           'Set ZC_ALLOW_PBXPROJ_DRIFT=1 to build anyway.', file=sys.stderr)
     return 1
 

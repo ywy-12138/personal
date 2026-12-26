@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Builds a Ncontainer IPA on Linux, without Xcode, from this checkout.
 #
-#   Scripts/zc/build.sh
+#   Scripts/nc/build.sh
 #       The app with all its extensions: build/zc/Ncontainer.ipa
 #   ZC_BUNDLE_ID=com.example.app ZC_EXTENSIONS=0 ZC_DISPLAY_NAME="My Name" \
-#   ZC_IPA_NAME=Custom.ipa Scripts/zc/build.sh
+#   ZC_IPA_NAME=Custom.ipa Scripts/nc/build.sh
 #       Another bundle ID (extension IDs follow it), no extensions, another name.
 #
 # See env.sh for every setting and what the build needs installed.
@@ -37,7 +37,7 @@ INTENT_SOURCES="$ZC_SCRIPTS/gen/LaunchAppExtension/sources.sha256"
 if [[ "$ZC_EXTENSIONS" == 1 ]] && ! sha256sum LaunchAppExtension/*.swift | diff -u "$INTENT_SOURCES" - >&2; then
     echo "error: LaunchAppExtension's Swift sources changed since gen/LaunchAppExtension/Metadata.appintents was" \
         "written. Update it to match (or copy it from an Xcode build of this commit), then run" \
-        "sha256sum LaunchAppExtension/*.swift > Scripts/zc/gen/LaunchAppExtension/sources.sha256" >&2
+        "sha256sum LaunchAppExtension/*.swift > Scripts/nc/gen/LaunchAppExtension/sources.sha256" >&2
     [[ "${ZC_ALLOW_PBXPROJ_DRIFT:-0}" == 1 ]] || exit 1
     echo "warning: building anyway because ZC_ALLOW_PBXPROJ_DRIFT=1" >&2
 fi
@@ -86,7 +86,7 @@ for product in "${!FOLDERS[@]}"; do
     while IFS= read -r file; do
         ext="${file##*.}"
         [[ " ${KINDS[$product]} " == *" $ext "* ]] ||
-            zc_die "$file: $product is not set up to compile .$ext files (Scripts/zc/build.sh)"
+            zc_die "$file: $product is not set up to compile .$ext files (Scripts/nc/build.sh)"
     done < <(find "${dirs[@]}" -type f \( -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.c' \
         -o -name '*.cpp' -o -name '*.cc' -o -name '*.s' -o -name '*.S' \) ! -path LiveContainer/main.c)
     unsupported="$(find "${dirs[@]}" \( -name '*.storyboard' -o -name '*.xib' -o -name '*.xcassets' -o -name '*.xcstrings' \

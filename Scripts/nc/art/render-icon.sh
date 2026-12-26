@@ -2,7 +2,7 @@
 # Renders Ncontainer's icon from AppIcon.svg into every PNG the app uses, so the
 # SVG stays the only source. Run it after changing the SVG, then commit the PNGs:
 #
-#   Scripts/zc/art/render-icon.sh
+#   Scripts/nc/art/render-icon.sh
 #
 # Writes:
 # - Resources/Assets.xcassets/AppIcon.appiconset: the icon, its dark variant (the
@@ -12,7 +12,7 @@
 #   the grey icon LiveContainer gives a second copy of the app, in grey.
 # - Resources/AppIcons/AppIcon<Name><size>.png: the icons Settings > Home Screen
 #   offers instead, OG (AppIconOG.svg) and the grid on other colors.
-# - Scripts/zc/art/icon-preview.png: the icon masked the way iOS shows it, for review.
+# - Scripts/nc/art/icon-preview.png: the icon masked the way iOS shows it, for review.
 #
 # Needs rsvg-convert (librsvg) and ImageMagick.
 set -euo pipefail

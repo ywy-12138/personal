@@ -16,9 +16,9 @@ output is a 16-bit PNG, so the slow, dark gradients don't band.
 The renders LiveContainer uses (each takes a few minutes on 8 cores):
 
     mkdir -p build/wallpaper && cd build/wallpaper
-    blender -b -P ../../Scripts/zc/art/wallpaper/wallpaper_halo.py -- $PWD/LiveContainer-Wallpaper-iPhone.png 1320 2868 128 18 0 -4
-    blender -b -P ../../Scripts/zc/art/wallpaper/wallpaper_halo.py -- $PWD/LiveContainer-Wallpaper-iPad.png 2752 2752 128 25.8 0 -3.5
-    blender -b -P ../../Scripts/zc/art/wallpaper/wallpaper_halo.py -- $PWD/Halo-Banner.png 2400 1260 128 25.8 0 0
+    blender -b -P ../../Scripts/nc/art/wallpaper/wallpaper_halo.py -- $PWD/LiveContainer-Wallpaper-iPhone.png 1320 2868 128 18 0 -4
+    blender -b -P ../../Scripts/nc/art/wallpaper/wallpaper_halo.py -- $PWD/LiveContainer-Wallpaper-iPad.png 2752 2752 128 25.8 0 -3.5
+    blender -b -P ../../Scripts/nc/art/wallpaper/wallpaper_halo.py -- $PWD/Halo-Banner.png 2400 1260 128 25.8 0 0
 
 The iPad one is square, so it fills the screen in both orientations. The last
 one is the banner itself without the phone.

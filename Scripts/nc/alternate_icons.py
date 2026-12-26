@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Adds the icons Settings > Appearance offers instead of Ncontainer's own to an
-app built with Xcode, as Scripts/zc/assemble.py adds them to the Linux build:
-the PNGs Scripts/zc/art/render-icon.sh renders into Resources/AppIcons, copied
+app built with Xcode, as Scripts/nc/assemble.py adds them to the Linux build:
+the PNGs Scripts/nc/art/render-icon.sh renders into Resources/AppIcons, copied
 into the app's root, and each one listed under CFBundleAlternateIcons by name.
 Without them the picker shows blank tiles and iOS can't switch icons.
 

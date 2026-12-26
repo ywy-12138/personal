@@ -20,7 +20,7 @@ entitlements and Info.plist settings, so the Xcode project stays the reference.
 ## Building
 
 ```sh
-Scripts/zc/build.sh
+Scripts/nc/build.sh
 ```
 
 builds `build/zc/LiveContainer.ipa` with every extension. Settings come from the
@@ -42,7 +42,7 @@ For example, a test build without extensions under an App ID it borrows:
 
 ```sh
 ZC_BUNDLE_ID=com.rileytestut.Delta ZC_EXTENSIONS=0 ZC_DISPLAY_NAME="LiveContainer Test" \
-ZC_IPA_NAME=LiveContainer-Test.ipa Scripts/zc/build.sh
+ZC_IPA_NAME=LiveContainer-Test.ipa Scripts/nc/build.sh
 ```
 
 `ZC_BUNDLE_ID` sets the app's bundle ID and its extensions' (`<ID>.LiveProcess`
@@ -90,7 +90,7 @@ Objects, logs and the staged app are kept in `build/zc/<name>/`.
   `pbxproj-snapshot.txt`; `build.sh` stops when they differ, since a project change
   this build doesn't copy would only show up as a crash on a device. After looking
   at what changed upstream (and updating `build.sh` or `assemble.py` to match), run
-  `python3 Scripts/zc/pbxproj.py snapshot > Scripts/zc/pbxproj-snapshot.txt`.
+  `python3 Scripts/nc/pbxproj.py snapshot > Scripts/nc/pbxproj-snapshot.txt`.
 - `codesign.py`: the ad-hoc signing. It signs innermost first, seals each
   bundle's files in `_CodeSignature/CodeResources` with Apple's iOS rules, fills
   in each target's `CODE_SIGN_ENTITLEMENTS` file with the Release settings, and
@@ -118,7 +118,7 @@ Objects, logs and the staged app are kept in `build/zc/<name>/`.
   its "Launch App" action. No Linux tool can extract it, so it is kept by hand;
   `sources.sha256` records the code it describes, and `build.sh` stops when that
   code changes. After updating the metadata, run
-  `sha256sum LaunchAppExtension/*.swift > Scripts/zc/gen/LaunchAppExtension/sources.sha256`.
+  `sha256sum LaunchAppExtension/*.swift > Scripts/nc/gen/LaunchAppExtension/sources.sha256`.
 - `macho.py`: the small Mach-O reader the other scripts share.
 - `art/AppIcon.svg`: the app icon, drawn as a full-bleed square (iOS masks it).
   `art/render-icon.sh` renders it into the asset catalog's icons (with the dark,

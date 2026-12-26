@@ -345,7 +345,7 @@ ALTERNATE_ICONS = os.path.join(REPO, 'Resources', 'AppIcons')
 
 
 def alternate_icon_names():
-    """The name iOS switches to for each icon Scripts/zc/art/render-icon.sh
+    """The name iOS switches to for each icon Scripts/nc/art/render-icon.sh
     rendered into Resources/AppIcons, like OG for AppIconOG60x60@2x.png."""
     if not os.path.isdir(ALTERNATE_ICONS):
         return []
@@ -481,7 +481,7 @@ def main():
         intents = os.path.join(GEN, target_name, 'Metadata.appintents')
         if os.path.isdir(intents):
             shutil.copytree(intents, os.path.join(bundle, 'Metadata.appintents'), dirs_exist_ok=True)
-            note(f'{os.path.relpath(bundle, app)}/Metadata.appintents (from Scripts/zc/gen/{target_name})')
+            note(f'{os.path.relpath(bundle, app)}/Metadata.appintents (from Scripts/nc/gen/{target_name})')
     copy_resources(app)
     copy_licenses(app)
     main_app_plist(app)
