@@ -2668,11 +2668,26 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// The floating frame the remembered ratios restore to in
 /// the host as it is now, clamped wholly on screen.
 - (CGRect)lc_floatingFrameFromOriginalFrame {
-    if (CGRectIsEmpty(self.originalFrame)) {
-        return [self lc_clampedFloatingFrame:self.view.frame];
-    }
     UIView *hostView = self.view.superview;
     CGRect host = hostView ? hostView.bounds : CGRectZero;
+    // No remembered floating frame, or one remembered at the
+    // host's whole size (a shrink that landed full screen
+    // stored itself): the small window's default, never the
+    // current full-screen frame -- returning that made the
+    // green dot shrink to exactly where it stood.
+    if (CGRectIsEmpty(self.originalFrame)
+        || (!CGRectIsEmpty(host)
+            && self.originalFrame.size.width >= host.size.width - 1
+            && self.originalFrame.size.height >= host.size.height - 1)) {
+        BOOL isLandscape = !CGRectIsEmpty(host) && host.size.width > host.size.height;
+        CGRect frame = CGRectMake(0, 0, isLandscape ? 423 : 320,
+                                  (isLandscape ? 320 : 423) + LCWindowTopStripHeight);
+        if (!CGRectIsEmpty(host)) {
+            frame.origin = CGPointMake(host.origin.x + (host.size.width - frame.size.width) / 2 - (isLandscape ? 0 : 2.7),
+                                       host.origin.y + (host.size.height - frame.size.height) / 2 - (isLandscape ? 0 : 10.8));
+        }
+        return [self lc_clampedFloatingFrame:frame];
+    }
     if (CGRectIsEmpty(host)) {
         return [self lc_clampedFloatingFrame:CGRectMake(0, 0, self.originalFrame.size.width, self.originalFrame.size.height)];
     }
@@ -4116,6 +4131,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
     self.lc_shrunkInCover = YES;
     [self lc_removeZoomEdgeStrips];
+    // The cover's layout fills its child to its bounds on
+    // every pass; without the override it reset this
+    // animation's frame to full screen inside the
+    // layoutIfNeeded below (the #146 landed-full log).
+    cover.childFrameOverride = frame;
+    self.view.autoresizingMask = UIViewAutoresizingNone;
     cover.view.backgroundColor = UIColor.clearColor;
     for (UIView *subview in cover.view.subviews) {
         if (subview != self.view) subview.hidden = YES;
@@ -4142,6 +4163,16 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
         self.isWindowFrameTransitioning = NO;
+        // Landed means landed: whatever layout did during
+        // the flight, the window stands at the target frame
+        // before the cover comes down and the recursion
+        // finalizes it -- never full screen under a
+        // not-maximized flag, lights in the status band and
+        // no edge door answering.
+        if (!CGRectEqualToRect(self.view.frame, frame)) {
+            self.view.frame = frame;
+            [self layoutTrafficLightsAnimated:NO];
+        }
         [self lc_logSwitch:finished ? @"shrink-in-cover landed" : @"shrink-in-cover interrupted"];
         if (completion) completion();
     }];
@@ -4660,6 +4691,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_adoptIntoZoomPresentation {
     LCZoomSnapshotViewController *vc = self.zoomSnapshotVC;
     if (!vc) return;
+    vc.childFrameOverride = CGRectNull;
     if (self.parentViewController == vc) {
         // Already this cover's child; its view back inside it too if
         // anything took the view out on its own (an exit path removes
@@ -5802,9 +5834,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
         self.resizeHandle.alpha = self.snapSlot != 0 ? 0 : 1;
         [self updateWindowCornerMask];
+        [self layoutTrafficLightsAnimated:NO];
         [self updateLightsVisibility];
         [self refreshSplitDivider];
         [[MultitaskDockManager shared] updateStatusBarFix];
+        [[MultitaskDockManager shared] publishWindowCoverRectsNow];
         [self lc_logSwitch:@"maximizeWindow shrink finalized"];
         return;
     }
@@ -6806,6 +6840,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // A maximized or snapped window keeps where it last floated.
     if (_isMaximized || self.snapSlot != 0 || self.isStashed) return;
     if (!self.view.superview || CGRectIsEmpty(self.view.superview.bounds)) return;
+    // A frame filling the host is not a floating frame,
+    // whatever the flags say mid-teardown: storing it made
+    // every later shrink target full screen.
+    if (self.view.frame.size.width >= self.view.superview.bounds.size.width - 1
+        && self.view.frame.size.height >= self.view.superview.bounds.size.height - 1) return;
     // Clamped first, then stored as travel ratios, so the
     // remembered frame is always one that fits on screen.
     self.originalFrame = [self lc_originalFrameForFloatingFrame:self.view.frame];

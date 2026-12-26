@@ -2162,6 +2162,16 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             }
             return
         }
+        // The peek cards slide in with the finger from its
+        // first points, small and growing, as on the
+        // desktop; the pause only locks them. Standing
+        // them whole at the haptic was the sudden reveal.
+        if claimsOnlyStrips, travel > 6 {
+            if !guestPeekUp {
+                guestPeekUp = onGuestPeekArmed?(heldRect()) ?? false
+            }
+            if guestPeekUp { HomeAppSwitcher.updatePeek(travel: travel) }
+        }
         // Position plus pause: only a hand stopped at or past
         // the lock position (the tuning's share of the width,
         // 5% by default) arms; a pause short of it is just a
@@ -2275,14 +2285,16 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // travels now: the fraction is the layer's own and
         // the release's pin takes it over mid-travel instead
         // of the reparent snapping it whole (run #59).
-        HomeWallpaperLayer.setDesktopBlur(true, duration: 0.55)
+        if !claimsOnlyStrips { HomeWallpaperLayer.setDesktopBlur(true, duration: 0.55) }
         if claimsOnlyStrips {
             // This app's own stack, named by its cover --
             // never the desktop's door, which centres the
             // newest card over a cover it does not know is
             // standing. A refusal leaves the release to ask
             // plain, whole.
-            guestPeekUp = onGuestPeekArmed?(heldRect()) ?? false
+            if !guestPeekUp {
+                guestPeekUp = onGuestPeekArmed?(heldRect()) ?? false
+            }
             if guestPeekUp { HomeAppSwitcher.updatePeek(travel: travel) }
         }
         LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f peek=%@; picture still the finger's",

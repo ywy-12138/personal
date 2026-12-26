@@ -158,6 +158,7 @@ struct HomeSearchAppRow: View {
         }
         .accessibilityLabel(app.displayName)
         .background { LCWindowCoverProbeView(probe: coverProbe) }
+        .allowsHitTesting(windowCover.rects.count < 0 || !coverProbe.isCoveredByVisibleWindow)
         .contentShape(.contextMenuPreview, .rect(cornerRadius: metrics.iconCornerRadius))
         .environment(\.colorScheme, .dark)
         .contextMenu {

@@ -818,6 +818,31 @@ final class HomeWallpaperLayer {
         travelDesktopBlur(to: 0, duration: duration)
     }
 
+    /// The peek scrub's blur, driven by the finger: the one
+    /// layer at a share of its held fraction, no travel or
+    /// link of its own -- the hand is the clock. Zero puts
+    /// it down whole through the ordinary exit.
+    func scrubDesktopBlur(progress: CGFloat) {
+        let clamped = min(max(progress, 0), 1)
+        if clamped <= 0.001 {
+            if desktopBlurWanted { setDesktopBlur(false, duration: 0.18) }
+            return
+        }
+        desktopBlurWanted = true
+        desktopBlurTravel = nil
+        stopDesktopBlurLink()
+        placeDesktopBlur()
+        followDesktopBlurPlacement()
+        guard desktopBlurView.superview != nil else { return }
+        desktopBlurFraction = Self.desktopBlurHeldFraction * clamped
+        if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
+        desktopBlurAnimator?.fractionComplete = desktopBlurFraction
+    }
+
+    nonisolated static func scrubDesktopBlur(progress: CGFloat) {
+        MainActor.assumeIsolated { shared.scrubDesktopBlur(progress: progress) }
+    }
+
     /// The cards' ground, taken over without a seam: the layer
     /// the haptic raised, pinned to the front of the main window
     /// so the cover's teardown under the cards cannot carry it

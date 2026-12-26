@@ -304,8 +304,14 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
     func isCoveredByVisibleWindow(_ rect: CGRect) -> Bool {
         guard !rect.isEmpty else { return false }
         return currentVisibleWindowRects().contains { windowRect in
+            // The item's centre under the window, or a third
+            // of it covered: a window's top strip lying over
+            // an icon's top is the press that kept reaching
+            // the icon, and a sliver of overlap at an edge
+            // must not kill the visible part's tap.
+            if windowRect.contains(CGPoint(x: rect.midX, y: rect.midY)) { return true }
             let overlap = windowRect.intersection(rect)
-            return overlap.width > 2 && overlap.height > 2
+            return overlap.width * overlap.height > rect.width * rect.height / 3
         }
     }
 

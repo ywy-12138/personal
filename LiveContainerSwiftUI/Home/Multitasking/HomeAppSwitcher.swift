@@ -2151,6 +2151,12 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// here, release velocity and all, to the card the scrub
     /// was headed for; let go any other way and it retreats.
     private var peekShift: CGFloat = 0
+    /// The peek's card scale, small at first touch and
+    /// growing to the stack's own as the hand travels in:
+    /// iOS's cards assemble under the finger, they do not
+    /// arrive whole at the haptic. Folded into applyStack
+    /// beside peekShift, one transform writer still.
+    private var peekScale: CGFloat = 1
     /// The travel where this peek first stood: scrub is the
     /// movement since, so a hand that dragged far in before
     /// pausing still finds the newest card in front, and only
@@ -2172,21 +2178,34 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                      cards.count, travel)
         }
         guard let peekAnchorTravel else { return }
-        let visible = min(max(travel - 6, 0) * 0.75, 92)
-        let reveal = 40 + visible
-        peekShift = reveal - (front.center.x + front.bounds.width / 2)
-        drag = rubberBanded(travel - peekAnchorTravel)
+        // Continuous from the finger's first points, not a
+        // reveal that stands whole at the haptic: travel
+        // maps to how far the stack has slid in from the
+        // left, how large the cards stand, and how soft
+        // the ground is, all on the one progress. At the
+        // lock travel the cards stand at stack size with
+        // their leading share on the glass; past it the
+        // scrub walks the stack itself (drag below).
+        let progress = min(max((travel - 4) / 150, 0), 1)
+        let eased = progress * progress * (3 - 2 * progress)
+        peekScale = 0.68 + 0.32 * eased
+        let reveal = eased * front.bounds.width * 0.62
+        peekShift = reveal - (front.center.x + front.bounds.width / 2) * peekScale
+        drag = rubberBanded(max(travel - peekAnchorTravel, 0) * 0.35)
+        HomeWallpaperLayer.scrubDesktopBlur(progress: eased)
         layoutStack()
     }
 
     func retreatPeek(then: @escaping () -> Void) {
         isPeeking = false
+        HomeWallpaperLayer.scrubDesktopBlur(progress: 0)
         // The entrance owns the transforms once it has begun;
         // a late retreat must not write over it.
         guard !entranceBegun, peekAnchorTravel != nil,
               let front = cards.first, front.bounds.width > 0 else {
             peekAnchorTravel = nil
             peekShift = 0
+            peekScale = 1
             then()
             return
         }
@@ -2198,10 +2217,12 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         UIView.animate(withDuration: 0.24, delay: 0,
                        options: [.curveEaseOut, .beginFromCurrentState]) {
             self.peekShift = offShift
+            self.peekScale = 0.68
             self.drag = 0
             self.layoutStack()
         } completion: { _ in
             self.peekShift = 0
+            self.peekScale = 1
             then()
         }
     }
@@ -2419,7 +2440,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // time: folded in here so `applyCardTransform` stays
         // the one writer of a card's transform.
         card.stackOffsetX = min(max(offset + peekShift, -limit), limit)
-        card.stackScale = Self.stackScale(offset: offset)
+        card.stackScale = Self.stackScale(offset: offset) * peekScale
         card.applyCardTransform()
         let fromCentre = abs(drag - CGFloat(index) * Self.dragPerCard)
         // The name cross-fades as it always has; the icon never
@@ -2599,6 +2620,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
                            options: [.curveEaseOut, .beginFromCurrentState,
                                      .allowUserInteraction]) {
                 self.peekShift = 0
+                self.peekScale = 1
                 self.layoutStack()
             }
             return
@@ -4676,7 +4698,13 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 // travels in from the left as it always has from
                 // the desktop, and nothing spreads under a finger
                 // still down.
-                if armed, peekUp {
+                let releaseTravel = gesture.isLeft
+                    ? gesture.translation(in: window).x
+                    : -gesture.translation(in: window).x
+                let releaseVelocity = gesture.isLeft
+                    ? gesture.velocity(in: window).x
+                    : -gesture.velocity(in: window).x
+                if peekUp, armed || releaseTravel >= 90 || releaseVelocity >= 650 {
                     // The cards the finger was already holding a
                     // little way in, carried from there to the
                     // centre — no second entrance.
@@ -4747,9 +4775,19 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         /// behind, nothing peeks; the pause's two taps still
         /// say so.
         private func updatePeek(_ gesture: EdgePan, in window: UIView) {
-            guard peekHasCards, holdArmed, peekUp else { return }
+            guard peekHasCards else { return }
             let translation = gesture.translation(in: window)
             let travel = gesture.isLeft ? translation.x : -translation.x
+            // The cards slide in with the finger from its
+            // first points, small and growing (updatePeek's
+            // progress), not whole at the haptic: the pause
+            // only locks what the hand already holds. A
+            // quick swipe shows them travelling and takes
+            // them back at the lift, as iOS does.
+            if !peekUp, travel > 6 {
+                peekUp = HomeAppSwitcher.showPeek()
+            }
+            guard peekUp else { return }
             HomeAppSwitcher.updatePeek(travel: travel)
         }
 
@@ -4893,24 +4931,17 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             // The blur follows in the same breath, under them.
             // A refusal (Reduce Motion above all) leaves the
             // release to raise them plain, as it always has.
-            if peekHasCards, !peekUp, let window = edgePan.view {
-                peekUp = HomeAppSwitcher.showPeek()
-                if !peekUp {
-                    LCNavLog("[LCNav] switcher desktop peek refused at hold: reduceMotion=%@ switcherShown=%@",
-                             UIAccessibility.isReduceMotionEnabled ? "yes" : "no",
-                             HomeAppSwitcher.isShown ? "yes" : "no")
-                }
+            if peekHasCards, let window = edgePan.view {
+                if !peekUp { peekUp = HomeAppSwitcher.showPeek() }
                 if peekUp {
-                    // Direct, unwrapped: the peek's one writer
-                    // is updatePeek itself (see there).
                     let translation = edgePan.translation(in: window)
                     let travel = edgePan.isLeft ? translation.x : -translation.x
                     HomeAppSwitcher.updatePeek(travel: travel)
                 }
             }
-            // Blurred from the haptic, as in an app; the peek's
-            // cards stand in their own window over it.
-            HomeWallpaperLayer.setDesktopBlur(true, duration: 0.50)
+            // The blur is the scrub's, already travelled
+            // with the finger to here; asking it whole at
+            // the haptic snapped it.
             LCNavLog("[LCNav] switcher desktop hold armed edge=%@",
                      edgePan.isLeft ? "left" : "right")
         }

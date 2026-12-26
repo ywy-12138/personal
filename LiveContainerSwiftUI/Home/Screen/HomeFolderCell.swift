@@ -146,6 +146,9 @@ struct HomeFolderCell: View {
                 }
             }
             .homeChosenColorScheme()
+            .allowsHitTesting(windowCover.rects.count < 0
+                || !coverProbe.isCoveredByVisibleWindow
+                || model.isMenuDragging || model.keepsClosingMenuActions)
             // A folder can be carried straight out of its long-press menu, as
             // an app icon can; the Home Screen's drop delegate drives the
             // lifted folder copy.

@@ -169,6 +169,16 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// replaces it with a fresh capture before every close, and hands back the
     /// last one on a reopen, so it is never blank or from an earlier screen.
     private var snapshot: UIView?
+    /// The adopted window's frame while it shrinks inside this
+    /// cover to a small window or a half. Null at every other
+    /// time, when the window fills the cover. Layout must
+    /// honour it: forcing every child to the cover bounds on
+    /// every layout pass reset the shrink animation's frame
+    /// to full screen inside its own layoutIfNeeded, so the
+    /// green dot landed full-size with isMaximized already
+    /// false (run #146 log: shrink-in-cover landed frame
+    /// {{0,0},{402,874}}).
+    @objc var childFrameOverride: CGRect = .null
     /// The entrance has landed once; later appearances are a close gesture
     /// springing back.
     private var didPresent = false
@@ -703,7 +713,9 @@ final class LCZoomSnapshotViewController: UIViewController {
         // picture under it, whose autoresizing alone leaves it at whatever
         // size it was captured or installed at when the cover had none yet.
         snapshot?.frame = view.bounds
-        for child in children { child.view.frame = view.bounds }
+        for child in children {
+            child.view.frame = childFrameOverride.isNull ? view.bounds : childFrameOverride
+        }
     }
 
     private func install(_ picture: UIView) {
