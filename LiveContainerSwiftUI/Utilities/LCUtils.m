@@ -6,6 +6,7 @@
 #import <IOKit/IOKitLib.h>
 
 #import "LCUtils.h"
+#import <objc/runtime.h>
 
 // PKZipArchiver and ZSigner are provided at runtime (zip library and
 // ZSign.dylib respectively). Declare the selectors we use so ARC does not
@@ -26,6 +27,24 @@
 - (BOOL)safari_isHTTPFamilyURL {
     // Screw it, Apple
     return YES;
+}
+@end
+
+@interface LCWeakControllerBox : NSObject
+@property (nonatomic, weak) UIViewController *controller;
+@end
+@implementation LCWeakControllerBox
+@end
+
+@implementation UIView (LCWindowRegistry)
+- (void)lc_registerWindowController:(UIViewController *)controller {
+    LCWeakControllerBox *box = [LCWeakControllerBox new];
+    box.controller = controller;
+    objc_setAssociatedObject(self, @selector(lc_windowController), box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (UIViewController *)lc_windowController {
+    LCWeakControllerBox *box = objc_getAssociatedObject(self, @selector(lc_windowController));
+    return box.controller;
 }
 @end
 
@@ -97,6 +116,7 @@
         // window, can be connected too.
         UIViewController *rootVC = MainWindow.window.rootViewController;
         DecoratedAppSceneViewController *launcherView = [[DecoratedAppSceneViewController alloc] initWindowName:displayName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC];
+        [launcherView.view lc_registerWindowController:launcherView];
         // Wire PID callback
         launcherView.pidAvailableHandler = completionHandler;
         launcherView.view.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;

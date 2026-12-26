@@ -163,11 +163,27 @@
     return self;
 }
 
+- (void)lc_failPresenterSetup {
+    if (self.lcPresenterSetupFailed) return;
+    self.lcPresenterSetupFailed = true;
+    [self appTerminationCleanUp];
+    NSError *error = [NSError errorWithDomain:@"LiveProcess" code:3 userInfo:@{NSLocalizedDescriptionKey: @"Failed to start app. The guest scene could not be created"}];
+    [self.delegate appSceneVC:self didInitializeWithError:error];
+}
+
 - (void)setUpAppPresenter {
+    if (self.pid <= 0 || !PrivClass(RBSProcessPredicate) || !PrivClass(FBProcessManager) || !PrivClass(RBSProcessHandle)) {
+        [self lc_failPresenterSetup];
+        return;
+    }
     RBSProcessPredicate* predicate = [PrivClass(RBSProcessPredicate) predicateMatchingIdentifier:@(self.pid)];
     FBProcessManager *manager = [PrivClass(FBProcessManager) sharedInstance];
     // At this point, the process is spawned and we're ready to create a scene to render in our app
     RBSProcessHandle* processHandle = [PrivClass(RBSProcessHandle) handleForPredicate:predicate error:nil];
+    if (!processHandle || !processHandle.identity || !manager) {
+        [self lc_failPresenterSetup];
+        return;
+    }
     [manager registerProcessForAuditToken:processHandle.auditToken];
     UIApplicationSceneSpecification *specification = [UIApplicationSceneSpecification specification];
     
@@ -193,7 +209,15 @@
 
     if (@available(iOS 18.0, *)) {
         // Use new API for iOS 18+. While some of these APIs are available since 17.0, we're only interested in fixing event deferring issue
-        _UISceneHostingControllerAdvancedConfiguration *config = [[_UISceneHostingControllerAdvancedConfiguration alloc] initWithProcessIdentity:processHandle.identity];
+        Class configClass = PrivClass(_UISceneHostingControllerAdvancedConfiguration);
+        Class hostingClass = PrivClass(_UISceneHostingController);
+        if (!configClass || !hostingClass ||
+            ![configClass instancesRespondToSelector:@selector(initWithProcessIdentity:)] ||
+            ![hostingClass instancesRespondToSelector:@selector(initWithAdvancedConfiguration:)]) {
+            [self lc_failPresenterSetup];
+            return;
+        }
+        _UISceneHostingControllerAdvancedConfiguration *config = [[configClass alloc] initWithProcessIdentity:processHandle.identity];
         config.sceneSpecification = specification;
         if (@available(iOS 27.0, *)) {} else {
             // on 27 manually adding this is not need, also setAdditionalExtensions: doesn't exist for some reason
@@ -201,34 +225,55 @@
                 PrivClass(_UISceneHostingEventDeferringExtension),
             ]];
         }
-        self.hostingController = [[_UISceneHostingController alloc] initWithAdvancedConfiguration:config];
+        self.hostingController = [[hostingClass alloc] initWithAdvancedConfiguration:config];
         /// !! do NOT use self.hostingController.sceneView here as it breaks keyboard focus on iOS 26 below. I have no idea why this happens even though both return the same object. Maybe sceneView didn't initialize its ViewController properly?
         self.contentView = self.hostingController.sceneViewController.view;
+        if (!self.hostingController || !self.contentView) {
+            [self lc_failPresenterSetup];
+            return;
+        }
         // _scenePresenter was a property in 26, but made only ivar in 27
-        self.presenter = [self.contentView valueForKey:@"_scenePresenter"];
+        @try {
+            self.presenter = [self.contentView valueForKey:@"_scenePresenter"];
+        } @catch (NSException *exception) {
+            self.presenter = nil;
+        }
         self.sceneID = self.presenter.identifier;
         FBScene *scene = self.presenter.scene;
+        if (!self.presenter || !self.sceneID.length || !scene) {
+            [self lc_failPresenterSetup];
+            return;
+        }
         [scene configureParameters:^(FBSMutableSceneParameters *parameters) {
             [parameters updateSettingsWithBlock:updateSceneSettings];
             [parameters updateClientSettingsWithBlock:updateSceneClientSettings];
         }];
         
         /// Fix keyboard focus by setting up event deferring extension. Previously we worked around it by changing identifier, but that broke other things
-        _UISceneEventDeferringHostComponent *deferringComponent = self.hostingController._eventDeferringComponent;
-        NSAssert(deferringComponent, @"Unexpectedly nil _UISceneEventDeferringHostComponent");
-        if (@available(iOS 27.0, *)) { // _UIKeyboardArbiterUsesDeferringGraph()
+        _UISceneEventDeferringHostComponent *deferringComponent = nil;
+        if ([self.hostingController respondsToSelector:@selector(_eventDeferringComponent)]) {
+            deferringComponent = self.hostingController._eventDeferringComponent;
+        }
+        if (deferringComponent && @available(iOS 27.0, *)) { // _UIKeyboardArbiterUsesDeferringGraph()
             /// UIKitCore`__85-[_UIRemoteViewControllerSceneHostingImpl _viewServiceHostSessionDidConnectToClient:]_block_invoke
             /// iOS 27 requires setting up _UISceneEventDeferringHostComponent for keyboard focus to work
             
             /// Replicate these methods since they are made private
             /// -[_UISceneEventDeferringHostComponent setFirstResponderTrackingSelectionPath:]:
-            [deferringComponent setValue:self forKey:@"_firstResponderTrackingSelectionPath"];
+            @try {
+                [deferringComponent setValue:self forKey:@"_firstResponderTrackingSelectionPath"];
+            } @catch (NSException *exception) {
+            }
             // if (!deferringComponent->_flags.clientIsInChain) return;
             /// -[_UISceneEventDeferringHostComponent becomeFirstResponderIfNecessary]:
             // if (deferringComponent->_flags.maintainHostFirstResponderWhenClientWantsKeyboard)
             
-            deferringComponent.grantBehavior = 2;
-            deferringComponent.selectionRequestBehavior = 2;
+            if ([deferringComponent respondsToSelector:@selector(setGrantBehavior:)]) {
+                deferringComponent.grantBehavior = 2;
+            }
+            if ([deferringComponent respondsToSelector:@selector(setSelectionRequestBehavior:)]) {
+                deferringComponent.selectionRequestBehavior = 2;
+            }
         }
         /// UIKitCore`-[_UISceneHostingController createSceneWithConfiguration:]
         /// Lower iOS uses _UISceneHostingEventDeferringExtension, no further setup needed
@@ -254,7 +299,15 @@
         [parameters updateSettingsWithBlock:updateSceneSettings];
         [parameters updateClientSettingsWithBlock:updateSceneClientSettings];
         FBScene *scene = [[PrivClass(FBSceneManager) sharedInstance] createSceneWithDefinition:definition initialParameters:parameters];
+        if (!scene || !scene.uiPresentationManager) {
+            [self lc_failPresenterSetup];
+            return;
+        }
         self.presenter = [scene.uiPresentationManager createPresenterWithIdentifier:self.sceneID];
+        if (!self.presenter || !self.presenter.presentationView) {
+            [self lc_failPresenterSetup];
+            return;
+        }
         [self.presenter modifyPresentationContext:^(UIMutableScenePresentationContext *context) {
             context.appearanceStyle = 2;
         }];

@@ -42,12 +42,38 @@ UIEdgeInsets LCUIEdgeInsetsRotateToOrientation(UIEdgeInsets insets, UIInterfaceO
 }
 
 // Fix _UIPrototypingMenuSlider not continually updating its value on iOS 17+
-API_AVAILABLE(ios(17.0))
-@implementation _UIFluidSliderInteraction(Hook)
-- (NSInteger)_state {
+// _UIFluidSliderInteraction is private: no direct class reference (a
+// category on it links a class symbol that may not exist on a future iOS,
+// and a category override would silently replace whatever _state becomes).
+// Installed dynamically from UIKitFixesInit only when the class and an
+// integer-returning, argument-less -_state exist; otherwise the slider
+// keeps the system's behaviour and nothing crashes.
+static NSInteger LC_UIFluidSliderInteraction_state(id self, SEL _cmd) {
     return 2;
 }
-@end
+
+static void LCInstallFluidSliderInteractionFix(void) {
+    Class interactionClass = PrivClass(_UIFluidSliderInteraction);
+    if(!interactionClass) return;
+    Method state = class_getInstanceMethod(interactionClass, @selector(_state));
+    if(!state || method_getNumberOfArguments(state) != 2) return;
+    char *returnType = method_copyReturnType(state);
+    BOOL returnsInteger = returnType && returnType[0] &&
+        strchr("cCsSiIlLqQB", returnType[0]) != NULL;
+    free(returnType);
+    if(!returnsInteger) return;
+    if(method_getImplementation(state) == (IMP)LC_UIFluidSliderInteraction_state) return;
+    // An inherited _state is first copied onto this class, so replacing it
+    // can never rewrite a superclass other interactions share.
+    if(!lc_class_has_own_method(interactionClass, @selector(_state))) {
+        if(!class_addMethod(interactionClass, @selector(_state),
+                            method_getImplementation(state),
+                            method_getTypeEncoding(state))) return;
+        state = class_getInstanceMethod(interactionClass, @selector(_state));
+        if(!state) return;
+    }
+    method_setImplementation(state, (IMP)LC_UIFluidSliderInteraction_state);
+}
 
 @interface FBScene(hooks)
 - (void)hook__performUpdateWithoutActivation:(void (^)(UIMutableApplicationSceneSettings *settings, FBSSceneTransitionContext *context))updateBlock;
@@ -91,6 +117,7 @@ void hook_FBScene_performUpdateWithoutActivation(FBScene* self, SEL _cmd, void (
 
 void UIKitFixesInit(void) {
     if (@available(iOS 17.0, *)) {
+        LCInstallFluidSliderInteractionFix();
         Class FBSceneClass = PrivClass(FBScene);
         if(!FBSceneClass) return;
         LCHasRemoteSheetProviderSelector = [FBSceneClass instancesRespondToSelector:@selector(ui_viewServiceComponent)];

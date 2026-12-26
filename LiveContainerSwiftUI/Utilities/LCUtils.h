@@ -19,6 +19,14 @@ uint32_t dyld_get_sdk_version(const struct mach_header* mh);
 @property(readonly) NSString* buildVersion;
 @end
 
+/// Own window registry: a window view knows its controller without
+/// UIKit's private _viewDelegate. Registered once when the window
+/// view is created; weak, so a closed window drops out by itself.
+@interface UIView (LCWindowRegistry)
+- (void)lc_registerWindowController:(UIViewController *)controller;
+- (UIViewController *)lc_windowController;
+@end
+
 @interface LCUtils : NSObject
 
 + (void)validateJITLessSetupWithCompletionHandler:(void (^)(BOOL success, NSError *error))completionHandler;

@@ -952,8 +952,8 @@ final class HomeNativeZoomMirror {
         // window, touches not cancelled in the view, nothing delayed.
         gesture.cancelsTouchesInView = false
         gesture.delaysTouchesBegan = false
-        // Named, so the section index's veto bypass can answer for
-        // this one recognizer and no other (see `AppsSectionIndexEdge`).
+        // Named, so the section-index arbitration and the device
+        // log can name this one recognizer (see `AppsSectionIndexEdge`).
         gesture.name = AppsSectionIndexEdge.driverRecognizerName
         gesture.delegate = gestureDelegate
         gesture.isTrackingEnabled = edgeInteractionEnabled
@@ -1805,11 +1805,15 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// This touch landed on the right rim of Settings > Apps while
     /// the system's section index of letters stood there (see
     /// `AppsSectionIndexEdge`): the rim was claimed wider for it,
-    /// its hit chain may not veto this driver, and
-    /// `touchesMoved` asks it for the ordinary page's angle
+    /// the delegate arbitrates it by the public answers there,
+    /// and `touchesMoved` asks it for the ordinary page's angle
     /// alone, so a tap on a letter or a scrub down the letters
     /// is the index's, and a swipe across is the driver's.
     private var startOverSectionIndex = false
+    /// The same fact for the delegate, which UIKit asks while
+    /// this touch is live and which answers by
+    /// `AppsSectionIndexEdge`'s arbitration only then.
+    var isOverSectionIndex: Bool { startOverSectionIndex }
     /// The letters are showing, and this is Settings' own driver:
     /// named as well as counted, so a Settings kept alive for the
     /// cards can never lend its wide rim to Sources or an app's
@@ -2581,11 +2585,11 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                         && SettingsNavigationStore.shared.path.last == .apps)
                 if startOverSectionIndex, let hitView = touch.view {
                     indexHitView = hitView
-                    // Before this touch can be arbitrated: the hit
-                    // chain may not veto this driver (see
-                    // `AppsSectionIndexEdge`). Once per class; the
+                    // Arbitration for this touch is the delegate's
+                    // public answers (see `AppsSectionIndexEdge`),
+                    // given while `startOverSectionIndex` stands;
+                    // nothing is installed or modified here. The
                     // chain line says who was already driving.
-                    AppsSectionIndexEdge.allowDriverToBegin(over: hitView)
                     LCNavLog("[LCNav] apps index touch-down chain: %@",
                              AppsSectionIndexEdge.describedChain(over: hitView))
                 }
@@ -3318,8 +3322,36 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 /// （两者同时驱动会让缩放互相叠加，出现放大虚影）。边缘单指一旦开始驱动，
 /// 后落下的第二根手指不会再唤醒系统捏合，松手时也不会触发系统取消回弹。
 private final class EdgePinchGestureDelegate: NSObject, UIGestureRecognizerDelegate {
+    /// The driver this delegate speaks for, whichever side of
+    /// the question UIKit puts it on.
+    private func driver(in pair: (UIGestureRecognizer, UIGestureRecognizer))
+        -> EdgePinchDismissDriver? {
+        (pair.0 as? EdgePinchDismissDriver) ?? (pair.1 as? EdgePinchDismissDriver)
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Over the section index the answer is
+        // `AppsSectionIndexEdge`'s; everywhere else it is the
+        // ordinary yes it has always been.
+        if let driver = gestureRecognizer as? EdgePinchDismissDriver,
+           driver.isOverSectionIndex {
+            return AppsSectionIndexEdge.driverShouldBegin()
+        }
+        return true
+    }
+
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        if let driver = driver(in: (gestureRecognizer, otherGestureRecognizer)),
+           driver.isOverSectionIndex {
+            // The letters' arbitration: simultaneous with the
+            // index and the scroll pan, never with the system's
+            // own pinch (see `AppsSectionIndexEdge`).
+            let other = gestureRecognizer === driver
+                ? otherGestureRecognizer : gestureRecognizer
+            return AppsSectionIndexEdge.shouldRecognizeSimultaneously(
+                with: other, systemPinch: driver.systemPinch)
+        }
         if let driver = gestureRecognizer as? EdgePinchDismissDriver,
            let systemPinch = driver.systemPinch, systemPinch === otherGestureRecognizer {
             return false
@@ -3329,6 +3361,32 @@ private final class EdgePinchGestureDelegate: NSObject, UIGestureRecognizerDeleg
             return false
         }
         return true
+    }
+
+    /// No failure requirement in either direction over the
+    /// letters: the driver does not wait for the index to
+    /// fail, and the index may not require the driver to fail
+    /// first (see `AppsSectionIndexEdge`). Off that rim the
+    /// answers are the defaults they have always been, so no
+    /// other page's arbitration changes.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let driver = driver(in: (gestureRecognizer, otherGestureRecognizer)),
+              driver.isOverSectionIndex else { return false }
+        let other = gestureRecognizer === driver
+            ? otherGestureRecognizer : gestureRecognizer
+        return AppsSectionIndexEdge.shouldRequireFailure(
+            of: other, systemPinch: driver.systemPinch)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let driver = driver(in: (gestureRecognizer, otherGestureRecognizer)),
+              driver.isOverSectionIndex else { return false }
+        let other = gestureRecognizer === driver
+            ? otherGestureRecognizer : gestureRecognizer
+        return AppsSectionIndexEdge.shouldBeRequiredToFail(
+            by: other, systemPinch: driver.systemPinch)
     }
 }
 

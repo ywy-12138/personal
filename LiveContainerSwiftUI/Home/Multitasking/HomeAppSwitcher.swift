@@ -322,7 +322,7 @@ enum HomeAppSwitcher {
         var seen = Set<String>()
         var dated: [(entry: HomeAppSwitcherViewController.Entry, opened: Date)] = []
         for app in MultitaskDockManager.shared.apps where seen.insert(app.appUUID).inserted {
-            guard let decorated = app.view?._viewDelegate() as? DecoratedAppSceneViewController,
+            guard let decorated = app.view?.lc_windowController() as? DecoratedAppSceneViewController,
                   !decorated.lc_isDead else { continue }
             dated.append((.init(kind: .guest(app: app, decorated: decorated)),
                           lastOpened[guestKey(app.appUUID)]

@@ -7,6 +7,7 @@
 #import "VirtualWindowsHostView.h"
 #import "../LiveContainer/Localization.h"
 #import "utils.h"
+#import "../LiveContainerSwiftUI/Utilities/LCUtils.h"
 #import "LCSharedUtils.h"
 #include <notify.h>
 
@@ -247,22 +248,50 @@ static const CGFloat LCZoomEdgeStripWidth = 24;
 // starts even; the divider moves it; swapping flips it.
 static CGFloat LCSplitRatio = 0.5;
 
-/// A window's outer view. Its one job beyond UIStackView's is
-/// the resize handle's reach past the window's bottom-right
-/// corner: a finger aiming at the arc, which sits a few points
-/// inside the corner, often lands just outside the window,
-/// where the desktop or the guest behind would take it. As
-/// zContainer's LCWindowView does, the window claims that
-/// strip and hands it to the handle. Nowhere while the handle
-/// doesn't show, as full screen or in a half.
+/// A window's outer view. Beyond UIStackView's job it owns
+/// the window's chrome ground, as zContainer's window view
+/// owns its strip and capsule: the drag strip along the top
+/// edge, the traffic-light capsule floating over its leading
+/// end, and the resize handle's reach past the bottom-right
+/// corner. All three are this view's own subviews, above the
+/// guest scene, and hit-testing here hands a touch on any of
+/// them to that subview itself -- never past the window to
+/// the desktop underneath, whose icons are a sibling subtree
+/// below the window host and are only ever offered a touch
+/// whose hit view stands in their own chain. The capsule's
+/// ground reaches past the window's own bounds (its slop
+/// crosses the leading and top edges), so `pointInside`
+/// claims that ground for the window too: without it the
+/// host's hit test never descended into the window for a
+/// finger on the capsule's outer slop, and the desktop icon
+/// under that sliver took the long press whole. Nowhere
+/// while a piece of chrome doesn't show: full screen there
+/// is no strip, and a tucked window's capsule and strip are
+/// hidden with it.
 @interface LCWindowView : UIStackView
 @property(nonatomic, weak) UIView *resizeHandle;
+/// The drag strip and the capsule, the window's chrome.
+/// Weak: the controller owns both, as it owns the handle.
+@property(nonatomic, weak) UIView *topStripView;
+@property(nonatomic, weak) UIView *lightsView;
+/// The dock's tap-outside scrim while it stands: in the
+/// hierarchy it sits over the strip and under the capsule,
+/// and the routing below keeps exactly that order.
+@property(nonatomic, weak) UIView *tapOutsideScrim;
 @end
 
 @implementation LCWindowView
+/// A piece of chrome that can take a touch right now: in
+/// this window, showing, and taking touches. The scrim is
+/// asked the same way, so a faded-out scrim never routes.
+- (BOOL)lc_chromeViewCanTakeTouch:(UIView *)view {
+    return view && view.superview == self && !view.hidden
+        && view.alpha >= 0.01 && view.userInteractionEnabled;
+}
+
 - (CGRect)resizeGrabArea {
     UIView *handle = self.resizeHandle;
-    if (!handle || handle.hidden || handle.alpha < 0.01 || !handle.userInteractionEnabled) {
+    if (![self lc_chromeViewCanTakeTouch:handle]) {
         return CGRectNull;
     }
     CGRect area = handle.frame;
@@ -271,15 +300,58 @@ static CGFloat LCSplitRatio = 0.5;
     return area;
 }
 
+/// The capsule's whole ground, slop included, in this
+/// view's coordinates: the capsule's own `pointInside`
+/// decides, so the ground claimed here and the ground the
+/// capsule routes to its buttons can never drift apart.
+- (BOOL)lc_pointInCapsuleGround:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *lights = self.lightsView;
+    if (![self lc_chromeViewCanTakeTouch:lights]) return NO;
+    return [lights pointInside:[self convertPoint:point toView:lights]
+                     withEvent:event];
+}
+
+- (BOOL)lc_pointInTopStrip:(CGPoint)point {
+    UIView *strip = self.topStripView;
+    return [self lc_chromeViewCanTakeTouch:strip]
+        && CGRectContainsPoint(strip.frame, point);
+}
+
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
     return [super pointInside:point withEvent:event]
-        || CGRectContainsPoint([self resizeGrabArea], point);
+        || CGRectContainsPoint([self resizeGrabArea], point)
+        || [self lc_pointInCapsuleGround:point withEvent:event]
+        || [self lc_pointInTopStrip:point];
 }
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    if (!self.hidden && self.alpha >= 0.01 && self.userInteractionEnabled
-        && CGRectContainsPoint([self resizeGrabArea], point)) {
+    if (self.hidden || self.alpha < 0.01 || !self.userInteractionEnabled) {
+        return nil;
+    }
+    // The window's chrome first, in the order the hierarchy
+    // itself stacks it -- resize handle, capsule, scrim,
+    // strip -- so a touch on the strip or the capsule is
+    // this window's by construction and no recognizer
+    // outside the window is ever offered it. The capsule
+    // routes its own ground (nearest button expanded, the
+    // capsule whole closed); the strip takes its touch
+    // itself, where its zero-duration drag begins at
+    // touch-down.
+    if (CGRectContainsPoint([self resizeGrabArea], point)) {
         return self.resizeHandle;
+    }
+    if ([self lc_pointInCapsuleGround:point withEvent:event]) {
+        UIView *lights = self.lightsView;
+        return [lights hitTest:[self convertPoint:point toView:lights]
+                     withEvent:event] ?: lights;
+    }
+    UIView *scrim = self.tapOutsideScrim;
+    if ([self lc_chromeViewCanTakeTouch:scrim]
+        && CGRectContainsPoint(scrim.frame, point)) {
+        return scrim;
+    }
+    if ([self lc_pointInTopStrip:point]) {
+        return self.topStripView;
     }
     UIView *hit = [super hitTest:point withEvent:event];
     // Nobody inside claimed it (the guest scene defers its
@@ -287,8 +359,7 @@ static CGFloat LCSplitRatio = 0.5;
     // claims its own ground, so a long press in a small
     // window cannot fall through to a desktop icon's menu
     // underneath. Outside the window nothing changes.
-    if (!hit && !self.hidden && self.alpha >= 0.01 && self.userInteractionEnabled
-        && CGRectContainsPoint(self.bounds, point)) {
+    if (!hit && CGRectContainsPoint(self.bounds, point)) {
         return self;
     }
     return hit;
@@ -702,8 +773,6 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// The transparent drag strip over the content's top edge.
 @property(nonatomic) UIView *topStripView;
 @property(nonatomic) UIGestureRecognizer *topStripGesture;
-@property(nonatomic) NSHashTable<UIGestureRecognizer *> *claimedMenuRecognizers;
-@property(nonatomic) NSTimeInterval lastStripClaimAt;
 /// The half this window was dragged out of, while a drag runs, so
 /// letting go over the other half swaps with its window.
 @property(nonatomic) NSInteger dragOriginSlot;
@@ -911,7 +980,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 + (NSArray<DecoratedAppSceneViewController *> *)lc_allWindows {
     NSMutableArray<DecoratedAppSceneViewController *> *windows = [NSMutableArray array];
     for (UIView *subview in [MultitaskDockManager shared].windowHostingView.subviews) {
-        DecoratedAppSceneViewController *vc = (id)subview._viewDelegate;
+        DecoratedAppSceneViewController *vc = (id)subview.lc_windowController;
         if ([vc isKindOfClass:DecoratedAppSceneViewController.class]) [windows addObject:vc];
     }
     if (LCZoomPresentedWindow && ![windows containsObject:LCZoomPresentedWindow]) {
@@ -927,6 +996,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
     self = [super initWithNibName:nil bundle:nil];
     self.view = [[LCWindowView alloc] initWithFrame:self.view.frame];
+    [self.view lc_registerWindowController:self];
     // Containment in its legal order from the window's first moment:
     // child first, then its view into that parent's hierarchy (the
     // host is the root's own subview), then didMove. The view used to
@@ -1114,6 +1184,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.lightsMenuLongPress = lightsMenuLongPress;
     [lightsView addGestureRecognizer:lightsMenuLongPress];
     [self.view addSubview:lightsView];
+    // The window view routes the capsule's ground itself
+    // (see LCWindowView), slop past the window's edges
+    // included, so the capsule is named to it here, where
+    // it joins the hierarchy.
+    ((LCWindowView *)self.view).lightsView = lightsView;
     [self.view bringSubviewToFront:self.resizeHandle];
 
     // A window first opens with the controls expanded, so they are
@@ -1393,8 +1468,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// press, or lifting the finger that opened the menu would
 /// expand the capsule under it.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    return gestureRecognizer == self.lightsMenuLongPress
-        && otherGestureRecognizer == self.topStripGesture;
+    // The capsule's press and the strip's drag are the one
+    // pair that may run together, whichever of them the
+    // system asks about first; simultaneity with every
+    // other recognizer is refused from this side, as it
+    // was for the capsule's press alone.
+    return (gestureRecognizer == self.lightsMenuLongPress
+            && otherGestureRecognizer == self.topStripGesture)
+        || (gestureRecognizer == self.topStripGesture
+            && otherGestureRecognizer == self.lightsMenuLongPress);
 }
 
 /// How far the capsule grows for its menu, by state.
@@ -2254,7 +2336,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// space; full screen there is no strip and the capsule alone
 /// floats over the app's top-left, below the time.
 - (void)updateLightsVisibility {
-    [self lc_claimStripLongPress];
     if (self.isStashed) {
         // Tucked into a side: the handle covers the sliver the controls
         // would sit on; they come back with the window.
@@ -2396,47 +2477,13 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// dock and other windows, and consumes nothing). Expanded
 /// controls shrink back to the small capsule, full screen
 /// included; the small capsule itself stays. Touches inside the
-/// guest app arrive through guestAppWasTouched instead.
-/// The desktop's long-press menus live on an ancestor of this
-/// window stack, so a stationary press on the strip or capsule
-/// reached the icon underneath however the strip claimed its
-/// own touch. Those ancestor recognizers now wait for the
-/// strip's and capsule's own recognizers to fail: a press on
-/// either is theirs, a press anywhere else never reaches
-/// them and the dependency does not apply. Installed once,
-/// when the window first stands in its hierarchy.
-- (void)lc_claimStripLongPress {
-    UIWindow *window = self.view.window;
-    if (!window || !self.topStripGesture) return;
-    NSTimeInterval now = NSDate.timeIntervalSinceReferenceDate;
-    if (now - self.lastStripClaimAt < 0.5) return;
-    self.lastStripClaimAt = now;
-    if (!self.claimedMenuRecognizers) {
-        self.claimedMenuRecognizers = [NSHashTable weakObjectsHashTable];
-    }
-    // The desktop icons' menu recognizers live in their own
-    // subtrees, not on this window's ancestors, so the claim
-    // walks the whole window. A menu press that never touches
-    // the strip is unaffected: the strip gesture is not in
-    // that touch sequence and fails by construction.
-    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:window];
-    while (stack.count) {
-        UIView *view = stack.lastObject;
-        [stack removeLastObject];
-        for (UIGestureRecognizer *recognizer in view.gestureRecognizers) {
-            if (![recognizer isKindOfClass:UILongPressGestureRecognizer.class]) continue;
-            if (recognizer == self.topStripGesture || recognizer == self.lightsMenuLongPress) continue;
-            if ([self.claimedMenuRecognizers containsObject:recognizer]) continue;
-            [self.claimedMenuRecognizers addObject:recognizer];
-            [recognizer requireGestureRecognizerToFail:self.topStripGesture];
-            if (self.lightsMenuLongPress) {
-                [recognizer requireGestureRecognizerToFail:self.lightsMenuLongPress];
-            }
-        }
-        [stack addObjectsFromArray:view.subviews];
-    }
-}
-
+/// guest app arrive through guestAppWasTouched instead. A touch
+/// on the strip or the capsule never arrives here as an outside
+/// touch and never reaches the desktop under the window: both
+/// stand in the window's own subtree above the guest scene, and
+/// the window view's hit test claims their ground -- the
+/// capsule's slop past the window's edges included -- for the
+/// window itself (see LCWindowView).
 - (void)hostViewDidReceiveTouchAtPoint:(CGPoint)point isFrontmost:(BOOL)isFrontmost {
     if (self.view.hidden || self.view.alpha < 0.1 || !self.lightsView || self.lightsMenuUp) return;
     if (!self.lightsExpanded) return;
@@ -2771,13 +2818,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     topStrip.hidden = _isMaximized;
     // Begins on touch-down, as the resize handle's does:
     // a pan only begins once the finger travels, and a
-    // stationary long press on the strip then reached the
-    // desktop icon menu underneath -- the menu's gesture
-    // sits on an ancestor of this whole window stack, so
-    // hit-testing to the strip alone never kept it out.
-    // Recognizing at once cancels the touch for every
-    // other recognizer, and the drag itself is unchanged:
-    // moves are tracked from the grab point either way.
+    // stationary press on the strip would sit unclaimed
+    // until some other recognizer's duration ran out. The
+    // strip stands in the window's own subtree and the
+    // window view's hit test hands its ground to the strip
+    // itself (see LCWindowView), so the desktop under the
+    // window is never offered the touch; recognizing at
+    // once then cancels it for every ancestor recognizer
+    // that was, and the drag itself is unchanged: moves
+    // are tracked from the grab point either way.
     UILongPressGestureRecognizer *moveGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(moveWindow:)];
     moveGesture.minimumPressDuration = 0;
     moveGesture.allowableMovement = CGFLOAT_MAX;
@@ -2785,11 +2834,16 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     moveGesture.cancelsTouchesInView = YES;
     moveGesture.delaysTouchesBegan = NO;
     moveGesture.delaysTouchesEnded = NO;
+    // The controller arbitrates the strip's drag against
+    // the capsule's press, and refuses simultaneity with
+    // everything else (see the delegate above).
+    moveGesture.delegate = self;
     topStrip.exclusiveTouch = YES;
     self.topStripGesture = moveGesture;
     [topStrip addGestureRecognizer:moveGesture];
     [self.view addSubview:topStrip];
     self.topStripView = topStrip;
+    ((LCWindowView *)self.view).topStripView = topStrip;
     [self.view bringSubviewToFront:self.resizeHandle];
 
     [self updateVerticalConstraintsAnimated:NO];
@@ -2876,11 +2930,14 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     label.font = [UIFont boldSystemFontOfSize:12.0];
     [stackView addArrangedSubview:label];
 
-    _UIPrototypingMenuSlider *slider = [[_UIPrototypingMenuSlider alloc] init];
+    Class sliderClass = PrivClass(_UIPrototypingMenuSlider);
+    UISlider *slider = sliderClass ? [[sliderClass alloc] init] : [[UISlider alloc] init];
     slider.minimumValue = minValue;
     slider.maximumValue = maxValue;
     slider.value = initialValue;
-    slider.stepSize = step;
+    if ([slider respondsToSelector:@selector(setStepSize:)]) {
+        [(_UIPrototypingMenuSlider *)slider setStepSize:step];
+    }
 
     NSLayoutConstraint *sliderHeight = [slider.heightAnchor constraintEqualToConstant:40.0];
     sliderHeight.active = YES;
@@ -2931,7 +2988,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 + (DecoratedAppSceneViewController *)windowInSnapSlot:(NSInteger)slot hostView:(UIView *)hostView excluding:(DecoratedAppSceneViewController *)excluded {
     for (UIView *subview in hostView.subviews) {
         if (subview.hidden || subview.alpha < 0.1) continue;
-        DecoratedAppSceneViewController *other = (id)subview._viewDelegate;
+        DecoratedAppSceneViewController *other = (id)subview.lc_windowController;
         if ([other isKindOfClass:DecoratedAppSceneViewController.class]
             && other != excluded && !other.isMaximized && other.snapSlot == slot) {
             return other;
@@ -5924,6 +5981,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
         [self.view insertSubview:scrim atIndex:targetIndex];
         self.tapOutsideScrim = scrim;
+        ((LCWindowView *)self.view).tapOutsideScrim = scrim;
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             scrim.alpha = 1;
         } completion:nil];
@@ -5931,6 +5989,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         UIView *scrim = self.tapOutsideScrim;
         if (!scrim) return;
         self.tapOutsideScrim = nil;
+        ((LCWindowView *)self.view).tapOutsideScrim = nil;
         [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             scrim.alpha = 0;
         } completion:^(BOOL finished) {

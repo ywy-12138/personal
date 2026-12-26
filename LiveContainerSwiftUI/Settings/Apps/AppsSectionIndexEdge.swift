@@ -63,26 +63,39 @@ import UIKit
 ///   and an index drag that recognises at touch-down never fails
 ///   while the finger is down.
 ///
-/// So the two doors are closed where they stand, and only for
-/// this driver: at touch-down the hit chain's own
-/// `gestureRecognizerShouldBegin` implementations are taught to
-/// let the named edge driver begin (every other recognizer gets
-/// the original answer, the scroll pan included), and at the
-/// moment a touch over the letters has plainly come across —
-/// never before, so a tap and a vertical scrub are untouched
-/// whole — the enabled recognizers in that chain are stopped for
-/// the rest of that one touch and restored as it leaves, and a
-/// control's tracking is cancelled with them. No overlay over
-/// the index, no recognizer of ours on it, no inset moving it:
-/// its drag, haptics and glass keep the system's behaviour
-/// entire until a hand has already chosen across over down.
-/// Nothing here runs on a timer or per frame: one counter, a
-/// chain walk at touch-down, one stop and one restore per swipe.
+/// So the two doors are answered where UIKit asks them, with
+/// the public arbitration the driver itself owns, and only
+/// for this driver: its delegate says it may begin, that it
+/// recognises simultaneously with everything at the rim but
+/// the system's own pinch, and that no failure requirement
+/// stands in either direction between it and the index's
+/// recognizers while a touch over the letters is live (see
+/// the `should…` answers below, which the driver's delegate
+/// returns verbatim for such a touch); `canBePrevented`
+/// already refuses prevention on this page. No system class
+/// is modified and no implementation is replaced: the
+/// answers are the driver's own, given through
+/// `UIGestureRecognizerDelegate`, the mechanism UIKit
+/// provides for exactly this negotiation. And at the moment
+/// a touch over the letters has plainly come across — never
+/// before, so a tap and a vertical scrub are untouched
+/// whole — the enabled recognizers in that chain are stopped
+/// for the rest of that one touch and restored as it leaves,
+/// and a control's tracking is cancelled with them, so a
+/// requirement the index established for itself, which no
+/// delegate answer of ours can reach, cannot hold the driver
+/// in `.possible` once the hand has chosen across. No overlay
+/// over the index, no recognizer of ours on it, no inset
+/// moving it: its drag, haptics and glass keep the system's
+/// behaviour entire until a hand has already chosen across
+/// over down. Nothing here runs on a timer or per frame: one
+/// counter, a chain walk at touch-down for the log line, one
+/// stop and one restore per swipe.
 ///
 /// This counter is one witness that the letters show, not the
 /// only one: a kept, parked hierarchy is promised no balanced
 /// appear/disappear, so the driver also asks the typed Settings
-/// path and the stack's depth, and the arbitration bypass above
+/// path and the stack's depth, and the arbitration above
 /// is offered to any Settings right-edge touch while that path
 /// says Apps, so a witness left at zero cannot leave it unentered.
 ///
@@ -120,13 +133,10 @@ enum AppsSectionIndexEdge {
         LCNavLog("[LCNav] apps section index showing=%d", showingCount)
     }
 
-    /// The edge driver's recognizer name, the one recognizer the
-    /// veto bypass below ever answers for.
+    /// The edge driver's recognizer name, so a device log and
+    /// the arbitration answers below can name the one
+    /// recognizer they are for.
     static let driverRecognizerName = "lc.edgePinchDriver"
-
-    /// Classes already taught, so a touch-down never wraps an
-    /// implementation twice. A few names, for the run of the app.
-    private static var vetoTaughtClasses: Set<String> = []
 
     /// The hit view and its ancestors below the window: the chain
     /// UIKit arbitrates this touch against, and no wider.
@@ -140,52 +150,58 @@ enum AppsSectionIndexEdge {
         return views
     }
 
-    /// Let the named edge driver begin over this hit chain.
-    ///
-    /// Only a class with its OWN `gestureRecognizerShouldBegin`
-    /// is wrapped — the default already answers true, and wrapping
-    /// an inherited method would really wrap the superclass that
-    /// owns it — and the wrapper answers true for the driver
-    /// alone, the original implementation for everything else, so
-    /// the index keeps its veto over the scroll pan and every
-    /// other recognizer it was written for. The class hierarchy
-    /// of each view is walked as well as the view chain, because
-    /// the veto may stand on a superclass of whatever private
-    /// view the finger actually landed on. Once per class, at
-    /// touch-down; nothing standing, nothing per frame.
-    static func allowDriverToBegin(over hitView: UIView) {
-        let selector = #selector(UIView.gestureRecognizerShouldBegin(_:))
-        typealias ShouldBegin = @convention(c) (AnyObject, Selector, UIGestureRecognizer) -> Bool
-        var taught: [String] = []
-        for view in chain(over: hitView) {
-            var cls: AnyClass? = type(of: view)
-            while let current = cls, ObjectIdentifier(current) != ObjectIdentifier(UIView.self) {
-                defer { cls = class_getSuperclass(current) }
-                let name = NSStringFromClass(current)
-                guard !vetoTaughtClasses.contains(name),
-                      let method = class_getInstanceMethod(current, selector)
-                else { continue }
-                // Inherited, not its own: the owning superclass is
-                // reached by this same walk, or is UIView itself.
-                if let superclass = class_getSuperclass(current),
-                   let inherited = class_getInstanceMethod(superclass, selector),
-                   method_getImplementation(inherited) == method_getImplementation(method) {
-                    continue
-                }
-                vetoTaughtClasses.insert(name)
-                let original = unsafeBitCast(method_getImplementation(method), to: ShouldBegin.self)
-                let block: @convention(block) (AnyObject, UIGestureRecognizer) -> Bool = { receiver, recognizer in
-                    if recognizer.name == AppsSectionIndexEdge.driverRecognizerName { return true }
-                    return original(receiver, selector, recognizer)
-                }
-                method_setImplementation(method, imp_implementationWithBlock(block))
-                taught.append(name)
-            }
-        }
-        if !taught.isEmpty {
-            LCNavLog("[LCNav] apps index veto taught to let the edge driver begin: %@",
-                     taught.joined(separator: ","))
-        }
+    // MARK: - Arbitration over the letters
+    //
+    // The driver's delegate answers, for a touch that landed
+    // over the letters and no other. Each is a public
+    // `UIGestureRecognizerDelegate` answer the driver gives
+    // for itself; nothing of the system's is modified, and
+    // the index's recognizers keep every answer of their own
+    // for every recognizer but this driver on this rim.
+
+    /// The driver may begin: a hand that has come across the
+    /// letters at the ordinary page's angle is a swipe home,
+    /// and the delegate's own answer is yes. (The angle and
+    /// the 45ms gate in the driver are what keep a tap and a
+    /// scrub from ever asking.)
+    static func driverShouldBegin() -> Bool { true }
+
+    /// Simultaneous with everything at the rim — the index's
+    /// scrub, the list's scroll pan — except the system's own
+    /// pinch, which must never drive the same zoom dismissal
+    /// alongside the driver. Simultaneity is what stops the
+    /// index, recognised at touch-down, from failing the
+    /// driver for recognising second.
+    static func shouldRecognizeSimultaneously(
+        with other: UIGestureRecognizer,
+        systemPinch: UIGestureRecognizer?
+    ) -> Bool {
+        other !== systemPinch
+    }
+
+    /// The driver waits for nothing at the rim to fail: a
+    /// requirement to wait for the index — which recognises
+    /// at touch-down and does not fail while the finger is
+    /// down — is a requirement never to begin.
+    static func shouldRequireFailure(
+        of other: UIGestureRecognizer,
+        systemPinch: UIGestureRecognizer?
+    ) -> Bool {
+        false
+    }
+
+    /// And nothing at the rim may require the driver to fail
+    /// first, the index included: that requirement, held over
+    /// a driver that begins 45ms late on purpose, is the
+    /// other half of the edge never swiping. The system's
+    /// pinch is no exception in either direction — it is kept
+    /// exclusive by simultaneity above, not by a failure
+    /// requirement.
+    static func shouldBeRequiredToFail(
+        by other: UIGestureRecognizer,
+        systemPinch: UIGestureRecognizer?
+    ) -> Bool {
+        false
     }
 
     /// Who stands in this touch's chain, one bounded line at

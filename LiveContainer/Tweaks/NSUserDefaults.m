@@ -19,9 +19,14 @@ BOOL hook_return_false(void) {
 }
 
 void swizzle2(Class class, SEL originalAction, Class class2, SEL swizzledAction) {
+    if (!class || !class2 || !originalAction || !swizzledAction) return;
+    Method original = class_getInstanceMethod(class, originalAction);
     Method m1 = class_getInstanceMethod(class2, swizzledAction);
-    class_addMethod(class, swizzledAction, method_getImplementation(m1), method_getTypeEncoding(m1));
-    method_exchangeImplementations(class_getInstanceMethod(class, originalAction), class_getInstanceMethod(class, swizzledAction));
+    if (!original || !m1) return;
+    if (!class_addMethod(class, swizzledAction, method_getImplementation(m1), method_getTypeEncoding(m1))) return;
+    Method added = class_getInstanceMethod(class, swizzledAction);
+    if (!added) return;
+    method_exchangeImplementations(original, added);
 }
 
 NSURL* appContainerURL = 0;
@@ -36,7 +41,8 @@ void NUDGuestHooksInit(void) {
     
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
     // fix for macOS host
-    method_setImplementation(class_getInstanceMethod(NSClassFromString(@"CFPrefsPlistSource"), @selector(_isSharedInTheiOSSimulator)), (IMP)hook_return_false);
+    Method simulatorMethod = class_getInstanceMethod(NSClassFromString(@"CFPrefsPlistSource"), @selector(_isSharedInTheiOSSimulator));
+    if (simulatorMethod) method_setImplementation(simulatorMethod, (IMP)hook_return_false);
 #endif
 
     Class CFPrefsPlistSourceClass = NSClassFromString(@"CFPrefsPlistSource");
@@ -45,7 +51,8 @@ void NUDGuestHooksInit(void) {
 #pragma clang diagnostic pop
     
     Class CFXPreferencesClass = NSClassFromString(@"_CFXPreferences");
-    NSMutableDictionary* sources = object_getIvar([CFXPreferencesClass copyDefaultPreferences], class_getInstanceVariable(CFXPreferencesClass, "_sources"));
+    Ivar sourcesIvar = CFXPreferencesClass ? class_getInstanceVariable(CFXPreferencesClass, "_sources") : NULL;
+    NSMutableDictionary* sources = sourcesIvar ? object_getIvar([CFXPreferencesClass copyDefaultPreferences], sourcesIvar) : nil;
 
     [sources removeObjectForKey:@"C/A//B/L"];
     [sources removeObjectForKey:@"C/C//*/L"];

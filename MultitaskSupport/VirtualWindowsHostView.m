@@ -6,10 +6,8 @@
 //
 #import "DecoratedAppSceneViewController.h"
 #import "VirtualWindowsHostView.h"
-// For UIView's private _viewDelegate, used to find a window
-// view's controller; until now it only arrived transitively
-// through DecoratedAppSceneViewController.h's imports.
 #import "UIKitPrivate+MultitaskSupport.h"
+#import "../LiveContainerSwiftUI/Utilities/LCUtils.h"
 
 /// How far the divider's view reaches into the windows on either
 /// side of the gap, for touches around its pill.
@@ -314,7 +312,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
 - (void)reportTouchAtPoint:(CGPoint)point {
     DecoratedAppSceneViewController *frontmost = [self frontmostWindowVC];
     for (UIView *subview in self.subviews) {
-        DecoratedAppSceneViewController *decoratedVC = (id)subview._viewDelegate;
+        DecoratedAppSceneViewController *decoratedVC = (id)subview.lc_windowController;
         if ([decoratedVC isKindOfClass:DecoratedAppSceneViewController.class]) {
             [decoratedVC hostViewDidReceiveTouchAtPoint:point isFrontmost:decoratedVC == frontmost];
         }
@@ -325,7 +323,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
 - (DecoratedAppSceneViewController *)frontmostWindowVC {
     for (UIView *subview in self.subviews.reverseObjectEnumerator) {
         if (subview.hidden || subview.alpha < 0.1) continue;
-        DecoratedAppSceneViewController *decoratedVC = (id)subview._viewDelegate;
+        DecoratedAppSceneViewController *decoratedVC = (id)subview.lc_windowController;
         if ([decoratedVC isKindOfClass:DecoratedAppSceneViewController.class]) {
             return decoratedVC;
         }
@@ -347,7 +345,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
     if (decoratedVC.snapSlot == 2 && !decoratedVC.isMaximized) {
         for (UIView *subview in self.subviews.reverseObjectEnumerator) {
             if (subview.hidden || subview.alpha < 0.1) continue;
-            DecoratedAppSceneViewController *candidate = (id)subview._viewDelegate;
+            DecoratedAppSceneViewController *candidate = (id)subview.lc_windowController;
             if ([candidate isKindOfClass:DecoratedAppSceneViewController.class]
                 && candidate != decoratedVC
                 && (candidate.isMaximized || candidate.snapSlot == 1)) {
@@ -464,7 +462,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
     UIView *second = nil;
     for (UIView *subview in self.subviews) {
         if (subview.hidden || subview.alpha < 0.1) continue;
-        DecoratedAppSceneViewController *window = (id)subview._viewDelegate;
+        DecoratedAppSceneViewController *window = (id)subview.lc_windowController;
         if (![window isKindOfClass:DecoratedAppSceneViewController.class] || window.isMaximized) continue;
         if (window.snapSlot == 1) first = subview;
         if (window.snapSlot == 2) second = subview;
@@ -515,7 +513,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
     NSUInteger lowerIndex = MIN([self.subviews indexOfObject:lower], self.subviews.count);
     for (NSUInteger index = 0; index < lowerIndex; index++) {
         UIView *subview = self.subviews[index];
-        DecoratedAppSceneViewController *window = (id)subview._viewDelegate;
+        DecoratedAppSceneViewController *window = (id)subview.lc_windowController;
         if ([window isKindOfClass:DecoratedAppSceneViewController.class]) {
             lower = subview;
             lowerIndex = index;

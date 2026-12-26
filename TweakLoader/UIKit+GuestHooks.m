@@ -5,10 +5,12 @@
 #import <LocalAuthentication/LocalAuthentication.h>
 #import "Localization.h"
 #include <notify.h>
+#import <objc/message.h>
 
 UIInterfaceOrientation LCOrientationLock = UIInterfaceOrientationUnknown;
 NSMutableArray<NSString*>* LCSupportedUrlSchemes = nil;
 BOOL launchURLProcessed = NO;
+static void LCInstallFBSSceneParametersOrientationHook(void);
 
 /// Tells zContainer a touch began on this app, in its multitasking window,
 /// so the window comes to the front. The notification is named for the app's
@@ -311,7 +313,7 @@ static void UIKitGuestHooksInit() {
         }
         if(!NSUserDefaults.isLiveProcess && LCOrientationLock != UIInterfaceOrientationUnknown) {
 //            swizzle(UIApplication.class, @selector(_handleDelegateCallbacksWithOptions:isSuspended:restoreState:), @selector(hook__handleDelegateCallbacksWithOptions:isSuspended:restoreState:));
-            swizzle(FBSSceneParameters.class, @selector(initWithXPCDictionary:), @selector(hook_initWithXPCDictionary:));
+            LCInstallFBSSceneParametersOrientationHook();
             swizzle(UIViewController.class, @selector(__supportedInterfaceOrientations), @selector(hook___supportedInterfaceOrientations));
             swizzle(UIViewController.class, @selector(shouldAutorotateToInterfaceOrientation:), @selector(hook_shouldAutorotateToInterfaceOrientation:));
             swizzle(UIWindow.class, @selector(setAutorotates:forceUpdateInterfaceOrientation:), @selector(hook_setAutorotates:forceUpdateInterfaceOrientation:));
@@ -1000,19 +1002,49 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 }
 @end
 
-@implementation FBSSceneParameters(LiveContainerHook)
-- (instancetype)hook_initWithXPCDictionary:(NSDictionary*)dict {
-
-    FBSSceneParameters* ans = [self hook_initWithXPCDictionary:dict];
-    UIMutableApplicationSceneSettings* settings = [ans.settings mutableCopy];
-    UIMutableApplicationSceneClientSettings* clientSettings = [ans.clientSettings mutableCopy];
-    [settings setInterfaceOrientation:LCOrientationLock];
-    [clientSettings setInterfaceOrientation:LCOrientationLock];
-    ans.settings = settings;
-    ans.clientSettings = clientSettings;
+// FBSSceneParameters is private: no direct class reference (a category or
+// .class on it links a class symbol that may not exist on a future iOS).
+// The hook is installed on the dynamically looked-up class only when the
+// class and -initWithXPCDictionary: exist with the expected shape; when
+// they do not, orientation lock simply does not apply to scene parameters
+// and nothing crashes. After the exchange, hook_initWithXPCDictionary:
+// holds the original implementation, as with the category form.
+static id LC_FBSSceneParameters_hook_initWithXPCDictionary(id self, SEL _cmd, NSDictionary *dict) {
+    id (*original)(id, SEL, NSDictionary *) = (id (*)(id, SEL, NSDictionary *))objc_msgSend;
+    FBSSceneParameters *ans = original(self, @selector(hook_initWithXPCDictionary:), dict);
+    if(!ans) return ans;
+    if([ans respondsToSelector:@selector(settings)] && [ans respondsToSelector:@selector(setSettings:)]) {
+        UIMutableApplicationSceneSettings *settings = [ans.settings mutableCopy];
+        if(settings && [settings respondsToSelector:@selector(setInterfaceOrientation:)]) {
+            [settings setInterfaceOrientation:LCOrientationLock];
+            ans.settings = settings;
+        }
+    }
+    if([ans respondsToSelector:@selector(clientSettings)] && [ans respondsToSelector:@selector(setClientSettings:)]) {
+        UIMutableApplicationSceneClientSettings *clientSettings = [ans.clientSettings mutableCopy];
+        if(clientSettings && [clientSettings respondsToSelector:@selector(setInterfaceOrientation:)]) {
+            [clientSettings setInterfaceOrientation:LCOrientationLock];
+            ans.clientSettings = clientSettings;
+        }
+    }
     return ans;
 }
-@end
+
+static void LCInstallFBSSceneParametersOrientationHook(void) {
+    Class parametersClass = PrivClass(FBSSceneParameters);
+    if(!parametersClass) return;
+    if([parametersClass instancesRespondToSelector:@selector(hook_initWithXPCDictionary:)]) return;
+    Method original = class_getInstanceMethod(parametersClass, @selector(initWithXPCDictionary:));
+    if(!original || method_getNumberOfArguments(original) != 3) return;
+    char *returnType = method_copyReturnType(original);
+    BOOL returnsObject = returnType && returnType[0] == '@';
+    free(returnType);
+    if(!returnsObject) return;
+    if(!class_addMethod(parametersClass, @selector(hook_initWithXPCDictionary:),
+                        (IMP)LC_FBSSceneParameters_hook_initWithXPCDictionary,
+                        method_getTypeEncoding(original))) return;
+    swizzle(parametersClass, @selector(initWithXPCDictionary:), @selector(hook_initWithXPCDictionary:));
+}
 
 
 

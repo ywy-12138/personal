@@ -2,6 +2,8 @@
 #include <mach-o/loader.h>
 #include <objc/runtime.h>
 #include <os/lock.h>
+#include <stdlib.h>
+#include <string.h>
 #define PrivClass(name) ((Class)objc_lookUpClass(#name))
 /// The Darwin notification an app in a multitasking window posts as a touch
 /// begins on it, followed by the folder name of its container, so the window
@@ -43,12 +45,184 @@ bool aarch64_emulate_add_imm(uint32_t instruction, uint32_t *dst, uint32_t *src,
 uint64_t aarch64_emulate_adrp_add(uint32_t instruction, uint32_t addInstruction, uint64_t pc);
 uint64_t aarch64_emulate_adrp_ldr(uint32_t instruction, uint32_t ldrInstruction, uint64_t pc);
 
+// Signature compatibility for swizzling, by type encoding. Exact string
+// equality is too strict for the hooks already in the tree (a hook written
+// with NSUInteger/NSInteger/bool where the original uses an enum/BOOL, or
+// id where it uses a named class, is the same calling convention), and
+// exchanging truly different signatures is how a renamed or re-typed
+// private method turns into a crash after an iOS update. So encodings are
+// normalised to calling-convention categories before comparing: every
+// integer/bool/char type is one category, every pointer-like type
+// (object, class, selector, block, C pointer) is one, float and double
+// stay distinct, and struct/union types keep their name and normalised
+// fields so a changed layout does not pass. Offsets and qualifiers are
+// dropped. Anything unparseable does not match, and the swizzle is skipped.
+static inline const char *lc_swizzle_normalize_type(const char *p, char *out, char *outEnd) {
+    while(*p == 'r' || *p == 'n' || *p == 'N' || *p == 'o' || *p == 'O' || *p == 'R' || *p == 'V') p++;
+    if(!*p) return NULL;
+    char category;
+    switch(*p) {
+        case 'c': case 'C': case 's': case 'S': case 'i': case 'I':
+        case 'l': case 'L': case 'q': case 'Q': case 'B':
+            category = 'i'; p++; break;
+        case 'f': case 'd': case 'D': case 'v':
+            category = *p; p++; break;
+        case '@': case '#': case ':': case '*': case '?':
+            category = 'p'; p++;
+            if(category == 'p' && p[-1] == '@') {
+                if(*p == '?') { // block, optionally with <signature>
+                    p++;
+                    if(*p == '<') {
+                        int depth = 0;
+                        do {
+                            if(*p == '<') depth++;
+                            else if(*p == '>') depth--;
+                            p++;
+                        } while(*p && depth > 0);
+                        if(depth != 0) return NULL;
+                    }
+                }
+                else if(*p == '"') { // @"ClassName" / @"<Protocol>"
+                    p++;
+                    while(*p && *p != '"') p++;
+                    if(*p != '"') return NULL;
+                    p++;
+                }
+            }
+            break;
+        case '^': {
+            // Pointer: the pointee does not change the calling convention.
+            category = 'p'; p++;
+            char scratch[64];
+            const char *next = lc_swizzle_normalize_type(p, scratch, scratch + sizeof(scratch));
+            if(!next) return NULL;
+            p = next;
+            break;
+        }
+        case '{': case '(': {
+            char close = (*p == '{') ? '}' : ')';
+            if(out + 2 >= outEnd) return NULL;
+            *out++ = (*p == '{') ? 'S' : 'U';
+            *out++ = '{';
+            p++;
+            // Struct/union name, up to '=' (fields follow) or the close.
+            while(*p && *p != '=' && *p != close) {
+                if(out + 1 >= outEnd) return NULL;
+                *out++ = *p++;
+            }
+            if(*p == '=') {
+                p++;
+                while(*p && *p != close) {
+                    // Field name in quotes, when present, is not layout.
+                    if(*p == '"') {
+                        p++;
+                        while(*p && *p != '"') p++;
+                        if(*p != '"') return NULL;
+                        p++;
+                        continue;
+                    }
+                    const char *next = lc_swizzle_normalize_type(p, out, outEnd - 1);
+                    if(!next) return NULL;
+                    p = next;
+                    while(out < outEnd && *out) out++;
+                }
+            }
+            if(*p != close) return NULL;
+            p++;
+            if(out + 1 >= outEnd) return NULL;
+            *out++ = '}';
+            *out = '\0';
+            return p;
+        }
+        case '[': {
+            category = 'a'; p++;
+            while(*p >= '0' && *p <= '9') p++;
+            char scratch[64];
+            const char *next = lc_swizzle_normalize_type(p, scratch, scratch + sizeof(scratch));
+            if(!next || *next != ']') return NULL;
+            p = next + 1;
+            break;
+        }
+        case 'b': // bitfield: width follows, still integer-category
+            category = 'i'; p++;
+            while(*p >= '0' && *p <= '9') p++;
+            break;
+        default:
+            return NULL;
+    }
+    if(out + 1 >= outEnd) return NULL;
+    *out++ = category;
+    *out = '\0';
+    return p;
+}
+
+static inline bool lc_swizzle_normalize_encoding(const char *encoding, char *out, size_t outSize) {
+    if(!encoding || !*encoding || outSize < 2) return false;
+    char *cursor = out;
+    char *end = out + outSize;
+    const char *p = encoding;
+    while(*p) {
+        const char *next = lc_swizzle_normalize_type(p, cursor, end);
+        if(!next) return false;
+        p = next;
+        while(*p >= '0' && *p <= '9') p++; // argument offset
+        while(cursor < end && *cursor) cursor++;
+        if(cursor >= end - 1) return false;
+    }
+    return cursor > out;
+}
+
+static inline bool lc_method_signatures_compatible(Method a, Method b) {
+    if(!a || !b) return false;
+    if(method_getNumberOfArguments(a) != method_getNumberOfArguments(b)) return false;
+    char normalizedA[512], normalizedB[512];
+    if(!lc_swizzle_normalize_encoding(method_getTypeEncoding(a), normalizedA, sizeof(normalizedA))) return false;
+    if(!lc_swizzle_normalize_encoding(method_getTypeEncoding(b), normalizedB, sizeof(normalizedB))) return false;
+    return strcmp(normalizedA, normalizedB) == 0;
+}
+
+static inline bool lc_class_has_own_method(Class class, SEL action) {
+    unsigned int count = 0;
+    Method *methods = class_copyMethodList(class, &count);
+    bool own = false;
+    for(unsigned int i = 0; i < count; i++) {
+        if(method_getName(methods[i]) == action) { own = true; break; }
+    }
+    free(methods);
+    return own;
+}
+
+// Exchange only when the class and both methods exist and their signatures
+// are compatible; otherwise leave the original implementation alone (the
+// feature behind the hook degrades, nothing crashes). An inherited method
+// is first copied onto the target class, so the exchange can never rewrite
+// a superclass other classes share.
+static inline void lc_swizzle(Class class, SEL originalAction, SEL swizzledAction, bool classMethod) {
+    if(!class || !originalAction || !swizzledAction || originalAction == swizzledAction) return;
+    Class target = classMethod ? object_getClass(class) : class;
+    if(!target) return;
+    Method original = class_getInstanceMethod(target, originalAction);
+    Method swizzled = class_getInstanceMethod(target, swizzledAction);
+    if(!original || !swizzled || original == swizzled) return;
+    if(!lc_method_signatures_compatible(original, swizzled)) return;
+    if(!lc_class_has_own_method(target, originalAction)) {
+        if(!class_addMethod(target, originalAction, method_getImplementation(original), method_getTypeEncoding(original))) return;
+        original = class_getInstanceMethod(target, originalAction);
+    }
+    if(!lc_class_has_own_method(target, swizzledAction)) {
+        if(!class_addMethod(target, swizzledAction, method_getImplementation(swizzled), method_getTypeEncoding(swizzled))) return;
+        swizzled = class_getInstanceMethod(target, swizzledAction);
+    }
+    if(!original || !swizzled || original == swizzled) return;
+    method_exchangeImplementations(original, swizzled);
+}
+
 static inline void swizzle(Class class, SEL originalAction, SEL swizzledAction) {
-    method_exchangeImplementations(class_getInstanceMethod(class, originalAction), class_getInstanceMethod(class, swizzledAction));
+    lc_swizzle(class, originalAction, swizzledAction, false);
 }
 
 static inline void swizzleClassMethod(Class class, SEL originalAction, SEL swizzledAction) {
-    method_exchangeImplementations(class_getClassMethod(class, originalAction), class_getClassMethod(class, swizzledAction));
+    lc_swizzle(class, originalAction, swizzledAction, true);
 }
 
 @interface NSUserDefaults(LiveContainer)

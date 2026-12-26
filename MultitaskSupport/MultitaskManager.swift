@@ -46,7 +46,7 @@ enum MultitaskMode : Int {
         if #available(iOS 16.0, *) {
             if let app = MultitaskDockManager.shared.apps.first(where: { $0.appUUID == container }),
                let view = app.view,
-               let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController {
+               let decoratedVC = view.lc_windowController() as? DecoratedAppSceneViewController {
                 decoratedVC.closeWindow()
                 return true
             }

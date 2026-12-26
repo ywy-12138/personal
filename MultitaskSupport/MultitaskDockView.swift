@@ -271,7 +271,7 @@ class AppInfoProvider {
     /// closing behaviour included.
     @objc public func lc_restoreSceneDelegates() {
         for subview in windowHostingView.subviews {
-            if let vc = subview._viewDelegate() as? DecoratedAppSceneViewController {
+            if let vc = subview.lc_windowController() as? DecoratedAppSceneViewController {
                 vc.appSceneVC.delegate = vc
             }
         }
@@ -860,7 +860,7 @@ class AppInfoProvider {
                 // The window may already be frontmost inside its host while
                 // the host itself has been buried under the desktop by a
                 // re-render; bring the host back above the desktop too.
-                let decorated = targetView._viewDelegate() as? DecoratedAppSceneViewController
+                let decorated = targetView.lc_windowController() as? DecoratedAppSceneViewController
                 if let decorated, decorated.lc_isDead {
                     // A window whose termination was asked for, or whose
                     // process is gone and whose exit report was lost:
@@ -956,7 +956,7 @@ class AppInfoProvider {
     private func passURLSchemeToView(_ view: UIView) {
         if let launchUrl = UserDefaults.standard.string(forKey: "launchAppUrlScheme") {
             UserDefaults.standard.removeObject(forKey: "launchAppUrlScheme")
-            if let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController {
+            if let decoratedVC = view.lc_windowController() as? DecoratedAppSceneViewController {
                 decoratedVC.appSceneVC.openURLScheme(launchUrl)
             }
         }
@@ -964,7 +964,7 @@ class AppInfoProvider {
 
     private func animateViewAppearance(_ view: UIView, from sourceRect: CGRect?, in window: UIWindow) {
         let isHidden = view.isHidden || view.alpha < 0.1
-        let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController
+        let decoratedVC = view.lc_windowController() as? DecoratedAppSceneViewController
         let isMaximized = decoratedVC?.isMaximized ?? false
 
         // when a fullscreen multitask app is brought to front, optionally hide other windows
@@ -1079,7 +1079,7 @@ class AppInfoProvider {
     @objc public func minimizeAllWindows(except: DecoratedAppSceneViewController? = nil) {
         DispatchQueue.main.async {
             self.apps.forEach { app in
-                if let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController,
+                if let vc = app.view?.lc_windowController() as? DecoratedAppSceneViewController,
                    vc != except {
                     app.view?.layer.removeAllAnimations()
                     vc.minimizeWindow()
@@ -1167,7 +1167,7 @@ class AppInfoProvider {
             // goes with it.
             let smallOpen = Set(self.apps.compactMap { app -> String? in
                 guard let view = app.view,
-                      let decorated = view._viewDelegate() as? DecoratedAppSceneViewController,
+                      let decorated = view.lc_windowController() as? DecoratedAppSceneViewController,
                       !decorated.isMaximized, decorated.snapSlot == 0,
                       !decorated.lc_isDead else { return nil }
                 return app.appUUID
@@ -1308,7 +1308,7 @@ class AppInfoProvider {
             let app = apps[index]
             frontUUID = app.appUUID
             if let info = app.appInfo, info.statusBarFix,
-               let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController {
+               let vc = app.view?.lc_windowController() as? DecoratedAppSceneViewController {
                 hide = vc.isMaximized
             }
         }
@@ -1786,7 +1786,7 @@ struct AppIconView: View {
     /// Closes the app's window, as its red dot does, which also takes the
     /// app out of the dock.
     private func closeAppWindow() {
-        (app.view?._viewDelegate() as? DecoratedAppSceneViewController)?.closeWindow()
+        (app.view?.lc_windowController() as? DecoratedAppSceneViewController)?.closeWindow()
     }
 
     /// Shows the app's Home Screen icon: the app's own image, unmasked, so
