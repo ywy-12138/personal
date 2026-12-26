@@ -420,12 +420,17 @@
 }
 
 - (void)viewWillLayoutSubviews {
+    if (_frameSyncSuppressed) return;
     /// For native window we let iPadOS handle it however it wants, which is usually live resize (autoresizingMask set in appSceneVCWillActivateScene)
     if(_contentView.autoresizingMask != (UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight)) {
         [self updateFrameWithSettingsBlock:nil];
     }
 }
 - (void)updateFrameWithSettingsBlock:(void (^)(UIMutableApplicationSceneSettings *settings))block {
+    // A plain layout sync during a frame transition is the
+    // second telling the transition exists to prevent; a
+    // caller carrying its own settings still runs.
+    if (!block && _frameSyncSuppressed) return;
     // A plain frame sync (no extra settings to apply) at
     // the size the guest already has queues nothing: the
     // layout callback above fires for moves and safe-area

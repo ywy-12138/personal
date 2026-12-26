@@ -10,6 +10,7 @@
 // view's controller; until now it only arrived transitively
 // through DecoratedAppSceneViewController.h's imports.
 #import "UIKitPrivate+MultitaskSupport.h"
+#import "LCSharedUtils.h"
 
 /// How far the divider's view reaches into the windows on either
 /// side of the gap, for touches around its pill.
@@ -208,6 +209,9 @@ static const CGFloat LCSplitDetentReach = 0.05;
 /// The window-level touch observer and the window it sits on.
 @property(nonatomic) UIGestureRecognizer *touchObserver;
 @property(nonatomic, weak) UIWindow *touchObserverWindow;
+/// The window-level long-press claim over a floating small
+/// window's body (see didMoveToWindow).
+@property(nonatomic) UILongPressGestureRecognizer *windowLongPressClaim;
 @property(nonatomic) BOOL isRefreshingDivider;
 /// The bounds the divider was last refreshed for from
 /// layoutSubviews, so a layout pass at the same size
@@ -217,6 +221,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
 @property(nonatomic) CGRect lastDividerLayoutBounds;
 // Declared so call sites above the definitions see prototypes.
 - (void)windowTouchObserved:(UIGestureRecognizer *)observer;
+- (void)windowLongPressClaimed:(UILongPressGestureRecognizer *)claim;
 - (void)reportTouchAtPoint:(CGPoint)point;
 - (DecoratedAppSceneViewController *)frontmostWindowVC;
 - (BOOL)splitStacksVertically;
@@ -280,6 +285,10 @@ static const CGFloat LCSplitDetentReach = 0.05;
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     if (self.touchObserverWindow == self.window) return;
+    if (self.windowLongPressClaim) {
+        [self.touchObserverWindow removeGestureRecognizer:self.windowLongPressClaim];
+        self.windowLongPressClaim = nil;
+    }
     if (self.touchObserver) {
         [self.touchObserverWindow removeGestureRecognizer:self.touchObserver];
         self.touchObserver = nil;
@@ -296,9 +305,66 @@ static const CGFloat LCSplitDetentReach = 0.05;
     [self.window addGestureRecognizer:observer];
     self.touchObserver = observer;
     self.touchObserverWindow = self.window;
+    // A long press on a floating small window's body is the
+    // window's, claimed here in UIKit at the window level:
+    // the desktop icon under it carries a SwiftUI context
+    // menu, which is hit-tested by touch location and does
+    // not see this window standing over it, and gating that
+    // menu on published window rects read at body-evaluation
+    // time kept missing on device. This claim begins before
+    // a context menu's own press does and cancels the touch
+    // in the view, so the menu under the window never opens.
+    // It receives only touches inside a floating window's
+    // body (shouldReceive below): the top strip and capsule
+    // keep their drag and menu, the resize corner keeps its
+    // grab, a maximized or split window is never claimed
+    // (the desktop is not under it, and the guest's own long
+    // press is its), and touches inside the guest scene go
+    // straight to the guest past this window, so a guest
+    // long press that reaches the guest is untouched.
+    UILongPressGestureRecognizer *claim = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(windowLongPressClaimed:)];
+    claim.minimumPressDuration = 0.32;
+    claim.allowableMovement = 10;
+    claim.numberOfTouchesRequired = 1;
+    claim.cancelsTouchesInView = YES;
+    claim.delaysTouchesBegan = NO;
+    claim.delegate = self;
+    [self.window addGestureRecognizer:claim];
+    self.windowLongPressClaim = claim;
+}
+
+- (void)windowLongPressClaimed:(UILongPressGestureRecognizer *)claim {
+    if (claim.state != UIGestureRecognizerStateBegan) return;
+    LCNavLogF(@"[LCNav] small window long press claimed in UIKit, desktop menu under it stands down");
+}
+
+/// The claim's ground: inside a visible floating window,
+/// below its top strip, clear of its resize corner.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    if (gestureRecognizer != self.windowLongPressClaim) return YES;
+    CGPoint point = [touch locationInView:self];
+    for (UIView *subview in self.subviews.reverseObjectEnumerator) {
+        if (subview.hidden || subview.alpha < 0.01 || !subview.userInteractionEnabled) continue;
+        if (!CGRectContainsPoint(subview.frame, point)) continue;
+        DecoratedAppSceneViewController *decoratedVC = LCViewDelegate(subview);
+        if (![decoratedVC isKindOfClass:DecoratedAppSceneViewController.class]) continue;
+        if (decoratedVC.isMaximized || decoratedVC.snapSlot != 0) return NO;
+        CGRect frame = subview.frame;
+        if (point.y < frame.origin.y + 44) return NO;
+        if (point.x > CGRectGetMaxX(frame) - 50 && point.y > CGRectGetMaxY(frame) - 50) return NO;
+        return YES;
+    }
+    return NO;
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    // The claim never shares its hand — sharing it with the
+    // desktop menu's press is the leak it exists to stop.
+    // The touch observer beside it still sees everything.
+    if (gestureRecognizer == self.windowLongPressClaim
+        && otherGestureRecognizer != self.touchObserver) {
+        return NO;
+    }
     return YES;
 }
 

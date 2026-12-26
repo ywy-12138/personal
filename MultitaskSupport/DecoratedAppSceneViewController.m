@@ -3300,6 +3300,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self.view.superview bringSubviewToFront:self.view];
     CGRect frame = [self snapFrameForSlot:slot];
     self.isWindowFrameTransitioning = YES;
+    self.appSceneVC.shouldSkipDebounceOnce = YES;
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.frame = frame;
         self.view.layer.borderWidth = 1;
@@ -3307,9 +3308,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.resizeHandle.alpha = 0;
         [self updateWindowCornerMask];
         [self.view layoutIfNeeded];
+        // Guest told its size once, above; no second
+        // debounced sync mid-flight or after landing.
+        self.appSceneVC.frameSyncSuppressed = YES;
         [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
         self.isWindowFrameTransitioning = NO;
+        self.appSceneVC.frameSyncSuppressed = NO;
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
+
         if (self.snapSlot != 0 && !self.isMaximized) {
             self.view.frame = [self snapFrameForSlot:self.snapSlot];
         }
@@ -3510,11 +3517,17 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.resizeHandle.alpha = 1;
         [self updateWindowCornerMask];
         [self.view layoutIfNeeded];
+        // Guest told its size once, above; no second
+        // debounced sync mid-flight or after landing.
+        self.appSceneVC.frameSyncSuppressed = YES;
         [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
         // Unconditional: however the animation ended, the
         // transition is over and the final frame stands.
         self.isWindowFrameTransitioning = NO;
+        self.appSceneVC.frameSyncSuppressed = NO;
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
+
         self.view.frame = [self lc_clampedFloatingFrame:frame];
         [self updateLightsVisibility];
         [self updateOriginalFrame];
@@ -4036,9 +4049,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
         [self.view layoutIfNeeded];
+        // Guest told its size once, above; no second
+        // debounced sync mid-flight or after landing.
+        self.appSceneVC.frameSyncSuppressed = YES;
         [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
         self.isWindowFrameTransitioning = NO;
+        self.appSceneVC.frameSyncSuppressed = NO;
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
+
         self.view.frame = frame;
         [self lc_logSwitch:finished ? @"shrink-in-cover landed" : @"shrink-in-cover interrupted"];
         if (completion) completion();
@@ -5733,12 +5752,18 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                 [weakSelf applyWindowedInsetsToSettings:settings];
             }];
             [self.view layoutIfNeeded];
+            // Guest told its size once, above; no second
+            // debounced sync mid-flight or after landing.
+            self.appSceneVC.frameSyncSuppressed = YES;
             [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
             // Unconditional clear, and the settled frame
             // written back over anything a settings sync
             // tried to place mid-flight.
             self.isWindowFrameTransitioning = NO;
+            self.appSceneVC.frameSyncSuppressed = NO;
+            self.appSceneVC.shouldSkipDebounceOnce = YES;
+
             if (self.isMaximized) {
                 CGRect hostBounds = self.view.superview.bounds;
                 if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
@@ -5781,12 +5806,18 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             }];
 
             [self.view layoutIfNeeded];
+            // Guest told its size once, above; no second
+            // debounced sync mid-flight or after landing.
+            self.appSceneVC.frameSyncSuppressed = YES;
             [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
             // Unconditional clear, and the settled frame
             // written back over anything a settings sync
             // tried to place mid-flight.
             self.isWindowFrameTransitioning = NO;
+            self.appSceneVC.frameSyncSuppressed = NO;
+            self.appSceneVC.shouldSkipDebounceOnce = YES;
+
             if (self.isMaximized) {
                 CGRect hostBounds = self.view.superview.bounds;
                 if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;

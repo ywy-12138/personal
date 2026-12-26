@@ -31,6 +31,15 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) id<AppSceneViewControllerDelegate> delegate;
 @property(nonatomic) BOOL isAppRunning;
 @property(nonatomic) BOOL shouldIgnoreSceneUpdates, shouldSkipDebounceOnce;
+/// While a window frame transition animates, the guest is
+/// told its size once, at the animation's start (the layout
+/// sync inside the animation block, debounce skipped); every
+/// further layout callback during the animation is dropped
+/// here instead of queueing another debounced sync that
+/// lands mid-flight or just after landing as a jump. The
+/// caller clears it in the completion and syncs once more
+/// only if the settled frame's size actually changed.
+@property(nonatomic) BOOL frameSyncSuppressed;
 @property(nonatomic) CGFloat scaleRatio;
 @property(nonatomic) UIView* contentView;
 @property(nonatomic) _UIScenePresenter *presenter;
