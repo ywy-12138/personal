@@ -1958,9 +1958,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             let animator = UIViewPropertyAnimator(
                 duration: 0.52,
                 timingParameters: UISpringTimingParameters(
-                    dampingRatio: 1.0, initialVelocity: .zero), animations: { [weak self] in
+                    dampingRatio: 1.0, initialVelocity: .zero))
+            animator.addAnimations { [weak self] in
                 self?.layoutStack()
-            })
+            }
             animator.startAnimation()
             animator.pauseAnimation()
             peekAnimator = animator
@@ -2386,9 +2387,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             let animator = UIViewPropertyAnimator(
                 duration: index == 0 ? 0.52 : 0.50,
                 timingParameters: UISpringTimingParameters(
-                    dampingRatio: 1.0, initialVelocity: .zero), animations: { [weak self] in
+                    dampingRatio: 1.0, initialVelocity: .zero))
+            animator.addAnimations { [weak self] in
                 self?.applyStack(to: card, index: index)
-            })
+            }
             entranceAnimators.append(animator)
             animator.startAnimation(
                 afterDelay: Double(min(max(index - 1, 0), 6)) * 0.03)
@@ -2928,9 +2930,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
             duration: 0.45,
             timingParameters: UISpringTimingParameters(
                 dampingRatio: 1.0,
-                initialVelocity: CGVector(dx: initialVelocity, dy: 0)), animations: { [weak self] in
+                initialVelocity: CGVector(dx: initialVelocity, dy: 0)))
+        animator.addAnimations { [weak self] in
             self?.layoutStack()
-        })
+        }
         snapAnimator = animator
         animator.startAnimation()
     }
