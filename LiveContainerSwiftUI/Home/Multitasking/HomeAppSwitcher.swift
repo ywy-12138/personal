@@ -143,7 +143,7 @@ enum HomeAppSwitcher {
     /// timer, no link, nothing per frame, and asking twice for
     /// what already stands restarts no fade.
     static func setStatusBarHidden(_ hidden: Bool, duration: TimeInterval) {
-        LCStatusBarManager.lc_setSwitcherStatusBarHidden(hidden, fadeDuration: duration)
+        LCStatusBarState.shared.setSwitcherHidden(hidden, duration: duration)
     }
 
     /// Whether a card could stand at all, a running guest window

@@ -44,6 +44,9 @@
 @property CGFloat lastQueuedScaleRatio;
 @property BOOL hasQueuedFrame;
 @property bool isNativeWindow;
+@property(nonatomic) BOOL lcSentHome;
+@property(nonatomic) NSUInteger lcLastNonzeroDeactivationReasons;
+@property(nonatomic) id lcBecomeActiveObserver;
 @property NSUUID* identifier;
 @end
 
@@ -493,6 +496,9 @@
         return;
     }
     _isAppTerminationCleanUpCalled = true;
+    _lcSentHome = NO;
+    _lcLastNonzeroDeactivationReasons = 0;
+    if(_lcBecomeActiveObserver) { [[NSNotificationCenter defaultCenter] removeObserver:_lcBecomeActiveObserver]; _lcBecomeActiveObserver = nil; }
     dispatch_async(dispatch_get_main_queue(), ^{
         if(self.sceneID) {
             [[PrivClass(FBSceneManager) sharedInstance] destroyScene:self.sceneID withTransitionContext:nil];
@@ -572,6 +578,106 @@
         if([settings respondsToSelector:@selector(setDeactivationReasons:)]) settings.deactivationReasons = 0;
     }];
     LCNavLogF(@"[LCNav] scene pinned foreground bundleId=%@", self.bundleId);
+}
+
+
+- (BOOL)lc_sceneSentHome { return _lcSentHome; }
+
+- (void)lc_writeSceneForeground:(BOOL)foreground deactivation:(NSUInteger)deactivation writeDeactivation:(BOOL)writeDeactivation {
+    FBScene *scene = self.presenter.scene;
+    if(![scene respondsToSelector:@selector(updateSettingsWithBlock:)]) return;
+    id current = [scene settings];
+    if([current respondsToSelector:@selector(isForeground)]
+       && [current isForeground] == foreground
+       && (!writeDeactivation
+           || ([current respondsToSelector:@selector(deactivationReasons)]
+               && [current deactivationReasons] == deactivation))) {
+        return;
+    }
+    [scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+        if([settings respondsToSelector:@selector(setForeground:)]) {
+            [settings setForeground:foreground];
+        }
+        if(writeDeactivation && [settings respondsToSelector:@selector(setDeactivationReasons:)]) {
+            settings.deactivationReasons = deactivation;
+        }
+    }];
+}
+
+- (BOOL)lc_currentDeactivation:(NSUInteger *)reasons {
+    id current = [self.presenter.scene settings];
+    if([current respondsToSelector:@selector(deactivationReasons)]
+       && [current deactivationReasons] != 0) {
+        *reasons = [current deactivationReasons];
+        return YES;
+    }
+    if(_lcLastNonzeroDeactivationReasons != 0) {
+        *reasons = _lcLastNonzeroDeactivationReasons;
+        return YES;
+    }
+    *reasons = 0;
+    return NO;
+}
+
+- (void)lc_noteDeactivationReasons:(NSUInteger)reasons {
+    if(reasons != 0) _lcLastNonzeroDeactivationReasons = reasons;
+}
+
+- (BOOL)lc_clearSceneSentHome {
+    if(!_lcSentHome) return NO;
+    _lcSentHome = NO;
+    LCNavLogF(@"[LCNav] scene sent-home flag cleared bundleId=%@", self.bundleId);
+    return YES;
+}
+
+- (void)lc_sendSceneHome {
+    if(!self.presenter.scene) return;
+    _lcSentHome = YES;
+    NSUInteger deactivation = 0;
+    BOOL hasDeactivation = [self lc_currentDeactivation:&deactivation];
+    LCNavLogF(@"[LCNav] scene background written once bundleId=%@ deactivationReasons=%lu",
+              self.bundleId, (unsigned long)deactivation);
+    [self lc_writeSceneForeground:NO deactivation:deactivation writeDeactivation:hasDeactivation];
+    if(!_lcBecomeActiveObserver) {
+        __weak typeof(self) weakSelf = self;
+        _lcBecomeActiveObserver = [[NSNotificationCenter defaultCenter]
+            addObserverForName:UIApplicationDidBecomeActiveNotification
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+            typeof(self) strongSelf = weakSelf;
+            if(!strongSelf || !strongSelf.lcSentHome) return;
+            id current = [strongSelf.presenter.scene settings];
+            if([current respondsToSelector:@selector(isForeground)] && [current isForeground]) {
+                LCNavLogF(@"[LCNav] scene background re-written on return bundleId=%@", strongSelf.bundleId);
+                [strongSelf lc_writeSceneBackgroundOnce];
+            }
+        }];
+    }
+}
+
+- (void)lc_writeSceneBackgroundOnce {
+    if(!self.presenter.scene) return;
+    NSUInteger deactivation = 0;
+    BOOL hasDeactivation = [self lc_currentDeactivation:&deactivation];
+    [self lc_writeSceneForeground:NO deactivation:deactivation writeDeactivation:hasDeactivation];
+}
+
+- (BOOL)lc_pauseSceneDeactivated {
+    if(!self.presenter.scene) return NO;
+    NSUInteger deactivation = 0;
+    if(![self lc_currentDeactivation:&deactivation]) return NO;
+    _lcSentHome = NO;
+    [self lc_writeSceneForeground:YES deactivation:deactivation writeDeactivation:YES];
+    return YES;
+}
+
+- (BOOL)prefersStatusBarHidden {
+    return LCStatusBarState.shared.hidden;
+}
+
+- (UIStatusBarAnimation)preferredStatusBarUpdateAnimation {
+    return UIStatusBarAnimationFade;
 }
 
 - (void)viewDidMoveToWindow:(UIWindow *)newWindow shouldAppearOrDisappear:(BOOL)appear {

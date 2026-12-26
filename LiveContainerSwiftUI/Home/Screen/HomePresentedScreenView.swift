@@ -29,6 +29,7 @@ struct HomePresentedScreenView: View {
     /// (see `MultitaskDockManager.presentedScreenCount`), so it
     /// gives back exactly what it took.
     @State private var countedForDock = false
+    @ObservedObject private var statusBarState = LCStatusBarState.shared
 
     init(screen: HomePresentedScreen) {
         self.screen = screen
@@ -64,6 +65,7 @@ struct HomePresentedScreenView: View {
         // No Home button bar over Settings, Sources or App Settings: each
         // has its own in-page back/done control, as asked.
         .homeButtonBar(isShown: false, action: model.goHome)
+        .homeStatusBarHidden(statusBarState.hidden)
         .background {
             if !SharedModel.isPhone {
                 Color.clear

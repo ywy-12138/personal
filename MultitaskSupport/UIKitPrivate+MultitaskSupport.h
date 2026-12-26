@@ -328,26 +328,3 @@ API_AVAILABLE(ios(17.4)) // 17.0
 // Not really private ones
 UIEdgeInsets LCUIEdgeInsetsRotateToOrientation(UIEdgeInsets insets, UIInterfaceOrientation orientation);
 void UIKitFixesInit(void);
-
-/// One-shot scene writes (UIKitHooks.m). No FBScene door is
-/// intercepted — the lifecycle hold that swizzled every
-/// update/activate/deactivate entry point is gone (iOS 27.3.1
-/// crash). Foreground/background are single settings writes;
-/// the background flag only stops our own frame sync from
-/// writing foreground back on while a window is home, and a
-/// reopen clears it and unhides, letting the hosting
-/// controller activate as upstream.
-NSUInteger LCSceneHoldForeground(FBScene *scene);
-/// Foreground but deactivated, with reasons the scene really
-/// stood in or a diff really carried; 0 when none were ever
-/// seen, and the caller falls back to the background write.
-NSUInteger LCSceneHoldDeactivated(FBScene *scene);
-void LCSceneHoldBackground(FBScene *scene);
-BOOL LCSceneIsBackgroundHeld(FBScene *scene);
-BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);
-BOOL LCSceneClearHold(FBScene *scene);
-/// The background write again, as the last word after staging
-/// that may have provoked an activating diff.
-void LCSceneWriteBackgroundOnce(FBScene *scene);
-/// Note real deactivation reasons a settings diff carried.
-void LCSceneNoteDeactivationReasons(FBScene *scene, NSUInteger reasons);

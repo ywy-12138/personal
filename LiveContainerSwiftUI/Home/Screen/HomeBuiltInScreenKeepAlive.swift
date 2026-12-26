@@ -842,6 +842,8 @@ struct HomeBuiltInKeptScreenView: View {
 /// stands again, which are the moments the stack is taken and
 /// answered; it holds nothing else and does no other work.
 private final class HomeBuiltInContainerViewController: UIViewController {
+    override var prefersStatusBarHidden: Bool { LCStatusBarState.shared.hidden }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
     let id: String
     /// This arrival's settling, in its two halves. Neither alone
     /// is the cover at rest: `viewDidAppear` can land while the

@@ -187,6 +187,8 @@ struct LCZoomCoverView: UIViewControllerRepresentable {
 
 @objc(LCZoomSnapshotViewController)
 final class LCZoomSnapshotViewController: UIViewController {
+    override var prefersStatusBarHidden: Bool { LCStatusBarState.shared.hidden }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
 
     /// The picture the system scales. Exactly one at a time: the window
     /// replaces it with a fresh capture before every close, and hands back the

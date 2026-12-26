@@ -1315,9 +1315,9 @@ class AppInfoProvider {
         if frontAppUUID != frontUUID {
             frontAppUUID = frontUUID
         }
-        if hide != statusBarFixApplied,
-           LCStatusBarManager.lc_setOverridingStatusBarHidden(hide) {
+        if hide != statusBarFixApplied {
             statusBarFixApplied = hide
+            LCStatusBarState.shared.setFixHidden(hide)
         }
     }
 

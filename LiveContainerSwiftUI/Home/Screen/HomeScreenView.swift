@@ -21,6 +21,7 @@ struct HomeScreenView: View {
     /// is drawn here in full until.
     @State private var isBackdropUp = false
     @Namespace private var zoomNamespace
+    @ObservedObject private var statusBarState = LCStatusBarState.shared
     var body: some View {
         // The wallpaper, its Dark Mode dimming and an open folder's blurred
         // backdrop are drawn at the bottom of the window; the Home Screen
@@ -138,7 +139,7 @@ struct HomeScreenView: View {
         .environment(\.colorScheme, .dark)
         // Edit mode's buttons take the status bar's place, and an open folder
         // blurs it away with the rest of the Home Screen, as on iOS.
-        .homeStatusBarHidden(model.isEditing || model.isFolderShown)
+        .homeStatusBarHidden(model.isEditing || model.isFolderShown || statusBarState.hidden)
         // No override on the window at all: it stood dark here until
         // 2026-12-21 for a white status bar over the wallpaper, and a
         // window's override outranks the scene trait SystemAppearance

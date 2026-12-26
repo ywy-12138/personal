@@ -49,6 +49,18 @@ API_AVAILABLE(ios(16.0))
 /// setBackgroundNotificationEnabled:, whose other branch rewires
 /// the extension's background observers.
 - (void)lc_pinSceneForeground;
+/// Scene state owned here, in the window source: sent home and not
+/// yet reopened. Frame syncs while home must not write foreground
+/// back on; reopening clears it and unhides, letting the hosting
+/// controller activate as upstream. No scene door is intercepted.
+@property(nonatomic, readonly) BOOL lc_sceneSentHome;
+- (BOOL)lc_clearSceneSentHome;
+- (void)lc_sendSceneHome;
+- (void)lc_writeSceneBackgroundOnce;
+/// Foreground but deactivated, only with reasons the scene really
+/// stands in or a diff really carried. NO when none were seen.
+- (BOOL)lc_pauseSceneDeactivated;
+- (void)lc_noteDeactivationReasons:(NSUInteger)reasons;
 /// The window's corners as the guest scene must draw them:
 /// the per-corner radii for its cornerRadiusConfiguration
 /// (all 28 floating, none full screen, only the divider-side

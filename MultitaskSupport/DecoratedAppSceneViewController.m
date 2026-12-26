@@ -684,9 +684,10 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// lc_adoptIntoZoomPresentation). Weak: the root outlives every window.
 @property(nonatomic, weak) UIViewController *zoomStageParent;
 /// The generation of the foreground lifecycle hold standing over a
-/// swap (see LCSceneHoldForeground), so its release timer can only
+/// swap, so its release timer can only
 /// ever lift its own hold — never a newer swap's, and never the
 /// background hold a trip home put in its place.
+@property(nonatomic) NSUInteger sceneGeneration;
 @property(nonatomic) NSUInteger zoomForegroundHoldGeneration;
 /// The pause standing over a close gesture: a deactivated hold's
 /// generation, or the background fallback when no real deactivation
@@ -831,7 +832,6 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 - (void)lc_scheduleSceneForegroundHoldReleaseAfter:(NSTimeInterval)delay;
 - (void)lc_scheduleSceneForegroundHoldReleaseGeneration:(NSUInteger)generation after:(NSTimeInterval)delay;
 - (void)lc_clearSceneHoldForReopen;
-- (void)lc_unparkSceneVC;
 - (void)lc_pauseGuestForZoomInteraction;
 - (void)lc_resumeGuestAfterZoomInteraction;
 - (void)showSplitPickerForOtherHalf;
@@ -3933,14 +3933,14 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (!keepingSceneHidden) {
         // Every caller here means the live scene showing (an
         // entrance landed, a spring-back, a cover found still
-        // up on a reopen), so a scene somehow still parked --
+        // up on a reopen), so a scene somehow still detached --
         // a reopen landing inside a teardown's last beat --
         // goes back into the shell rather than showing it
-        // empty. The parked paths proper never reach this:
+        // empty. Those paths never reach this:
         // cleanup home keeps the scene hidden, and the cards'
         // and cross-page teardowns own their covers until it
         // runs. No-op whenever the scene stands in place.
-        [self lc_unparkSceneVC];
+        self.appSceneVC.delegate = self;
         self.appSceneVC.view.hidden = NO;
     }
     // The live scene is what shows now; the full-screen picture under it
@@ -3983,11 +3983,29 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// (UIKitHooks.m), so the guest is simply never told it left.
 /// Geometry still flows, so the resize itself — and any hitch the
 /// guest's own relayout makes of it — is untouched.
+- (BOOL)prefersStatusBarHidden {
+    return LCStatusBarState.shared.hidden;
+}
+
+- (UIStatusBarAnimation)preferredStatusBarUpdateAnimation {
+    return UIStatusBarAnimationFade;
+}
+
+- (NSUInteger)lc_bumpSceneGeneration {
+    self.sceneGeneration++;
+    if (self.sceneGeneration == 0) self.sceneGeneration++;
+    return self.sceneGeneration;
+}
+
 - (NSUInteger)lc_beginSceneForegroundHold {
-    self.zoomForegroundHoldGeneration = LCSceneHoldForeground(self.appSceneVC.presenter.scene);
-    if (self.zoomForegroundHoldGeneration == 0) {
+    if (!self.appSceneVC.presenter.scene) {
+        self.zoomForegroundHoldGeneration = 0;
         LCNavLogF(@"[LCNav] scene foreground hold: no scene yet bundleId=%@", self.appSceneVC.bundleId);
+        return 0;
     }
+    self.zoomForegroundHoldGeneration = [self lc_bumpSceneGeneration];
+    [self.appSceneVC lc_clearSceneSentHome];
+    [self.appSceneVC lc_pinSceneForeground];
     return self.zoomForegroundHoldGeneration;
 }
 
@@ -4013,79 +4031,13 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
-        FBScene *scene = strongSelf.appSceneVC.presenter.scene;
-        if (!LCSceneReleaseForegroundHold(scene, generation)) return;
+        if (strongSelf.sceneGeneration != generation
+            || strongSelf.appSceneVC.lc_sceneSentHome) return;
+        [strongSelf lc_bumpSceneGeneration];
         if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
-            LCSceneWriteBackgroundOnce(scene);
+            [strongSelf.appSceneVC lc_writeSceneBackgroundOnce];
         }
     });
-}
-
-/// The scene controller out of this window whole, the shell
-
-/// The scene controller back into the shell, in setup's own
-/// order and shape: child first, its view under everything
-/// (index 0, below strip, lights and handle), didMove, then
-/// the same four pins setupDecoratedView and
-/// updateVerticalConstraintsAnimated: build -- built directly
-/// here rather than through that method, whose maximised
-/// branch also writes scene settings and refreshes the
-/// lights, neither of which a window still hidden on its way
-/// back should be poked with; the frame sync below and the
-/// reopen's own placement tell the guest its size. The
-/// debounce is skipped once, so the layout this forces syncs
-/// the frame in this turn instead of 50ms into an entrance.
-/// Idempotent, and a stray parent is formally detached first
-/// rather than added over, which is the crash itself.
-- (void)lc_unparkSceneVC {
-    AppSceneViewController *sceneVC = self.appSceneVC;
-    if (!sceneVC) return;
-    if (sceneVC.parentViewController == self && sceneVC.view.superview == self.view) {
-        // Standing state (park is disabled): only the delegate
-        // may have been cleared by a trip out of the window.
-        sceneVC.delegate = self;
-        return;
-    }
-    if (sceneVC.parentViewController && sceneVC.parentViewController != self) {
-        [sceneVC willMoveToParentViewController:nil];
-        [sceneVC.view removeFromSuperview];
-        [sceneVC removeFromParentViewController];
-        self.activatedVerticalConstraints = nil;
-    }
-    if (sceneVC.view.superview != self.view) {
-        // View out or elsewhere: its constraints to the shell
-        // are gone either way, so the stored pair must not be
-        // trusted on the way back in.
-        [sceneVC.view removeFromSuperview];
-        self.activatedVerticalConstraints = nil;
-    }
-    sceneVC.shouldSkipDebounceOnce = YES;
-    // didMove only for a child actually added here; a scene
-    // controller already our child whose view alone was taken
-    // out gets its view back, not a second didMove.
-    BOOL addedChild = NO;
-    if (sceneVC.parentViewController != self) {
-        [self addChildViewController:sceneVC];
-        addedChild = YES;
-    }
-    if (sceneVC.view.superview != self.view) [self.view insertSubview:sceneVC.view atIndex:0];
-    if (addedChild) [sceneVC didMoveToParentViewController:self];
-    sceneVC.view.translatesAutoresizingMaskIntoConstraints = NO;
-    if (!self.activatedVerticalConstraints) {
-        self.activatedVerticalConstraints = @[
-            [sceneVC.view.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-            [sceneVC.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
-        ];
-        [NSLayoutConstraint activateConstraints:self.activatedVerticalConstraints];
-        [NSLayoutConstraint activateConstraints:@[
-            [sceneVC.view.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-            [sceneVC.view.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor]
-        ]];
-    }
-    sceneVC.delegate = self;
-    [self.view layoutIfNeeded];
-    LCNavLogF(@"[LCNav] scene unparked bundleId=%@ frame=%.0fx%.0f",
-              sceneVC.bundleId, sceneVC.view.frame.size.width, sceneVC.view.frame.size.height);
 }
 
 /// Coming back: whatever hold stood over this window — the
@@ -4098,27 +4050,24 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // is the swap's own foreground one.
     if (self.zoomSnapshotVC || self.zoomPresenting) return;
     // A trip home leaves the scene itself hidden (cleanup no longer
-    // unhides it on the way) and now parked out of the shell whole
-    // (lc_parkSceneVC), and not every way back passes
+    // unhides it on the way) and now hidden, and not every way back passes
     // lc_restoreLiveParts — a refused zoom, Reduce Motion, the dock,
     // a tapped card all merely unhide the window. Coming back is the
     // one place they share, so the whole way back stands here, in
-    // this order: the hold off FIRST, so the appearance unparking
+    // this order: the hold off FIRST, so the appearance
     // earns is answered by nobody forcing it back to background;
-    // the scene controller back into the shell, hold or no hold (a
-    // window parked under a hold since lifted elsewhere must not
-    // reopen as an empty shell); the scene unhidden; and only where
+    // the scene controller back into the shell, hold or no hold (a window under a hold since lifted elsewhere must not reopen empty); the scene unhidden; and only where
     // a hold really stood, the foreground pin in so many words, as
-    // before. The shell is still hidden here on every path that
-    // parked, so nothing shows early and the open's capture still
+    // before. The shell is still hidden here on every such path, so nothing shows early and the open's capture still
     // takes the last picture (its guard reads the shell). No cover
     // up (the guard above) means no close gesture is holding the
     // scene aside either. A URL scheme handed over just before this
     // (the dock passes it, then reopens in the same turn) went to
-    // the FBScene itself, which parking never touched, under the
+    // the FBScene itself, which this never touched, under the
     // same background hold it always arrived under.
-    BOOL cleared = LCSceneClearHold(self.appSceneVC.presenter.scene);
-    [self lc_unparkSceneVC];
+    BOOL cleared = [self.appSceneVC lc_clearSceneSentHome];
+    if (cleared) [self lc_bumpSceneGeneration];
+    self.appSceneVC.delegate = self;
     self.appSceneVC.view.hidden = NO;
     LCNavLogF(@"[LCNav] reopen: holdCleared=%@ shellHidden=%@ inWindow=%@ bundleId=%@",
               cleared ? @"yes" : @"no", self.view.hidden ? @"yes" : @"no",
@@ -4144,9 +4093,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (self.zoomPauseHoldGeneration || self.zoomPauseHoldIsBackground) return;
     FBScene *scene = self.appSceneVC.presenter.scene;
     if (!scene) return;
-    self.zoomPauseHoldGeneration = LCSceneHoldDeactivated(scene);
-    if (!self.zoomPauseHoldGeneration) {
-        LCSceneHoldBackground(scene);
+    if ([self.appSceneVC lc_pauseSceneDeactivated]) {
+        self.zoomPauseHoldGeneration = [self lc_bumpSceneGeneration];
+    } else {
+        [self lc_bumpSceneGeneration];
+        [self.appSceneVC lc_sendSceneHome];
         self.zoomPauseHoldIsBackground = YES;
     }
 }
@@ -4157,14 +4108,16 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// no diff of its own, and the pin writes only when the scene really
 /// stands deactivated or in the background.
 - (void)lc_resumeGuestAfterZoomInteraction {
-    FBScene *scene = self.appSceneVC.presenter.scene;
     if (self.zoomPauseHoldIsBackground) {
         self.zoomPauseHoldIsBackground = NO;
-        if (LCSceneClearHold(scene)) [self.appSceneVC lc_pinSceneForeground];
+        if ([self.appSceneVC lc_clearSceneSentHome]) {
+            [self lc_bumpSceneGeneration];
+            [self.appSceneVC lc_pinSceneForeground];
+        }
     } else if (self.zoomPauseHoldGeneration) {
         NSUInteger generation = self.zoomPauseHoldGeneration;
         self.zoomPauseHoldGeneration = 0;
-        LCSceneReleaseForegroundHold(scene, generation);
+        if (self.sceneGeneration == generation) [self lc_bumpSceneGeneration];
         [self.appSceneVC lc_pinSceneForeground];
     }
 }
@@ -4179,7 +4132,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (!scene) return;
     self.zoomPauseHoldGeneration = 0;
     self.zoomPauseHoldIsBackground = YES;
-    LCSceneHoldBackground(scene);
+    [self lc_bumpSceneGeneration];
+    [self.appSceneVC lc_sendSceneHome];
     LCNavLogF(@"[LCNav] guest sent home under cards: background written once, before the spring-back");
 }
 
@@ -4867,7 +4821,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // the full-screen yellow dot both come through here; a small
         // window into the dock (hideInDock) does not, and keeps
         // playing exactly as it always has.
-        LCSceneHoldBackground(self.appSceneVC.presenter.scene);
+        [self lc_bumpSceneGeneration];
+        [self.appSceneVC lc_sendSceneHome];
         // Hidden before the stage, window and scene alike: re-parenting
         // a visible window into the host is an appearance, and the
         // foreground diff it earns should never be provoked in the
@@ -4875,7 +4830,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // scene hidden too; a reopen unhides both on its own path.
         self.view.hidden = YES;
         self.appSceneVC.view.hidden = YES;
-        // Parked before the stage (lc_parkSceneVC): hidden was
+        // Hidden before the stage: hidden was
         // not enough, on device -- re-parenting even a hidden
         // window is an appearance, and the hosting controller
         // answered it with an activating updateSettings: whose
@@ -4932,7 +4887,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // Last word, after all staging: any activating diff the
     // re-staging provoked is answered by this one write. The
     // still picture covered the beat in between.
-    if (goesHome) LCSceneWriteBackgroundOnce(self.appSceneVC.presenter.scene);
+    if (goesHome) [self.appSceneVC lc_writeSceneBackgroundOnce];
     [self refreshSplitDivider];
     [[MultitaskDockManager shared] updateStatusBarFix];
     // No tap-outside scrim to re-sync here: the zc dock never raises one
@@ -5119,10 +5074,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // the dock keeps playing exactly as it always has, and a reopen
     // clears the hold (restoreFromDock, the open path).
     if (self.isMaximized) {
-        LCSceneHoldBackground(self.appSceneVC.presenter.scene);
+        [self lc_bumpSceneGeneration];
+        [self.appSceneVC lc_sendSceneHome];
     }
     [self hideInDock];
-    if (self.isMaximized) LCSceneWriteBackgroundOnce(self.appSceneVC.presenter.scene);
+    if (self.isMaximized) [self.appSceneVC lc_writeSceneBackgroundOnce];
     if (!flyer) return;
     self.dockFlyer = flyer;
 
@@ -5874,9 +5830,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         label.textAlignment = NSTextAlignmentCenter;
         [self.view insertSubview:label atIndex:0];
     }
-    // Died parked: the scene view is in no window, so no
+    // Died hidden: the scene view is in no window, so no
     // viewDidMoveToWindow:nil will ever clear the strong
-    // delegate lc_parkSceneVC restored for exactly this
+    // delegate restored for exactly this
     // report. The report has landed; the cycle goes with it,
     // or every window killed at home or in the cards would
     // stand in memory for the process's life.
@@ -5920,9 +5876,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // stage changes. A reopen clears the hold before it shows the
     // window, and the frame syncs then.
     if ([baseSettings respondsToSelector:@selector(deactivationReasons)]) {
-        LCSceneNoteDeactivationReasons(vc.presenter.scene, baseSettings.deactivationReasons);
+        [vc lc_noteDeactivationReasons:baseSettings.deactivationReasons];
     }
-    if (LCSceneIsBackgroundHeld(vc.presenter.scene)) return;
+    if (vc.lc_sceneSentHome) return;
     [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
         settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
         settings.interfaceOrientation = baseSettings.interfaceOrientation;
@@ -6506,7 +6462,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // only re-pins the scene view to the window and refreshes the
 // controls' visibility; the name is the one callers already use.
 - (void)updateVerticalConstraintsAnimated:(BOOL)animated {
-    // Parked (lc_parkSceneVC) there is no scene view in this
+    // Hidden, there is no scene view in this
     // window to pin: activating constraints between views
     // with no common ancestor throws, and a hidden window at
     // home has no layout to refresh either. The reopen builds
@@ -6645,7 +6601,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
     // Back where it floated, by travel ratio, wholly on
     // screen — no out-of-bounds allowance: a window the
-    // settings sync places is never parked off the edge.
+    // settings sync places is never placed off the edge.
     CGRect frame = [self lc_floatingFrameFromOriginalFrame];
     self.isWindowFrameTransitioning = YES;
     [UIView animateWithDuration:0.3 animations:^{
