@@ -1394,7 +1394,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// expand the capsule under it.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     return gestureRecognizer == self.lightsMenuLongPress
-        && otherGestureRecognizer != self.lightsTapGesture;
+        && otherGestureRecognizer == self.topStripGesture;
 }
 
 /// How far the capsule grows for its menu, by state.
@@ -5695,6 +5695,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self hideSnapPreview];
     [self dismissSplitPicker];
     self.isOpeningIntoSplitSlot = NO;
+    NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
+    self.appSceneVC.shouldSkipDebounceOnce = YES;
     [self.view layoutIfNeeded];
     if (self.isMaximized && self.zoomSnapshotVC) {
         // The green dot out of full screen (and a promoted partner put back in
@@ -5757,6 +5759,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [self updateLightsVisibility];
             [self refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
+            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
         }];
     } else {
         if (self.isStashed) {
@@ -5801,6 +5804,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [self updateLightsVisibility];
             [self refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
+            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
             // Full screen however it was reached — green dot, a partner
             // promoted, a split picker cancelled: the presentation and its
             // edge swipes go up under the settled window, unanimated.

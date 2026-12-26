@@ -142,11 +142,15 @@ private struct HomeWidgetHandleGlass: View {
     @ViewBuilder
     private var glass: some View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-            // Real clear Liquid Glass in the arc shape, drawn
-            // in the tile's own tree so it tilts with the tile
-            // as it jiggles, like the minus badge.
-            Color.clear
-                .glassEffect(.clear, in: shape)
+            // UIKit clear glass masked to the arc, as the
+            // folder glass does: a real view in the tile's
+            // tree, so it tilts with the tile as it jiggles,
+            // like the minus badge. SwiftUI glass keeps its
+            // backdrop upright and wobbles on its own.
+            HomeWidgetHandleGlassView(shape: shape, isDark: isDark)
+                .overlay {
+                    shape.fill(.white.opacity(isHighlighted ? 0.18 : 0))
+                }
                 .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
         } else {
             shape
@@ -177,5 +181,47 @@ struct HomeWidgetHandleShape: Shape {
             clockwise: false
         )
         return arc.strokedPath(StrokeStyle(lineWidth: HomeWidgetDesign.resizeHandleLineWidth, lineCap: .round))
+    }
+}
+
+
+/// Clear Liquid Glass in the handle's arc shape. The mask is
+/// the shape's own path, rebuilt in layout, so the glass
+/// tilts with the tile as it jiggles.
+@available(iOS 26.0, *)
+private struct HomeWidgetHandleGlassView: UIViewRepresentable {
+    let shape: HomeWidgetHandleShape
+    let isDark: Bool
+
+    func makeUIView(context: Context) -> HomeWidgetHandleGlassUIView {
+        let view = HomeWidgetHandleGlassUIView(shape: shape)
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: HomeWidgetHandleGlassUIView, context: Context) {
+        view.shape = shape
+        view.overrideUserInterfaceStyle = isDark ? .dark : .light
+        view.setNeedsLayout()
+    }
+}
+
+@available(iOS 26.0, *)
+private final class HomeWidgetHandleGlassUIView: UIVisualEffectView {
+    var shape: HomeWidgetHandleShape
+    private let maskLayer = CAShapeLayer()
+
+    init(shape: HomeWidgetHandleShape) {
+        self.shape = shape
+        super.init(effect: UIGlassEffect(style: .clear))
+        layer.mask = maskLayer
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        maskLayer.frame = bounds
+        maskLayer.path = shape.path(in: bounds).cgPath
     }
 }
