@@ -165,11 +165,16 @@ struct HomeFolderCell: View {
                     } onEnd: {
                         model.folderResizeEnded(item)
                     }
-                    .transition(HomeWidgetResizeHandle.transition(size: shown, cornerRadius: radius))
                     // A folder's badge takes it apart, so it's always there
-                    // in edit mode, as a small folder's is.
-                    HomeMinusBadge(title: model.title(of: item), action: requestRemoval)
-                        .position(x: badgeInset, y: badgeInset)
+                    // in edit mode, as a small folder's is. The one whose
+                    // menu Edit Home Screen was picked from waits for the
+                    // system to hand the tile back, as an app icon's badge
+                    // does: shown at once, it stood under the closing
+                    // menu's platter, which nothing here can draw over.
+                    if model.jiggleRamp(for: item) != .held {
+                        HomeMinusBadge(title: model.title(of: item), action: requestRemoval)
+                            .position(x: badgeInset, y: badgeInset)
+                    }
                 }
             }
             // Past the largest shape the stretch deforms the whole tile with
@@ -195,6 +200,7 @@ struct HomeFolderCell: View {
             // corner is dragged or settling: stopping and restarting the
             // deterministic jiggle here made it jump in phase at the hand-off
             // to the small icon cell (the top-left badge twitched upward).
+            .animation(HomeDesign.modeChange, value: model.jiggleRamp(for: item) == .held)
             .homeJiggle(
                 isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted,
                 seed: jiggleSeed,

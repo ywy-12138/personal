@@ -246,8 +246,6 @@ struct HomeIconCell: View {
                     model.folderResizeEnded(item)
                 }
                 .offset(x: iconLeft)
-                .transition(HomeWidgetResizeHandle.transition(size: CGSize(width: side, height: side),
-                                                              cornerRadius: metrics.iconCornerRadius))
             }
         }
         // The one badge that waits: the icon whose menu Edit Home Screen

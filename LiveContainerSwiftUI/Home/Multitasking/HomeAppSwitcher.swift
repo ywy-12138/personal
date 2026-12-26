@@ -366,6 +366,7 @@ enum HomeAppSwitcher {
         guard let window, let controller, controller.isPeeking else { return false }
         controller.isPeeking = false
         window.isUserInteractionEnabled = true
+        setStatusBarHidden(true, duration: 0.42)
         controller.beginEntrance()
         return true
     }
@@ -721,7 +722,9 @@ enum HomeAppSwitcher {
         // fades it on the entrance's clock. After the prewarmed
         // window is taken or refused above, whose refusal gives
         // the bar back where no cards stand.
-        setStatusBarHidden(true, duration: 0.42)
+        // A peek stands under a finger that may take it
+        // back, so the bar stays until it commits.
+        if !peek { setStatusBarHidden(true, duration: 0.42) }
         // Laid out whole and stood at the entrance's first frame
         // while the window is still hidden — frozen picture exactly
         // over the screen it froze, front card exactly over the
@@ -1949,13 +1952,23 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// here to the centre; let go any other way and it retreats.
     func updatePeek(travel: CGFloat) {
         guard isPeeking, !entranceBegun else { return }
-        let visible = min(max(travel - 6, 0) * 0.75, 92)
-        applyPeek(shift: 40 + visible)
+        // Continuous from the finger's first points: travel
+        // maps to how far the stack has slid in from the
+        // left, how large the cards stand (small at first,
+        // stack size as the hand reaches in), and how soft
+        // the ground is, all on the one progress. The pause
+        // haptic only locks what the hand already holds;
+        // nothing stands whole at it.
+        let progress = min(max((travel - 4) / 150, 0), 1)
+        let eased = progress * progress * (3 - 2 * progress)
+        applyPeek(shift: eased * 170, scale: 0.68 + 0.32 * eased)
+        HomeWallpaperLayer.scrubDesktopBlur(progress: eased)
     }
 
-    private func applyPeek(shift: CGFloat) {
+    private func applyPeek(shift: CGFloat, scale: CGFloat) {
         for (index, card) in cards.enumerated() {
-            card.transform = CGAffineTransform(scaleX: card.stackScale, y: card.stackScale)
+            let cardScale = card.stackScale * scale
+            card.transform = CGAffineTransform(scaleX: cardScale, y: cardScale)
                 .concatenating(CGAffineTransform(
                     translationX: offLeftOffset(for: card, index: index) + shift, y: 0))
         }
@@ -1965,7 +1978,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         isPeeking = false
         UIView.animate(withDuration: 0.24, delay: 0,
                        options: [.curveEaseIn, .beginFromCurrentState]) {
-            self.applyPeek(shift: 0)
+            self.applyPeek(shift: 0, scale: 0.68)
         } completion: { _ in then() }
     }
 
@@ -4359,7 +4372,13 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 // travels in from the left as it always has from
                 // the desktop, and nothing spreads under a finger
                 // still down.
-                if armed, peekUp {
+                let releaseTravel = gesture.isLeft
+                    ? gesture.translation(in: window).x
+                    : -gesture.translation(in: window).x
+                let releaseVelocity = gesture.isLeft
+                    ? gesture.velocity(in: window).x
+                    : -gesture.velocity(in: window).x
+                if peekUp, armed || releaseTravel >= 90 || releaseVelocity >= 650 {
                     // The cards the finger was already holding a
                     // little way in, carried from there to the
                     // centre — no second entrance.
@@ -4424,9 +4443,17 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         /// behind, nothing peeks; the pause's two taps still
         /// say so.
         private func updatePeek(_ gesture: EdgePan, in window: UIView) {
-            guard peekHasCards, holdArmed, peekUp else { return }
+            guard peekHasCards else { return }
             let translation = gesture.translation(in: window)
             let travel = gesture.isLeft ? translation.x : -translation.x
+            // The cards slide in with the finger from its
+            // first points, small and growing; the pause
+            // only locks them. A quick swipe shows them
+            // travelling and takes them back at the lift.
+            if !peekUp, travel > 6 {
+                peekUp = HomeAppSwitcher.showPeek()
+            }
+            guard peekUp else { return }
             HomeAppSwitcher.updatePeek(travel: travel)
         }
 
@@ -4539,20 +4566,17 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             // The blur follows in the same breath, under them.
             // A refusal (Reduce Motion above all) leaves the
             // release to raise them plain, as it always has.
-            if peekHasCards, !peekUp, let window = edgePan.view {
-                peekUp = HomeAppSwitcher.showPeek()
+            if peekHasCards, let window = edgePan.view {
+                if !peekUp { peekUp = HomeAppSwitcher.showPeek() }
                 if peekUp {
                     let translation = edgePan.translation(in: window)
                     let travel = edgePan.isLeft ? translation.x : -translation.x
-                    UIView.animate(withDuration: 0.22, delay: 0,
-                                   options: [.curveEaseOut, .beginFromCurrentState]) {
-                        HomeAppSwitcher.updatePeek(travel: travel)
-                    }
+                    HomeAppSwitcher.updatePeek(travel: travel)
                 }
             }
-            // Blurred from the haptic, as in an app; the peek's
-            // cards stand in their own window over it.
-            HomeWallpaperLayer.setDesktopBlur(true, duration: 0.50)
+            // The blur is the scrub's, already travelled with
+            // the finger to here; asking it whole at the
+            // haptic snapped it.
             LCNavLog("[LCNav] switcher desktop hold armed edge=%@",
                      edgePan.isLeft ? "left" : "right")
         }

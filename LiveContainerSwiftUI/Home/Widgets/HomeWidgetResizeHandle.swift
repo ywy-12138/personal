@@ -72,17 +72,6 @@ struct HomeWidgetResizeHandle: View {
             }
     }
 
-    /// How the handle comes and goes with edit mode, as SpringBoard's does:
-    /// it grows out of a dot by the corner, and shrinks back into it.
-    static func transition(size: CGSize, cornerRadius: Double) -> AnyTransition {
-        let center = HomeWidgetHandleMetrics.center(in: size, cornerRadius: cornerRadius)
-        let anchor = UnitPoint(x: center.x / max(size.width, 1), y: center.y / max(size.height, 1))
-        return AnyTransition.modifier(
-            active: HomeWidgetHandleAppearance(isHidden: true, anchor: anchor),
-            identity: HomeWidgetHandleAppearance(isHidden: false, anchor: anchor)
-        )
-        .animation(HomeWidgetDesign.resizeHandleAppearance)
-    }
 }
 
 /// Where the handle goes and how big it is, as SpringBoard measures it from
@@ -132,21 +121,6 @@ private struct HomeWidgetHandleHitShape: Shape {
             return Path(corner)
         }
         return Path(rect.insetBy(dx: metrics.edge - hitOutset, dy: metrics.edge - hitOutset))
-    }
-}
-
-/// The handle hidden by edit mode ending, or showing: shrunk to a tenth
-/// toward the corner and faded out, or as it is.
-private struct HomeWidgetHandleAppearance: ViewModifier {
-    let isHidden: Bool
-    let anchor: UnitPoint
-
-    func body(content: Content) -> some View {
-        let shift = isHidden ? HomeWidgetDesign.resizeHandleHiddenShift : 0
-        content
-            .scaleEffect(isHidden ? HomeWidgetDesign.resizeHandleHiddenScale : 1, anchor: anchor)
-            .offset(x: shift, y: shift)
-            .opacity(isHidden ? 0 : 1)
     }
 }
 

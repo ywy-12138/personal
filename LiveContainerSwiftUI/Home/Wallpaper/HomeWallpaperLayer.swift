@@ -753,6 +753,25 @@ final class HomeWallpaperLayer {
         desktopBlurView.removeFromSuperview()
     }
 
+    /// The peek scrub's share of the one blur layer: the
+    /// finger's progress, written straight to the paused
+    /// animator's fraction. No travel, no link, no second
+    /// material; the commit pins this same layer and fades
+    /// the remainder, a cancel asks it down as before.
+    func scrubDesktopBlur(progress: CGFloat) {
+        let clamped = min(max(progress, 0), 1)
+        if !desktopBlurWanted { desktopBlurGeneration += 1 }
+        desktopBlurWanted = true
+        desktopBlurTravel = nil
+        stopDesktopBlurLink()
+        placeDesktopBlur()
+        followDesktopBlurPlacement()
+        guard desktopBlurView.superview != nil else { return }
+        desktopBlurFraction = clamped * Self.desktopBlurHeldFraction
+        if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
+        desktopBlurAnimator?.fractionComplete = desktopBlurFraction
+    }
+
     func setDesktopBlur(_ shown: Bool, duration: TimeInterval = 0.32) {
         if shown {
             let already = desktopBlurWanted
@@ -827,6 +846,12 @@ final class HomeWallpaperLayer {
     func pinDesktopBlurForSwitcher(duration: TimeInterval) {
         desktopBlurPinned = true
         setDesktopBlur(true, duration: duration)
+        // A peek scrub may have left the layer at the
+        // finger's share; the cards' ground is the held
+        // share, travelled on the entrance's clock.
+        if desktopBlurFraction < Self.desktopBlurHeldFraction - 0.01 {
+            travelDesktopBlur(to: Self.desktopBlurHeldFraction, duration: duration)
+        }
         placeDesktopBlur()
     }
 
@@ -911,6 +936,10 @@ final class HomeWallpaperLayer {
 
     nonisolated static func setDesktopBlur(_ shown: Bool, duration: TimeInterval) {
         MainActor.assumeIsolated { shared.setDesktopBlur(shown, duration: duration) }
+    }
+
+    nonisolated static func scrubDesktopBlur(progress: CGFloat) {
+        MainActor.assumeIsolated { shared.scrubDesktopBlur(progress: progress) }
     }
 
     nonisolated static func pinDesktopBlurForSwitcher(duration: TimeInterval) {

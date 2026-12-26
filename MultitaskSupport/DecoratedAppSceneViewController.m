@@ -753,6 +753,11 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// recompute, no scene-geometry sync per move.
 @property(nonatomic) CGPoint dragLastFingerLocation;
 @property(nonatomic) CGPoint dragTranslation;
+/// The drag's last move time and velocity, tracked here:
+/// the strip's gesture begins on touch-down (below), so
+/// it is no pan and reports no velocity of its own.
+@property(nonatomic) NSTimeInterval dragLastMoveTime;
+@property(nonatomic) CGPoint dragVelocity;
 /// The transform the window carried when the drag began
 /// (identity in every resting state), restored when the
 /// travel is baked into the frame at the drag's end.
@@ -855,7 +860,7 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 - (BOOL)isSnapSlotOccupied:(NSInteger)slot;
 - (void)splitPickerPickedContainer:(NSString *)container bundlePath:(NSString *)bundlePath slot:(NSInteger)slot;
 - (void)tapOutsideScrimTapped;
-- (void)moveWindow:(UIPanGestureRecognizer *)sender;
+- (void)moveWindow:(UIGestureRecognizer *)sender;
 - (void)lc_applyDragTranslation;
 - (void)lc_bakeDragTranslation;
 - (void)lc_updateSnapPreviewForFingerLocation:(CGPoint)finger;
@@ -2721,9 +2726,23 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     UIView *topStrip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, LCWindowTopStripHeight)];
     topStrip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
     topStrip.hidden = _isMaximized;
-    UIPanGestureRecognizer *moveGesture = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveWindow:)];
-    moveGesture.minimumNumberOfTouches = 1;
-    moveGesture.maximumNumberOfTouches = 1;
+    // Begins on touch-down, as the resize handle's does:
+    // a pan only begins once the finger travels, and a
+    // stationary long press on the strip then reached the
+    // desktop icon menu underneath -- the menu's gesture
+    // sits on an ancestor of this whole window stack, so
+    // hit-testing to the strip alone never kept it out.
+    // Recognizing at once cancels the touch for every
+    // other recognizer, and the drag itself is unchanged:
+    // moves are tracked from the grab point either way.
+    UILongPressGestureRecognizer *moveGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(moveWindow:)];
+    moveGesture.minimumPressDuration = 0;
+    moveGesture.allowableMovement = CGFLOAT_MAX;
+    moveGesture.numberOfTouchesRequired = 1;
+    moveGesture.cancelsTouchesInView = YES;
+    moveGesture.delaysTouchesBegan = NO;
+    moveGesture.delaysTouchesEnded = NO;
+    topStrip.exclusiveTouch = YES;
     [topStrip addGestureRecognizer:moveGesture];
     [self.view addSubview:topStrip];
     self.topStripView = topStrip;
@@ -6156,7 +6175,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // screen previews the half it would fill; letting go there snaps
 // it into that half and offers the apps for the other half.
 // Full screen the strip is hidden and there is no drag.
-- (void)moveWindow:(UIPanGestureRecognizer*)sender {
+- (void)moveWindow:(UIGestureRecognizer*)sender {
     if (_isMaximized) return;
     // A window on its way out — minimizing, or fading into
     // picture in picture (model alpha already 0) — is not
@@ -6194,6 +6213,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.dragOriginSlot = self.snapSlot;
         self.dragLastFingerLocation = finger;
         self.dragTranslation = CGPointZero;
+        self.dragLastMoveTime = CACurrentMediaTime();
+        self.dragVelocity = CGPointZero;
         self.dragBaseTransform = self.view.transform;
         self.dragSnapSlot = -1;
         // The resize arc's luminance sampling watches the
@@ -6233,17 +6254,16 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             }];
         }
         if (self.dragOriginSlot == 0) {
-            // The pan only began once the finger had
-            // travelled its recognition threshold; that
-            // travel is the drag's first step, applied
-            // now so the window keeps the grab offset it
-            // was touched at, exactly as the old
-            // frame-writing drag applied it. A window
-            // dragged out of a half was just placed under
-            // the finger above, so it starts from zero
-            // instead of overshooting by the threshold.
-            self.dragTranslation = [sender translationInView:self.view.superview];
-            [self lc_applyDragTranslation];
+            // The strip's gesture began on touch-down, so
+            // no travel precedes this: the window keeps
+            // the grab offset it was touched at, and the
+            // first move is the drag's first step. (The
+            // stash tab's pan still begins after its
+            // threshold; its travel is that first step.)
+            if ([sender isKindOfClass:UIPanGestureRecognizer.class]) {
+                self.dragTranslation = [(UIPanGestureRecognizer *)sender translationInView:self.view.superview];
+                [self lc_applyDragTranslation];
+            }
         }
         // The finger may already stand in a snap zone (a
         // snapped window grabbed by its strip at the top
@@ -6264,6 +6284,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // nothing: the snap zone cannot have changed
         // under a still finger.
         if (delta.x == 0 && delta.y == 0) return;
+        NSTimeInterval now = CACurrentMediaTime();
+        NSTimeInterval elapsed = now - self.dragLastMoveTime;
+        if (elapsed > 0.001) {
+            self.dragVelocity = CGPointMake(delta.x / elapsed, delta.y / elapsed);
+            self.dragLastMoveTime = now;
+        }
         self.dragTranslation = CGPointMake(self.dragTranslation.x + delta.x,
                                            self.dragTranslation.y + delta.y);
         [self lc_applyDragTranslation];
@@ -6278,7 +6304,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.dragLastFingerLocation = finger;
         // Judged while the preview is still up, so the
         // exit hysteresis applies to letting go too.
-        CGPoint velocity = [sender velocityInView:self.view.superview];
+        CGPoint velocity = [sender isKindOfClass:UIPanGestureRecognizer.class]
+            ? [(UIPanGestureRecognizer *)sender velocityInView:self.view.superview]
+            : self.dragVelocity;
         NSInteger slot = [self snapSlotForFingerLocation:finger];
         BOOL isFlungSideways = fabs(velocity.x) > LCStashFlingVelocity && fabs(velocity.x) > fabs(velocity.y) * 1.5;
         [self hideSnapPreview];
