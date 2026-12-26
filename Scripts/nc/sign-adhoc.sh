@@ -4,7 +4,7 @@
 # that zsign replaces the build's own signatures cleanly. zsign signs without
 # entitlements here, so this copy can't be installed and must never be shipped.
 #
-#   NC_ZSIGN_SRC=/path/to/zsign/src Scripts/nc/sign-adhoc.sh build/nc/LiveContainer.ipa
+#   NC_ZSIGN_SRC=/path/to/zsign/src bash Scripts/nc/sign-adhoc.sh build/nc/LiveContainer.ipa
 #
 # NC_ZSIGN_SRC: zsign's src/ folder (https://github.com/zhlynn/zsign, commit
 #   614caa8d or compatible). Needs a host C++ compiler, OpenSSL and zlib headers.

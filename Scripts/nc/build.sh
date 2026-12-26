@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Builds a Ncontainer IPA on Linux, without Xcode, from this checkout.
 #
-#   Scripts/nc/build.sh
+#   bash Scripts/nc/build.sh
 #       The app with all its extensions: build/nc/Ncontainer.ipa
 #   NC_BUNDLE_ID=com.example.app NC_EXTENSIONS=0 NC_DISPLAY_NAME="My Name" \
-#   NC_IPA_NAME=Custom.ipa Scripts/nc/build.sh
+#   NC_IPA_NAME=Custom.ipa bash Scripts/nc/build.sh
 #       Another bundle ID (extension IDs follow it), no extensions, another name.
 #
 # See env.sh for every setting and what the build needs installed.

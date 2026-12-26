@@ -5,7 +5,7 @@
 # xcconfigs/Simulator.xcconfig, which on an Intel Mac leaves out the ARM-only
 # code that runs them, and gives it the entitlements in Ncontainer.entitlements.
 #
-# usage: Scripts/simulator/run.sh [device]
+# usage: bash Scripts/simulator/run.sh [device]
 #   device   a simulator's UDID or name; the booted one by default
 #
 # Scripts/simulator/seed-home-screen.py fills the Home Screen with placeholder

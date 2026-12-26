@@ -1,6 +1,6 @@
 #import "DecoratedAppSceneViewController+Internal.h"
 
-@implementation DecoratedAppSceneViewController
+@implementation DecoratedAppSceneViewController (DragResize)
 
 #pragma mark - App scene delegate
 

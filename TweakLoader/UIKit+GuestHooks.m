@@ -890,7 +890,7 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 
 - (void)hook_openURL:(NSURL *)url options:(NSDictionary<NSString *,id> *)options completionHandler:(void (^)(_Bool))completion {
     BOOL openSelf = canAppOpenItself(url);
-    BOOL redirectToHost = shouldRedirectOpenURLToHost(url);;
+    BOOL redirectToHost = shouldRedirectOpenURLToHost(url);
     if(openSelf || redirectToHost) {
         NSString* schemeToUse = openSelf ? NSUserDefaults.lcAppUrlScheme : [NSClassFromString(@"LCSharedUtils") hostAppUrlScheme];
         NSData *data = [url.absoluteString dataUsingEncoding:NSUTF8StringEncoding];

@@ -1,6 +1,6 @@
 #import "DecoratedAppSceneViewController+Internal.h"
 
-@implementation DecoratedAppSceneViewController
+@implementation DecoratedAppSceneViewController (Split)
 
 #pragma mark - Split screen
 

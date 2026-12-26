@@ -20,7 +20,7 @@ entitlements and Info.plist settings, so the Xcode project stays the reference.
 ## Building
 
 ```sh
-Scripts/nc/build.sh
+bash Scripts/nc/build.sh
 ```
 
 builds `build/nc/LiveContainer.ipa` with every extension. Settings come from the
@@ -42,7 +42,7 @@ For example, a test build without extensions under an App ID it borrows:
 
 ```sh
 NC_BUNDLE_ID=com.rileytestut.Delta NC_EXTENSIONS=0 NC_DISPLAY_NAME="LiveContainer Test" \
-NC_IPA_NAME=LiveContainer-Test.ipa Scripts/nc/build.sh
+NC_IPA_NAME=LiveContainer-Test.ipa bash Scripts/nc/build.sh
 ```
 
 `NC_BUNDLE_ID` sets the app's bundle ID and its extensions' (`<ID>.LiveProcess`

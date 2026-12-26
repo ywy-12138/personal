@@ -1,6 +1,6 @@
 #import "DecoratedAppSceneViewController+Internal.h"
 
-@implementation DecoratedAppSceneViewController
+@implementation DecoratedAppSceneViewController (Zoom)
 
 #pragma mark - System zoom open / close (full screen)
 //

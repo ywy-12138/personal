@@ -24794,6 +24794,42 @@
         }
       }
     },
+    "lc.sources.error.alreadyAdded": {
+      "comment": "Sources: error shown when adding a source whose address is already in the list.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That source has already been added."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该源已添加。"
+          }
+        }
+      }
+    },
+    "lc.sources.error.invalidAddress": {
+      "comment": "Sources: error shown when the address typed for a new source is not a valid address.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That address is not valid."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该地址无效。"
+          }
+        }
+      }
+    },
     "lc.sources.error.malformed": {
       "extractionState": "stale",
       "localizations": {
@@ -30700,6 +30736,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "未检查"
+          }
+        }
+      }
+    },
+    "nc.settings.setup": {
+      "comment": "Settings search: name the certificate setup is found by.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set Up"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置"
           }
         }
       }

@@ -1,6 +1,6 @@
 #import "DecoratedAppSceneViewController+Internal.h"
 
-@implementation DecoratedAppSceneViewController
+@implementation DecoratedAppSceneViewController (Genie)
 
 #pragma mark - Close / minimize / maximize
 

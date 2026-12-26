@@ -820,7 +820,7 @@ int LiveContainerMain(int argc, char *argv[]) {
     
     // put back cookies
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSURL *libraryURL = [fm URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;;
+    NSURL *libraryURL = [fm URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
     NSURL *cookies2URL = [libraryURL URLByAppendingPathComponent:@"Cookies2"];
     
     BOOL isDir = NO;
