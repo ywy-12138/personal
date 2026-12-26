@@ -289,7 +289,18 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic, copy) void (^menuWillEnd)(id<UIContextMenuInteractionAnimating> animator);
 @end
 
-@interface DecoratedAppSceneViewController() <UIGestureRecognizerDelegate>
+@interface DecoratedAppSceneViewController() <UIGestureRecognizerDelegate> {
+    // Ivars the category files write directly (custom setters in
+    // Split/Zoom, reads in DragResize/Genie): a category cannot see
+    // autosynthesized ivars, so they are declared here, where every
+    // category file imports them.
+    AppSceneViewController *_appSceneVC;
+    BOOL _isMaximized;
+    CGFloat _scaleRatio;
+    CGRect _zoomIconRect;
+    NSInteger _snapSlot;
+    bool _isAppTerminationRequested;
+}
 @property(nonatomic) NSArray* activatedVerticalConstraints;
 @property(nonatomic, readwrite) NSString* dataUUID;
 @property(nonatomic) int pid;
