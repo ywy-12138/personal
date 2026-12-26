@@ -584,6 +584,11 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// paths a single touch can take (host hit test, guest touch
 /// notification) do not undo the transition it just caused.
 @property(nonatomic) NSTimeInterval lastLightsTransitionTime;
+/// When a traffic-light button last took a finger down, so
+/// the guest touch that same finger also sends (full screen
+/// the guest stands under the capsule) does not shrink the
+/// controls under the resting finger and cancel the tap.
+@property(nonatomic) NSTimeInterval lastTrafficPressTime;
 
 // Split-screen snap: 0 = floating small window, 1 = first half
 // (top in portrait, left in landscape), 2 = second half.
@@ -1824,6 +1829,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // either way.
 - (void)trafficLightButtonPressed:(UIButton *)sender {
     if (!self.lightsExpanded) return;
+    self.lastTrafficPressTime = NSDate.timeIntervalSinceReferenceDate;
     NSInteger index = sender.tag;
     if (index < 0 || index >= (NSInteger)self.trafficPressLights.count) return;
     // A fade from an earlier tap never dims a fresh press:
@@ -2384,6 +2390,17 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // the guest under it; it must not shrink it again in the
     // same instant.
     if (NSDate.timeIntervalSinceReferenceDate - self.lastLightsTransitionTime < 0.35) return;
+    // Full screen the guest stands under the capsule, so the
+    // finger pressing a traffic-light button is also a guest
+    // touch: shrinking the controls here disables the button
+    // under the resting finger and the tap never lands —
+    // maximized, the lights did nothing. A guest touch right
+    // after a button press is that press, not an outside
+    // touch; the controls stay up for the tap to finish.
+    if (NSDate.timeIntervalSinceReferenceDate - self.lastTrafficPressTime < 0.5) {
+        LCNavLogF(@"[LCNav] guest touch held off by traffic press, capsule stays");
+        return;
+    }
     for (DecoratedAppSceneViewController *other in DecoratedAppSceneViewController.lc_allWindows) {
         // A window off stage is not touched by this: its capsule
         // keeps the state it went into the dock with.
@@ -2395,6 +2412,19 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self dismissLights];
     }
     [self raiseWindowForTouch];
+}
+
+- (CGRect)lc_lightsGroundRect {
+    if (!self.lightsView || self.lightsView.hidden || !self.view.superview) return CGRectNull;
+    CGRect capsuleRect = [self.view.superview convertRect:self.lightsView.frame fromView:self.view];
+    CGFloat slopLeft = self.lightsExpanded ? LCLightsExpandedSlopX : 12;
+    CGFloat slopRight = self.lightsExpanded ? LCLightsExpandedSlopRight : 12;
+    CGFloat slopTop = self.lightsExpanded ? LCLightsExpandedSlopY : 12;
+    CGFloat slopBottom = self.lightsExpanded ? LCLightsExpandedSlopBottom : 12;
+    return CGRectMake(CGRectGetMinX(capsuleRect) - slopLeft,
+                      CGRectGetMinY(capsuleRect) - slopTop,
+                      CGRectGetWidth(capsuleRect) + slopLeft + slopRight,
+                      CGRectGetHeight(capsuleRect) + slopTop + slopBottom);
 }
 
 /// A touch anywhere else, reported by the host view's hit test and

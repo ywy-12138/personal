@@ -6,6 +6,7 @@
 //
 #import "DecoratedAppSceneViewController.h"
 #import "VirtualWindowsHostView.h"
+#import "LiveContainerSwiftUI-Swift.h"
 // For UIView's private _viewDelegate, used to find a window
 // view's controller; until now it only arrived transitively
 // through DecoratedAppSceneViewController.h's imports.
@@ -195,6 +196,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
 @end
 
 @interface VirtualWindowsHostView () <UIGestureRecognizerDelegate, LCSplitDividerViewDelegate>
+@property(nonatomic, readwrite) CGPoint lastTouchPoint;
 @property(nonatomic) LCSplitDividerView *splitDivider;
 /// The black behind a split screen's two windows, as zContainer
 /// puts there: the gap between the halves and any area they do
@@ -314,15 +316,18 @@ static const CGFloat LCSplitDetentReach = 0.05;
     // time kept missing on device. This claim begins before
     // a context menu's own press does and cancels the touch
     // in the view, so the menu under the window never opens.
-    // It receives only touches inside a floating window's
-    // body and the top strip's blank ground beside the
-    // capsule (shouldReceive below): the capsule keeps its
-    // buttons and menu, the resize corner keeps its
-    // grab, a maximized or split window is never claimed
-    // (the desktop is not under it, and the guest's own long
-    // press is its), and touches inside the guest scene go
-    // straight to the guest past this window, so a guest
-    // long press that reaches the guest is untouched.
+    // It receives touches anywhere inside a floating
+    // window — body, the whole top strip, the resize
+    // corner — except the capsule's own ground
+    // (shouldReceive below): the capsule keeps its buttons
+    // and menu, a maximized or split window is never
+    // claimed (the desktop is not under it, and the guest's
+    // own long press is its), and touches inside the guest
+    // scene go straight to the guest past this window, so a
+    // guest long press that reaches the guest is untouched.
+    // Excluding the top strip's leading stretch whole left
+    // the strip beside the capsule unclaimed, and a press
+    // there still reached the icon under the window.
     UILongPressGestureRecognizer *claim = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(windowLongPressClaimed:)];
     claim.minimumPressDuration = 0.32;
     claim.allowableMovement = 10;
@@ -339,13 +344,14 @@ static const CGFloat LCSplitDetentReach = 0.05;
     LCNavLogF(@"[LCNav] small window long press claimed in UIKit, desktop menu under it stands down");
 }
 
-/// The claim's ground: inside a visible floating window,
-/// clear of its resize corner, and in the top strip only
-/// right of the capsule's ground — the expanded capsule
-/// stands at x=12, 80 wide, with 22 of right slop, so
-/// 128 from the window's leading edge keeps every button
-/// and its overshoot room out of the claim while the
-/// strip's blank remainder is claimed like the body.
+/// The claim's ground: anywhere inside a visible floating
+/// window except the capsule's own hit ground (its frame
+/// plus slop, read live from the window's controller), so
+/// the top strip's blank ground beside the capsule and
+/// the resize corner are claimed like the body, while the
+/// buttons and the capsule's menu keep their press. The
+/// resize grab is a pan and shares the hand with the
+/// claim, as the top strip's drag does.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
     if (gestureRecognizer != self.windowLongPressClaim) return YES;
     CGPoint point = [touch locationInView:self];
@@ -355,9 +361,8 @@ static const CGFloat LCSplitDetentReach = 0.05;
         DecoratedAppSceneViewController *decoratedVC = LCViewDelegate(subview);
         if (![decoratedVC isKindOfClass:DecoratedAppSceneViewController.class]) continue;
         if (decoratedVC.isMaximized || decoratedVC.snapSlot != 0) return NO;
-        CGRect frame = subview.frame;
-        if (point.y < frame.origin.y + 44 && point.x < frame.origin.x + 128) return NO;
-        if (point.x > CGRectGetMaxX(frame) - 50 && point.y > CGRectGetMaxY(frame) - 50) return NO;
+        CGRect capsuleGround = decoratedVC.lc_lightsGroundRect;
+        if (!CGRectIsNull(capsuleGround) && CGRectContainsPoint(capsuleGround, point)) return NO;
         return YES;
     }
     return NO;
@@ -382,6 +387,12 @@ static const CGFloat LCSplitDetentReach = 0.05;
 - (void)windowTouchObserved:(UIGestureRecognizer *)observer {
     if (observer.state != UIGestureRecognizerStateBegan) return;
     CGPoint point = [observer locationInView:self];
+    // The desktop's menu gate reads the published window
+    // rects; publish them as they stand at finger-down, so
+    // a long press starting now is gated on the window's
+    // current place, not wherever it stood when some
+    // earlier path last refreshed them.
+    [MultitaskDockManager.shared publishWindowCoverRectsNow];
     [self reportTouchAtPoint:point];
 }
 
@@ -389,6 +400,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
 /// shrink back to the small capsule. The touch itself is never
 /// consumed or moved by this.
 - (void)reportTouchAtPoint:(CGPoint)point {
+    self.lastTouchPoint = point;
     DecoratedAppSceneViewController *frontmost = [self frontmostWindowVC];
     for (UIView *subview in self.subviews) {
         DecoratedAppSceneViewController *decoratedVC = LCViewDelegate(subview);

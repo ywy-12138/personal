@@ -12,39 +12,32 @@ import SwiftUI
 /// pill, so this space stays out of its way.
 struct HomeWallpaper: View {
     @Environment(HomeScreenModel.self) private var model
-    @State private var longPressFired = false
 
     var body: some View {
         Color.clear
             .contentShape(.rect)
             // A tap anywhere on the wallpaper has no button to belong to.
             .onTapGesture(perform: model.wallpaperTapped)
-            // The long press carries its touch point (the drag
-            // sequenced after it, in window coordinates), so a
-            // press standing on a visible window — which the
-            // desktop reads by geometry under the window —
-            // does not start edit mode, while a press on bare
-            // wallpaper beside the window still does.
-            // Simultaneous, never exclusive: the sequenced
-            // zero-distance drag used to claim every touch on
-            // bare wallpaper at finger-down, so the paging
-            // scroll view behind it never received a swipe
-            // that started between icons. Moving past the
-            // long press's 10pt allowance fails it and the
-            // swipe pages as it should.
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.5, maximumDistance: 10)
-                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-                    .onChanged { value in
-                        guard case .second(true, let drag?) = value, !longPressFired else { return }
-                        longPressFired = true
-                        let covered = MultitaskDockManager.shared.isPointCoveredByVisibleWindow(drag.location)
-                        LCNavLog("[LCNav] wallpaper long press at %.0f,%.0f covered=%d", drag.location.x, drag.location.y, covered ? 1 : 0)
-                        guard !covered else { return }
-                        model.beginEditing()
-                    }
-                    .onEnded { _ in longPressFired = false }
-            )
+            // Plain long press, the shape paging worked with:
+            // any drag gesture sequenced after it — exclusive
+            // or simultaneous — stands in the paging scroll
+            // view's touch arbitration on bare wallpaper, so
+            // a swipe starting between icons never paged.
+            // The touch point comes from the window host's
+            // observer, which records where the finger landed
+            // without claiming it: a press standing on a
+            // visible window — which the desktop reads by
+            // geometry under the window — does not start edit
+            // mode, while a press on bare wallpaper beside
+            // the window still does. With no window on stage
+            // nothing is covered, wherever the point stands.
+            .onLongPressGesture(minimumDuration: 0.5, maximumDistance: 10) {
+                let point = MultitaskDockManager.shared.windowHostingView.lastTouchPoint
+                let covered = MultitaskDockManager.shared.isPointCoveredByVisibleWindow(point)
+                LCNavLog("[LCNav] wallpaper long press at %.0f,%.0f covered=%d", point.x, point.y, covered ? 1 : 0)
+                guard !covered else { return }
+                model.beginEditing()
+            }
             .accessibilityHidden(true)
     }
 }

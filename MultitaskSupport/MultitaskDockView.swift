@@ -313,6 +313,24 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
         currentVisibleWindowRects().contains { $0.contains(point) }
     }
 
+    /// Publishes the visible windows' rects as they stand
+    /// right now, synchronously. Desktop items observe the
+    /// published set, so this is what makes their menu gate
+    /// re-evaluate against the window's current place: the
+    /// host calls it as a touch lands, before any long press
+    /// can ask for a menu, so no drag, resize or bring-to-
+    /// front path has to remember to publish for the gate to
+    /// be fresh at the press. Only a change publishes (and
+    /// logs), so a touch on a settled desktop costs a rect
+    /// comparison and nothing redraws.
+    @objc public func publishWindowCoverRectsNow() {
+        let rects = currentVisibleWindowRects()
+        guard rects != LCWindowCoverState.shared.rects else { return }
+        visibleWindowRects = rects
+        LCWindowCoverState.shared.rects = rects
+        LCNavLog("[LCNav] window cover rects published n=%ld", rects.count)
+    }
+
     /// Puts the apps' windows back above the Home Screen, after a screen
     /// that covered it, like Settings, has closed.
     @objc public func keepWindowsAboveHomeScreen() {
