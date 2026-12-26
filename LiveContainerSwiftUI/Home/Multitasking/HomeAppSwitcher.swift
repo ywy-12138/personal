@@ -151,7 +151,7 @@ enum HomeAppSwitcher {
     /// pause has actually happened, never to claim a touch: an
     /// empty desktop answers the pause with two light taps of the
     /// Taptic Engine and stays the desktop.
-    static var hasRunningCards: Bool { !runningEntries().isEmpty }
+    static var hasRunningCards: Bool { cardCounts().cards > 0 }
 
     // MARK: Built-in cards (Settings, Sources)
 
@@ -291,11 +291,10 @@ enum HomeAppSwitcher {
     /// flashed once with the two taps, as iOS answers, and gone.
     /// Its own window, never interactive, the desktop unmoved
     /// under it and no card anywhere; 0.14s in, 0.18s out.
-    static func flashBlur(in window: UIWindow) {
+    static func flashBlur() {
         // The one shared live layer (HomeWallpaperLayer), flashed:
         // same instance, material and dim the cards would have
         // stood on, no window of its own.
-        _ = window
         HomeWallpaperLayer.flashDesktopBlur()
     }
 
@@ -314,25 +313,151 @@ enum HomeAppSwitcher {
     /// order they were gathered in. The registry is the multitask
     /// dock's own list, the one every icon tap finds its window
     /// through, so the switcher can neither show a window the dock
-    /// has lost nor miss one it holds; a window whose app is dead, or
-    /// whose view answers to no window at all, gets no card —
-    /// bringing a corpse back is the failure `lc_isDead` exists to
-    /// stop.
-    private static func runningEntries() -> [HomeAppSwitcherViewController.Entry] {
+    /// has lost nor miss one it holds.
+    ///
+    /// The card count with its reasons, for the desktop door's
+    /// log: how many cards can stand, and of the registry's
+    /// windows how many were filtered for answering to no
+    /// decorated window or for being dead, beside the built-ins
+    /// noted. Counted by the same gather that builds the cards
+    /// (`gatherEntries`), so the judgement and the display can
+    /// never read two different lists, and a pause answered
+    /// with two taps can say whether nothing was running or
+    /// something running was filtered -- the began/hold pair of
+    /// lines saying whether the answer changed under one hand.
+    struct CardCounts {
+        var cards = 0
+        var registry = 0
+        var decoratedNil = 0
+        var dead = 0
+        var builtIns = 0
+        var duplicates = 0
+        /// Decorated windows found only by the fallback search
+        /// (the registry view was not itself the decorated
+        /// view), and dead-but-registered windows let stand
+        /// because nothing else could.
+        var fallback = 0
+        var relaxed = 0
+        /// Registry windows visibly on the stage that still got
+        /// no card (no decorated window found anywhere): the
+        /// desktop plainly has something behind it, so the
+        /// pause must not answer "nothing" -- the door arms
+        /// and asks again at the release instead.
+        var onStageUncardable = 0
+    }
+
+    static func cardCounts() -> CardCounts { gatherEntries().counts }
+
+    /// The decorated window owning a registry view that does
+    /// not answer to one itself: up the responder chain (a
+    /// child view of the decorated view finds its controller
+    /// there), then the ancestors, then the subviews, bounded.
+    /// The direct answer is always tried first and this only
+    /// runs where it was nil, so a window that stood a card
+    /// before stands the same card; a window whose registry
+    /// view is a wrapper or a child -- filtered whole before,
+    /// however plainly it stood on the desktop -- stands one
+    /// now. Nothing is kept: the search reads the hierarchy
+    /// as it stands at the pause and holds no reference past it.
+    private static func fallbackDecorated(for view: UIView?)
+        -> DecoratedAppSceneViewController? {
+        guard let view else { return nil }
+        var responder: UIResponder? = view.next
+        while let current = responder {
+            if let decorated = current as? DecoratedAppSceneViewController {
+                return decorated
+            }
+            responder = current.next
+        }
+        var ancestor = view.superview
+        while let current = ancestor {
+            if let decorated = current.lc_decoratedWindow { return decorated }
+            ancestor = current.superview
+        }
+        var visited = 0
+        func search(_ root: UIView) -> DecoratedAppSceneViewController? {
+            for subview in root.subviews {
+                visited += 1
+                if visited > 200 { return nil }
+                if let decorated = subview.lc_decoratedWindow { return decorated }
+                if let decorated = search(subview) { return decorated }
+            }
+            return nil
+        }
+        return search(view)
+    }
+
+    /// Every card that can stand, guests and built-ins in the
+    /// one list, with the count of what was filtered and why.
+    /// Guests strict first -- a decorated window found, the
+    /// fallback search where the registry view does not answer
+    /// to one, and not dead. One relaxation, only where
+    /// otherwise no card at all could stand: a dead-flagged
+    /// window the registry still holds stands its card rather
+    /// than the pause answering "nothing behind this" over a
+    /// window whose icon still dots the desktop. Since the
+    /// background hold hooks came out (#104, the 27.3.1 crash
+    /// fix), a backgrounded guest is the system's to kill, and
+    /// its window stays registered with `lc_isDead` true --
+    /// the strict filter then emptied the whole stack and the
+    /// pause double-tapped over apps that were plainly there.
+    /// Tapping such a card takes the ordinary open path, which
+    /// already refuses a corpse, clears it and launches fresh;
+    /// swiping it away closes it for good. Where any strict
+    /// card stands, dead windows stay filtered as before.
+    private static func gatherEntries()
+        -> (entries: [HomeAppSwitcherViewController.Entry], counts: CardCounts) {
+        var counts = CardCounts()
         var seen = Set<String>()
         var dated: [(entry: HomeAppSwitcherViewController.Entry, opened: Date)] = []
-        for app in MultitaskDockManager.shared.apps where seen.insert(app.appUUID).inserted {
-            guard let decorated = app.view?.lc_decoratedWindow,
-                  !decorated.lc_isDead else { continue }
-            dated.append((.init(kind: .guest(app: app, decorated: decorated)),
-                          lastOpened[guestKey(app.appUUID)]
-                              ?? app.appInfo?.lastLaunched ?? .distantPast))
+        var relaxed: [(entry: HomeAppSwitcherViewController.Entry, opened: Date)] = []
+        for app in MultitaskDockManager.shared.apps {
+            counts.registry += 1
+            guard seen.insert(app.appUUID).inserted else {
+                counts.duplicates += 1
+                continue
+            }
+            let onStage = app.view.map {
+                $0.window != nil && !$0.isHidden && $0.alpha > 0.01
+            } ?? false
+            var decorated = app.view?.lc_decoratedWindow
+            if decorated == nil, let found = fallbackDecorated(for: app.view) {
+                decorated = found
+                counts.fallback += 1
+            }
+            guard let decorated else {
+                counts.decoratedNil += 1
+                if onStage { counts.onStageUncardable += 1 }
+                continue
+            }
+            let opened = lastOpened[guestKey(app.appUUID)]
+                ?? app.appInfo?.lastLaunched ?? .distantPast
+            let entry = HomeAppSwitcherViewController.Entry(
+                kind: .guest(app: app, decorated: decorated))
+            if decorated.lc_isDead {
+                counts.dead += 1
+                relaxed.append((entry, opened))
+                continue
+            }
+            dated.append((entry, opened))
         }
         for builtIn in builtIns {
             dated.append((.init(kind: .builtIn(builtIn)),
                           lastOpened[builtInKey(builtIn.id)] ?? .distantPast))
         }
-        return dated.sorted { $0.opened < $1.opened }.map { $0.entry }
+        counts.builtIns = builtIns.count
+        if dated.isEmpty, !relaxed.isEmpty {
+            counts.relaxed = relaxed.count
+            dated = relaxed
+            LCNavLog("[LCNav] switcher gather: no strict card, %d dead-but-registered card(s) stand instead",
+                     relaxed.count)
+        }
+        counts.cards = dated.count
+        return (dated.sorted { $0.opened < $1.opened }.map { $0.entry }, counts)
+    }
+
+    private static func runningEntries() -> [HomeAppSwitcherViewController.Entry] {
+        gatherEntries().entries
     }
 
     /// The cards from the desktop, nobody named in front: the
@@ -361,12 +486,15 @@ enum HomeAppSwitcher {
 
     static func updatePeek(travel: CGFloat) { controller?.updatePeek(travel: travel) }
 
+    /// `velocity` is the releasing hand's inward speed, points
+    /// a second, carried into the entrance spring and the card
+    /// it settles on (see the controller's peek entrance).
     @discardableResult
-    static func commitPeek() -> Bool {
+    static func commitPeek(velocity: CGFloat = 0) -> Bool {
         guard let window, let controller, controller.isPeeking else { return false }
         controller.isPeeking = false
         window.isUserInteractionEnabled = true
-        controller.beginEntrance()
+        controller.beginEntrance(peekVelocity: velocity)
         return true
     }
 
@@ -431,10 +559,74 @@ enum HomeAppSwitcher {
             LCNavLog("[LCNav] switcher refused: already up")
             return false
         }
+        guard let entries = frontEntries(front: front, picture: picture) else {
+            return false
+        }
+        let shown = present(entries: entries, frozenBackdrop: frozenBackdrop,
+                            coverStanding: true, sourceRect: sourceRect,
+                            centredIndex: 1)
+        LCNavLog("[LCNav] switcher hold show: cards=%d centred=%d shown=%@ coverStanding=yes",
+                 entries.count, min(1, entries.count - 1), shown ? "yes" : "no")
+        return shown
+    }
+
+    /// The guest pause's peek, stood at the haptic and carried
+    /// by the same drag (`updatePeek`), committed only at an
+    /// armed release (`commitPeek(velocity:)`): the very stack
+    /// `show(front:)` would raise at that release -- `front`
+    /// named and newest, its card carrying `picture`, the
+    /// cover still standing under it so stage work queues
+    /// behind the teardown, and the stack coming to rest one
+    /// card on (`centredIndex` 1, the app opened before it
+    /// centred) -- stood early and uncommitted instead: no
+    /// touches, no entrance, the held picture still the
+    /// finger's. Standing it through the desktop's door, as
+    /// before, got every one of those wrong: nobody named in
+    /// front, the front card pictured from a scene hidden
+    /// under the cover, no cover standing so a tap could
+    /// touch the stage mid-teardown, and the newest card
+    /// centred where the previous app belongs. `sourceRect`
+    /// is where the hand held the picture as the pause armed:
+    /// the front card's entrance start, for a commit that
+    /// lands before any scrub frame stood the peek strip.
+    /// False, nothing put up, on Reduce Motion (the release
+    /// then raises the stack plain, as the desktop's does),
+    /// when the cards are already up, or when `front` has no
+    /// card -- the release asks `show(front:)` again either
+    /// way, so a refusal here costs the hand nothing.
+    @discardableResult
+    static func showGuestPeek(front: DecoratedAppSceneViewController,
+                              picture: UIView?,
+                              sourceRect: CGRect?) -> Bool {
+        guard !UIAccessibility.isReduceMotionEnabled, window == nil else {
+            return false
+        }
+        guard let entries = frontEntries(front: front, picture: picture) else {
+            return false
+        }
+        let shown = present(entries: entries, frozenBackdrop: nil,
+                            coverStanding: true, sourceRect: sourceRect,
+                            peek: true, centredIndex: 1)
+        LCNavLog("[LCNav] switcher guest peek stands: cards=%d centred=%d shown=%@ coverStanding=yes",
+                 entries.count, min(1, entries.count - 1), shown ? "yes" : "no")
+        return shown
+    }
+
+    /// The entries for a stack raised from inside `front`:
+    /// that window named, never looked for, moved last (the
+    /// newest, and stamped so) with `picture` injected as its
+    /// card's, the rest in the order they were opened. Nil
+    /// when `front` has no card to stand in (dead, or lost by
+    /// the dock). One builder for the release's show and the
+    /// pause's peek, so the two can never stand different
+    /// stacks for the same hand.
+    private static func frontEntries(front: DecoratedAppSceneViewController,
+                                     picture: UIView?)
+        -> [HomeAppSwitcherViewController.Entry]? {
         var entries = runningEntries()
         guard let index = entries.firstIndex(where: { $0.decorated === front }) else {
             LCNavLog("[LCNav] switcher refused: front window has no card (%d running)", entries.count)
-            return false
+            return nil
         }
         var entry = entries.remove(at: index)
         entry.injectedPicture = picture
@@ -443,12 +635,7 @@ enum HomeAppSwitcher {
         // it and whether that door stamped it: the desktop's
         // cards then stand it in front, as these do.
         noteCardOpened(guestUUID: entry.guestUUID, builtInID: nil)
-        let shown = present(entries: entries, frozenBackdrop: frozenBackdrop,
-                            coverStanding: true, sourceRect: sourceRect,
-                            centredIndex: 1)
-        LCNavLog("[LCNav] switcher hold show: cards=%d centred=%d shown=%@ coverStanding=yes",
-                 entries.count, min(1, entries.count - 1), shown ? "yes" : "no")
-        return shown
+        return entries
     }
 
     /// The cards from inside a built-in (Settings/Sources), the
@@ -975,6 +1162,12 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// its ends once it lets go.
     private var drag: CGFloat = 0
     private var dragAtPanStart: CGFloat = 0
+    /// Where this stack comes to rest, counted from the
+    /// newest card: the desktop's 0, an app's 1. The peek's
+    /// scrub is movement relative to it (see `updatePeek`
+    /// and the peek commit in `beginEntrance`), so a guest
+    /// peek scrubbed nowhere still settles one card on.
+    private let restIndex: Int
     /// A card is growing into its app: no second tap, drag or
     /// ground tap may answer meanwhile.
     private var isOpeningCard = false
@@ -1941,54 +2134,76 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         }
     }
 
-    /// The stack drawn in under the finger: the front card's
-    /// edge follows at three quarters of the travel past the
-    /// first few points, never more than 92 points of it
-    /// showing, the cards behind keeping their off-edge order.
+    /// The stack drawn in under the finger, scrubbed as a
+    /// stack: the whole group stands shifted off the left edge
+    /// by `peekShift`, so the front card shows 40 points plus
+    /// three quarters of the travel past the first few points,
+    /// never more than 92 of that share, and movement since
+    /// the peek stood maps one-to-one onto the stack's own
+    /// `drag` -- slide further in and the front card leaves to
+    /// the right while the next walks in behind it, slide back
+    /// and the same line runs in reverse, both through the one
+    /// `layoutStack` every other stack motion uses. The shift
+    /// is read inside `applyStack`, so a card's transform is
+    /// still written in the one place (`applyCardTransform`),
+    /// its shadow constant and the ground the one live blur.
     /// Let go armed and `beginEntrance` carries it from exactly
-    /// here to the centre; let go any other way and it retreats.
-    private var peekBaseTransforms: [CGAffineTransform]?
+    /// here, release velocity and all, to the card the scrub
+    /// was headed for; let go any other way and it retreats.
+    private var peekShift: CGFloat = 0
+    /// The travel where this peek first stood: scrub is the
+    /// movement since, so a hand that dragged far in before
+    /// pausing still finds the newest card in front, and only
+    /// what it does after the pause walks the stack.
+    private var peekAnchorTravel: CGFloat?
 
     func updatePeek(travel: CGFloat) {
-        guard isPeeking, !entranceBegun else { return }
-        let visible = min(max(travel - 6, 0) * 0.75, 92)
-        // Direct transform under the finger, the one writer
-        // of card transforms while the peek stands: no
-        // animator, no fractionComplete scrub, and no
-        // UIView.animate wrapper around the first write
-        // (fireHold used to wrap it, leaving a CA animation
-        // running on the same transform the finger then wrote
-        // directly — the cards shrank, then grew back). Any
-        // animation still on a card is taken off once, where
-        // the base transforms are captured.
-        if peekBaseTransforms == nil {
+        guard isPeeking, !entranceBegun,
+              let front = cards.first, front.bounds.width > 0 else { return }
+        if peekAnchorTravel == nil {
+            // No animator on a transform the finger is about
+            // to write directly, and none wrapped round the
+            // first write either (that left a CA animation
+            // running under the finger -- the cards shrank,
+            // then grew back).
             for card in cards { card.layer.removeAllAnimations() }
-            peekBaseTransforms = cards.map { $0.transform }
-            LCNavLog("[LCNav] switcher peek direct transform, cards=%d", cards.count)
+            peekAnchorTravel = travel
+            LCNavLog("[LCNav] switcher peek scrub stands, cards=%d travel=%.0f",
+                     cards.count, travel)
         }
-        guard let peekBaseTransforms else { return }
-        for (card, base) in zip(cards, peekBaseTransforms) {
-            card.transform = base.concatenating(
-                CGAffineTransform(translationX: visible, y: 0))
-        }
+        guard let peekAnchorTravel else { return }
+        let visible = min(max(travel - 6, 0) * 0.75, 92)
+        let reveal = 40 + visible
+        peekShift = reveal - (front.center.x + front.bounds.width / 2)
+        drag = rubberBanded(travel - peekAnchorTravel)
+        layoutStack()
     }
 
     func retreatPeek(then: @escaping () -> Void) {
         isPeeking = false
         // The entrance owns the transforms once it has begun;
         // a late retreat must not write over it.
-        guard !entranceBegun, let peekBaseTransforms else {
-            peekBaseTransforms = nil
+        guard !entranceBegun, peekAnchorTravel != nil,
+              let front = cards.first, front.bounds.width > 0 else {
+            peekAnchorTravel = nil
+            peekShift = 0
             then()
             return
         }
-        self.peekBaseTransforms = nil
+        peekAnchorTravel = nil
+        // Wholly past the left edge, shadow and all, the stack
+        // reset to its newest card as it goes: the same
+        // `layoutStack`, animated, no second writer.
+        let offShift = -40 - (front.center.x + front.bounds.width / 2)
         UIView.animate(withDuration: 0.24, delay: 0,
                        options: [.curveEaseOut, .beginFromCurrentState]) {
-            for (card, base) in zip(self.cards, peekBaseTransforms) {
-                card.transform = base
-            }
-        } completion: { _ in then() }
+            self.peekShift = offShift
+            self.drag = 0
+            self.layoutStack()
+        } completion: { _ in
+            self.peekShift = 0
+            then()
+        }
     }
 
     init(entries: [Entry], frozenBackdrop: UIView?, coverStanding: Bool,
@@ -2013,8 +2228,8 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         // over the first and nothing standing centred only to
         // be moved again. Clamped to the cards there are: the
         // one card is centred whichever door raised it.
-        drag = CGFloat(min(max(centredIndex, 0), max(cards.count - 1, 0)))
-            * Self.dragPerCard
+        restIndex = min(max(centredIndex, 0), max(cards.count - 1, 0))
+        drag = CGFloat(restIndex) * Self.dragPerCard
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -2200,7 +2415,10 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     private func applyStack(to card: HomeAppSwitcherCard, index: Int) {
         let offset = Self.stackOffset(index: index, drag: drag)
         let limit = view.bounds.width + (metrics?.pictureSize.width ?? 0)
-        card.stackOffsetX = min(max(offset, -limit), limit)
+        // The peek's whole-group shift, zero at every other
+        // time: folded in here so `applyCardTransform` stays
+        // the one writer of a card's transform.
+        card.stackOffsetX = min(max(offset + peekShift, -limit), limit)
         card.stackScale = Self.stackScale(offset: offset)
         card.applyCardTransform()
         let fromCentre = abs(drag - CGFloat(index) * Self.dragPerCard)
@@ -2336,7 +2554,7 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
     /// view's alpha, over a frozen picture that never moved, so
     /// the ground is the screen going soft as the cards leave it,
     /// not a second picture faded over the first.
-    func beginEntrance() {
+    func beginEntrance(peekVelocity: CGFloat = 0) {
         guard entrancePrepared, !entranceBegun else { return }
         entranceBegun = true
         LCNavLog("[LCNav] switcher gestures live: entrance begun, cover %@, stack/swipe/tap answer now",
@@ -2354,15 +2572,33 @@ private final class HomeAppSwitcherViewController: UIViewController, UIGestureRe
         HomeWallpaperLayer.pinDesktopBlurForSwitcher(
             duration: UIAccessibility.isReduceMotionEnabled ? 0.18 : 0.42)
         if UIAccessibility.isReduceMotionEnabled { return }
-        if peekBaseTransforms != nil {
-            // Commit from where the finger left the cards:
-            // one spring to the settled stack, direct.
-            peekBaseTransforms = nil
+        if peekAnchorTravel != nil {
+            // Commit from where the finger left the cards: the
+            // group shift goes, the scrub settles on the card
+            // it and the release velocity were headed for --
+            // the stack pan's own snap arithmetic, read
+            // relative to where this stack comes to rest: the
+            // desktop's scrub settles round its newest card, a
+            // guest's round the card one on from the app in
+            // hand, so a paused lift with no scrub and no
+            // velocity still centres the previous app and
+            // carries the front card right, exactly where
+            // `show(front:)` would have put it. One spring
+            // carries shift and drag both, starting at the
+            // hand's speed, so a flick in lands as a flick.
+            peekAnchorTravel = nil
+            let raw = (drag + peekVelocity * 0.12) / Self.dragPerCard
+            let index = min(max(restIndex + Int(raw.rounded()), 0),
+                            max(cards.count - 1, 0))
+            drag = CGFloat(index) * Self.dragPerCard
+            LCNavLog("[LCNav] switcher peek commit: centred=%d velocity=%.0f",
+                     index, peekVelocity)
             UIView.animate(withDuration: 0.52, delay: 0,
                            usingSpringWithDamping: 1.0,
-                           initialSpringVelocity: 0,
+                           initialSpringVelocity: min(max(peekVelocity / 300, -3), 3),
                            options: [.curveEaseOut, .beginFromCurrentState,
                                      .allowUserInteraction]) {
+                self.peekShift = 0
                 self.layoutStack()
             }
             return
@@ -4130,16 +4366,21 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
 /// edge, answering only to a pause — a little way in (16 points) and still inside 12 points
 /// for 0.25 seconds,
 /// either hand. A quick swipe from either edge opens nothing
-/// here, and it is not stolen either: these pans recognise
-/// alongside the pages' own pan rather than instead of it, so the
-/// desktop turns under a travelling finger exactly as it always
-/// did, edge or not, and only a hand that actually stopped well
-/// in is ever answered — with the cards where a card can stand,
-/// and where none can, two light taps in the hand and the desktop
-/// left exactly as it stands, the finger still the pages' to
-/// finish with. That is also why nothing here asks whether a card
-/// exists before the pause: an empty desktop has to be able to
-/// say so, and asking early was what used to take its edge away.
+/// here, and the desktop does not turn under it either: a touch
+/// this door received landed in the outer 24 points of the plain
+/// desktop, and that hand is this door's whole -- the pages'
+/// pan is required to fail by the edge pan and never recognises
+/// with it, so the icons stand still under an edge finger
+/// on the way to a pause, on a quick swipe and on a pull-back
+/// alike, and only a hand that actually stopped well in is
+/// answered, with the cards where a card can stand and, where
+/// none can, two light taps in the hand and the desktop left
+/// exactly as it stands. A finger anywhere else was never
+/// received here, so ordinary paging from the blank desktop is
+/// untouched whole. That is also why nothing here asks whether
+/// a card exists before the pause: an empty desktop has to be
+/// able to say so, and asking early was what used to take its
+/// edge away.
 ///
 /// What is still gated, at touch-down and again at the pause, is
 /// the desktop being the plain desktop: phone, no edit mode,
@@ -4152,13 +4393,13 @@ private final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
 /// so on the plain desktop one hand is never answered twice —
 /// the bar out at 30 points and the cards up at the pause — and
 /// the bar keeps its ear, tapped or pulled, and its edge wherever
-/// this door is gated off. A page dragged well in and paused on
-/// has travelled under the finger, so the cards rise over a
-/// desktop mid-turn; the pages' pan is cancelled as they do, and
-/// a paging desktop let go at no speed settles back to the page
-/// it left, under the blur. And a small or split guest scene
-/// standing over an edge takes its touches to the guest process,
-/// where no host window gesture can see them.
+/// this door is gated off. A drag begun in the outer 24 points
+/// of the plain desktop is this door's, pull-to-search from the
+/// rim and an icon dragged straight off it included (a long
+/// press first still enters edit mode, where this door is gated
+/// off and dragging is untouched). And a small or split guest
+/// scene standing over an edge takes its touches to the guest
+/// process, where no host window gesture can see them.
 @MainActor
 struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
     let model: HomeScreenModel
@@ -4221,23 +4462,21 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         }
         private var edgePans: [EdgePan] = []
         /// The paging scroll views' offsets where this hand
-        /// landed, so a pause that locks the cards can put the
-        /// desktop back on the page it started from. No
+        /// landed, recorded at touch-down (`shouldReceive`), so
+        /// the edge pan beginning can put the desktop back on
+        /// the page it started from, unanimated, if the pages'
+        /// pan got a move in first. No resident
         /// `require(toFail:)` binding stands anywhere: a
         /// requirement left on the paging pan for an edge pan
         /// since removed waits on a recognizer that can never
         /// fail it, and the desktop stops turning whole (the
-        /// 27.3.1 regression). The edge and the pages recognise
-        /// together; the lock cancels the pages.
+        /// 27.3.1 regression). The arbitration is the delegate
+        /// questions alone, asked fresh for every touch, plus
+        /// that one cancel-and-restore where the edge begins.
         private var pagingOffsets: [(view: UIScrollView, offset: CGPoint)] = []
         /// The one edge this hand came in from. A second hand on
         /// the other edge mid-pause is nobody's gesture here.
         private weak var activePan: EdgePan?
-        /// The pans recognised alongside this hand — the pages'
-        /// above all — remembered so the cards rising can cancel
-        /// them rather than leave a desktop still turning under
-        /// the blur. Cleared with the hand.
-        private var alongside: [UIGestureRecognizer] = []
         private var dwellWork: DispatchWorkItem?
         private var dwellGeneration = 0
         private var dwellAnchor: CGPoint?
@@ -4245,7 +4484,6 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         /// the same tuning the in-app edge driver reads where
         /// its touch lands, so both doors dwell alike.
         private var dwellDuration = HomeZoomAnimationSettings.defaults.holdDuration
-        private var lockShare = HomeZoomAnimationSettings.defaults.holdLockShare
         /// This finger already asked — the cards are up, refused,
         /// or answered with two taps — and is not asked again
         /// under the same hand.
@@ -4262,6 +4500,10 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         /// own peek through, nobody else's switcher.
         private var peekHasCards = false
         private var peekUp = false
+        /// Cards the gather counted where this hand began, for
+        /// the hold's log line to say whether the answer
+        /// changed under the one hand.
+        private var beganCardCount = 0
 
         func install(on window: UIWindow) {
             if let pan = edgePans.first, pan.view === window {
@@ -4285,7 +4527,6 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             }
             edgePans = []
             activePan = nil
-            alongside = []
             pagingOffsets = []
         }
 
@@ -4320,50 +4561,79 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             let x = touch.location(in: view).x
             let atEdge = pan.isLeft ? x <= 24 : x >= view.bounds.width - 24
             guard atEdge, isEligible else { return false }
+            // Where the pages stand as this hand lands, before
+            // any pan has moved them: the edge pan beginning
+            // restores exactly this, unanimated, so no icon
+            // follows the finger even if the pages' pan was
+            // asked first and got a move in.
+            pagingOffsets = []
+            func collect(_ root: UIView) {
+                if let scroll = root as? UIScrollView, scroll.isPagingEnabled {
+                    pagingOffsets.append((scroll, scroll.contentOffset))
+                }
+                for subview in root.subviews { collect(subview) }
+            }
+            collect(view)
             return true
         }
 
-        /// Alongside the pages, never instead of them: the
-        /// paging pan and this edge pan recognise together, so
-        /// an ordinary edge swipe turns the page exactly as a
-        /// swipe from anywhere else does, and only the pause
-        /// (the lock) takes the hand over — `fireHold` cancels
-        /// the pans remembered here and puts the pages back
-        /// where the hand found them. The old shape bound every
-        /// pan in the window to wait for the edges to fail; a
-        /// rebuilt edge pan left the pages waiting on the old
-        /// one for good.
+        /// Never together with anything. A touch this door received
+        /// at all landed within 24 points of an edge of the plain
+        /// desktop, and that hand is this door's whole: the pages
+        /// do not turn under it, not on the way to a pause, not
+        /// on a quick swipe either -- the desktop standing still
+        /// while an edge is pulled is the point, and a page
+        /// dragged in under the cards was the failure. A finger
+        /// anywhere else was never received here (`shouldReceive`
+        /// above), so ordinary paging is untouched whole.
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard otherGestureRecognizer is UIPanGestureRecognizer,
-                  !edgePans.contains(where: { $0 === otherGestureRecognizer })
-            else { return false }
-            if activePan != nil,
-               !alongside.contains(where: { $0 === otherGestureRecognizer }) {
-                alongside.append(otherGestureRecognizer)
-            }
-            return true
+            false
         }
 
-        /// The lock taking the hand over from the pages: the
-        /// pans recognised alongside this hand are cancelled
-        /// and the paging scroll views return to the offsets
-        /// the hand landed on, so the cards rise over the page
-        /// the pause was made on, not the next one.
-        private func cancelAlongsidePans() {
+        /// Every other pan waits for this edge to fail -- the
+        /// paging scroll view's above all, and the quick bar's
+        /// right edge with it. An inward pull from the rim is
+        /// this door's, so those fail; a hand that turns out not
+        /// to be an edge pull at all (straight up the glass, say)
+        /// fails this recognizer and gives the touch on. Gated
+        /// off, this door never receives the touch and nobody
+        /// waits on it. The delegate question alone, no resident
+        /// `require(toFail:)` binding: a binding left on a
+        /// rebuilt paging pan for an edge pan since removed is
+        /// what stopped the desktop turning whole on 27.3.1,
+        /// and where the question is not asked of a scroll
+        /// view's own pan, the edge beginning cancels that pan
+        /// and restores the offset recorded at touch-down.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            otherGestureRecognizer is UIPanGestureRecognizer
+                && !edgePans.contains(where: { $0 === otherGestureRecognizer })
+        }
+
+        /// The edge beginning takes the hand whole: the pages'
+        /// pan cancelled where it had already begun, and every
+        /// paging offset put back where the hand landed,
+        /// unanimated -- no page settling back under the blur
+        /// at the lock, no icon having followed the finger.
+        private func cancelPagingPans() {
             var cancelled = 0
-            for pan in alongside where pan.state == .began || pan.state == .changed {
-                pan.isEnabled = false
-                pan.isEnabled = true
-                cancelled += 1
-            }
-            alongside = []
-            for entry in pagingOffsets
-            where entry.view.contentOffset != entry.offset {
-                entry.view.setContentOffset(entry.offset, animated: true)
+            var restored = 0
+            for entry in pagingOffsets {
+                let pan = entry.view.panGestureRecognizer
+                if pan.state == .began || pan.state == .changed {
+                    pan.isEnabled = false
+                    pan.isEnabled = true
+                    cancelled += 1
+                }
+                if entry.view.contentOffset != entry.offset {
+                    entry.view.setContentOffset(entry.offset, animated: false)
+                    restored += 1
+                }
             }
             pagingOffsets = []
-            LCNavLog("[LCNav] switcher desktop lock cancelled %d alongside pans", cancelled)
+            LCNavLog("[LCNav] switcher desktop edge began: cancelled %d paging pans, restored %d offsets",
+                     cancelled, restored)
         }
 
         @objc private func edgePanned(_ gesture: EdgePan) {
@@ -4373,19 +4643,18 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 guard activePan == nil || activePan === gesture else { return }
                 activePan = gesture
                 dwellDuration = HomeZoomAnimationSettings.tuning.holdDuration
-                lockShare = HomeZoomAnimationSettings.tuning.holdLockShare
                 firedThisTouch = false
                 holdArmed = false
                 peekUp = false
-                peekHasCards = HomeAppSwitcher.hasRunningCards
-                pagingOffsets = []
-                func collect(_ view: UIView) {
-                    if let scroll = view as? UIScrollView, scroll.isPagingEnabled {
-                        pagingOffsets.append((scroll, scroll.contentOffset))
-                    }
-                    for subview in view.subviews { collect(subview) }
-                }
-                collect(window)
+                let counts = HomeAppSwitcher.cardCounts()
+                peekHasCards = counts.cards > 0
+                beganCardCount = counts.cards
+                LCNavLog("[LCNav] switcher desktop began edge=%@ cards=%d registry=%d decoratedNil=%d dead=%d builtIns=%d dup=%d fallback=%d relaxed=%d onStageUncardable=%d",
+                         gesture.isLeft ? "left" : "right", counts.cards,
+                         counts.registry, counts.decoratedNil, counts.dead,
+                         counts.builtIns, counts.duplicates, counts.fallback,
+                         counts.relaxed, counts.onStageUncardable)
+                cancelPagingPans()
                 cancelDwell()
                 updateDwell(gesture, in: window)
                 updatePeek(gesture, in: window)
@@ -4400,7 +4669,6 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 holdArmed = false
                 firedThisTouch = false
                 activePan = nil
-                alongside = []
                 pagingOffsets = []
                 // Let go still armed: now the cards, over a
                 // desktop that never moved. There is no held
@@ -4413,7 +4681,9 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                     // little way in, carried from there to the
                     // centre — no second entrance.
                     peekUp = false
-                    let shown = HomeAppSwitcher.commitPeek()
+                    let velocity = gesture.velocity(in: window)
+                    let inward = gesture.isLeft ? velocity.x : -velocity.x
+                    let shown = HomeAppSwitcher.commitPeek(velocity: inward)
                     if !shown {
                         HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
                         // No cards took the pause: its warmed window
@@ -4427,6 +4697,10 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                     peekUp = false
                     HomeAppSwitcher.cancelPeek()
                 } else if armed, isEligible, HomeAppSwitcher.hasRunningCards {
+                    // The release asks the gather again: a hand
+                    // armed over a registry that could not card
+                    // at the pause (see fireHold) stands its
+                    // cards here if the answer has come back.
                     let shown = HomeAppSwitcher.show()
                     if !shown {
                         HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
@@ -4452,7 +4726,6 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 holdArmed = false
                 firedThisTouch = false
                 activePan = nil
-                alongside = []
                 pagingOffsets = []
             default:
                 break
@@ -4507,18 +4780,13 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             // Desktop arming is the fixed 16pt it always
             // was; the lock slider governs in-app only.
             let armingTravel: CGFloat = 16
-            // A fast horizontal swipe is a page turn, not a
-            // pause: fail this recognizer so the paging pan
-            // waiting on it takes the touch over.
-            if !holdArmed {
-                let velocity = gesture.velocity(in: window)
-                let inward = gesture.isLeft ? velocity.x : -velocity.x
-                if inward > 900, travel > 40 {
-                    gesture.isEnabled = false
-                    gesture.isEnabled = true
-                    return
-                }
-            }
+            // No fast-swipe failure here: the edge hand is this
+            // door's whole however fast it travels, the pages
+            // already failed by it, and failing this recognizer
+            // mid-swipe handed the touch to nobody -- the pause
+            // simply never armed on a hand that pulled in fast
+            // and then stopped. Speed is read only where it
+            // belongs, at the release, into the cards.
             if holdArmed {
                 // Armed and still down: the desktop stands still
                 // however far the hand travels, and only pulling
@@ -4579,24 +4847,43 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 LCNavLog("[LCNav] switcher desktop hold dropped: no longer eligible")
                 return
             }
+            // The judgement and the display read the one gather,
+            // at this moment: the began snapshot is replaced by
+            // the hold's own count, so a card that came to stand
+            // (or stopped standing) under this hand is answered
+            // as it stands now -- the peek below and the release
+            // after it read the same list the double tap would.
+            let counts = HomeAppSwitcher.cardCounts()
+            peekHasCards = counts.cards > 0
+            LCNavLog("[LCNav] switcher desktop hold edge=%@ cards=%d beganCards=%d registry=%d decoratedNil=%d dead=%d builtIns=%d dup=%d fallback=%d relaxed=%d onStageUncardable=%d",
+                     edgePan.isLeft ? "left" : "right", counts.cards,
+                     beganCardCount, counts.registry, counts.decoratedNil,
+                     counts.dead, counts.builtIns, counts.duplicates,
+                     counts.fallback, counts.relaxed,
+                     counts.onStageUncardable)
             // The pause happened and there is nothing behind it:
             // two light taps say so, and nothing else is touched.
             // The desktop stays the desktop, and the hand finishes
-            // what it was doing.
-            guard HomeAppSwitcher.hasRunningCards else {
+            // what it was doing. A registry window visibly on the
+            // stage that still got no card is not nothing, though:
+            // it arms like cards can stand, one tap and the blur,
+            // and the release asks the gather again rather than
+            // the pause answering "nothing" over a window the
+            // person can see.
+            guard counts.cards > 0 || counts.onStageUncardable > 0 else {
                 LCNavLog("[LCNav] switcher desktop hold: no cards, two taps")
                 HomeAppSwitcher.nothingBehindHaptic()
-                if let window = edgePan.view as? UIWindow {
-                    HomeAppSwitcher.flashBlur(in: window)
-                }
+                HomeAppSwitcher.flashBlur()
                 return
+            }
+            if counts.cards == 0 {
+                LCNavLog("[LCNav] switcher desktop hold: registry on stage but uncardable, armed for release retry, no double tap")
             }
             // Cards can stand, but not yet: one light tap says the
             // pause was read, the desktop has not moved and does
             // not, and the release is where the cards rise.
             firedThisTouch = false
             holdArmed = true
-            cancelAlongsidePans()
             HomeAppSwitcher.pauseArmedHaptic()
             // The cards' first showing is this haptic: stood off
             // the left edge whole, then drawn in the little way
@@ -4608,6 +4895,11 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             // release to raise them plain, as it always has.
             if peekHasCards, !peekUp, let window = edgePan.view {
                 peekUp = HomeAppSwitcher.showPeek()
+                if !peekUp {
+                    LCNavLog("[LCNav] switcher desktop peek refused at hold: reduceMotion=%@ switcherShown=%@",
+                             UIAccessibility.isReduceMotionEnabled ? "yes" : "no",
+                             HomeAppSwitcher.isShown ? "yes" : "no")
+                }
                 if peekUp {
                     // Direct, unwrapped: the peek's one writer
                     // is updatePeek itself (see there).

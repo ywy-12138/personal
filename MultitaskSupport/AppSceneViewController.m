@@ -267,7 +267,19 @@
         
         // Now it's time to get the initial settings from decorated VC
         [self.delegate appSceneVCWillActivateScene:self];
-        [self addChildViewController:self.hostingController.sceneViewController];
+        // Never addChild over a standing parent: a scene
+        // controller already parented elsewhere is
+        // detached formally first, one already ours is
+        // left standing.
+        UIViewController *hostingSceneVC = self.hostingController.sceneViewController;
+        if (hostingSceneVC.parentViewController && hostingSceneVC.parentViewController != self) {
+            [hostingSceneVC willMoveToParentViewController:nil];
+            [hostingSceneVC.view removeFromSuperview];
+            [hostingSceneVC removeFromParentViewController];
+        }
+        if (hostingSceneVC.parentViewController != self) {
+            [self addChildViewController:hostingSceneVC];
+        }
         
         // For new API, let FBSSceneObserver send host scene events instead of NSExtensionContext
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
@@ -401,8 +413,17 @@
 - (void)terminate {
     if(self.isAppRunning) {
         [self.extension _kill:SIGTERM];
+        // Weak and pid-checked: three seconds on, this
+        // controller may be gone, or the guest may have
+        // exited and its pid been reused — the SIGKILL
+        // is only for the same still-running guest.
+        __weak typeof(self) weakSelf = self;
+        int pid = self.pid;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self.extension _kill:SIGKILL];
+            typeof(self) strongSelf = weakSelf;
+            if (strongSelf && strongSelf.pid == pid && strongSelf.isAppRunning) {
+                [strongSelf.extension _kill:SIGKILL];
+            }
         });
     }
 }
@@ -544,6 +565,10 @@
     }
     _isAppTerminationCleanUpCalled = true;
     dispatch_async(dispatch_get_main_queue(), ^{
+        // Captured before any teardown: leaving the
+        // window clears the delegate, and the exit must
+        // still be reported exactly once, below.
+        id<AppSceneViewControllerDelegate> delegate = self.delegate;
         if(self.sceneID) {
             [[PrivClass(FBSceneManager) sharedInstance] destroyScene:self.sceneID withTransitionContext:nil];
         }
@@ -569,8 +594,9 @@
             [self.presenter invalidate];
         }
         self.presenter = nil;
-        
-        [self.delegate appSceneVCAppDidExit:self];
+
+        self.delegate = nil;
+        [delegate appSceneVCAppDidExit:self];
         [MultitaskManager unregisterMultitaskContainerWithContainer:self.dataUUID];
     });
 }

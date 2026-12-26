@@ -279,7 +279,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
 /// (which lets them fall through to the desktop), so the observer
 /// sits on the window itself: a zero-duration long press that
 /// begins the instant a touch lands, cancels nothing, delays
-/// nothing, and recognizes alongside every other gesture, so the
+/// nothing, and recognizes with every other gesture, so the
 /// touch reaches whatever it was for exactly as if the observer
 /// weren't there. Touches inside a guest app never reach this
 /// window at all — the guest reports those itself (see
@@ -299,6 +299,11 @@ static const CGFloat LCSplitDetentReach = 0.05;
     if (!self.window) return;
     UILongPressGestureRecognizer *observer = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(windowTouchObserved:)];
     observer.minimumPressDuration = 0;
+    // No movement limit: the observer also reports the touch
+    // ending (below), and a drag or resize travels far past a
+    // long press's usual 10 points -- with the limit it failed
+    // mid-drag and the end of the drag was never seen here.
+    observer.allowableMovement = CGFLOAT_MAX;
     observer.numberOfTouchesRequired = 1;
     observer.cancelsTouchesInView = NO;
     observer.delaysTouchesBegan = NO;
@@ -318,7 +323,10 @@ static const CGFloat LCSplitDetentReach = 0.05;
     // in the view, so the menu under the window never opens.
     // It receives touches anywhere inside a floating
     // window — body, the whole top strip, the resize
-    // corner — except the capsule's own ground
+    // corner (shared with the resize grab itself, below,
+    // so holding the corner past this claim's 0.32 seconds
+    // before moving never cancels the resize) — except the
+    // capsule's own ground
     // (shouldReceive below): the capsule keeps its buttons
     // and menu, a maximized or split window is never
     // claimed (the desktop is not under it, and the guest's
@@ -340,8 +348,40 @@ static const CGFloat LCSplitDetentReach = 0.05;
 }
 
 - (void)windowLongPressClaimed:(UILongPressGestureRecognizer *)claim {
-    if (claim.state != UIGestureRecognizerStateBegan) return;
-    LCNavLogF(@"[LCNav] small window long press claimed in UIKit, desktop menu under it stands down");
+    if (claim.state == UIGestureRecognizerStateBegan) {
+        LCNavLogF(@"[LCNav] small window long press claimed in UIKit, desktop menu under it stands down");
+    } else if (claim.state == UIGestureRecognizerStateEnded
+               || claim.state == UIGestureRecognizerStateCancelled) {
+        // The hand that held the window is gone: publish the
+        // window rects as they now stand, so the desktop menu
+        // gate judges the window's present place, not the one
+        // it had when the touch landed. A drag's or resize's
+        // own end refresh (Decorated) still runs after this
+        // and publishes the settled/snap frame it lands on.
+        [MultitaskDockManager.shared publishWindowCoverRectsNow];
+    }
+}
+
+/// Whether a gesture is a floating window's resize grab: the
+/// zero-duration long press on its resize handle. Named by
+/// the handle it sits on, read live from the windows in the
+/// host, with the handle's class as the fallback for a
+/// handle a window has already swapped out from under it.
+- (BOOL)isResizeGrabGesture:(UIGestureRecognizer *)gesture {
+    if (![gesture isKindOfClass:UILongPressGestureRecognizer.class] || !gesture.view) {
+        return NO;
+    }
+    if ([NSStringFromClass(gesture.view.class) isEqualToString:@"ResizeHandleView"]) {
+        return YES;
+    }
+    for (UIView *subview in self.subviews) {
+        DecoratedAppSceneViewController *decoratedVC = LCViewDelegate(subview);
+        if ([decoratedVC isKindOfClass:DecoratedAppSceneViewController.class]
+            && decoratedVC.resizeHandle == gesture.view) {
+            return YES;
+        }
+    }
+    return NO;
 }
 
 /// The claim's ground: anywhere inside a visible floating
@@ -350,8 +390,10 @@ static const CGFloat LCSplitDetentReach = 0.05;
 /// the top strip's blank ground beside the capsule and
 /// the resize corner are claimed like the body, while the
 /// buttons and the capsule's menu keep their press. The
-/// resize grab is a pan and shares the hand with the
-/// claim, as the top strip's drag does.
+/// resize corner stays claimed -- excluding it would reopen
+/// the desktop menu under that corner -- and instead the
+/// claim shares its hand with the resize grab (below), as
+/// it already does with the top strip's drag pan.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
     if (gestureRecognizer != self.windowLongPressClaim) return YES;
     CGPoint point = [touch locationInView:self];
@@ -375,16 +417,40 @@ static const CGFloat LCSplitDetentReach = 0.05;
     // still sees everything, and a pan still shares, so
     // holding the top strip and then dragging the window
     // keeps working now that the strip's blank ground is
-    // claimed too.
+    // claimed too. The one press it does share with is the
+    // resize grab, itself a zero-duration long press on the
+    // corner: unshared, this claim beginning at 0.32
+    // seconds cancelled a resize whose finger had rested on
+    // the corner before moving, and the corner then did
+    // nothing until the next touch. Sharing it lets both
+    // stand -- the claim keeps the desktop menu under the
+    // corner down, the grab keeps resizing -- and no other
+    // long press (the desktop menu's, a guest's that reaches
+    // this window) is let through by it.
     if (gestureRecognizer == self.windowLongPressClaim
         && otherGestureRecognizer != self.touchObserver
-        && ![otherGestureRecognizer isKindOfClass:UIPanGestureRecognizer.class]) {
+        && ![otherGestureRecognizer isKindOfClass:UIPanGestureRecognizer.class]
+        && ![self isResizeGrabGesture:otherGestureRecognizer]) {
         return NO;
     }
     return YES;
 }
 
 - (void)windowTouchObserved:(UIGestureRecognizer *)observer {
+    if (observer.state == UIGestureRecognizerStateEnded
+        || observer.state == UIGestureRecognizerStateCancelled
+        || observer.state == UIGestureRecognizerStateFailed) {
+        // A touch ended -- a window drag or resize among
+        // them, which publish nothing while they travel.
+        // Publish the rects as they stand at lift-off so the
+        // desktop menu gate is fresh for the next press
+        // without waiting on it; the drag/resize end refresh
+        // in Decorated then publishes the settled frame.
+        // Only a change actually publishes (the manager
+        // guards), so an ordinary tap costs a comparison.
+        [MultitaskDockManager.shared publishWindowCoverRectsNow];
+        return;
+    }
     if (observer.state != UIGestureRecognizerStateBegan) return;
     CGPoint point = [observer locationInView:self];
     // The desktop's menu gate reads the published window

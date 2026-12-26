@@ -5,6 +5,7 @@
 #import <LocalAuthentication/LocalAuthentication.h>
 #import "Localization.h"
 #include <notify.h>
+#import <objc/runtime.h>
 
 UIInterfaceOrientation LCOrientationLock = UIInterfaceOrientationUnknown;
 NSMutableArray<NSString*>* LCSupportedUrlSchemes = nil;
@@ -89,19 +90,187 @@ static BOOL LCNavViewIsOnScreen(UIView *view) {
     return !CGRectIsEmpty(frame) && CGRectIntersectsRect(frame, view.window.bounds);
 }
 
+static void LCScheduleGuestNavStateUpdate(void);
+
+/// In-page navigation appears no controller and begins no
+/// touch the host can route by: a link tap refreshed the
+/// published state before the navigation landed (canGoBack
+/// still false), nothing published after it, and the host
+/// kept claiming the left edge over a page that could go
+/// back -- the second level's back swipe went home instead.
+/// So every web view the evaluation meets is observed:
+/// canGoBack (and the gesture switch beside it) changing
+/// schedules the same coalesced publish every other door
+/// uses, and the host reads the new state synchronously at
+/// its next edge. No timer and no polling; a web view that
+/// never navigates never fires. Registration is main-thread
+/// only, as the evaluation that meets the web view is, and
+/// every step degrades to the old touch/appear publish
+/// rather than risking the guest: no WebKit class, no
+/// canGoBack, no safe observer removal (below), or an
+/// exception registering, and nothing is observed.
+static char LCGuestNavWebViewObservedKey;
+
+@interface LCGuestNavWebViewObserver : NSObject
++ (instancetype)shared;
+@end
+
+@implementation LCGuestNavWebViewObserver
++ (instancetype)shared {
+    static LCGuestNavWebViewObserver *observer;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ observer = [LCGuestNavWebViewObserver new]; });
+    return observer;
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
+                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
+                       context:(void *)context {
+    if (context != &LCGuestNavWebViewObservedKey) {
+        [super observeValueForKeyPath:keyPath ofObject:object
+                               change:change context:context];
+        return;
+    }
+    // Coalesced to the next runloop pass, as every publish
+    // is: the value is final by then, and nothing here
+    // evaluates a hierarchy inside WebKit's own update.
+    LCScheduleGuestNavStateUpdate();
+}
+@end
+
+/// Takes the observation off one web view, whatever of it
+/// landed. Each removal stands alone: a key that never
+/// registered throws on removal, and that must not leave
+/// the other key observing a dying web view.
+static void LCUnregisterGuestNavWebView(id webView) {
+    if (!objc_getAssociatedObject(webView, &LCGuestNavWebViewObservedKey)) return;
+    objc_setAssociatedObject(webView, &LCGuestNavWebViewObservedKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    LCGuestNavWebViewObserver *observer = LCGuestNavWebViewObserver.shared;
+    @try {
+        [webView removeObserver:observer forKeyPath:@"canGoBack"
+                        context:&LCGuestNavWebViewObservedKey];
+    } @catch (NSException *exception) { (void)exception; }
+    @try {
+        [webView removeObserver:observer
+                     forKeyPath:@"allowsBackForwardNavigationGestures"
+                        context:&LCGuestNavWebViewObservedKey];
+    } @catch (NSException *exception) { (void)exception; }
+}
+
+/// An observed object deallocating with its observers still
+/// registered is a crash in the guest, so observation is
+/// only ever taken where removal at dealloc is guaranteed:
+/// a dealloc of our own on the web view class itself --
+/// added where the class has none of its own (the original
+/// implementation then is the superclass's, called whole),
+/// exchanged where it has -- which unregisters first and
+/// then runs the original. A guest subclass's dealloc
+/// reaches it through super, still before NSObject's own
+/// observer check. Where even that cannot be installed,
+/// nothing is observed at all.
+static IMP LCGuestNavWebViewOriginalDealloc;
+
+static void LCGuestNavWebViewDealloc(id self, SEL _cmd) {
+    LCUnregisterGuestNavWebView(self);
+    if (LCGuestNavWebViewOriginalDealloc) {
+        ((void (*)(id, SEL))LCGuestNavWebViewOriginalDealloc)(self, _cmd);
+    }
+}
+
+static BOOL LCInstallGuestNavWebViewDeallocHook(Class webViewClass) {
+    static BOOL installed = NO;
+    if (installed) return YES;
+    Method deallocMethod = class_getInstanceMethod(webViewClass, @selector(dealloc));
+    if (!deallocMethod) return NO;
+    IMP original = method_getImplementation(deallocMethod);
+    if (!original) return NO;
+    unsigned int count = 0;
+    Method *methods = class_copyMethodList(webViewClass, &count);
+    BOOL ownDealloc = NO;
+    for (unsigned int i = 0; i < count; i++) {
+        if (method_getName(methods[i]) == @selector(dealloc)) ownDealloc = YES;
+    }
+    free(methods);
+    LCGuestNavWebViewOriginalDealloc = original;
+    BOOL ok;
+    if (ownDealloc) {
+        method_setImplementation(deallocMethod, (IMP)LCGuestNavWebViewDealloc);
+        ok = YES;
+    } else {
+        const char *types = method_getTypeEncoding(deallocMethod);
+        ok = class_addMethod(webViewClass, @selector(dealloc),
+                             (IMP)LCGuestNavWebViewDealloc,
+                             types ?: "v@:");
+    }
+    if (!ok) {
+        LCGuestNavWebViewOriginalDealloc = NULL;
+        return NO;
+    }
+    installed = YES;
+    return YES;
+}
+
+static void LCRegisterGuestNavWebView(UIView *view, Class webViewClass) {
+    // Only a guest in a multitasking window has an edge to
+    // answer for; a classic guest is never observed.
+    if (!NSUserDefaults.isLiveProcess) return;
+    if (objc_getAssociatedObject(view, &LCGuestNavWebViewObservedKey)) return;
+    if (![view respondsToSelector:@selector(canGoBack)]) return;
+    if (!LCInstallGuestNavWebViewDeallocHook(webViewClass)) return;
+    @try {
+        // Marked before registering, so the dealloc hook and
+        // the failure path below both know to unregister
+        // whatever of this landed.
+        objc_setAssociatedObject(view, &LCGuestNavWebViewObservedKey, @YES,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [view addObserver:LCGuestNavWebViewObserver.shared
+               forKeyPath:@"canGoBack" options:0
+                  context:&LCGuestNavWebViewObservedKey];
+        if ([view respondsToSelector:@selector(allowsBackForwardNavigationGestures)]) {
+            [view addObserver:LCGuestNavWebViewObserver.shared
+                   forKeyPath:@"allowsBackForwardNavigationGestures" options:0
+                      context:&LCGuestNavWebViewObservedKey];
+        }
+    } @catch (NSException *exception) {
+        LCUnregisterGuestNavWebView(view);
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest web view observation refused (%@); touch/appear publish stands",
+            exception.name]);
+    }
+}
+
 /// A visible web view that can go back *and* takes the edge gesture itself.
 /// WebKit is looked up by name so nothing here links it into guests that do
-/// not use it.
+/// not use it. Every web view met is registered for the
+/// canGoBack observation above, on screen or not -- one
+/// parked off to the side today is the visible page
+/// tomorrow, and its navigation then still has to publish;
+/// the evaluation itself still only counts it on screen.
 static BOOL LCNavWebViewCanGoBack(UIView *view, NSInteger depth) {
     if (!view || depth > 40 || view.hidden || view.alpha < 0.01) return NO;
     // Not dispatch_once: WebKit may only load when the app first shows a web
     // page, long after the first evaluation. Main thread only, as published.
     static Class webViewClass;
     if (!webViewClass) webViewClass = NSClassFromString(@"WKWebView");
-    if (webViewClass && [view isKindOfClass:webViewClass] && LCNavViewIsOnScreen(view)
-        && [[view valueForKey:@"canGoBack"] boolValue]
-        && [[view valueForKey:@"allowsBackForwardNavigationGestures"] boolValue]) {
-        return YES;
+    if (webViewClass && [view isKindOfClass:webViewClass]) {
+        LCRegisterGuestNavWebView(view, webViewClass);
+        BOOL canGoBack = NO;
+        BOOL gestures = NO;
+        @try {
+            canGoBack = [view respondsToSelector:@selector(canGoBack)]
+                && [[view valueForKey:@"canGoBack"] boolValue];
+            gestures = [view respondsToSelector:@selector(allowsBackForwardNavigationGestures)]
+                && [[view valueForKey:@"allowsBackForwardNavigationGestures"] boolValue];
+        } @catch (NSException *exception) {
+            // A web view that will not answer is no claim at
+            // all, never a crash in the guest for asking.
+            (void)exception;
+            canGoBack = NO;
+            gestures = NO;
+        }
+        if (canGoBack && gestures && LCNavViewIsOnScreen(view)) {
+            return YES;
+        }
     }
     for (UIView *subview in view.subviews) {
         if (LCNavWebViewCanGoBack(subview, depth + 1)) return YES;

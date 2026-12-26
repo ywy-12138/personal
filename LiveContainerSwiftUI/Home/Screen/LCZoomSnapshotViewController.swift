@@ -28,29 +28,6 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// The app whose desktop icon a system zoom presentation is currently
-/// standing in for, or nil. The zoom's source is a transparent stand-in
-/// at the icon's frame (the real icon is SwiftUI's and cannot be handed
-/// to UIKit), so without this the real icon stayed sitting on the desktop
-/// while its app grew out of it and shrank back into it — the one thing
-/// the system's own zoom never shows. The window sets it as it presents
-/// and clears it, only if it is still its own, as the presentation comes
-/// down; `HomeAppIcon` hides just the icon picture for it, name left
-/// standing, as iOS does.
-///
-/// Its own tiny object, not a published property on the dock manager:
-/// every desktop icon observes this, and observing the manager would
-/// force the whole multitask dock (hosting view on the stage, hosting
-/// controller, defaults and shake listeners) into existence on the
-/// desktop's first frame, then re-render every icon on any of the
-/// manager's published changes — a defaults write included.
-@objc(LCZoomHiddenIconState)
-final class LCZoomHiddenIconState: NSObject, ObservableObject {
-    @objc static let shared = LCZoomHiddenIconState()
-    @Published @objc var bundleId: String?
-    private override init() { super.init() }
-}
-
 /// The one guest-app cover, as SwiftUI state — the single truth for whether
 /// a guest is presented. This is the refactor that matters: the guest now
 /// goes through the very same SwiftUI presentation as Settings and an app's
@@ -217,8 +194,13 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// The entrance landed under that gesture; the settled report
     /// (scans, strips-only edges) waits for the gesture to settle.
     private var settledReportPending = false
-    /// The whole close swap — fresh picture standing, guest paused,
-    /// live scene and controls aside — already done at touch-down,
+    /// The whole close swap — fresh picture standing, live scene
+    /// and controls aside — already done at touch-down. The guest
+    /// pause is NOT part of it: it rides the swipe's began
+    /// (`onInteractionSwipeBegan`), so a finger that only taps the
+    /// edge never pauses the video. Swap and pause used to be one
+    /// call at touch-down, and every edge tap paused and resumed
+    /// the guest for nothing.
     /// before the swipe began. This is the structural half of the
     /// first-swipe jump: Settings' began changes nothing in the
     /// hierarchy the system anchors its dismissal on, while the
@@ -234,8 +216,8 @@ final class LCZoomSnapshotViewController: UIViewController {
     private var interactionArmed = false
     /// The standing gesture was let go past the commit line: it is
     /// closing, whatever the system makes of it. From the decision
-    /// itself (the driver's commit, before its synthetic drive
-    /// home and the ended after it) until the gesture settles, no
+    /// itself (the driver's commit, before the ended after it)
+    /// until the gesture settles, no
     /// path here may read it as a spring-back — a `viewDidAppear`
     /// from a dismissal the system bounced used to settle it as
     /// cancelled whole, resuming the guest, and the fallback then
@@ -267,6 +249,10 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// the strip carrying the gesture is in it, and hiding it would cancel the
     /// touch mid-swipe).
     @objc var onInteractionBegan: (() -> Void)?
+    /// The swipe itself began (past the driver's gate), after the
+    /// touch-down swap: the guest pause belongs here, never at
+    /// touch-down, so an edge tap does not pause the video.
+    @objc var onInteractionSwipeBegan: (() -> Void)?
     /// A finger landed on an edge strip, swipe or not: capture the close
     /// picture now, so a swipe's first moved frame does not pay for a
     /// synchronous remote-scene snapshot.
@@ -312,6 +298,7 @@ final class LCZoomSnapshotViewController: UIViewController {
                 LCNavLog("[LCNav] guest swap armed late, in began")
                 self.onInteractionBegan?()
             }
+            self.onInteractionSwipeBegan?()
         }
         mirror.onEdgeInteractionEnded = { [weak self] outcome, velocity in
             self?.interactionEnded(outcome: outcome, velocity: velocity)
@@ -321,7 +308,12 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
         mirror.onEdgeTouchBegan = { [weak self] in self?.edgeTouchBegan() }
         mirror.onEdgeTouchAbandoned = { [weak self] in self?.edgeTouchAbandoned() }
-        mirror.onEdgeInteractionHeld = { [weak self] scale in self?.edgeInteractionHeld(driverScale: scale) ?? false }
+        mirror.onEdgeInteractionHeld = { [weak self] scale, velocity in
+            self?.edgeInteractionHeld(driverScale: scale, peekVelocity: velocity) ?? false
+        }
+        mirror.onGuestPeekArmed = { [weak self] rect in
+            self?.standGuestPeek(sourceRect: rect) ?? false
+        }
         mirror.onEdgeHoldArmedMoved = { [weak self] _, rect in self?.noteHeldRect(rect) }
         mirror.onEdgeCrossPageClose = { [weak self] rect in self?.crossPageClose(from: rect) ?? false }
     }
@@ -331,11 +323,9 @@ final class LCZoomSnapshotViewController: UIViewController {
     }
 
     /// A finger on an edge: the fresh picture, then the whole swap,
-    /// now — see `interactionArmed`. The guest pauses here too, a
-    /// recognition gate earlier than it did; a tap resumes it on
-    /// release, and the strips already claimed this touch from the
-    /// guest either way, so no guest scroll is lost that was not
-    /// lost before. Mid-entrance the picture on screen is the
+    /// now — see `interactionArmed`. The guest does not pause
+    /// here; that is the swipe's began. Mid-entrance the picture
+    /// on screen is the
     /// opening snapshot and the capture declines; the swap still
     /// marks the interaction in flight, so the entrance finish
     /// defers under the finger instead of showing the live scene.
@@ -395,7 +385,53 @@ final class LCZoomSnapshotViewController: UIViewController {
         if let rect, rect.width > 8, rect.height > 8 { lastHeldRect = rect }
     }
 
-    private func edgeInteractionHeld(driverScale: CGFloat) -> Bool {
+    /// This cover's one child is the live window adopted into
+    /// it; the presented window by name is the same window, for
+    /// a cover whose adoption anything has since undone.
+    private var decoratedWindow: DecoratedAppSceneViewController? {
+        children.compactMap({ $0 as? DecoratedAppSceneViewController }).first
+            ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow()
+    }
+
+    /// A copy of this cover's own picture for the front card:
+    /// the scene is hidden under it and cannot be pictured
+    /// again, and the cover's picture itself is what the
+    /// system is still springing back, so neither can be lent
+    /// to a card. A copy of a snapshot view, taken in its own
+    /// bounds -- where the system has scaled this cover to
+    /// does not enter into it.
+    private var cardPictureCopy: UIView? {
+        let picture = snapshot?.snapshotView(afterScreenUpdates: false)
+        return (picture?.bounds.width ?? 0) >= 8
+            && (picture?.bounds.height ?? 0) >= 8 ? picture : nil
+    }
+
+    /// The pause just armed: stand this app's peek cards at
+    /// the haptic, uncommitted, for the drag to scrub and an
+    /// armed release to commit (`edgeInteractionHeld`). The
+    /// front window, its picture and the rect the hand holds
+    /// it at are named here, where they are known -- the
+    /// desktop's peek door knew none of them and centred the
+    /// newest card over a cover it never heard of. False,
+    /// nothing stood, while a teardown is already pending,
+    /// before the entrance lands, or with no window under
+    /// the cover: the release then raises the stack plain.
+    private func standGuestPeek(sourceRect: CGRect?) -> Bool {
+        guard !switcherTeardownPending, didPresent,
+              let decorated = decoratedWindow else {
+            LCNavLog("[LCNav] guest peek refused: pending=%@ presented=%@ window=%@",
+                     switcherTeardownPending ? "yes" : "no",
+                     didPresent ? "yes" : "no",
+                     decoratedWindow != nil ? "yes" : "no")
+            return false
+        }
+        return HomeAppSwitcher.showGuestPeek(front: decorated,
+                                             picture: cardPictureCopy,
+                                             sourceRect: sourceRect)
+    }
+
+    private func edgeInteractionHeld(driverScale: CGFloat,
+                                     peekVelocity: CGFloat) -> Bool {
         // Not `interactionUnsettled` besides: the driver's armed
         // flag is the pause's own record, and a settle that landed
         // between the pause and the lift (an appearance report, a
@@ -409,17 +445,15 @@ final class LCZoomSnapshotViewController: UIViewController {
                      interactionUnsettled ? "yes" : "no", didPresent ? "yes" : "no")
             return false
         }
-        // This cover's one child is the live window adopted into
-        // it; the presented window by name is the same window, for
-        // a cover whose adoption anything has since undone.
-        guard let decorated = children.compactMap({ $0 as? DecoratedAppSceneViewController }).first
-            ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow() else {
+        guard let decorated = decoratedWindow else {
             LCNavLog("[LCNav] guest hold refused: no window under the cover")
             return false
         }
-        let picture = snapshot?.snapshotView(afterScreenUpdates: false)
-        let cardPicture = (picture?.bounds.width ?? 0) >= 8 && (picture?.bounds.height ?? 0) >= 8
-            ? picture : nil
+        // Copied even where a peek stands carrying its own
+        // copy: only a commit that lands says which picture
+        // the card keeps, and a peek that somehow will not
+        // commit falls through to the plain show below.
+        let cardPicture = cardPictureCopy
         // This instant whole, cover mid-swipe and desktop around
         // it: static under the cards' blur, so the spring-back and
         // the teardown under them move nothing anybody can see.
@@ -428,24 +462,10 @@ final class LCZoomSnapshotViewController: UIViewController {
         // on device. The live desktop stands under the blur, and
         // the cover is hidden below in the cards' own transaction.
         let frozen: UIView? = nil
-        // Where the picture stands at this pause, read off the
-        // presentation layers first — what the render server is
-        // actually showing this instant, the transition container
-        // above the cover included — because an interactive
-        // dismissal may hold its transform there alone, where the
-        // model still reads as the full screen and the front card
-        // would shrink from a screen the hand already left. The
-        // model conversion stands behind it for a geometry the
-        // presentation walk will not swear to (a perspective
-        // transform, a sublayer transform), and anything
-        // implausible either way (a sliver, a rect past the
-        // window) is no geometry at all: the card takes the
-        // desktop's entrance instead of shrinking from nonsense.
-        // Said plainly: even the presentation rect is the last
-        // committed frame, and the frozen picture under the cards
-        // is the same instant, so the two agree — what neither
-        // can promise is the system's corner radius or shadow at
-        // that scale, which are the switcher's to match.
+        // Where the picture stands at this pause: the driver's
+        // own geometry from the last armed frame, whole. The
+        // presentation layers answered the full screen and the
+        // card shrank from full size — never asked.
         var sourceRect: CGRect? = lastHeldRect
         lastHeldRect = nil
         var rectOrigin = "driver-math"
@@ -472,7 +492,16 @@ final class LCZoomSnapshotViewController: UIViewController {
         switcherTeardownPending = true
         settlePoll?.cancel()
         settlePoll = nil
-        guard HomeAppSwitcher.show(front: decorated, picture: cardPicture,
+        // The peek this drag has been carrying since the haptic
+        // commits from where the hand left it, at the hand's
+        // own inward speed; only a pause with no peek standing
+        // (refused at the haptic) raises the stack here, from
+        // the held geometry, as before. Either way the
+        // quarantine and the settle poll below run whole --
+        // the cover is still standing under these cards.
+        let peekCommitted = mirror.guestPeekUp
+            && HomeAppSwitcher.commitPeek(velocity: peekVelocity)
+        guard peekCommitted || HomeAppSwitcher.show(front: decorated, picture: cardPicture,
                                    frozenBackdrop: frozen, sourceRect: sourceRect) else {
             switcherTeardownPending = false
             LCNavLog("[LCNav] guest hold refused: switcher would not show")
@@ -490,7 +519,8 @@ final class LCZoomSnapshotViewController: UIViewController {
         // guest under the forming card.
         decorated.lc_holdGuestBackgroundForSwitcher()
         HomeAppSwitcher.quarantineCover(coverAncestor.viewIfLoaded)
-        LCNavLog("[LCNav] guest hold: cards up, picture=%@ cover quarantined; waiting for the spring-back to settle",
+        LCNavLog("[LCNav] guest hold: cards up peek=%@, picture=%@ cover quarantined; waiting for the spring-back to settle",
+                 peekCommitted ? "committed" : "none",
                  cardPicture != nil ? "copied" : "MISSING")
         pollForSwitcherSettle(decorated: decorated,
                               deadline: Date().addingTimeInterval(0.9))
@@ -707,16 +737,11 @@ final class LCZoomSnapshotViewController: UIViewController {
     }
 
     /// A fresh capture put in place *before* it is needed — at
-    /// touch-down, and once at the prewarm after opening — hidden at
-    /// the back under the live window, laid out now. The close
-    /// gesture's began then only unhides it: no view is inserted or
-    /// removed in the event the system anchors its dismissal on, and
-    /// the picture's layer has been through an ordinary commit
-    /// instead of a same-event flush. This was the first swipe's
-    /// remaining structural difference worth the name — every swipe
-    /// swapped the hierarchy inside began, but the first did it with
-    /// a just-adopted window, a just-settled cache and cold caches
-    /// around it; now no swipe does it at all.
+    /// touch-down — resident at the back under the live window,
+    /// laid out now: no view is inserted or removed in the event
+    /// the system anchors its dismissal on, and the picture's
+    /// layer has been through an ordinary commit instead of a
+    /// same-event flush.
     @objc func prepareSnapshot(_ picture: UIView?) {
         guard let picture else { return }
         if picture !== snapshot {
@@ -735,11 +760,8 @@ final class LCZoomSnapshotViewController: UIViewController {
         if isViewLoaded { view.layoutIfNeeded() }
     }
 
-    /// The live window is back above the picture: the picture goes out of
-    /// the render tree instead of sitting full-screen under a running
-    /// guest for the presentation's whole life, composited every frame
-    /// for nothing. `updateSnapshot` shows it again the moment a close
-    /// begins, which is the only time it is ever seen.
+    /// Kept for the window's restore path; the picture is never
+    /// hidden any more (see `prepareSnapshot`).
     @objc func setSnapshotHidden(_ hidden: Bool) {
         // Deliberately never hidden any more (see `prepareSnapshot`):
         // the live window above it is opaque, so this costs one

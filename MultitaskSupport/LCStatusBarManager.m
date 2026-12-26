@@ -56,6 +56,70 @@ static BOOL LCStatusBarViewControllerRoute = NO;
 }
 @end
 
+/// The status bar's style, answered from the appearance
+/// chosen in Settings > Appearance -- white over Dark,
+/// black over Light, iOS itself on Automatic -- for every
+/// door the bar stands over: the desktop, a Settings or
+/// Sources cover, a maximized guest cover, the multitask
+/// window if it ever stands key. Left to the screens
+/// themselves it did not hold: the desktop draws in a dark
+/// SwiftUI environment over the wallpaper whatever is
+/// chosen, and SwiftUI reads that environment for the bar,
+/// so Light kept a white bar; a guest cover's controller
+/// answers the default style, which is the system's to
+/// resolve and not the chosen appearance's to name; the
+/// switcher's own controller names white outright. The
+/// chosen appearance already reaches every scene as a
+/// trait (SystemAppearance gives it to each scene, and
+/// removes the override on Automatic so iOS answers), so
+/// the key window's trait IS the choice resolved, and this
+/// controller only reads it back as a style. Substituted
+/// at the same effective-controller door as the switcher's
+/// hidden claim below, for the same reason: appearance
+/// belongs to the key window's hierarchy, and this is the
+/// one place that answers for desktop, cover and guest
+/// alike without touching any of their code. Where the
+/// private getter is missing nothing is substituted and
+/// the screens answer as they did -- AppRootView's
+/// preferred colour scheme still holds the main window.
+/// Host process only, as the hidden claim is. Cost: one
+/// exchanged method asked only when UIKit recomputes the
+/// bar, and one small controller resident.
+@interface LCStatusBarStyleViewController : UIViewController
++ (instancetype)shared;
+@end
+
+@implementation LCStatusBarStyleViewController
++ (instancetype)shared {
+    static LCStatusBarStyleViewController *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [LCStatusBarStyleViewController new]; });
+    return shared;
+}
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    UIWindow *keyWindow = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (window.isKeyWindow) {
+                keyWindow = window;
+                break;
+            }
+        }
+        if (keyWindow) break;
+    }
+    UIUserInterfaceStyle style = keyWindow
+        ? keyWindow.traitCollection.userInterfaceStyle
+        : UITraitCollection.current.userInterfaceStyle;
+    return style == UIUserInterfaceStyleDark
+        ? UIStatusBarStyleLightContent
+        : UIStatusBarStyleDarkContent;
+}
+- (UIStatusBarAnimation)preferredStatusBarUpdateAnimation {
+    return UIStatusBarAnimationFade;
+}
+@end
+
 /// Why the switcher does not fade the bar through the private
 /// override any more, said plainly. The override's animated
 /// setter exists -- `_setOverridingStatusBarHidden:
@@ -92,6 +156,7 @@ static BOOL LCStatusBarViewControllerRoute = NO;
 /// per frame, and one small controller resident.
 @interface UIViewController (LCStatusBarSwitcherClaim)
 - (UIViewController *)lc_effectiveStatusBarHiddenViewController;
+- (UIViewController *)lc_effectiveStatusBarStyleViewController;
 @end
 
 @implementation UIViewController (LCStatusBarSwitcherClaim)
@@ -103,7 +168,32 @@ static BOOL LCStatusBarViewControllerRoute = NO;
     // carries the system's own answer.
     return [self lc_effectiveStatusBarHiddenViewController];
 }
+- (UIViewController *)lc_effectiveStatusBarStyleViewController {
+    // Always the chosen appearance's answer (see
+    // LCStatusBarStyleViewController above): desktop, cover,
+    // guest and multitask window alike, so no door can keep
+    // a white bar in Light or a black one in Dark.
+    return LCStatusBarStyleViewController.shared;
+}
 @end
+
+/// Stands the style substitution up at load, before any
+/// scene asks who decides the bar: the desktop's first
+/// frame in Light must already answer black, not correct
+/// itself once the switcher or the status bar fix first
+/// asks. A missing private getter leaves the screens
+/// answering as they did, as the hidden claim's route does.
+static void LCInstallStatusBarStyleClaim(void) {
+    SEL original = NSSelectorFromString(@"_effectiveStatusBarStyleViewController");
+    Method system = class_getInstanceMethod(UIViewController.class, original);
+    Method ours = class_getInstanceMethod(UIViewController.class,
+                                          @selector(lc_effectiveStatusBarStyleViewController));
+    if (system && ours
+        && method_getImplementation(system)
+               != method_getImplementation(ours)) {
+        method_exchangeImplementations(system, ours);
+    }
+}
 
 @interface LCStatusBarManager ()
 + (BOOL)lc_applyOverrideWithFadeDuration:(NSTimeInterval)duration;
@@ -111,6 +201,10 @@ static BOOL LCStatusBarViewControllerRoute = NO;
 @end
 
 @implementation LCStatusBarManager
++ (void)load {
+    LCInstallStatusBarStyleClaim();
+}
+
 + (BOOL)lc_setOverridingStatusBarHidden:(BOOL)hidden {
     LCFixStatusBarHidden = hidden;
     // Unanimated, as it always was: bringing an app to front

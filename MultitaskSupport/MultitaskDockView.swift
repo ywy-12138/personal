@@ -1767,13 +1767,10 @@ struct AppIconView: View {
     @EnvironmentObject var dockManager: MultitaskDockManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage(LCAppearance.defaultsKey, store: LCUtils.appGroupUserDefault)
-    private var appearanceModeRawValue = LCAppearanceMode.automatic.rawValue
-
-    private var darkModeIcon: Bool {
-        LCAppearance.isDarkIcon(modeRawValue: appearanceModeRawValue,
-                                systemIsDark: colorScheme == .dark)
-    }
+    // The colour scheme is the chosen appearance itself
+    // (SystemAppearance gives it to the scene as a trait), so
+    // it alone answers and refreshes the icon variant.
+    private var darkModeIcon: Bool { colorScheme == .dark }
 
     private var iconSize: CGFloat {
         return dockManager.adaptiveIconSize
