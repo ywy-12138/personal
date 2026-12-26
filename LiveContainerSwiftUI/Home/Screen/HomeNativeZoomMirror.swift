@@ -57,13 +57,17 @@ enum HomeZoomAnimationSettings {
     /// iOS 27 reads position plus pause: the swipe must be
     /// this far in (share of the width) and then stop for
     /// `holdDuration` before multitasking locks.
-    static let defaultHoldLockShare: CGFloat = 0.25
+    /// About 3mm on a 402pt phone (~19pt), iOS's own
+    /// bottom-swipe reading: past this, a slow hand locks
+    /// multitasking and a fast one goes home; only a slow
+    /// release inside it springs back.
+    static let defaultHoldLockShare: CGFloat = 0.05
     static let defaultFollowRatio: CGFloat = 1.0
     static let deepCloseRange: ClosedRange<CGFloat> = 0.15...0.60
     static let flickTravelRange: ClosedRange<CGFloat> = 12...80
     static let flickVelocityRange: ClosedRange<CGFloat> = 0.50...2.50
     static let holdDurationRange: ClosedRange<CGFloat> = 0.05...0.50
-    static let holdLockShareRange: ClosedRange<CGFloat> = 0.10...0.50
+    static let holdLockShareRange: ClosedRange<CGFloat> = 0.01...0.50
     static let followRatioRange: ClosedRange<CGFloat> = 0.50...1.50
 
     struct Tuning {
@@ -112,15 +116,18 @@ enum HomeZoomAnimationSettings {
     static func migrateIfNeeded() {
         let store = UserDefaults.standard
         let version = store.integer(forKey: defaultsVersionKey)
-        guard version < 3 else { return }
+        guard version < 4 else { return }
         if version < 2 {
             store.removeObject(forKey: shrinkKey)
             store.removeObject(forKey: minimumScaleKey)
             store.removeObject(forKey: marginKey)
         }
-        store.removeObject(forKey: flickTravelKey)
-        store.removeObject(forKey: flickVelocityKey)
-        store.set(3, forKey: defaultsVersionKey)
+        if version < 3 {
+            store.removeObject(forKey: flickTravelKey)
+            store.removeObject(forKey: flickVelocityKey)
+        }
+        store.removeObject(forKey: holdLockShareKey)
+        store.set(4, forKey: defaultsVersionKey)
     }
 
     static var tuning: Tuning {
@@ -1347,12 +1354,11 @@ final class HomeNativeZoomMirror {
             namesCache[ObjectIdentifier(recognizer)] = found
             return found
         }
-        // Exact passes only: a loose match copies a bystander and
-        // marks this installed, stopping every later scan. No
-        // exact hit means the release fallback closes the cover
-        // animated, and the next touch scans again. Every hit is
-        // logged whole, so a device log says exactly what was
-        // copied and from where.
+        // Exact passes first, then the baseline's loose passes
+        // restored verbatim — exact-only left the guest's edges
+        // with no follow-finger at all on device (flash to the
+        // icon corner / spring-back), and the baseline scan is
+        // the one Settings was accepted with.
         func firstMatch(pass: String, tiers: ClosedRange<Int> = 0...2,
                         where matches: (UIGestureRecognizer) -> Bool) -> UIGestureRecognizer? {
             for index in tiers {
@@ -1373,6 +1379,19 @@ final class HomeNativeZoomMirror {
         }) { return hit }
         if let hit = firstMatch(pass: "exact-selector", where: {
             names($0).pairs.contains(where: { $0.selector.contains("handlepinch") && $0.targetClass.contains("dismiss") })
+        }) { return hit }
+        let looseTiers: ClosedRange<Int> =
+            (strips.isEmpty || presentationHasSettled) ? 0...2 : 0...0
+        if let hit = firstMatch(pass: "baseline-loose", tiers: looseTiers, where: { recognizer in
+            let found = names(recognizer)
+            return found.pairs.contains { pair in
+                pair.selector.contains("pinch")
+                    || pair.targetClass.contains("pinchdismiss")
+                    || found.className.contains("transformgesturerecognizer")
+            }
+        }) { return hit }
+        if let hit = firstMatch(pass: "baseline-pinch", tiers: looseTiers, where: {
+            $0 is UIPinchGestureRecognizer && !names($0).pairs.isEmpty
         }) { return hit }
         LCNavLog("[LCNav] pinch scan: nothing among %d recognizers",
               (0...2).reduce(0) { $0 + tier($1).count })
@@ -1912,19 +1931,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     var systemTargets: [(target: AnyObject, action: Selector)] = []
     /// Targets already joined, for dedup (see the mirror).
     var addedTargetKeys: Set<String> = []
-    /// Coordinate conversion frozen at began: the presented view
-    /// is the layer the system scales, so converting through it
-    /// live made every reported vector breathe with the shrink.
-    /// The affine basis is captured once, where the system
-    /// anchors, and every getter rides it for the whole swipe.
-    private weak var frozenCoordinateView: UIView?
-    private var frozenOrigin: CGPoint = .zero
-    private var frozenXAxis: CGPoint = CGPoint(x: 1, y: 0)
-    private var frozenYAxis: CGPoint = CGPoint(x: 0, y: 1)
-    /// What was actually reported, last 60ms: velocity is the
-    /// derivative of the reported scale/translation, so clamp
-    /// and follow are in the number the system is handed.
-    private var reportedSamples: [(time: TimeInterval, translation: CGPoint, scale: CGFloat)] = []
     private var diagFrameCounter = 0
 
     /// A committed release the hand did not carry far enough, being
@@ -2682,8 +2688,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let anchorX = anchorX(for: startEdge ?? .left, width: startWidth)
         reportedPoint = CGPoint(x: anchorX, y: point.y)
         samples = [(touch.timestamp, point)]
-        reportedSamples = [(touch.timestamp, .zero, 1)]
-        frozenCoordinateView = nil
         diagFrameCounter = 0
         hasBegun = false
         currentScale = 1
@@ -2845,19 +2849,13 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             scale: currentScale,
             anchorX: anchorX, anchorY: startPoint.y,
             width: width, height: height)
-        // Velocity is the derivative of what was reported, over
-        // the last 60ms: in the follow region that is exactly
-        // deltaX/dt*followRatio (and deltaY likewise), and at a
-        // clamp it is the picture's real speed, not the finger's.
-        reportedSamples.append((time, currentTranslation, currentScale))
-        reportedSamples.removeAll { time - $0.time > 0.06 }
-        if let last = reportedSamples.last, let first = reportedSamples.first,
-           last.time - first.time > 0.008 {
+        if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
+            let deltaX = last.point.x - first.point.x
+            let outward = edge == .left ? deltaX : -deltaX
             let dt = CGFloat(last.time - first.time)
-            currentVelocity = (last.scale - first.scale) / dt
-            currentTranslationVelocity = CGPoint(
-                x: (last.translation.x - first.translation.x) / dt,
-                y: (last.translation.y - first.translation.y) / dt)
+            currentVelocity = -((outward / dt) / width) * shrinkPerWidth
+            currentTranslationVelocity = CGPoint(x: deltaX / dt,
+                                                  y: (last.point.y - first.point.y) / dt)
         }
         if !hasBegun {
             guard state == .possible || state == .began || state == .changed else {
@@ -2869,7 +2867,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 return
             }
             hasBegun = true
-            freezeConversion()
             // The dismissal gives the presenting root back; the
             // one live blur layer is re-placed over it at the
             // hand's first move, where the setting allows, and
@@ -3074,6 +3071,44 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         if let point = point(of: touch) {
             latestPoint = point
         }
+        // Past the lock position (~3mm by default) there is
+        // no spring-back, as on iOS's bottom swipe: a fast
+        // hand goes home through the ordinary release below
+        // (forced flick), a slow one locks multitasking at
+        // the lift even if its pause was shorter than the
+        // dwell. Only a slow release inside the lock
+        // position springs back. Lowering the slider to 1%
+        // alone could never do this: a fast hand keeps
+        // re-anchoring the dwell and lifts before it fires.
+        var forceFlickClose = false
+        if hasBegun, holdEnabled, let window, let edge = startEdge {
+            let width = max(window.bounds.width, 320)
+            let travel = edge == .left ? latestPoint.x - startPoint.x
+                                       : startPoint.x - latestPoint.x
+            let deep = travel >= width * zoomTuning.deepCloseShare
+            let velocity = releaseDecisionVelocity(edge: edge, width: width,
+                                                   releasePoint: latestPoint,
+                                                   releaseTimestamp: touch.timestamp)
+            let flick = travel >= zoomTuning.flickTravelPoints
+                && decisionVelocity(velocity) <= -zoomTuning.flickVelocity
+            if travel >= width * zoomTuning.holdLockShare, !deep, !flick {
+                if decisionVelocity(velocity) <= -0.90 {
+                    forceFlickClose = true
+                } else {
+                    holdArmed = true
+                    armedScale = currentScale
+                    armedTravel = travel
+                    if commitHoldOnRelease(source: "ended-slow-lock") {
+                        hasBegun = false
+                        diagFlush("hold-release")
+                        clearTracking()
+                        releaseSystemPinchIfNeeded()
+                        return
+                    }
+                    holdArmed = false
+                }
+            }
+        }
         // `hasBegun` alone, never the recognizer's state besides: a state
         // the system had already moved on (failed, reset under the finger)
         // used to swallow the release whole, leaving the guest cover with
@@ -3117,14 +3152,14 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     releasePoint: latestPoint,
                     releaseTimestamp: touch.timestamp)
                 releaseVelocity = currentVelocity
-                reportedSamples.append((touch.timestamp, currentTranslation, currentScale))
-                reportedSamples.removeAll { touch.timestamp - $0.time > 0.06 }
-                if let last = reportedSamples.last, let first = reportedSamples.first,
+                samples.append((touch.timestamp, latestPoint))
+                samples.removeAll { touch.timestamp - $0.time > 0.06 }
+                if let last = samples.last, let first = samples.first,
                    last.time - first.time > 0.008 {
                     let dt = CGFloat(last.time - first.time)
                     currentTranslationVelocity = CGPoint(
-                        x: (last.translation.x - first.translation.x) / dt,
-                        y: (last.translation.y - first.translation.y) / dt)
+                        x: (last.point.x - first.point.x) / dt,
+                        y: (last.point.y - first.point.y) / dt)
                 }
                 // The one line between closing and springing back, and
                 // it is the hand's, not the system's: a swipe that
@@ -3143,7 +3178,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // up to a quarter second while the system watched a
                 // parked recognizer, and fast swipes sprang back.
                 let deep = travel >= width * zoomTuning.deepCloseShare
-                let committed = deep
+                let committed = deep || forceFlickClose
                     || (travel >= zoomTuning.flickTravelPoints
                         && decisionVelocity(currentVelocity) <= -zoomTuning.flickVelocity)
                 if committed {
@@ -3168,8 +3203,7 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                                  travel, currentScale)
                     } else {
                         onCommitted?()
-                        // No synthetic velocity: the system is
-                        // handed the hand's real release velocity.
+                        currentVelocity = min(currentVelocity, -2.5)
                         LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f tv=(%.0f,%.0f) decision=close-now",
                                  diagnosticLabel, edge == .left ? "left" : "right",
                                  travel, currentScale, currentVelocity,
@@ -3329,29 +3363,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// SwiftUI-hosted Settings/Sources view is vertically flipped, so returning
     /// the window-space y directly made the zoomed screen move opposite the
     /// finger vertically while horizontal movement stayed correct.
-    private func freezeConversion() {
-        guard let window, let view = coordinateView, view !== window else {
-            frozenCoordinateView = nil
-            return
-        }
-        frozenCoordinateView = view
-        frozenOrigin = window.convert(CGPoint.zero, to: view)
-        let xEnd = window.convert(CGPoint(x: 1, y: 0), to: view)
-        let yEnd = window.convert(CGPoint(x: 0, y: 1), to: view)
-        frozenXAxis = CGPoint(x: xEnd.x - frozenOrigin.x, y: xEnd.y - frozenOrigin.y)
-        frozenYAxis = CGPoint(x: yEnd.x - frozenOrigin.x, y: yEnd.y - frozenOrigin.y)
-    }
-
-    private func frozenVector(_ vector: CGPoint, in view: UIView) -> CGPoint? {
-        guard view === frozenCoordinateView else { return nil }
-        return CGPoint(x: frozenXAxis.x * vector.x + frozenYAxis.x * vector.y,
-                       y: frozenXAxis.y * vector.x + frozenYAxis.y * vector.y)
-    }
-
     private func translation(in view: UIView?) -> CGPoint {
         diagRecordGetter("translation", view: view)
         guard let window, let view, view !== window else { return currentTranslation }
-        if let frozen = frozenVector(currentTranslation, in: view) { return frozen }
         let origin = window.convert(CGPoint.zero, to: view)
         let moved = window.convert(currentTranslation, to: view)
         return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
@@ -3367,10 +3381,9 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     @objc func velocityInView(_ view: UIView?) -> CGPoint {
-        // The reported velocity, converted through the same
-        // frozen basis as the translation.
+        // The finger's own velocity, converted through the
+        // requested view like the translation is.
         guard let window, let view, view !== window else { return currentTranslationVelocity }
-        if let frozen = frozenVector(currentTranslationVelocity, in: view) { return frozen }
         let origin = window.convert(CGPoint.zero, to: view)
         let moved = window.convert(currentTranslationVelocity, to: view)
         return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
@@ -3391,9 +3404,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         diagRecordGetter("locationOfTouch", view: view)
         guard hasLocation, let window else { return super.location(ofTouch: touchIndex, in: view) }
         guard let view, view !== window else { return reportedPoint }
-        if let frozen = frozenVector(reportedPoint, in: view) {
-            return CGPoint(x: frozenOrigin.x + frozen.x, y: frozenOrigin.y + frozen.y)
-        }
         return window.convert(reportedPoint, to: view)
     }
 
@@ -3401,9 +3411,6 @@ private final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         diagRecordGetter("location", view: view)
         guard hasLocation, let window else { return super.location(in: view) }
         guard let view, view !== window else { return reportedPoint }
-        if let frozen = frozenVector(reportedPoint, in: view) {
-            return CGPoint(x: frozenOrigin.x + frozen.x, y: frozenOrigin.y + frozen.y)
-        }
         return window.convert(reportedPoint, to: view)
     }
 }

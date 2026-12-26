@@ -16,6 +16,7 @@ struct HomeSearchResult: View {
 
     @Environment(HomeScreenModel.self) private var model
     @State private var coverProbe = LCWindowCoverProbe()
+    @ObservedObject private var windowCover = LCWindowCoverState.shared
 
     var body: some View {
         Button(action: open) {
@@ -27,7 +28,7 @@ struct HomeSearchResult: View {
         .background { LCWindowCoverProbeView(probe: coverProbe) }
         .environment(\.colorScheme, .dark)
         .contextMenu {
-            if !coverProbe.isCoveredByVisibleWindow {
+            if windowCover.rects.isEmpty || !coverProbe.isCoveredByVisibleWindow {
                 HomeAppMenu(app: app, showsEditHomeScreen: false)
             }
         }

@@ -4520,7 +4520,10 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             // keeps travelling (every 12 points re-anchors and
             // re-times the dwell) or lifts well inside the
             // dwell, which cancels it whole.
-            let armingTravel = window.bounds.width * lockShare
+            // The desktop has no shrinking picture for
+            // feedback, so its lock position caps at 48pt
+            // whatever the slider says for in-app.
+            let armingTravel = min(window.bounds.width * lockShare, 48)
             if holdArmed {
                 // Armed and still down: the desktop stands still
                 // however far the hand travels, and only pulling

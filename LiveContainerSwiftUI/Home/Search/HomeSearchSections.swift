@@ -133,6 +133,7 @@ struct HomeSearchAppRow: View {
     @Environment(HomeScreenModel.self) private var model
     @Environment(\.prefersDarkAppIcons) private var darkModeIcon
     @State private var coverProbe = LCWindowCoverProbe()
+    @ObservedObject private var windowCover = LCWindowCoverState.shared
 
     var body: some View {
         Button(action: open) {
@@ -160,7 +161,7 @@ struct HomeSearchAppRow: View {
         .contentShape(.contextMenuPreview, .rect(cornerRadius: metrics.iconCornerRadius))
         .environment(\.colorScheme, .dark)
         .contextMenu {
-            if !coverProbe.isCoveredByVisibleWindow {
+            if windowCover.rects.isEmpty || !coverProbe.isCoveredByVisibleWindow {
                 HomeAppMenu(app: app, showsEditHomeScreen: false)
             }
         }

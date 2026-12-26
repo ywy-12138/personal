@@ -149,7 +149,7 @@ private struct ZoomAnimationSliders: View {
                        reading: String(format: "%.2fs", zoomHoldDuration))
             zoomSlider("zc.settings.appearance.zoomHoldLockShare".loc,
                        value: $zoomHoldLockShare,
-                       in: 0.10...0.50,
+                       in: 0.01...0.50,
                        step: 0.01,
                        reading: "\(Int((zoomHoldLockShare * 100).rounded()))%")
             zoomSlider("zc.settings.appearance.zoomFollowRatio".loc,

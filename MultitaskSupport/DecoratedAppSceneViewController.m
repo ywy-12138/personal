@@ -4016,20 +4016,39 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     for (UIView *subview in cover.view.subviews) {
         if (subview != self.view) subview.hidden = YES;
     }
-    [cover.view bringSubviewToFront:self.view];
     [self lc_logSwitch:@"shrink-in-cover begin"];
     self.isWindowFrameTransitioning = YES;
     self.appSceneVC.shouldSkipDebounceOnce = YES;
+    // The picture shrinks, not the live window: animating
+    // the live frame re-armed the guest's 50ms size-sync
+    // debounce every frame, so the window shrank first and
+    // its content jumped after — the stutter and reload
+    // look. A snapshot transform is the compositor's alone;
+    // the live frame lands once, under the picture, and
+    // the guest syncs its size exactly once.
+    UIView *picture = [self.view snapshotViewAfterScreenUpdates:NO];
+    CGRect fromFrame = self.view.frame;
+    picture.frame = fromFrame;
+    picture.clipsToBounds = YES;
+    [cover.view addSubview:picture];
+    self.view.hidden = YES;
+    self.view.frame = frame;
+    self.view.layer.borderWidth = 1;
+    self.view.layer.cornerRadius = LCWindowCornerRadius;
+    [self updateWindowCornerMask];
+    [self.view layoutIfNeeded];
+    [self layoutTrafficLightsAnimated:NO];
+    CGFloat scaleX = fromFrame.size.width > 0 ? frame.size.width / fromFrame.size.width : 1;
+    CGFloat scaleY = fromFrame.size.height > 0 ? frame.size.height / fromFrame.size.height : 1;
     [UIView animateWithDuration:0.3 delay:0
                         options:UIViewAnimationOptionCurveEaseOut
                      animations:^{
-        self.view.frame = frame;
-        self.view.layer.borderWidth = 1;
-        self.view.layer.cornerRadius = LCWindowCornerRadius;
-        [self updateWindowCornerMask];
-        [self.view layoutIfNeeded];
-        [self layoutTrafficLightsAnimated:NO];
+        picture.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+        picture.transform = CGAffineTransformMakeScale(scaleX, scaleY);
+        picture.layer.cornerRadius = LCWindowCornerRadius / MAX(scaleX, 0.01);
     } completion:^(BOOL finished) {
+        [picture removeFromSuperview];
+        self.view.hidden = NO;
         self.isWindowFrameTransitioning = NO;
         self.view.frame = frame;
         [self lc_logSwitch:finished ? @"shrink-in-cover landed" : @"shrink-in-cover interrupted"];
@@ -6337,6 +6356,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
         self.dragOriginSlot = 0;
         self.dragSnapSlot = -1;
+        // The window stands somewhere new: desktop items
+        // under it must re-judge their long-press menus.
+        [[MultitaskDockManager shared] refreshWindowVisibility];
     } else if (sender.state == UIGestureRecognizerStateCancelled || sender.state == UIGestureRecognizerStateFailed) {
         self.dragTranslation = CGPointMake(self.dragTranslation.x + finger.x - self.dragLastFingerLocation.x,
                                            self.dragTranslation.y + finger.y - self.dragLastFingerLocation.y);
@@ -6348,6 +6370,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self lc_settleFloatingWindowAfterDrag];
         self.dragOriginSlot = 0;
         self.dragSnapSlot = -1;
+        [[MultitaskDockManager shared] refreshWindowVisibility];
     }
 }
 
@@ -6452,6 +6475,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         || sender.state == UIGestureRecognizerStateCancelled
         || sender.state == UIGestureRecognizerStateFailed) {
         [self updateOriginalFrame];
+        [[MultitaskDockManager shared] refreshWindowVisibility];
         return;
     }
     if (sender.state != UIGestureRecognizerStateChanged) return;

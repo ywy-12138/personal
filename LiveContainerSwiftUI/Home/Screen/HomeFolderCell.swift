@@ -97,6 +97,7 @@ struct HomeFolderCell: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
     @State private var coverProbe = LCWindowCoverProbe()
+    @ObservedObject private var windowCover = LCWindowCoverState.shared
 
     /// The status dots (HomeIconDots): before a 1x1 folder's name,
     /// and centred under each place of a larger tile. Read in the
@@ -139,7 +140,7 @@ struct HomeFolderCell: View {
             .environment(\.colorScheme, .dark)
             .background { LCWindowCoverProbeView(probe: coverProbe) }
             .contextMenu {
-                if (!coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions),
+                if (windowCover.rects.isEmpty || !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions),
                    !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
                     HomeIconMenu(item: item, app: nil)
                 }

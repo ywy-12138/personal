@@ -34,6 +34,7 @@ struct HomeWidgetCell: View {
     /// The widget showing at the top of a stack.
     @State private var shownKind: HomeWidgetKind?
     @State private var coverProbe = LCWindowCoverProbe()
+    @ObservedObject private var windowCover = LCWindowCoverState.shared
 
     var body: some View {
         let kind = shownKind ?? widget.kinds.first ?? .calendar
@@ -46,7 +47,7 @@ struct HomeWidgetCell: View {
         .background { LCWindowCoverProbeView(probe: coverProbe) }
         .environment(\.colorScheme, .dark)
         .contextMenu {
-            if !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions {
+            if windowCover.rects.isEmpty || !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions {
                 HomeIconMenu(item: item, app: nil)
             }
         }

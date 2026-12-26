@@ -174,6 +174,18 @@ class AppInfoProvider {
 /// empty, so a press on the window over it opens nothing.
 /// No state is published from the probe and nothing redraws
 /// as pages scroll; the frame is only ever read at a press.
+/// The visible windows' rects as SwiftUI state, its own tiny
+/// object: desktop items observe this so their menu gate
+/// re-evaluates when a window moves over them. Observing the
+/// dock manager itself would drag the whole dock into
+/// existence on the desktop's first frame and re-render every
+/// icon on any of its published changes.
+final class LCWindowCoverState: ObservableObject {
+    static let shared = LCWindowCoverState()
+    @Published var rects: [CGRect] = []
+    private init() {}
+}
+
 final class LCWindowCoverProbe {
     weak var view: UIView?
 
@@ -1238,6 +1250,9 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
             let rects = self.currentVisibleWindowRects()
             if rects != self.visibleWindowRects {
                 self.visibleWindowRects = rects
+            }
+            if rects != LCWindowCoverState.shared.rects {
+                LCWindowCoverState.shared.rects = rects
             }
             // The green dot before a desktop name (HomeIconDots),
             // read on this same refresh — which already runs

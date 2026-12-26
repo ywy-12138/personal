@@ -54,6 +54,7 @@ struct HomeIconCell: View {
     /// This icon's place in the window, for the covered-by-a-
     /// window menu gate (see LCWindowCoverProbe).
     @State private var coverProbe = LCWindowCoverProbe()
+    @ObservedObject private var windowCover = LCWindowCoverState.shared
 
     /// The parallel-download queue job updating this exact app, while it
     /// downloads, waits or installs.
@@ -310,7 +311,7 @@ struct HomeIconCell: View {
     private var menuItems: some View {
         // Covered by a visible window: the press belongs to
         // the window, and this menu stays empty.
-        if (!coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions),
+        if (windowCover.rects.isEmpty || !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions),
            !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
             HomeIconMenu(item: item, app: app, isRecent: isRecent)
                 .environment(model)
