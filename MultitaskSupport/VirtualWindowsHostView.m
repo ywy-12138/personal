@@ -315,8 +315,9 @@ static const CGFloat LCSplitDetentReach = 0.05;
     // a context menu's own press does and cancels the touch
     // in the view, so the menu under the window never opens.
     // It receives only touches inside a floating window's
-    // body (shouldReceive below): the top strip and capsule
-    // keep their drag and menu, the resize corner keeps its
+    // body and the top strip's blank ground beside the
+    // capsule (shouldReceive below): the capsule keeps its
+    // buttons and menu, the resize corner keeps its
     // grab, a maximized or split window is never claimed
     // (the desktop is not under it, and the guest's own long
     // press is its), and touches inside the guest scene go
@@ -339,7 +340,12 @@ static const CGFloat LCSplitDetentReach = 0.05;
 }
 
 /// The claim's ground: inside a visible floating window,
-/// below its top strip, clear of its resize corner.
+/// clear of its resize corner, and in the top strip only
+/// right of the capsule's ground — the expanded capsule
+/// stands at x=12, 80 wide, with 22 of right slop, so
+/// 128 from the window's leading edge keeps every button
+/// and its overshoot room out of the claim while the
+/// strip's blank remainder is claimed like the body.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
     if (gestureRecognizer != self.windowLongPressClaim) return YES;
     CGPoint point = [touch locationInView:self];
@@ -350,7 +356,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
         if (![decoratedVC isKindOfClass:DecoratedAppSceneViewController.class]) continue;
         if (decoratedVC.isMaximized || decoratedVC.snapSlot != 0) return NO;
         CGRect frame = subview.frame;
-        if (point.y < frame.origin.y + 44) return NO;
+        if (point.y < frame.origin.y + 44 && point.x < frame.origin.x + 128) return NO;
         if (point.x > CGRectGetMaxX(frame) - 50 && point.y > CGRectGetMaxY(frame) - 50) return NO;
         return YES;
     }
@@ -358,11 +364,16 @@ static const CGFloat LCSplitDetentReach = 0.05;
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    // The claim never shares its hand — sharing it with the
-    // desktop menu's press is the leak it exists to stop.
-    // The touch observer beside it still sees everything.
+    // The claim never shares its hand with another press —
+    // sharing it with the desktop menu's press is the leak
+    // it exists to stop. The touch observer beside it
+    // still sees everything, and a pan still shares, so
+    // holding the top strip and then dragging the window
+    // keeps working now that the strip's blank ground is
+    // claimed too.
     if (gestureRecognizer == self.windowLongPressClaim
-        && otherGestureRecognizer != self.touchObserver) {
+        && otherGestureRecognizer != self.touchObserver
+        && ![otherGestureRecognizer isKindOfClass:UIPanGestureRecognizer.class]) {
         return NO;
     }
     return YES;

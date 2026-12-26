@@ -3507,9 +3507,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self.view.superview bringSubviewToFront:self.view];
     [self refreshSplitDivider];
     self.isWindowFrameTransitioning = YES;
-    // The resize sync inside the animation, not debounced into it
-    // (see maximizeWindow).
-    self.appSceneVC.shouldSkipDebounceOnce = YES;
+    // Official LiveContainer shape: animate the live
+    // frame and let the guest's size follow through the
+    // ordinary debounced sync. Telling it the final size
+    // up front and suppressing the rest left content and
+    // window disagreeing for the whole flight.
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.frame = frame;
         self.view.layer.borderWidth = 1;
@@ -3517,18 +3519,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.resizeHandle.alpha = 1;
         [self updateWindowCornerMask];
         [self.view layoutIfNeeded];
-        // Guest told its size once, above; no second
-        // debounced sync mid-flight or after landing.
-        self.appSceneVC.frameSyncSuppressed = YES;
         [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
-        // Unconditional: however the animation ended, the
-        // transition is over and the final frame stands.
+        // However the animation ended, the transition is
+        // over; the frame the animation left stands, with
+        // no unanimated rewrite over it.
         self.isWindowFrameTransitioning = NO;
-        self.appSceneVC.frameSyncSuppressed = NO;
-        self.appSceneVC.shouldSkipDebounceOnce = YES;
-
-        self.view.frame = [self lc_clampedFloatingFrame:frame];
         [self updateLightsVisibility];
         [self updateOriginalFrame];
         __weak typeof(self) weakSelf = self;
@@ -4031,15 +4027,14 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
     [self lc_logSwitch:@"shrink-in-cover begin"];
     self.isWindowFrameTransitioning = YES;
-    self.appSceneVC.shouldSkipDebounceOnce = YES;
     // Official LiveContainer way: animate the live window
-    // frame, tell the guest its size inside the animation
-    // (updateSettings + layoutIfNeeded), debounce skipped
-    // once above so the sync is not a 50ms-late jump. No
+    // frame 0.3s EaseInOut, updateSettings + layoutIfNeeded
+    // inside the animation, and let the guest's size
+    // follow through the ordinary debounced sync. No
     // snapshot: a non-uniform snapshot transform stretches.
     __weak typeof(self) weakSelf = self;
     [UIView animateWithDuration:0.3 delay:0
-                        options:UIViewAnimationOptionCurveEaseOut
+                        options:UIViewAnimationOptionCurveEaseInOut
                      animations:^{
         self.view.frame = frame;
         self.view.layer.borderWidth = 1;
@@ -4049,16 +4044,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
         [self.view layoutIfNeeded];
-        // Guest told its size once, above; no second
-        // debounced sync mid-flight or after landing.
-        self.appSceneVC.frameSyncSuppressed = YES;
         [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
         self.isWindowFrameTransitioning = NO;
-        self.appSceneVC.frameSyncSuppressed = NO;
-        self.appSceneVC.shouldSkipDebounceOnce = YES;
-
-        self.view.frame = frame;
         [self lc_logSwitch:finished ? @"shrink-in-cover landed" : @"shrink-in-cover interrupted"];
         if (completion) completion();
     }];
@@ -4781,7 +4769,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self lc_cleanupZoomGoesHome:NO forCover:vc caller:@"dismiss staying"];
         vc.view.hidden = YES;
         [vc dismissZoomAnimated:NO completion:nil];
-        self.appSceneVC.shouldSkipDebounceOnce = YES;
         if (completion) completion();
         [self lc_logSwitch:@"dismiss staying placed"];
         return;
@@ -5731,18 +5718,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self refreshSplitDivider];
         __weak typeof(self) weakSelf = self;
         self.isWindowFrameTransitioning = YES;
-        // The guest told its new size inside the animation, not 50ms
-        // into it. On the hosting-controller path the settings write
-        // below only sets the content view to the scene's old frame;
-        // the real resize is the layout callback's frame sync, and
-        // debounced it landed a twentieth of a second into a 0.3s
-        // animation as one unanimated jump of the whole guest —
-        // the visible hitch in the middle of every switch. Skipping
-        // the debounce once runs that sync from layoutIfNeeded
-        // inside the animation block, so the guest's frame animates
-        // with the window's.
-        self.appSceneVC.shouldSkipDebounceOnce = YES;
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        // Official LiveContainer shape: live frame animated
+        // 0.3s EaseInOut, updateSettings + layoutIfNeeded
+        // inside the animation, guest size following
+        // through the ordinary debounced sync.
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.view.frame = newFrame;
             self.view.layer.borderWidth = 1;
             self.view.layer.cornerRadius = LCWindowCornerRadius;
@@ -5752,23 +5732,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                 [weakSelf applyWindowedInsetsToSettings:settings];
             }];
             [self.view layoutIfNeeded];
-            // Guest told its size once, above; no second
-            // debounced sync mid-flight or after landing.
-            self.appSceneVC.frameSyncSuppressed = YES;
             [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
-            // Unconditional clear, and the settled frame
-            // written back over anything a settings sync
-            // tried to place mid-flight.
             self.isWindowFrameTransitioning = NO;
-            self.appSceneVC.frameSyncSuppressed = NO;
-            self.appSceneVC.shouldSkipDebounceOnce = YES;
-
-            if (self.isMaximized) {
-                CGRect hostBounds = self.view.superview.bounds;
-                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
-            } else if (self.snapSlot == 0) {
-                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+            if (!self.isMaximized && self.snapSlot == 0) {
                 [self updateOriginalFrame];
             }
             [self updateLightsVisibility];
@@ -5786,10 +5753,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [self updateOriginalFrame];
         }
         self.isWindowFrameTransitioning = YES;
-        // As shrinking above: the resize sync inside the animation,
-        // never a debounced jump 50ms into it.
-        self.appSceneVC.shouldSkipDebounceOnce = YES;
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        // As shrinking above: official shape, guest size
+        // following through the debounced sync.
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.isMaximized = YES;
             [self setLightsExpanded:NO animated:NO];
             [self updateVerticalConstraints];
@@ -5806,23 +5772,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             }];
 
             [self.view layoutIfNeeded];
-            // Guest told its size once, above; no second
-            // debounced sync mid-flight or after landing.
-            self.appSceneVC.frameSyncSuppressed = YES;
             [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
-            // Unconditional clear, and the settled frame
-            // written back over anything a settings sync
-            // tried to place mid-flight.
             self.isWindowFrameTransitioning = NO;
-            self.appSceneVC.frameSyncSuppressed = NO;
-            self.appSceneVC.shouldSkipDebounceOnce = YES;
-
-            if (self.isMaximized) {
-                CGRect hostBounds = self.view.superview.bounds;
-                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
-            } else if (self.snapSlot == 0) {
-                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+            if (!self.isMaximized && self.snapSlot == 0) {
                 [self updateOriginalFrame];
             }
             [self updateLightsVisibility];
@@ -6561,7 +6514,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self.view layoutIfNeeded];
     void (^changes)(void) = ^{
         if (self.isMaximized) {
-            self.appSceneVC.shouldSkipDebounceOnce = YES;
             __weak typeof(self) weakSelf = self;
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
                 [weakSelf updateMaximizedFrameWithSettings:settings];

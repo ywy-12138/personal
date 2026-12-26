@@ -25,13 +25,22 @@ struct HomeWallpaper: View {
             // desktop reads by geometry under the window —
             // does not start edit mode, while a press on bare
             // wallpaper beside the window still does.
-            .gesture(
+            // Simultaneous, never exclusive: the sequenced
+            // zero-distance drag used to claim every touch on
+            // bare wallpaper at finger-down, so the paging
+            // scroll view behind it never received a swipe
+            // that started between icons. Moving past the
+            // long press's 10pt allowance fails it and the
+            // swipe pages as it should.
+            .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.5, maximumDistance: 10)
                     .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                     .onChanged { value in
                         guard case .second(true, let drag?) = value, !longPressFired else { return }
                         longPressFired = true
-                        guard !MultitaskDockManager.shared.isPointCoveredByVisibleWindow(drag.location) else { return }
+                        let covered = MultitaskDockManager.shared.isPointCoveredByVisibleWindow(drag.location)
+                        LCNavLog("[LCNav] wallpaper long press at %.0f,%.0f covered=%d", drag.location.x, drag.location.y, covered ? 1 : 0)
+                        guard !covered else { return }
                         model.beginEditing()
                     }
                     .onEnded { _ in longPressFired = false }
