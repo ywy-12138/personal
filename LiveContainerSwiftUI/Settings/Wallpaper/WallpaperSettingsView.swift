@@ -6,7 +6,7 @@
 import SwiftUI
 
 /// Settings > Wallpaper: the Home Screen's wallpaper, with a way to choose a
-/// photo for it, dim it, or go back to the halo zContainer comes with.
+/// photo for it, dim it, or go back to the halo Ncontainer comes with.
 struct WallpaperSettingsView: View {
     @Environment(WallpaperStore.self) private var wallpaper
     @State private var isChoosing = false
@@ -23,24 +23,24 @@ struct WallpaperSettingsView: View {
             }
 
             Section {
-                Button("zc.settings.wallpaper.choose".loc, action: choose)
+                Button("nc.settings.wallpaper.choose".loc, action: choose)
                     .disabled(wallpaper.isPreparing)
                 if hasPhoto {
-                    Toggle("zc.settings.wallpaper.dim".loc, isOn: $wallpaper.dimsInDarkMode)
+                    Toggle("nc.settings.wallpaper.dim".loc, isOn: $wallpaper.dimsInDarkMode)
                 }
             } footer: {
                 if hasPhoto {
-                    Text("zc.settings.wallpaper.dimFooter".loc)
+                    Text("nc.settings.wallpaper.dimFooter".loc)
                 }
             }
 
             if hasPhoto {
                 Section {
-                    Button("zc.settings.wallpaper.useDefault".loc, action: wallpaper.useDefault)
+                    Button("nc.settings.wallpaper.useDefault".loc, action: wallpaper.useDefault)
                 }
             }
         }
-        .navigationTitle("zc.settings.wallpaper".loc)
+        .navigationTitle("nc.settings.wallpaper".loc)
         .navigationBarTitleDisplayMode(.inline)
         .animation(.default, value: hasPhoto)
         .wallpaperPicker(isPresented: $isChoosing)

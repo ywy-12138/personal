@@ -16,7 +16,7 @@ struct CertificateValidityLabel: View {
     var body: some View {
         switch validity {
         case .unknown:
-            Text("zc.settings.certificate.notChecked".loc)
+            Text("nc.settings.certificate.notChecked".loc)
                 .foregroundStyle(.secondary)
         case .checking:
             ProgressView()
@@ -27,7 +27,7 @@ struct CertificateValidityLabel: View {
         case .revoked:
             answer("lc.jitlessDiag.certificateRevoked".loc, systemImage: "xmark.seal.fill", color: .red)
         case .unavailable:
-            answer("zc.settings.certificate.couldNotCheck".loc, systemImage: "questionmark.circle", color: .secondary)
+            answer("nc.settings.certificate.couldNotCheck".loc, systemImage: "questionmark.circle", color: .secondary)
         }
     }
 

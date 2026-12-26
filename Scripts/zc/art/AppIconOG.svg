@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <title>zContainer</title>
+  <title>Ncontainer</title>
   <!--
-    zContainer's first icon, OG in Settings > Home Screen (render-icon.sh).
+    Ncontainer's first icon, OG in Settings > Home Screen (render-icon.sh).
     A full-bleed square: iOS masks it to its own shape, so no corners are drawn.
     The original colors: #161616 behind #DB2C99.
   -->

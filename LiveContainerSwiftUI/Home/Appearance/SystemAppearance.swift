@@ -5,8 +5,8 @@
 
 import SwiftUI
 
-/// Whether zContainer is in Dark Mode: as iOS is, or as chosen in Settings >
-/// Appearance, which this gives every one of zContainer's scenes through the
+/// Whether Ncontainer is in Dark Mode: as iOS is, or as chosen in Settings >
+/// Appearance, which this gives every one of Ncontainer's scenes through the
 /// system's own trait overrides -- Automatic removes the override whole, so
 /// iOS itself answers. No window carries an override of ours any more (the
 /// main window stood dark over the wallpaper until 2026-12-21, which is
@@ -23,11 +23,11 @@ import SwiftUI
 @MainActor
 @Observable
 final class SystemAppearance {
-    /// Whether Dark Mode is on, for zContainer.
+    /// Whether Dark Mode is on, for Ncontainer.
     private(set) var isDark = UITraitCollection.current.userInterfaceStyle == .dark
 
     /// The scene whose appearance this follows. When it disconnects, which
-    /// on iPad can happen while zContainer is in the background, the main
+    /// on iPad can happen while Ncontainer is in the background, the main
     /// window's next scene takes over.
     @ObservationIgnored private weak var followedScene: UIWindowScene?
     @ObservationIgnored private var registration: (any UITraitChangeRegistration)?
@@ -47,7 +47,7 @@ final class SystemAppearance {
         }
     }
 
-    /// Follows the appearance of the scene zContainer's main window shows in,
+    /// Follows the appearance of the scene Ncontainer's main window shows in,
     /// from now on, in place of the one it followed before. Calling it again
     /// for the same scene only reads the appearance afresh.
     func follow(_ scene: UIWindowScene) {
@@ -65,7 +65,7 @@ final class SystemAppearance {
         }
     }
 
-    /// Gives every one of zContainer's scenes the appearance chosen in Settings.
+    /// Gives every one of Ncontainer's scenes the appearance chosen in Settings.
     func choose(_ appearance: AppAppearance) {
         chosen = appearance
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {

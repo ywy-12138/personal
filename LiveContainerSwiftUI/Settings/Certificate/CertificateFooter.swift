@@ -15,14 +15,14 @@ struct CertificateFooter: View {
             Text(note)
 
             if case .unavailable(let reason) = certificate.validity {
-                Text("zc.settings.certificate.couldNotCheckReason %@".localizeWithFormat(reason))
+                Text("nc.settings.certificate.couldNotCheckReason %@".localizeWithFormat(reason))
             }
         }
     }
 
     private var note: String {
         certificate.hasCertificate
-            ? "zc.settings.certificate.footerImported".loc
+            ? "nc.settings.certificate.footerImported".loc
             : "lc.settings.jitLessCertificateDesc".loc
     }
 }

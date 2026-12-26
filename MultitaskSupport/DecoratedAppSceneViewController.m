@@ -3,7 +3,7 @@
 CGFloat LCSplitRatio = 0.5;
 
 /// A window's outer view. Beyond UIStackView's job it owns
-/// the window's chrome ground, as zContainer's window view
+/// the window's chrome ground, as Ncontainer's window view
 /// owns its strip and capsule: the drag strip along the top
 /// edge, the traffic-light capsule floating over its leading
 /// end, and the resize handle's reach past the bottom-right
@@ -190,7 +190,7 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// The traffic-light capsule's container. The dots are small and
 /// close together, so it takes touches a little past its edges, and
 /// while expanded gives a touch to the nearest button rather than
-/// leaving each button only its own small square (as zContainer's
+/// leaving each button only its own small square (as Ncontainer's
 /// capsule does). While closed the buttons are disabled and the
 /// capsule as a whole takes the tap that expands it.
 @implementation LCTrafficLightsView
@@ -401,13 +401,13 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
     [MultitaskDockManager.shared addRunningApp:windowName appUUID:dataUUID view:self.view];
 
-    // The traffic-light capsule, zContainer style: a Liquid Glass
+    // The traffic-light capsule, Ncontainer style: a Liquid Glass
     // capsule holding the red/yellow/green dots. Closed it is a
     // small 41x22 capsule with three muted 6pt dots; a tap opens
     // it to 80x32 with three bright 18pt buttons (close /
-    // minimize / full screen, zContainer's phone metrics). It
+    // minimize / full screen, Ncontainer's phone metrics). It
     // floats over the content and takes no layout space. Before
-    // iOS 26 the capsule is a thin material blur, as zContainer
+    // iOS 26 the capsule is a thin material blur, as Ncontainer
     // falls back.
     LCTrafficLightsView *lightsView = [[LCTrafficLightsView alloc] initWithFrame:CGRectMake(0, 0, 41, 22)];
     // The faintest tint: fully clear views do not claim
@@ -439,7 +439,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
     self.lightsGlassView = lightsGlassView;
     [lightsView addSubview:lightsGlassView];
-    // Muted while closed, bright while open: zContainer's iPadOS
+    // Muted while closed, bright while open: Ncontainer's iPadOS
     // colours, in close/minimize/full-screen order.
     NSArray<UIColor *> *mutedColors = @[
         [UIColor colorWithRed:0.878 green:0.451 blue:0.400 alpha:1],
@@ -511,7 +511,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     lightsTap.delaysTouchesEnded = NO;
     self.lightsTapGesture = lightsTap;
     [lightsView addGestureRecognizer:lightsTap];
-    // A long press shows the window menu, as in zContainer; there
+    // A long press shows the window menu, as in Ncontainer; there
     // is no separate chevron button any more. One recognition
     // of the press in every window state: this long press,
     // which opens the menu as a system control menu with no
@@ -820,7 +820,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 - (void)setupDecoratedView {
     BOOL isLandscape = UIInterfaceOrientationIsLandscape(UIApp.statusBarOrientation);
-    // The small window as measured in zContainer on a
+    // The small window as measured in Ncontainer on a
     // 402x874 phone: 320x467 — the 423 of guest under the
     // 44 drag strip — sitting a little left of and above
     // centre, its top at 192.7. Landscape transposes the

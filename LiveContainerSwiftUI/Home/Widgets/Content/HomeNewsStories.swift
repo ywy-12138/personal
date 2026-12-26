@@ -9,7 +9,7 @@ import SwiftUI
 /// The stories the News widget shows: today's top stories for the country
 /// the device is set to, in its language where the country has an edition in
 /// it and otherwise in the country's own, from Google News' top stories feed,
-/// as Apple News isn't something zContainer can read. Each has its headline,
+/// as Apple News isn't something Ncontainer can read. Each has its headline,
 /// where it's from and when it was published. They're fetched when a News
 /// widget shows and the ones it has are more than half an hour old, and kept
 /// in Caches, so the widget shows the last ones straight away.

@@ -1,7 +1,7 @@
 #import "LCHomeButtonPlacement.h"
 #import "../../LiveContainer/utils.h"
 
-// Where the place is saved, in zContainer's own defaults.
+// Where the place is saved, in Ncontainer's own defaults.
 static NSString * const LCHomeButtonPlacementKey = @"ZCHomeButtonPlacement";
 // How many times closer to the top or bottom than to a side a point must be
 // for the button to rest against the top or bottom.

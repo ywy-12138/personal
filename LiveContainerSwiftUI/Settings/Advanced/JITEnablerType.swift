@@ -60,7 +60,7 @@ enum JITEnablerType: Int, CaseIterable, Identifiable {
         }
     }
 
-    /// Whether zContainer reaches the tool at an address typed into Settings.
+    /// Whether Ncontainer reaches the tool at an address typed into Settings.
     var needsServerAddress: Bool {
         self == .SideJITServer || self == .JITStreamerEBLegacy
     }

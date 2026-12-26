@@ -355,7 +355,7 @@ extension HomeScreenModel {
         }
     }
 
-    /// Page dragging uses zContainer's original delayed-reflow state machine.
+    /// Page dragging uses Ncontainer's original delayed-reflow state machine.
     /// The crucial difference from the Dock is NOT the hit rectangle: an
     /// immediate page `move(to:)` changes the target centres before the hover
     /// can arm, so the next drag event misses and reflows again. The Dock only
@@ -397,7 +397,7 @@ extension HomeScreenModel {
             return
         }
         // Only remember where the finger is, for the drop. Reflow stays on
-        // zContainer's delayed schedule: moving the preview here made the icon
+        // Ncontainer's delayed schedule: moving the preview here made the icon
         // under the finger step aside on the very next touch move, so the
         // merge hover could never arm and every pass-by pushed icons around.
         drag.place = place
@@ -1337,7 +1337,7 @@ extension HomeScreenModel {
 
     /// The question asked before an app is deleted.
     var removalTitle: String {
-        "zc.home.deleteTitle %@".localizeWithFormat(pendingRemoval?.displayName ?? "")
+        "nc.home.deleteTitle %@".localizeWithFormat(pendingRemoval?.displayName ?? "")
     }
 
     /// Deletes an app, and its data unless the person chose to keep it.
@@ -1363,7 +1363,7 @@ extension HomeScreenModel {
     /// The question asked before a folder is taken apart.
     var dissolveFolderTitle: String {
         let name = pendingFolderRemoval.flatMap { layout.folders[$0]?.name } ?? ""
-        return "zc.home.dissolveTitle %@".localizeWithFormat(name)
+        return "nc.home.dissolveTitle %@".localizeWithFormat(name)
     }
 
     /// Takes the folder apart, its apps back on the Home Screen.

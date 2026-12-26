@@ -23,4 +23,4 @@ ENABLE_DEBUG_DYLIB = NO
 // as it does for Xcode's own Simulator builds; the code signature itself stays
 // plain ad hoc, since the Mac refuses one with iOS entitlements. They hold
 // get-task-allow, so LiveContainer doesn't warn that it isn't a development build.
-OTHER_LDFLAGS = $(inherited) -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker $(SRCROOT)/Scripts/simulator/zContainer.entitlements
+OTHER_LDFLAGS = $(inherited) -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker $(SRCROOT)/Scripts/simulator/Ncontainer.entitlements

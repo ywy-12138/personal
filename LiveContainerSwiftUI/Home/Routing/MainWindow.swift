@@ -5,11 +5,11 @@
 
 import UIKit
 
-/// Finds zContainer's main window, the one showing the Home Screen, for the
+/// Finds Ncontainer's main window, the one showing the Home Screen, for the
 /// code that adds views to it or presents over it: multitasking's virtual
 /// windows and their dock, and app windows launched from Objective-C. On iPad
 /// several scenes can be connected at once, such as an app's own window or a
-/// second zContainer window about to close, so the first connected scene could
+/// second Ncontainer window about to close, so the first connected scene could
 /// be any of them. HomeRouter records the scene it accepts as the main window.
 @objc final class MainWindow: NSObject {
     /// The scene HomeRouter accepted as the main window, until it disconnects.

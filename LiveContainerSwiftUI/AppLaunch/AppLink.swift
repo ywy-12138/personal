@@ -20,7 +20,7 @@ enum AppLink: Equatable {
     case install(String)
 
     /// Launches the app installed in the folder `bundleName`, from
-    /// `zcontainer://livecontainer-launch?bundle-name=<folder>`. The link may
+    /// `ncontainer://livecontainer-launch?bundle-name=<folder>`. The link may
     /// also name the container to use (`container-folder-name`), a URL for the
     /// app to open (`open-url`, Base64) and whether to wait for JIT (`jit`).
     case launch(bundleName: String, containerFolderName: String?, url: String?, forceJIT: Bool?)
@@ -30,10 +30,10 @@ enum AppLink: Equatable {
     /// item holds the URL in Base64.
     case openURL(String)
 
-    /// Reads the link from a URL zContainer was opened with. Returns nil for
+    /// Reads the link from a URL Ncontainer was opened with. Returns nil for
     /// links that aren't app links, for app links that ask for nothing, such
     /// as `livecontainer-launch?bundle-name=ui`, which only brings up
-    /// zContainer, and for install links naming an address
+    /// Ncontainer, and for install links naming an address
     /// `InstallLinkPolicy` turns away.
     init?(url: URL) {
         if url.isFileURL {

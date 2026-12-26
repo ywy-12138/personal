@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks a built zContainer app (Payload/LiveContainer.app, or an .ipa holding
+"""Checks a built Ncontainer app (Payload/LiveContainer.app, or an .ipa holding
 one) without Apple tools. build.sh runs it on every build; run it by hand on an
 IPA with the same settings the build used, e.g.
 
@@ -29,9 +29,9 @@ What it checks:
 - the compiled string tables parse, every language has every key, and none of
   them mentions SideStore or AltStore;
 - the license texts the About page shows (LCLicense.swift) are in Licenses/;
-- zContainer's identity: the build's URL scheme (ZC_URL_SCHEME, zcontainer by
+- Ncontainer's identity: the build's URL scheme (ZC_URL_SCHEME, ncontainer by
   default) comes first and no livecontainer scheme is declared or queried, the
-  name is zContainer (the share extension's too, which the share sheet shows),
+  name is Ncontainer (the share extension's too, which the share sheet shows),
   the keychain groups are <team>.com.kdt.ncontainer.shared and .1 to .127 and
   the app groups are the AltStore/SideStore ones (installers add the team),
   and no user-facing string (string tables, InfoPlist.strings,
@@ -90,13 +90,13 @@ STORES = re.compile(r'(?i)side-?store|alt-?store')
 # build copies into Licenses/.
 LICENSE_LIST = 'LiveContainerSwiftUI/Views/Settings/About/LCLicense.swift'
 LICENSE_FILE = re.compile(r'fileName:\s*"([^"]+)"')
-# zContainer's identity. The keychain groups don't follow the bundle ID: they
+# Ncontainer's identity. The keychain groups don't follow the bundle ID: they
 # are the same for every build, as LiveContainer's are, so a test build under
 # another App ID still finds them. The app groups are the AltStore/SideStore
 # ones; the entitlements ask for the base names and the installer adds the
 # team. The URL scheme is ZC_URL_SCHEME (--url-scheme).
 OTHER_QUERIED_SCHEMES = []
-NAME = 'zContainer'
+NAME = 'Ncontainer'
 KEYCHAIN_GROUP = 'com.kdt.ncontainer.shared'
 KEYCHAIN_GROUP_COUNT = 128
 APP_GROUPS = ['group.com.SideStore.SideStore', 'group.com.rileytestut.AltStore']
@@ -106,7 +106,7 @@ OLD_NAME = re.compile(r'(?i)live\s?container')
 UPSTREAM_LINK = re.compile(r'\[[^\]]*\]\s*\(https?://(?:github\.com/(?:LiveContainer|khanhduytran0)/LiveContainer|'
                            r'livecontainer\.github\.io)[^)\s]*\)')
 URL = re.compile(r'[a-z][a-z0-9+.-]*://[^\s)\]"]+', re.I)
-CREDIT_KEYS = 'lc.about.'  # Settings > About zContainer credits LiveContainer by name
+CREDIT_KEYS = 'lc.about.'  # Settings > About Ncontainer credits LiveContainer by name
 REQUIRED_KEYS = ['CFBundleIdentifier', 'CFBundleExecutable', 'CFBundlePackageType', 'CFBundleInfoDictionaryVersion',
                  'CFBundleShortVersionString', 'CFBundleVersion', 'CFBundleSupportedPlatforms', 'MinimumOSVersion',
                  'UIDeviceFamily']
@@ -397,7 +397,7 @@ class Checker:
                 self.fail(f'LaunchAppExtension Metadata.appintents does not parse ({e})')
 
     def identity(self):
-        """zContainer's own URL scheme, name, keychain groups and app group, and no
+        """Ncontainer's own URL scheme, name, keychain groups and app group, and no
         user-facing string left that says LiveContainer."""
         print('identity')
         info = getattr(self, 'app_info', None)
@@ -483,7 +483,7 @@ def main():
     parser.add_argument('--bundle-id', default=env.get('ZC_BUNDLE_ID', 'com.kdt.ncontainer'))
     parser.add_argument('--extensions', default=env.get('ZC_EXTENSIONS', '1'), choices=['0', '1'])
     parser.add_argument('--display-name', default=env.get('ZC_DISPLAY_NAME', ''))
-    parser.add_argument('--url-scheme', default=env.get('ZC_URL_SCHEME') or 'zcontainer')
+    parser.add_argument('--url-scheme', default=env.get('ZC_URL_SCHEME') or 'ncontainer')
     parser.add_argument('--min-ios', default=env.get('ZC_MIN_IOS', '17.0'))
     parser.add_argument('--sdk', default=env.get('ZC_RECORDED_SDK', '26.2'), help='SDK version the binaries record')
     parser.add_argument('--signing', choices=['adhoc', 'none', 'other'],

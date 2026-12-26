@@ -23,7 +23,7 @@ extension AppLaunchCoordinator {
     ///   - policy: What to do when the app is installed already.
     /// - Returns: The app added or replaced, or `.cancelled` when it added
     ///   none: the person kept the app already installed, or a file that
-    ///   isn't zContainer's own couldn't be installed and `errorMessage` says
+    ///   isn't Ncontainer's own couldn't be installed and `errorMessage` says
     ///   why.
     /// - Throws: Why an IPA of the app's own couldn't be installed.
     func installReceivedIPA(at file: URL, isOwnCopy: Bool, policy: AppInstallPolicy = .ask) async throws -> AppInstallOutcome {

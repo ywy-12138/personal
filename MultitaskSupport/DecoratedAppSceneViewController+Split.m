@@ -275,7 +275,7 @@
 }
 
 /// The glass outline of where a dragged window would go, as
-/// zContainer draws it: an ultra-thin material blur with a light
+/// Ncontainer draws it: an ultra-thin material blur with a light
 /// white wash over it, so the half reads as frosted glass rather
 /// than a clear tint the desktop shows sharply through, and a
 /// white border. It grows into place out of a little smaller,
@@ -369,7 +369,7 @@
     }
     // A half already filled: from the other half this swaps with
     // its window; from a floating or full-screen window, that
-    // window floats again to make room, as zContainer's snap
+    // window floats again to make room, as Ncontainer's snap
     // manager has it. Two windows never share a half. The
     // occupant floating to make room must not promote the other
     // half: this window is about to fill the half it leaves.

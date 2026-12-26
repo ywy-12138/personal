@@ -153,6 +153,6 @@ struct NCSourceProgressRing: View {
         .onChange(of: downloading) { _, now in if now { sawDownload = true } }
         .accessibilityLabel(downloading
                              ? (download.isPaused ? "nc.downloads.resume".loc : "nc.downloads.pause".loc)
-                             : "zc.home.installing".loc)
+                             : "nc.home.installing".loc)
     }
 }

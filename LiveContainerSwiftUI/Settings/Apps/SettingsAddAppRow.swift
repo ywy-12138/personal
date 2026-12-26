@@ -25,7 +25,7 @@ struct SettingsAddAppButton: View {
             Button("lc.appList.installFromIpa".loc, systemImage: "doc.badge.plus", action: addFromFiles)
             Button("lc.appList.installFromUrl".loc, systemImage: "link.badge.plus", action: addFromLink)
         } label: {
-            Label("zc.home.addApp".loc, systemImage: "plus")
+            Label("nc.home.addApp".loc, systemImage: "plus")
         }
         // No chevron beside the plus, or the glass would be a capsule, not
         // the circle the back button has.

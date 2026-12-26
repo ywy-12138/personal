@@ -65,7 +65,7 @@ extension HomeScreenModel {
             displayedLayout.folders[id]?.name ?? ""
         case .widget(let id):
             displayedLayout.widgets[id].map { widget in
-                widget.isStack ? "zc.widget.stack".loc : widget.kinds.first?.title ?? ""
+                widget.isStack ? "nc.widget.stack".loc : widget.kinds.first?.title ?? ""
             } ?? ""
         case .blank:
             ""

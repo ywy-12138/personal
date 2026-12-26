@@ -68,7 +68,7 @@ API_AVAILABLE(ios(16.0))
 - (void)prepareToReturnToStage;
 - (void)minimizeWindow;
 /// Brings the window back out of its multitask dock icon, the way it went
-/// in (zc's flyer animation).
+/// in (nc's flyer animation).
 - (void)restoreFromDock;
 - (void)minimizeWindowPiP;
 - (void)unminimizeWindowPiP;
@@ -80,7 +80,7 @@ API_AVAILABLE(ios(16.0))
 - (void)snapToSlot:(NSInteger)slot showPicker:(BOOL)showPicker NS_SWIFT_NAME(snap(toSlot:showPicker:));
 /// The split picker was cancelled with the other half still empty:
 /// this window takes the whole screen and drops its slot. The Home
-/// Screen's own split picker (old zc desktop) cancels through here.
+/// Screen's own split picker (old nc desktop) cancels through here.
 - (void)cancelSplitPicker;
 /// The split screen shared by the two snapped windows: the first
 /// half's share of the screen along the split (0.5 when a pair

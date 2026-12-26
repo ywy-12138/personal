@@ -4,7 +4,7 @@
 //
 //  Created by boa-z on 2025/6/28.
 //
-//  侧边快捷栏（多任务 Dock）换成 zContainer 的样式与交互：
+//  侧边快捷栏（多任务 Dock）换成 Ncontainer 的样式与交互：
 //  - 竖排图标 + 加号，图标下方白点表示窗口在台上，窗口隐藏时图标变淡；
 //  - 长按图标进入抖动模式，点左上角减号关闭窗口；
 //  - 拖动 Dock 吸附到屏幕上下/中间，拖出边缘收起成贴边小把手（chevron）；
@@ -206,7 +206,7 @@ class AppInfoProvider {
     }
     private var lastDockDefaults: DockDefaultsSnapshot?
 
-    /// Whether any app's window is on the stage (old zc
+    /// Whether any app's window is on the stage (old nc
     /// MultitaskDockManager.hasWindows, which the Home Screen reads).
     @objc public static var hasWindows: Bool {
         !shared.apps.isEmpty
@@ -919,7 +919,7 @@ class AppInfoProvider {
                     // edge swipes included — which is why this takes the
                     // place of the dock flyer for a maximized window: a
                     // full-screen window shown plain, flyer or not, has no
-                    // edge swipes home. Small and split windows keep zc's
+                    // edge swipes home. Small and split windows keep nc's
                     // restoreFromDock below, untouched. No icon rect (a
                     // banner, a previous-app jump) still goes through the
                     // presentation, from the middle. Picture in picture
@@ -983,7 +983,7 @@ class AppInfoProvider {
             }
             if let decoratedVC {
                 // Back out of its icon in the dock, the way it went in
-                // (zc's restoreFromDock). Its frame stays as it is, so the
+                // (nc's restoreFromDock). Its frame stays as it is, so the
                 // app isn't resized on the way.
                 bringViewToFront(view, in: window)
                 decoratedVC.restoreFromDock()
@@ -1014,7 +1014,7 @@ class AppInfoProvider {
             )
         } else {
             bringViewToFront(view, in: window)
-            // zc's bring-to-front bounce.
+            // nc's bring-to-front bounce.
             UIView.animate(withDuration: Constants.shortAnimationDuration1, animations: {
                 let scale = Constants.bringToFrontScale
                 view.transform = CGAffineTransform(scaleX: scale, y: scale)
@@ -1323,7 +1323,7 @@ class AppInfoProvider {
     }
 }
 
-// MARK: - SwiftUI Dock View (zContainer side quick bar)
+// MARK: - SwiftUI Dock View (Ncontainer side quick bar)
 @available(iOS 16.0, *)
 public struct MultitaskDockSwiftView: View {
     @EnvironmentObject var dockManager: MultitaskDockManager
@@ -1603,7 +1603,7 @@ struct DockAddAppButton: View {
                 }
             )
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("zc.multitask.addApp".loc)
+            .accessibilityLabel("nc.multitask.addApp".loc)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
                 offerApps()

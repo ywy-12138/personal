@@ -20,9 +20,9 @@ struct SettingsIcon: View {
     let graphicIcon: String?
 
     /// Draws the same bundled artwork the Home Screen's Sources icon uses.
-    static let bundledSourcesIcon = "zc.icon.appSources"
+    static let bundledSourcesIcon = "nc.icon.appSources"
     /// Draws the Multitasking tile below, in place of a graphic icon.
-    static let multitaskingIcon = "zc.icon.multitasking"
+    static let multitaskingIcon = "nc.icon.multitasking"
 
     @ScaledMetric private var size: Double
 

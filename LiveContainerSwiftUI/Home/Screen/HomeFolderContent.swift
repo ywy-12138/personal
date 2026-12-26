@@ -64,7 +64,7 @@ struct HomeFolderContent: View {
                 .contentShape(.rect)
                 .onTapGesture(perform: model.closeFolder)
                 .opacity(isShown ? 1 : 0)
-                .accessibilityLabel("zc.home.closeFolder".loc)
+                .accessibilityLabel("nc.home.closeFolder".loc)
                 .accessibilityAddTraits(.isButton)
 
             HomeFolderTitle(id: id, name: folder.name, folderMetrics: folderMetrics, screenWidth: metrics.size.width)

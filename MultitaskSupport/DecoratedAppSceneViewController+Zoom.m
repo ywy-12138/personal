@@ -677,7 +677,7 @@
         [self lc_hideSiblingsForZoom];
         self.view.hidden = YES;
         // No adoption before the cover is in a window. Official
-        // LiveContainer and open-source zContainer never reparent
+        // LiveContainer and open-source Ncontainer never reparent
         // the guest window at all; our zoom cover needs the live
         // window inside it only once the entrance lands, which is
         // where lc_finishZoomPresentation adopts it (the liveSwap
@@ -1326,7 +1326,7 @@
     if (goesHome) [self.appSceneVC lc_writeSceneBackgroundOnce];
     [self refreshSplitDivider];
     [[MultitaskDockManager shared] updateStatusBarFix];
-    // No tap-outside scrim to re-sync here: the zc dock never raises one
+    // No tap-outside scrim to re-sync here: the nc dock never raises one
     // (the window's own scrim is dropped with the window above).
 }
 

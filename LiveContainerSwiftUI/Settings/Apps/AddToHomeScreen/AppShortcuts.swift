@@ -5,9 +5,9 @@
 
 import UIKit
 
-/// Makes what puts an app inside zContainer on the iPhone's own Home Screen:
+/// Makes what puts an app inside Ncontainer on the iPhone's own Home Screen:
 /// a configuration profile with a web clip, whose icon opens the app in
-/// zContainer the way Add to Home Screen's sheet says. Icons have zContainer's
+/// Ncontainer the way Add to Home Screen's sheet says. Icons have Ncontainer's
 /// frame around them when Frame Shortcut Icons is on.
 @MainActor
 enum AppShortcuts {
@@ -22,8 +22,8 @@ enum AppShortcuts {
         return link
     }
 
-    /// The link the icon opens, which zContainer reads as an AppLink, as an
-    /// app running in zContainer does too: the app's folder, its container,
+    /// The link the icon opens, which Ncontainer reads as an AppLink, as an
+    /// app running in Ncontainer does too: the app's folder, its container,
     /// and `jit=true` when the icon opens it with JIT.
     static func launchLink(for app: LCAppModel, options: AppShortcutOptions) throws -> URL {
         var items = [URLQueryItem(name: "bundle-name", value: app.appInfo.relativeBundlePath)]
@@ -53,7 +53,7 @@ enum AppShortcuts {
         guard let icon = app.appInfo.generateLiveContainerWrappedIcon(with: style)?.pngData() else {
             throw CocoaError(.propertyListWriteInvalid)
         }
-        let summaryKey = options.opensWithJIT ? "zc.shortcut.profileSummaryJIT %@" : "zc.shortcut.profileSummary %@"
+        let summaryKey = options.opensWithJIT ? "nc.shortcut.profileSummaryJIT %@" : "nc.shortcut.profileSummary %@"
         let summary = summaryKey.localizeWithFormat(appName)
         // Each way of opening an app gets a profile of its own, so adding an
         // app again the same way replaces its icon, while an icon that opens

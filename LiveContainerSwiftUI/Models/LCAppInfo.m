@@ -98,7 +98,7 @@ typedef void (^LCHomeScreenIconDrawCompletion)(void);
 
 - (NSMutableArray<NSString *>*)urlSchemes {
     // Every URL scheme the app declares, in order. The types are checked, as
-    // a value an app got wrong would otherwise crash zContainer each time it
+    // a value an app got wrong would otherwise crash Ncontainer each time it
     // starts, before the app could be removed.
     NSMutableArray<NSString *> *urlSchemes = [[NSMutableArray alloc] init];
     NSArray *urlTypes = _infoPlist[@"CFBundleURLTypes"];

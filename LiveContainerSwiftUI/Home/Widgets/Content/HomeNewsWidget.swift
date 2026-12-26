@@ -81,7 +81,7 @@ struct HomeNewsWidget: View {
                 .padding(.horizontal, 15)
                 .padding(.bottom, 15)
             } else {
-                Text("zc.widget.news.noStories".loc)
+                Text("nc.widget.news.noStories".loc)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Color(white: 0.56))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -99,7 +99,7 @@ struct HomeNewsWidget: View {
         let trending = Array(stories.dropFirst(2).prefix(2))
 
         return VStack(alignment: .leading, spacing: 0) {
-            heading("zc.widget.news.topStories".loc, color: .pink, showsMark: true)
+            heading("nc.widget.news.topStories".loc, color: .pink, showsMark: true)
             if top.isEmpty {
                 if isLarge {
                     placeholderStory
@@ -120,7 +120,7 @@ struct HomeNewsWidget: View {
                     .fill(HomeWidgetDesign.divider)
                     .frame(height: 1 / 2)
                     .padding(.top, 14.4)
-                heading("zc.widget.news.trending".loc, color: .orange, showsMark: false)
+                heading("nc.widget.news.trending".loc, color: .orange, showsMark: false)
                     .padding(.top, 11.7)
                 if !trending.isEmpty {
                     VStack(alignment: .leading, spacing: 9) {
@@ -133,7 +133,7 @@ struct HomeNewsWidget: View {
             }
             Spacer(minLength: 0)
             if top.isEmpty || (isLarge && trending.isEmpty) {
-                Text("zc.widget.news.noStories".loc)
+                Text("nc.widget.news.noStories".loc)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)

@@ -44,11 +44,11 @@ struct AppUpdateConfirmation: Equatable {
     var title: String {
         switch kind {
         case .update:
-            "zc.update.title %@ %@ %@".localizeWithFormat(appName, installedVersion, incomingVersion)
+            "nc.update.title %@ %@ %@".localizeWithFormat(appName, installedVersion, incomingVersion)
         case .downgrade:
-            "zc.update.downgradeTitle %@ %@ %@".localizeWithFormat(appName, installedVersion, incomingVersion)
+            "nc.update.downgradeTitle %@ %@ %@".localizeWithFormat(appName, installedVersion, incomingVersion)
         case .reinstall:
-            "zc.update.reinstallTitle %@ %@".localizeWithFormat(appName, incomingVersion)
+            "nc.update.reinstallTitle %@ %@".localizeWithFormat(appName, incomingVersion)
         }
     }
 
@@ -56,9 +56,9 @@ struct AppUpdateConfirmation: Equatable {
     var message: String {
         switch kind {
         case .update, .reinstall:
-            "zc.update.message %@".localizeWithFormat(appName)
+            "nc.update.message %@".localizeWithFormat(appName)
         case .downgrade:
-            "zc.update.downgradeMessage %@ %@".localizeWithFormat(incomingVersion, appName)
+            "nc.update.downgradeMessage %@ %@".localizeWithFormat(incomingVersion, appName)
         }
     }
 
@@ -66,11 +66,11 @@ struct AppUpdateConfirmation: Equatable {
     var confirmTitle: String {
         switch kind {
         case .update:
-            "zc.update.confirm".loc
+            "nc.update.confirm".loc
         case .downgrade:
-            "zc.update.downgradeConfirm".loc
+            "nc.update.downgradeConfirm".loc
         case .reinstall:
-            "zc.update.reinstallConfirm".loc
+            "nc.update.reinstallConfirm".loc
         }
     }
 

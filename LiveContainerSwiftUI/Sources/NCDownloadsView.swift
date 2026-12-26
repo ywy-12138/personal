@@ -2,7 +2,7 @@
 //  NCDownloadsView.swift
 //  LiveContainerSwiftUI
 //
-//  The Downloads segment: every IPA zContainer kept after installing it,
+//  The Downloads segment: every IPA Ncontainer kept after installing it,
 //  newest first, each one installable again and deletable. It is the third
 //  segment of the Sources page, carrying that page's picker as its first row
 //  (as the old LC #46 page has it), and it only exists while Settings >

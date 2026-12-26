@@ -183,7 +183,7 @@ extension HomeNativeZoomMirror {
     /// switched the system pan off through a cover.
     static func findNativeLeftEdgePan(in window: UIWindow) -> UIGestureRecognizer? {
         for recognizer in allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
-            // The zc dock's own window-level edge pans are bare
+            // The nc dock's own window-level edge pans are bare
             // UIScreenEdgePanGestureRecognizers on the key window, so they
             // come first in this walk: without this skip the bare rule
             // below would switch the dock's left swipe off and leave the

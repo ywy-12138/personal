@@ -2,7 +2,7 @@
   "sourceLanguage": "en",
   "strings": {
     "lc.about.acknowledgements": {
-      "comment": "About page section header listing open source projects zContainer uses.",
+      "comment": "About page section header listing open source projects Ncontainer uses.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -20,7 +20,7 @@
       }
     },
     "lc.about.basedOn": {
-      "comment": "About page section header for the project zContainer is built on. Keep the name LiveContainer.",
+      "comment": "About page section header for the project Ncontainer is built on. Keep the name LiveContainer.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -146,7 +146,7 @@
       }
     },
     "lc.about.licenses": {
-      "comment": "About page row, and the title of the page listing the licenses of the open source software inside zContainer.",
+      "comment": "About page row, and the title of the page listing the licenses of the open source software inside Ncontainer.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -200,7 +200,7 @@
       }
     },
     "lc.about.modifiedNotice": {
-      "comment": "About page notice the AGPL requires: that zContainer is modified from LiveContainer, with a date.",
+      "comment": "About page notice the AGPL requires: that Ncontainer is modified from LiveContainer, with a date.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -218,7 +218,7 @@
       }
     },
     "lc.about.sourceCode": {
-      "comment": "About page row linking to zContainer's source code.",
+      "comment": "About page row linking to Ncontainer's source code.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28190,8 +28190,8 @@
         }
       }
     },
-    "zc.certificateImport.message %@": {
-      "comment": "Certificate sent to zContainer: message of the question whether to use it, when zContainer has no certificate yet. %@ is the team ID.",
+    "nc.certificateImport.message %@": {
+      "comment": "Certificate sent to Ncontainer: message of the question whether to use it, when Ncontainer has no certificate yet. %@ is the team ID.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28208,8 +28208,8 @@
         }
       }
     },
-    "zc.certificateImport.otherTeam %@ %@": {
-      "comment": "Certificate sent to zContainer or imported in Settings, turned down: the first %@ is the certificate’s team ID, the second the team that signed zContainer.",
+    "nc.certificateImport.otherTeam %@ %@": {
+      "comment": "Certificate sent to Ncontainer or imported in Settings, turned down: the first %@ is the certificate’s team ID, the second the team that signed Ncontainer.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28226,8 +28226,8 @@
         }
       }
     },
-    "zc.certificateImport.readyMessage %@": {
-      "comment": "Certificate sent to zContainer: message of the alert after it was stored and signing works. %@ is the team ID.",
+    "nc.certificateImport.readyMessage %@": {
+      "comment": "Certificate sent to Ncontainer: message of the alert after it was stored and signing works. %@ is the team ID.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28244,8 +28244,8 @@
         }
       }
     },
-    "zc.certificateImport.readyTitle": {
-      "comment": "Certificate sent to zContainer: title of the alert after it was stored and signing works.",
+    "nc.certificateImport.readyTitle": {
+      "comment": "Certificate sent to Ncontainer: title of the alert after it was stored and signing works.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28262,8 +28262,8 @@
         }
       }
     },
-    "zc.certificateImport.replaceMessage %@": {
-      "comment": "Certificate sent to zContainer: message of the question whether to use it, when it replaces the certificate zContainer has. %@ is the team ID.",
+    "nc.certificateImport.replaceMessage %@": {
+      "comment": "Certificate sent to Ncontainer: message of the question whether to use it, when it replaces the certificate Ncontainer has. %@ is the team ID.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28280,8 +28280,8 @@
         }
       }
     },
-    "zc.certificateImport.secondary": {
-      "comment": "Certificate sent to a second zContainer, which signs with the first one’s certificate.",
+    "nc.certificateImport.secondary": {
+      "comment": "Certificate sent to a second Ncontainer, which signs with the first one’s certificate.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28298,8 +28298,8 @@
         }
       }
     },
-    "zc.certificateImport.title": {
-      "comment": "Certificate sent to zContainer: title of the question whether to sign apps with it.",
+    "nc.certificateImport.title": {
+      "comment": "Certificate sent to Ncontainer: title of the question whether to sign apps with it.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28316,8 +28316,8 @@
         }
       }
     },
-    "zc.certificateImport.unreadable": {
-      "comment": "Certificate sent to zContainer: a .p12 file opened with zContainer couldn’t be read.",
+    "nc.certificateImport.unreadable": {
+      "comment": "Certificate sent to Ncontainer: a .p12 file opened with Ncontainer couldn’t be read.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28334,8 +28334,8 @@
         }
       }
     },
-    "zc.certificateImport.use": {
-      "comment": "Certificate sent to zContainer: button that stores the certificate and signs apps with it.",
+    "nc.certificateImport.use": {
+      "comment": "Certificate sent to Ncontainer: button that stores the certificate and signs apps with it.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28352,8 +28352,8 @@
         }
       }
     },
-    "zc.certificateImport.wrongPassword": {
-      "comment": "Certificate sent to zContainer: message of the password question after a password that didn’t open the .p12 file.",
+    "nc.certificateImport.wrongPassword": {
+      "comment": "Certificate sent to Ncontainer: message of the password question after a password that didn’t open the .p12 file.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28370,7 +28370,7 @@
         }
       }
     },
-    "zc.guestTweak.homeButtonHint": {
+    "nc.guestTweak.homeButtonHint": {
       "comment": "Home button floating over a running app: VoiceOver hint.",
       "extractionState": "manual",
       "localizations": {
@@ -28388,8 +28388,8 @@
         }
       }
     },
-    "zc.guestTweak.restartToImportCertificate": {
-      "comment": "Shown inside an app running in zContainer when a certificate link opens, which only zContainer’s own screens take.",
+    "nc.guestTweak.restartToImportCertificate": {
+      "comment": "Shown inside an app running in Ncontainer when a certificate link opens, which only Ncontainer’s own screens take.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28406,7 +28406,7 @@
         }
       }
     },
-    "zc.home.addApp": {
+    "nc.home.addApp": {
       "comment": "Home Screen edit mode: the plus button at the top left that installs an app. Also Settings' row under Apps that does the same.",
       "extractionState": "manual",
       "localizations": {
@@ -28424,7 +28424,7 @@
         }
       }
     },
-    "zc.home.addWidget": {
+    "nc.home.addWidget": {
       "comment": "Home Screen edit mode's Edit menu: opens the widget gallery.",
       "extractionState": "manual",
       "localizations": {
@@ -28442,7 +28442,7 @@
         }
       }
     },
-    "zc.home.alwaysOpenWithJIT": {
+    "nc.home.alwaysOpenWithJIT": {
       "comment": "Home Screen app menu: switch that has a plain tap open the app with JIT too, as its Launch with JIT setting does.",
       "extractionState": "manual",
       "localizations": {
@@ -28460,8 +28460,8 @@
         }
       }
     },
-    "zc.home.appSettings": {
-      "comment": "Home Screen icon menu: opens the app's settings in zContainer.",
+    "nc.home.appSettings": {
+      "comment": "Home Screen icon menu: opens the app's settings in Ncontainer.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28478,7 +28478,7 @@
         }
       }
     },
-    "zc.home.clearFolderName": {
+    "nc.home.clearFolderName": {
       "comment": "Home Screen: the button that clears an open folder's name while it's being typed.",
       "extractionState": "manual",
       "localizations": {
@@ -28496,7 +28496,7 @@
         }
       }
     },
-    "zc.home.clearSearch": {
+    "nc.home.clearSearch": {
       "comment": "Home Screen search: button that empties the search field.",
       "extractionState": "manual",
       "localizations": {
@@ -28514,7 +28514,7 @@
         }
       }
     },
-    "zc.home.closeFolder": {
+    "nc.home.closeFolder": {
       "comment": "Home Screen: VoiceOver name of the dimmed Home Screen behind an open folder, which closes it.",
       "extractionState": "manual",
       "localizations": {
@@ -28532,7 +28532,7 @@
         }
       }
     },
-    "zc.home.containerName %lld": {
+    "nc.home.containerName %lld": {
       "comment": "Name of a container made by Open in New Container. %lld is its number among the app's containers.",
       "extractionState": "manual",
       "localizations": {
@@ -28550,7 +28550,7 @@
         }
       }
     },
-    "zc.home.customize": {
+    "nc.home.customize": {
       "comment": "Home Screen edit mode's Edit menu: opens Customize, which picks the app theme.",
       "extractionState": "manual",
       "localizations": {
@@ -28568,7 +28568,7 @@
         }
       }
     },
-    "zc.home.deleteApp": {
+    "nc.home.deleteApp": {
       "comment": "Home Screen: deletes an app that has no data.",
       "extractionState": "manual",
       "localizations": {
@@ -28586,7 +28586,7 @@
         }
       }
     },
-    "zc.home.deleteAppAndData": {
+    "nc.home.deleteAppAndData": {
       "comment": "Home Screen: deletes the app and its containers.",
       "extractionState": "manual",
       "localizations": {
@@ -28604,7 +28604,7 @@
         }
       }
     },
-    "zc.home.deleteAppKeepData": {
+    "nc.home.deleteAppKeepData": {
       "comment": "Home Screen: deletes the app but keeps its containers.",
       "extractionState": "manual",
       "localizations": {
@@ -28622,7 +28622,7 @@
         }
       }
     },
-    "zc.home.deleteKeepDataMessage": {
+    "nc.home.deleteKeepDataMessage": {
       "comment": "Home Screen: message of the question before an app with data is deleted.",
       "extractionState": "manual",
       "localizations": {
@@ -28640,7 +28640,7 @@
         }
       }
     },
-    "zc.home.deleteTitle %@": {
+    "nc.home.deleteTitle %@": {
       "comment": "Home Screen: title of the question before an app is deleted. %@ is the app's name.",
       "extractionState": "manual",
       "localizations": {
@@ -28658,7 +28658,7 @@
         }
       }
     },
-    "zc.home.dissolveConfirm": {
+    "nc.home.dissolveConfirm": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28675,7 +28675,7 @@
         }
       }
     },
-    "zc.home.dissolveFolder": {
+    "nc.home.dissolveFolder": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28692,7 +28692,7 @@
         }
       }
     },
-    "zc.home.dissolveMessage": {
+    "nc.home.dissolveMessage": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28709,7 +28709,7 @@
         }
       }
     },
-    "zc.home.dissolveTitle %@": {
+    "nc.home.dissolveTitle %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28726,7 +28726,7 @@
         }
       }
     },
-    "zc.home.dontRequireFaceID": {
+    "nc.home.dontRequireFaceID": {
       "comment": "Home Screen icon menu: unlocks a locked app, after Face ID.",
       "extractionState": "manual",
       "localizations": {
@@ -28744,7 +28744,7 @@
         }
       }
     },
-    "zc.home.dontRequirePasscode": {
+    "nc.home.dontRequirePasscode": {
       "comment": "Home Screen icon menu: unlocks a locked app, after the passcode.",
       "extractionState": "manual",
       "localizations": {
@@ -28762,7 +28762,7 @@
         }
       }
     },
-    "zc.home.dontRequireTouchID": {
+    "nc.home.dontRequireTouchID": {
       "comment": "Home Screen icon menu: unlocks a locked app, after Touch ID.",
       "extractionState": "manual",
       "localizations": {
@@ -28780,7 +28780,7 @@
         }
       }
     },
-    "zc.home.edit": {
+    "nc.home.edit": {
       "comment": "Home Screen edit mode: the button at the top left that opens the Edit menu, as iOS's does.",
       "extractionState": "manual",
       "localizations": {
@@ -28798,7 +28798,7 @@
         }
       }
     },
-    "zc.home.editHomeScreen": {
+    "nc.home.editHomeScreen": {
       "comment": "Home Screen icon menu: starts edit mode, where icons jiggle and can be moved.",
       "extractionState": "manual",
       "localizations": {
@@ -28816,7 +28816,7 @@
         }
       }
     },
-    "zc.home.editWallpaper": {
+    "nc.home.editWallpaper": {
       "comment": "Home Screen edit mode's Edit menu: chooses a photo for the wallpaper.",
       "extractionState": "manual",
       "localizations": {
@@ -28834,7 +28834,7 @@
         }
       }
     },
-    "zc.home.folderName": {
+    "nc.home.folderName": {
       "comment": "Home Screen: the name a new folder gets, and one whose name was cleared.",
       "extractionState": "manual",
       "localizations": {
@@ -28852,7 +28852,7 @@
         }
       }
     },
-    "zc.home.folderNameField": {
+    "nc.home.folderNameField": {
       "comment": "Home Screen: the field an open folder's name is typed into in edit mode.",
       "extractionState": "manual",
       "localizations": {
@@ -28870,7 +28870,7 @@
         }
       }
     },
-    "zc.home.hidden": {
+    "nc.home.hidden": {
       "comment": "Home Screen search: section with the hidden apps, shown after Face ID.",
       "extractionState": "manual",
       "localizations": {
@@ -28888,7 +28888,7 @@
         }
       }
     },
-    "zc.home.hideAndRequireFaceID": {
+    "nc.home.hideAndRequireFaceID": {
       "comment": "Home Screen icon menu: locks the app behind Face ID and takes it off the Home Screen.",
       "extractionState": "manual",
       "localizations": {
@@ -28906,7 +28906,7 @@
         }
       }
     },
-    "zc.home.hideAndRequirePasscode": {
+    "nc.home.hideAndRequirePasscode": {
       "comment": "Home Screen icon menu: locks the app behind the passcode and takes it off the Home Screen.",
       "extractionState": "manual",
       "localizations": {
@@ -28924,7 +28924,7 @@
         }
       }
     },
-    "zc.home.hideAndRequireTouchID": {
+    "nc.home.hideAndRequireTouchID": {
       "comment": "Home Screen icon menu: locks the app behind Touch ID and takes it off the Home Screen.",
       "extractionState": "manual",
       "localizations": {
@@ -28942,8 +28942,8 @@
         }
       }
     },
-    "zc.home.homeButton": {
-      "comment": "Home button: VoiceOver name of the round button that does what pressing Home does, on zContainer's screens and over a running app.",
+    "nc.home.homeButton": {
+      "comment": "Home button: VoiceOver name of the round button that does what pressing Home does, on Ncontainer's screens and over a running app.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28960,8 +28960,8 @@
         }
       }
     },
-    "zc.home.homeButtonHint": {
-      "comment": "Home button on zContainer's own screens: VoiceOver hint.",
+    "nc.home.homeButtonHint": {
+      "comment": "Home button on Ncontainer's own screens: VoiceOver hint.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28978,7 +28978,7 @@
         }
       }
     },
-    "zc.home.installing": {
+    "nc.home.installing": {
       "comment": "Home Screen: name under the icon of an app being unpacked and signed.",
       "extractionState": "manual",
       "localizations": {
@@ -28996,7 +28996,7 @@
         }
       }
     },
-    "zc.home.moveAfter %@": {
+    "nc.home.moveAfter %@": {
       "comment": "Home Screen, edit mode: VoiceOver action that moves an icon one place later, past the icon after it. %@ is that icon's name.",
       "extractionState": "manual",
       "localizations": {
@@ -29014,7 +29014,7 @@
         }
       }
     },
-    "zc.home.moveBefore %@": {
+    "nc.home.moveBefore %@": {
       "comment": "Home Screen, edit mode: VoiceOver action that moves an icon one place earlier, past the icon before it. %@ is that icon's name.",
       "extractionState": "manual",
       "localizations": {
@@ -29032,7 +29032,7 @@
         }
       }
     },
-    "zc.home.moveOutOfDock": {
+    "nc.home.moveOutOfDock": {
       "comment": "Home Screen, edit mode: VoiceOver action that moves an icon from the dock to the end of the page showing.",
       "extractionState": "manual",
       "localizations": {
@@ -29050,7 +29050,7 @@
         }
       }
     },
-    "zc.home.moveToDock": {
+    "nc.home.moveToDock": {
       "comment": "Home Screen, edit mode: VoiceOver action that moves an icon into the dock.",
       "extractionState": "manual",
       "localizations": {
@@ -29068,7 +29068,7 @@
         }
       }
     },
-    "zc.home.noHiddenApps": {
+    "nc.home.noHiddenApps": {
       "comment": "Home Screen search: shown in the Hidden section when no app is hidden.",
       "extractionState": "manual",
       "localizations": {
@@ -29086,7 +29086,7 @@
         }
       }
     },
-    "zc.home.moreOptions": {
+    "nc.home.moreOptions": {
       "comment": "Home Screen app icon menu: submenu holding the less-used open options, container, Home Screen and lock actions.",
       "extractionState": "manual",
       "localizations": {
@@ -29104,7 +29104,7 @@
         }
       }
     },
-    "zc.home.openInNewContainer": {
+    "nc.home.openInNewContainer": {
       "comment": "Home Screen icon menu: makes a new container for the app and opens the app in it.",
       "extractionState": "manual",
       "localizations": {
@@ -29122,7 +29122,7 @@
         }
       }
     },
-    "zc.home.openInSplitScreen": {
+    "nc.home.openInSplitScreen": {
       "comment": "Home Screen app menu on iPhone: opens the app in the top half of a split screen, with the bottom half then offering the apps to open beside it.",
       "extractionState": "manual",
       "localizations": {
@@ -29140,8 +29140,8 @@
         }
       }
     },
-    "zc.home.openInWindow": {
-      "comment": "Home Screen app menu: switch that has the app open in a multitasking window over zContainer's Home Screen, rather than taking over zContainer.",
+    "nc.home.openInWindow": {
+      "comment": "Home Screen app menu: switch that has the app open in a multitasking window over Ncontainer's Home Screen, rather than taking over Ncontainer.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -29158,7 +29158,7 @@
         }
       }
     },
-    "zc.home.openWithJIT": {
+    "nc.home.openWithJIT": {
       "comment": "Home Screen app menu: opens the app with JIT, which the JIT tool chosen in Settings, gives it.",
       "extractionState": "manual",
       "localizations": {
@@ -29176,7 +29176,7 @@
         }
       }
     },
-    "zc.home.pageIndicator %lld %lld": {
+    "nc.home.pageIndicator %lld %lld": {
       "comment": "Home Screen: VoiceOver value of the search pill. The first number is the page showing, the second how many pages there are.",
       "extractionState": "manual",
       "localizations": {
@@ -29194,7 +29194,7 @@
         }
       }
     },
-    "zc.home.removeApp": {
+    "nc.home.removeApp": {
       "comment": "Home Screen icon menu: asks whether to delete the app.",
       "extractionState": "manual",
       "localizations": {
@@ -29212,7 +29212,7 @@
         }
       }
     },
-    "zc.home.removeNamedApp %@": {
+    "nc.home.removeNamedApp %@": {
       "comment": "Home Screen, edit mode: name of an icon's minus badge, which asks whether to delete the app. %@ is the app's name.",
       "extractionState": "manual",
       "localizations": {
@@ -29230,7 +29230,7 @@
         }
       }
     },
-    "zc.home.renameFolder": {
+    "nc.home.renameFolder": {
       "comment": "Home Screen: long-press menu item on a folder that lets the person change its name.",
       "extractionState": "manual",
       "localizations": {
@@ -29248,7 +29248,7 @@
         }
       }
     },
-    "zc.home.requireFaceID": {
+    "nc.home.requireFaceID": {
       "comment": "Home Screen icon menu: locks the app behind Face ID.",
       "extractionState": "manual",
       "localizations": {
@@ -29266,7 +29266,7 @@
         }
       }
     },
-    "zc.home.requirePasscode": {
+    "nc.home.requirePasscode": {
       "comment": "Home Screen icon menu: locks the app behind the passcode.",
       "extractionState": "manual",
       "localizations": {
@@ -29284,7 +29284,7 @@
         }
       }
     },
-    "zc.home.requireTouchID": {
+    "nc.home.requireTouchID": {
       "comment": "Home Screen icon menu: locks the app behind Touch ID.",
       "extractionState": "manual",
       "localizations": {
@@ -29302,7 +29302,7 @@
         }
       }
     },
-    "zc.home.search": {
+    "nc.home.search": {
       "comment": "Home Screen: the pill above the dock that opens search, and the search field's placeholder.",
       "extractionState": "manual",
       "localizations": {
@@ -29320,7 +29320,7 @@
         }
       }
     },
-    "zc.home.search.apps": {
+    "nc.home.search.apps": {
       "comment": "Search's title over the other apps found for what's typed.",
       "extractionState": "manual",
       "localizations": {
@@ -29338,7 +29338,7 @@
         }
       }
     },
-    "zc.home.search.showHidden": {
+    "nc.home.search.showHidden": {
       "comment": "Search: at the end of the Hidden section's title, asks for Face ID and shows the hidden apps.",
       "extractionState": "manual",
       "localizations": {
@@ -29356,7 +29356,7 @@
         }
       }
     },
-    "zc.home.search.showLess": {
+    "nc.home.search.showLess": {
       "comment": "Search: at the end of the suggestions' title, goes back to one row of suggested apps.",
       "extractionState": "manual",
       "localizations": {
@@ -29374,7 +29374,7 @@
         }
       }
     },
-    "zc.home.search.showMore": {
+    "nc.home.search.showMore": {
       "comment": "Search: at the end of the suggestions' title, shows a second row of suggested apps.",
       "extractionState": "manual",
       "localizations": {
@@ -29392,7 +29392,7 @@
         }
       }
     },
-    "zc.home.search.suggestions": {
+    "nc.home.search.suggestions": {
       "comment": "Search's title over the apps opened most recently, before anything is typed, where iOS's Spotlight shows its suggestions.",
       "extractionState": "manual",
       "localizations": {
@@ -29410,7 +29410,7 @@
         }
       }
     },
-    "zc.home.search.topHit": {
+    "nc.home.search.topHit": {
       "comment": "Search's title over the best match for what's typed, which the keyboard's Search key opens.",
       "extractionState": "manual",
       "localizations": {
@@ -29428,7 +29428,7 @@
         }
       }
     },
-    "zc.home.styleFour": {
+    "nc.home.styleFour": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -29445,7 +29445,7 @@
         }
       }
     },
-    "zc.home.styleNine": {
+    "nc.home.styleNine": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -29462,8 +29462,8 @@
         }
       }
     },
-    "zc.install.busy": {
-      "comment": "Shown when an app or an install link arrives while zContainer is installing another app.",
+    "nc.install.busy": {
+      "comment": "Shown when an app or an install link arrives while Ncontainer is installing another app.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -29480,7 +29480,7 @@
         }
       }
     },
-    "zc.multitask.addApp": {
+    "nc.multitask.addApp": {
       "comment": "Multitask dock: the plus button under its apps, and the title of the apps it offers to open with multitasking.",
       "extractionState": "manual",
       "localizations": {
@@ -29498,7 +29498,7 @@
         }
       }
     },
-    "zc.multitask.addApp.noApps": {
+    "nc.multitask.addApp.noApps": {
       "comment": "Shown by the multitask dock's Add App when every app that can run with multitasking is already open.",
       "extractionState": "manual",
       "localizations": {
@@ -29516,7 +29516,7 @@
         }
       }
     },
-    "zc.install.downloadFailed %@": {
+    "nc.install.downloadFailed %@": {
       "comment": "Under an app whose download failed. %@ is the error.",
       "extractionState": "manual",
       "localizations": {
@@ -29534,7 +29534,7 @@
         }
       }
     },
-    "zc.install.failedAlert %@ %@": {
+    "nc.install.failedAlert %@ %@": {
       "comment": "Alert when an app being added failed. The first %@ is the app's name, the second why.",
       "extractionState": "manual",
       "localizations": {
@@ -29552,8 +29552,8 @@
         }
       }
     },
-    "zc.settings.about": {
-      "comment": "Settings > General: row that opens About zContainer, with the credits and licenses. Its value is the version.",
+    "nc.settings.about": {
+      "comment": "Settings > General: row that opens About Ncontainer, with the credits and licenses. Its value is the version.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -29570,7 +29570,7 @@
         }
       }
     },
-    "zc.settings.advanced": {
+    "nc.settings.advanced": {
       "comment": "Settings: row and page title for the power-user settings (tweaks, JIT, multitasking, diagnosis).",
       "extractionState": "manual",
       "localizations": {
@@ -29588,7 +29588,7 @@
         }
       }
     },
-    "zc.settings.advanced.emulator": {
+    "nc.settings.advanced.emulator": {
       "comment": "Settings > Advanced: picker for the app that runs 32-bit apps.",
       "extractionState": "manual",
       "localizations": {
@@ -29606,7 +29606,7 @@
         }
       }
     },
-    "zc.settings.advanced.emulatorFooter": {
+    "nc.settings.advanced.emulatorFooter": {
       "comment": "Settings > Advanced: footer under the 32-bit emulator picker.",
       "extractionState": "manual",
       "localizations": {
@@ -29624,7 +29624,7 @@
         }
       }
     },
-    "zc.settings.advanced.frameIconsFooter": {
+    "nc.settings.advanced.frameIconsFooter": {
       "comment": "Settings > Advanced: footer under Frame Shortcut Icon.",
       "extractionState": "manual",
       "localizations": {
@@ -29642,8 +29642,8 @@
         }
       }
     },
-    "zc.settings.advanced.frameIconsFooter.ipad": {
-      "comment": "Settings > Advanced: footer under Frame Shortcut Icon. The iPad version of zc.settings.advanced.frameIconsFooter, shown on iPad in its place.",
+    "nc.settings.advanced.frameIconsFooter.ipad": {
+      "comment": "Settings > Advanced: footer under Frame Shortcut Icon. The iPad version of nc.settings.advanced.frameIconsFooter, shown on iPad in its place.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -29660,7 +29660,7 @@
         }
       }
     },
-    "zc.settings.advanced.jit": {
+    "nc.settings.advanced.jit": {
       "comment": "Settings > Advanced: row and page title for the JIT enabler settings. Its value is the tool chosen.",
       "extractionState": "manual",
       "localizations": {
@@ -29678,7 +29678,7 @@
         }
       }
     },
-    "zc.settings.app.detail": {
+    "nc.settings.app.detail": {
       "comment": "Settings > Apps > an app: what the app's page is for, under the app's name in the card at the top, as the Settings app's page for each app says. %@ is the app's name.",
       "extractionState": "manual",
       "localizations": {
@@ -29696,8 +29696,8 @@
         }
       }
     },
-    "zc.settings.appIcon": {
-      "comment": "Settings > Appearance: title of the choice of zContainer’s own icon on the iPhone’s Home Screen.",
+    "nc.settings.appIcon": {
+      "comment": "Settings > Appearance: title of the choice of Ncontainer’s own icon on the iPhone’s Home Screen.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -29714,8 +29714,8 @@
         }
       }
     },
-    "zc.settings.appearance": {
-      "comment": "Settings: row and page title for how zContainer looks: the Home button over apps, the app icons, and zContainer’s own icon.",
+    "nc.settings.appearance": {
+      "comment": "Settings: row and page title for how Ncontainer looks: the Home button over apps, the app icons, and Ncontainer’s own icon.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -29732,7 +29732,7 @@
         }
       }
     },
-    "zc.settings.appearance.dockRecents": {
+    "nc.settings.appearance.dockRecents": {
       "comment": "Settings > Appearance, on iPad: switch that shows the apps opened most recently at the end of the Home Screen's dock, as iPadOS's Show Suggested and Recent Apps in Dock does.",
       "extractionState": "manual",
       "localizations": {
@@ -29750,7 +29750,7 @@
         }
       }
     },
-    "zc.settings.appearance.dockRecentsFooter": {
+    "nc.settings.appearance.dockRecentsFooter": {
       "comment": "Settings > Appearance, on iPad: footer under the Show Recent Apps in Dock switch.",
       "extractionState": "manual",
       "localizations": {
@@ -29768,7 +29768,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomBlur": {
+    "nc.settings.appearance.zoomBlur": {
       "comment": "Settings > Appearance: switch that blurs the Home Screen behind a screen zooming out of its icon and back.",
       "extractionState": "manual",
       "localizations": {
@@ -29786,7 +29786,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomBlurFooter": {
+    "nc.settings.appearance.zoomBlurFooter": {
       "comment": "Settings > Appearance: footer under the Blur Background When Opening Apps switch.",
       "extractionState": "manual",
       "localizations": {
@@ -29804,7 +29804,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomAnimation": {
+    "nc.settings.appearance.zoomAnimation": {
       "comment": "Settings > Appearance: switch that reveals sliders for the system zoom's input during an edge swipe.",
       "extractionState": "manual",
       "localizations": {
@@ -29822,7 +29822,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomAnimationFooter": {
+    "nc.settings.appearance.zoomAnimationFooter": {
       "comment": "Settings > Appearance: footer under the Adjust System Animation switch.",
       "extractionState": "manual",
       "localizations": {
@@ -29840,7 +29840,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomShrink": {
+    "nc.settings.appearance.zoomShrink": {
       "comment": "Settings > Appearance: slider for how fast the screen shrinks per screen-width of edge-swipe travel.",
       "extractionState": "manual",
       "localizations": {
@@ -29858,7 +29858,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomMinimum": {
+    "nc.settings.appearance.zoomMinimum": {
       "comment": "Settings > Appearance: slider for the smallest the screen may shrink during an edge swipe.",
       "extractionState": "manual",
       "localizations": {
@@ -29876,7 +29876,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomMargin": {
+    "nc.settings.appearance.zoomMargin": {
       "comment": "Settings > Appearance: slider for how far from the screen edge a deep edge swipe parks the shrunken screen.",
       "extractionState": "manual",
       "localizations": {
@@ -29894,7 +29894,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomDeepClose": {
+    "nc.settings.appearance.zoomDeepClose": {
       "comment": "Settings > Appearance: slider for how far an edge swipe must travel, as a share of the screen width, for letting go to close.",
       "extractionState": "manual",
       "localizations": {
@@ -29912,7 +29912,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomFlickTravel": {
+    "nc.settings.appearance.zoomFlickTravel": {
       "comment": "Settings > Appearance: slider for how far a fast edge swipe must travel for letting go to close.",
       "extractionState": "manual",
       "localizations": {
@@ -29930,7 +29930,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomFlickVelocity": {
+    "nc.settings.appearance.zoomFlickVelocity": {
       "comment": "Settings > Appearance: slider for how fast an edge swipe must be moving, in screen-widths a second, for letting go to close.",
       "extractionState": "manual",
       "localizations": {
@@ -29948,7 +29948,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomHoldDuration": {
+    "nc.settings.appearance.zoomHoldDuration": {
       "comment": "Settings > Appearance: slider for how long an edge swipe must pause before multitasking arms.",
       "extractionState": "manual",
       "localizations": {
@@ -29966,7 +29966,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomFollowRatio": {
+    "nc.settings.appearance.zoomFollowRatio": {
       "comment": "Settings > Appearance: slider for how far the screen moves per point of finger travel during an edge swipe.",
       "extractionState": "manual",
       "localizations": {
@@ -29984,8 +29984,8 @@
         }
       }
     },
-    "zc.settings.appearance.homeButtonInApps": {
-      "comment": "Settings > Appearance: switch that shows the Home button over the apps zContainer opens.",
+    "nc.settings.appearance.homeButtonInApps": {
+      "comment": "Settings > Appearance: switch that shows the Home button over the apps Ncontainer opens.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -30002,7 +30002,7 @@
         }
       }
     },
-    "zc.settings.appearance.homeButtonInAppsFooter": {
+    "nc.settings.appearance.homeButtonInAppsFooter": {
       "comment": "Settings > Appearance: footer under the Home Button in Apps switch.",
       "extractionState": "manual",
       "localizations": {
@@ -30020,8 +30020,8 @@
         }
       }
     },
-    "zc.settings.appearance.theme": {
-      "comment": "Settings > Appearance: the section that picks whether zContainer, and the icons on its Home Screen, are light or dark.",
+    "nc.settings.appearance.theme": {
+      "comment": "Settings > Appearance: the section that picks whether Ncontainer, and the icons on its Home Screen, are light or dark.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -30038,8 +30038,8 @@
         }
       }
     },
-    "zc.settings.appearance.theme.automatic": {
-      "comment": "Settings > Appearance > App Theme: the switch that has zContainer follow iOS's Light and Dark Mode.",
+    "nc.settings.appearance.theme.automatic": {
+      "comment": "Settings > Appearance > App Theme: the switch that has Ncontainer follow iOS's Light and Dark Mode.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -30056,7 +30056,7 @@
         }
       }
     },
-    "zc.settings.appearance.theme.dark": {
+    "nc.settings.appearance.theme.dark": {
       "comment": "Settings > Appearance > App Theme: the name under the picture of the dark Home Screen.",
       "extractionState": "manual",
       "localizations": {
@@ -30074,7 +30074,7 @@
         }
       }
     },
-    "zc.settings.appearance.theme.light": {
+    "nc.settings.appearance.theme.light": {
       "comment": "Settings > Appearance > App Theme: the name under the picture of the light Home Screen.",
       "extractionState": "manual",
       "localizations": {
@@ -30092,8 +30092,8 @@
         }
       }
     },
-    "zc.settings.apps.empty": {
-      "comment": "Settings > Apps: title shown when no apps are in zContainer.",
+    "nc.settings.apps.empty": {
+      "comment": "Settings > Apps: title shown when no apps are in Ncontainer.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -30110,7 +30110,7 @@
         }
       }
     },
-    "zc.settings.apps.emptyDetail": {
+    "nc.settings.apps.emptyDetail": {
       "comment": "Settings > Apps: text under “No Apps”.",
       "extractionState": "manual",
       "localizations": {
@@ -30128,7 +30128,7 @@
         }
       }
     },
-    "zc.settings.apps.hiddenFooter": {
+    "nc.settings.apps.hiddenFooter": {
       "comment": "Settings > Apps > Hidden Apps: footer under the list of hidden apps.",
       "extractionState": "manual",
       "localizations": {
@@ -30146,7 +30146,7 @@
         }
       }
     },
-    "zc.settings.apps.homeButton": {
+    "nc.settings.apps.homeButton": {
       "comment": "An app's settings: switch that shows the Home button over the app while it runs.",
       "extractionState": "manual",
       "localizations": {
@@ -30164,7 +30164,7 @@
         }
       }
     },
-    "zc.settings.apps.homeButtonFooter": {
+    "nc.settings.apps.homeButtonFooter": {
       "comment": "An app's settings: footer under the Home Button switch.",
       "extractionState": "manual",
       "localizations": {
@@ -30182,7 +30182,7 @@
         }
       }
     },
-    "zc.settings.apps.homeButtonNeedsTweakLoader": {
+    "nc.settings.apps.homeButtonNeedsTweakLoader": {
       "comment": "An app's settings: footer under the Home Button switch when TweakLoader is turned off for the app, so the button can't show.",
       "extractionState": "manual",
       "localizations": {
@@ -30200,7 +30200,7 @@
         }
       }
     },
-    "zc.settings.apps.homeButtonOffEverywhere": {
+    "nc.settings.apps.homeButtonOffEverywhere": {
       "comment": "An app's settings: footer under the Home Button switch while Home Button in Apps is off in Settings > Appearance, as it is at first.",
       "extractionState": "manual",
       "localizations": {
@@ -30218,7 +30218,7 @@
         }
       }
     },
-    "zc.settings.apps.search": {
+    "nc.settings.apps.search": {
       "comment": "Settings > Apps: the search field's placeholder, as the Settings app's Apps page has it.",
       "extractionState": "manual",
       "localizations": {
@@ -30236,7 +30236,7 @@
         }
       }
     },
-    "zc.settings.apps.strictHidingFooter": {
+    "nc.settings.apps.strictHidingFooter": {
       "comment": "Settings > Apps > Hidden Apps: footer under the Strict Hiding Mode switch.",
       "extractionState": "manual",
       "localizations": {
@@ -30254,7 +30254,7 @@
         }
       }
     },
-    "zc.settings.attention.expired": {
+    "nc.settings.attention.expired": {
       "comment": "Settings: row under the card at the top, with a red badge, when the signing certificate has expired.",
       "extractionState": "manual",
       "localizations": {
@@ -30272,8 +30272,8 @@
         }
       }
     },
-    "zc.settings.attention.notSetUp": {
-      "comment": "Settings: row under the card at the top, with a red badge, when zContainer has no certificate to sign apps with. Like iOS’s “Finish Setting Up Your iPhone”.",
+    "nc.settings.attention.notSetUp": {
+      "comment": "Settings: row under the card at the top, with a red badge, when Ncontainer has no certificate to sign apps with. Like iOS’s “Finish Setting Up Your iPhone”.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -30290,7 +30290,7 @@
         }
       }
     },
-    "zc.settings.attention.revoked": {
+    "nc.settings.attention.revoked": {
       "comment": "Settings: row under the card at the top, with a red badge, when Apple revoked the signing certificate.",
       "extractionState": "manual",
       "localizations": {
@@ -30308,7 +30308,7 @@
         }
       }
     },
-    "zc.settings.developer": {
+    "nc.settings.developer": {
       "comment": "Settings > Advanced: row and page title for the developer settings, shown after tapping the version five times.",
       "extractionState": "manual",
       "localizations": {
@@ -30326,8 +30326,8 @@
         }
       }
     },
-    "zc.settings.developer.exportBundle": {
-      "comment": "Settings > Advanced > Developer: button that copies zContainer’s app bundle to its Documents folder.",
+    "nc.settings.developer.exportBundle": {
+      "comment": "Settings > Advanced > Developer: button that copies Ncontainer’s app bundle to its Documents folder.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -30344,7 +30344,7 @@
         }
       }
     },
-    "zc.settings.developer.exportCertificate": {
+    "nc.settings.developer.exportCertificate": {
       "comment": "Settings > Advanced > Developer: button that copies the provisioning profile and a certificate imported by hand to the Documents folder.",
       "extractionState": "manual",
       "localizations": {
@@ -30362,7 +30362,7 @@
         }
       }
     },
-    "zc.settings.developer.exportDyld": {
+    "nc.settings.developer.exportDyld": {
       "comment": "Settings > Advanced > Developer: button that copies the system’s dyld to the Documents folder. Keep “dyld” as is.",
       "extractionState": "manual",
       "localizations": {
@@ -30380,7 +30380,7 @@
         }
       }
     },
-    "zc.settings.developer.exportFooter": {
+    "nc.settings.developer.exportFooter": {
       "comment": "Settings > Advanced > Developer: footer under the export buttons.",
       "extractionState": "manual",
       "localizations": {
@@ -30398,7 +30398,7 @@
         }
       }
     },
-    "zc.settings.developer.exported %@": {
+    "nc.settings.developer.exported %@": {
       "comment": "Settings > Advanced > Developer: message after an export. %@ is a list of file names.",
       "extractionState": "manual",
       "localizations": {
@@ -30416,7 +30416,7 @@
         }
       }
     },
-    "zc.settings.developer.exportedNothing": {
+    "nc.settings.developer.exportedNothing": {
       "comment": "Settings > Advanced > Developer: message after an export that found no files.",
       "extractionState": "manual",
       "localizations": {
@@ -30434,7 +30434,7 @@
         }
       }
     },
-    "zc.settings.developer.flex": {
+    "nc.settings.developer.flex": {
       "comment": "Settings > Advanced > Developer: button that shows the FLEX debugging tool. Keep “FLEX” as is.",
       "extractionState": "manual",
       "localizations": {
@@ -30452,7 +30452,7 @@
         }
       }
     },
-    "zc.settings.developer.ignoreJIT": {
+    "nc.settings.developer.ignoreJIT": {
       "comment": "Settings > Advanced > Developer: switch.",
       "extractionState": "manual",
       "localizations": {
@@ -30470,7 +30470,7 @@
         }
       }
     },
-    "zc.settings.developer.keepSelected": {
+    "nc.settings.developer.keepSelected": {
       "comment": "Settings > Advanced > Developer: switch.",
       "extractionState": "manual",
       "localizations": {
@@ -30488,7 +30488,7 @@
         }
       }
     },
-    "zc.settings.developer.noWatchdog": {
+    "nc.settings.developer.noWatchdog": {
       "comment": "Settings > Advanced > Developer: switch. Keep “LiveProcess” as is.",
       "extractionState": "manual",
       "localizations": {
@@ -30506,7 +30506,7 @@
         }
       }
     },
-    "zc.settings.developer.resetSymbolOffsets": {
+    "nc.settings.developer.resetSymbolOffsets": {
       "comment": "Settings > Advanced > Developer: button that clears the cached symbol offsets.",
       "extractionState": "manual",
       "localizations": {
@@ -30524,7 +30524,7 @@
         }
       }
     },
-    "zc.settings.developer.sharePrivateData": {
+    "nc.settings.developer.sharePrivateData": {
       "comment": "Settings > Advanced > Developer: switch. Keep “LiveProcess” as is.",
       "extractionState": "manual",
       "localizations": {
@@ -30542,7 +30542,7 @@
         }
       }
     },
-    "zc.settings.developer.waitForDebugger": {
+    "nc.settings.developer.waitForDebugger": {
       "comment": "Settings > Advanced > Developer: switch.",
       "extractionState": "manual",
       "localizations": {
@@ -30560,7 +30560,7 @@
         }
       }
     },
-    "zc.settings.general": {
+    "nc.settings.general": {
       "comment": "Settings: row and page title for About, storage and Reset.",
       "extractionState": "manual",
       "localizations": {
@@ -30578,7 +30578,7 @@
         }
       }
     },
-    "zc.settings.general.detail": {
+    "nc.settings.general.detail": {
       "comment": "Settings > General: what the page is for, under its name in the card at the top, as the Settings app's General page says what it holds.",
       "extractionState": "manual",
       "localizations": {
@@ -30596,7 +30596,7 @@
         }
       }
     },
-    "zc.settings.reset.homeScreen": {
+    "nc.settings.reset.homeScreen": {
       "comment": "Settings > General > Reset: button.",
       "extractionState": "manual",
       "localizations": {
@@ -30614,7 +30614,7 @@
         }
       }
     },
-    "zc.settings.reset.homeScreenConfirm": {
+    "nc.settings.reset.homeScreenConfirm": {
       "comment": "Settings > General > Reset: destructive button in the question before resetting the Home Screen layout.",
       "extractionState": "manual",
       "localizations": {
@@ -30632,7 +30632,7 @@
         }
       }
     },
-    "zc.settings.reset.homeScreenMessage": {
+    "nc.settings.reset.homeScreenMessage": {
       "comment": "Settings > General > Reset: message of the question before resetting the Home Screen layout.",
       "extractionState": "manual",
       "localizations": {
@@ -30650,7 +30650,7 @@
         }
       }
     },
-    "zc.settings.reset.homeScreenTitle": {
+    "nc.settings.reset.homeScreenTitle": {
       "comment": "Settings > General > Reset: title of the question before resetting the Home Screen layout.",
       "extractionState": "manual",
       "localizations": {
@@ -30668,7 +30668,7 @@
         }
       }
     },
-    "zc.settings.reset.notificationsFooter": {
+    "nc.settings.reset.notificationsFooter": {
       "comment": "Settings > General > Reset: footer under Clear Notifications.",
       "extractionState": "manual",
       "localizations": {
@@ -30686,7 +30686,7 @@
         }
       }
     },
-    "zc.settings.certificate.notChecked": {
+    "nc.settings.certificate.notChecked": {
       "comment": "Settings > Certificate: status of a check that hasn’t run yet.",
       "extractionState": "manual",
       "localizations": {
@@ -30704,7 +30704,7 @@
         }
       }
     },
-    "zc.settings.storage": {
+    "nc.settings.storage": {
       "comment": "Settings > General: row that opens how much space the apps take, like iPhone Storage.",
       "extractionState": "manual",
       "localizations": {
@@ -30722,7 +30722,7 @@
         }
       }
     },
-    "zc.settings.wallpaper": {
+    "nc.settings.wallpaper": {
       "comment": "Settings: row and page title for the Home Screen's wallpaper.",
       "extractionState": "manual",
       "localizations": {
@@ -30740,7 +30740,7 @@
         }
       }
     },
-    "zc.settings.wallpaper.choose": {
+    "nc.settings.wallpaper.choose": {
       "comment": "Settings > Wallpaper: button that opens the photo library to pick a wallpaper.",
       "extractionState": "manual",
       "localizations": {
@@ -30758,7 +30758,7 @@
         }
       }
     },
-    "zc.settings.wallpaper.dim": {
+    "nc.settings.wallpaper.dim": {
       "comment": "Settings > Wallpaper: switch that darkens the wallpaper a little.",
       "extractionState": "manual",
       "localizations": {
@@ -30776,7 +30776,7 @@
         }
       }
     },
-    "zc.settings.wallpaper.dimFooter": {
+    "nc.settings.wallpaper.dimFooter": {
       "comment": "Settings > Wallpaper: footer under the Dim Wallpaper switch.",
       "extractionState": "manual",
       "localizations": {
@@ -30794,7 +30794,7 @@
         }
       }
     },
-    "zc.settings.wallpaper.preview": {
+    "nc.settings.wallpaper.preview": {
       "comment": "Settings > Wallpaper: VoiceOver label of the small picture of the wallpaper.",
       "extractionState": "manual",
       "localizations": {
@@ -30812,8 +30812,8 @@
         }
       }
     },
-    "zc.settings.wallpaper.useDefault": {
-      "comment": "Settings > Wallpaper: button that replaces the chosen photo with the halo zContainer comes with.",
+    "nc.settings.wallpaper.useDefault": {
+      "comment": "Settings > Wallpaper: button that replaces the chosen photo with the halo Ncontainer comes with.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -30830,7 +30830,7 @@
         }
       }
     },
-    "zc.settings.certificate.actionsFooterImported": {
+    "nc.settings.certificate.actionsFooterImported": {
       "comment": "Settings > Certificate: footer under the buttons when a certificate imported by hand is in use.",
       "extractionState": "manual",
       "localizations": {
@@ -30848,7 +30848,7 @@
         }
       }
     },
-    "zc.settings.certificate.actionsFooterNone": {
+    "nc.settings.certificate.actionsFooterNone": {
       "comment": "Settings > Certificate: footer under Import Certificate when no certificate is stored.",
       "extractionState": "manual",
       "localizations": {
@@ -30866,7 +30866,7 @@
         }
       }
     },
-    "zc.settings.certificate.certificate": {
+    "nc.settings.certificate.certificate": {
       "comment": "Settings > Certificate: header of the section about the signing certificate.",
       "extractionState": "manual",
       "localizations": {
@@ -30884,7 +30884,7 @@
         }
       }
     },
-    "zc.settings.certificate.couldNotCheck": {
+    "nc.settings.certificate.couldNotCheck": {
       "comment": "Settings > Certificate: certificate status when Apple couldn’t be asked about it.",
       "extractionState": "manual",
       "localizations": {
@@ -30902,7 +30902,7 @@
         }
       }
     },
-    "zc.settings.certificate.couldNotCheckReason %@": {
+    "nc.settings.certificate.couldNotCheckReason %@": {
       "comment": "Settings > Certificate: footer line saying why the certificate status couldn’t be checked. %@ is the error.",
       "extractionState": "manual",
       "localizations": {
@@ -30920,7 +30920,7 @@
         }
       }
     },
-    "zc.settings.certificate.expires": {
+    "nc.settings.certificate.expires": {
       "comment": "Settings > Certificate: row with the certificate’s expiry date.",
       "extractionState": "manual",
       "localizations": {
@@ -30938,7 +30938,7 @@
         }
       }
     },
-    "zc.settings.certificate.footerImported": {
+    "nc.settings.certificate.footerImported": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -30955,7 +30955,7 @@
         }
       }
     },
-    "zc.settings.certificate.import": {
+    "nc.settings.certificate.import": {
       "comment": "Settings > Certificate: button in the password question that imports the certificate.",
       "extractionState": "manual",
       "localizations": {
@@ -30973,7 +30973,7 @@
         }
       }
     },
-    "zc.settings.certificate.importedCertificate": {
+    "nc.settings.certificate.importedCertificate": {
       "comment": "Settings: line under the card at the top when the certificate was imported by hand.",
       "extractionState": "manual",
       "localizations": {
@@ -30991,7 +30991,7 @@
         }
       }
     },
-    "zc.settings.certificate.noCertificate": {
+    "nc.settings.certificate.noCertificate": {
       "comment": "Settings: line under the card at the top when no certificate is stored.",
       "extractionState": "manual",
       "localizations": {
@@ -31009,7 +31009,7 @@
         }
       }
     },
-    "zc.settings.certificate.password": {
+    "nc.settings.certificate.password": {
       "comment": "Settings > Certificate: placeholder of the certificate password field.",
       "extractionState": "manual",
       "localizations": {
@@ -31027,7 +31027,7 @@
         }
       }
     },
-    "zc.settings.certificate.passwordMessage": {
+    "nc.settings.certificate.passwordMessage": {
       "comment": "Settings > Certificate: message of the question asking for the certificate’s password.",
       "extractionState": "manual",
       "localizations": {
@@ -31045,7 +31045,7 @@
         }
       }
     },
-    "zc.settings.certificate.passwordTitle": {
+    "nc.settings.certificate.passwordTitle": {
       "comment": "Settings > Certificate: title of the question asking for the certificate’s password.",
       "extractionState": "manual",
       "localizations": {
@@ -31063,7 +31063,7 @@
         }
       }
     },
-    "zc.settings.certificate.removeMessage": {
+    "nc.settings.certificate.removeMessage": {
       "comment": "Settings > Certificate: message of the question before removing the certificate.",
       "extractionState": "manual",
       "localizations": {
@@ -31081,7 +31081,7 @@
         }
       }
     },
-    "zc.settings.certificate.removeTitle": {
+    "nc.settings.certificate.removeTitle": {
       "comment": "Settings > Certificate: title of the question before removing the certificate.",
       "extractionState": "manual",
       "localizations": {
@@ -31099,7 +31099,7 @@
         }
       }
     },
-    "zc.settings.certificate.status": {
+    "nc.settings.certificate.status": {
       "comment": "Settings > Certificate: row with what Apple says about the certificate.",
       "extractionState": "manual",
       "localizations": {
@@ -31117,7 +31117,7 @@
         }
       }
     },
-    "zc.shortcut.add": {
+    "nc.shortcut.add": {
       "comment": "The button that makes the icon in Add to Home Screen's sheet.",
       "extractionState": "manual",
       "localizations": {
@@ -31135,7 +31135,7 @@
         }
       }
     },
-    "zc.shortcut.container": {
+    "nc.shortcut.container": {
       "comment": "Picker in Add to Home Screen's sheet: the container the icon opens the app in.",
       "extractionState": "manual",
       "localizations": {
@@ -31153,7 +31153,7 @@
         }
       }
     },
-    "zc.shortcut.jitFooter": {
+    "nc.shortcut.jitFooter": {
       "comment": "Footer under Open with JIT in Add to Home Screen's sheet.",
       "extractionState": "manual",
       "localizations": {
@@ -31171,7 +31171,7 @@
         }
       }
     },
-    "zc.shortcut.jitFooter32bit": {
+    "nc.shortcut.jitFooter32bit": {
       "comment": "Footer under Open with JIT in Add to Home Screen's sheet, for a 32-bit app.",
       "extractionState": "manual",
       "localizations": {
@@ -31189,7 +31189,7 @@
         }
       }
     },
-    "zc.shortcut.jitFooterAlways": {
+    "nc.shortcut.jitFooterAlways": {
       "comment": "Footer under Open with JIT in Add to Home Screen's sheet, for an app that always opens with JIT.",
       "extractionState": "manual",
       "localizations": {
@@ -31207,7 +31207,7 @@
         }
       }
     },
-    "zc.shortcut.name": {
+    "nc.shortcut.name": {
       "comment": "The name field in Add to Home Screen's sheet, for the name under the icon.",
       "extractionState": "manual",
       "localizations": {
@@ -31225,7 +31225,7 @@
         }
       }
     },
-    "zc.shortcut.nextSteps": {
+    "nc.shortcut.nextSteps": {
       "comment": "Footer under the icon and name in Add to Home Screen's sheet.",
       "extractionState": "manual",
       "localizations": {
@@ -31243,7 +31243,7 @@
         }
       }
     },
-    "zc.shortcut.opensIn %@": {
+    "nc.shortcut.opensIn %@": {
       "comment": "Under the name in Add to Home Screen's sheet. %@ is the app's name.",
       "extractionState": "manual",
       "localizations": {
@@ -31261,7 +31261,7 @@
         }
       }
     },
-    "zc.shortcut.profileSummary %@": {
+    "nc.shortcut.profileSummary %@": {
       "comment": "The profile's description in Settings. %@ is the app's name.",
       "extractionState": "manual",
       "localizations": {
@@ -31279,7 +31279,7 @@
         }
       }
     },
-    "zc.shortcut.profileSummaryJIT %@": {
+    "nc.shortcut.profileSummaryJIT %@": {
       "comment": "The profile's description in Settings, for an icon that opens the app with JIT. %@ is the app's name.",
       "extractionState": "manual",
       "localizations": {
@@ -31297,7 +31297,7 @@
         }
       }
     },
-    "zc.splitScreen.chooseApp": {
+    "nc.splitScreen.chooseApp": {
       "comment": "Title over the apps offered for the second half of an iPhone's split screen, while the first half holds an app.",
       "extractionState": "manual",
       "localizations": {
@@ -31315,7 +31315,7 @@
         }
       }
     },
-    "zc.splitScreen.noApps": {
+    "nc.splitScreen.noApps": {
       "comment": "Shown in the second half of an iPhone's split screen when no other app can open there.",
       "extractionState": "manual",
       "localizations": {
@@ -31333,8 +31333,8 @@
         }
       }
     },
-    "zc.update.confirm": {
-      "comment": "App update: button that installs the newer version over the copy in zContainer.",
+    "nc.update.confirm": {
+      "comment": "App update: button that installs the newer version over the copy in Ncontainer.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -31351,8 +31351,8 @@
         }
       }
     },
-    "zc.update.downgradeConfirm": {
-      "comment": "App update that is older than the copy in zContainer: red button that installs it over that copy.",
+    "nc.update.downgradeConfirm": {
+      "comment": "App update that is older than the copy in Ncontainer: red button that installs it over that copy.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -31369,8 +31369,8 @@
         }
       }
     },
-    "zc.update.downgradeMessage %@ %@": {
-      "comment": "App update that is older than the copy in zContainer: message of the question whether to replace it. The first %@ is the incoming version, the second the app’s name.",
+    "nc.update.downgradeMessage %@ %@": {
+      "comment": "App update that is older than the copy in Ncontainer: message of the question whether to replace it. The first %@ is the incoming version, the second the app’s name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -31387,8 +31387,8 @@
         }
       }
     },
-    "zc.update.downgradeTitle %@ %@ %@": {
-      "comment": "App update that is older than the copy in zContainer: title of the question whether to replace it. The first %@ is the app’s name, the second the version in zContainer, the third the incoming version.",
+    "nc.update.downgradeTitle %@ %@ %@": {
+      "comment": "App update that is older than the copy in Ncontainer: title of the question whether to replace it. The first %@ is the app’s name, the second the version in Ncontainer, the third the incoming version.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -31405,8 +31405,8 @@
         }
       }
     },
-    "zc.update.message %@": {
-      "comment": "App update to replace the copy in zContainer: message of the question whether to update or reinstall it. %@ is the app’s name.",
+    "nc.update.message %@": {
+      "comment": "App update to replace the copy in Ncontainer: message of the question whether to update or reinstall it. %@ is the app’s name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -31423,8 +31423,8 @@
         }
       }
     },
-    "zc.update.pickCopyTip": {
-      "comment": "App update while zContainer has more than one copy of it: message of the question which copy it replaces. Each button names a copy’s folder.",
+    "nc.update.pickCopyTip": {
+      "comment": "App update while Ncontainer has more than one copy of it: message of the question which copy it replaces. Each button names a copy’s folder.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -31441,8 +31441,8 @@
         }
       }
     },
-    "zc.update.reinstallConfirm": {
-      "comment": "App update in the version zContainer already has: button that installs it again over the copy in zContainer.",
+    "nc.update.reinstallConfirm": {
+      "comment": "App update in the version Ncontainer already has: button that installs it again over the copy in Ncontainer.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -31459,8 +31459,8 @@
         }
       }
     },
-    "zc.update.reinstallTitle %@ %@": {
-      "comment": "App update in the version zContainer already has: title of the question whether to install it again. The first %@ is the app’s name, the second its version.",
+    "nc.update.reinstallTitle %@ %@": {
+      "comment": "App update in the version Ncontainer already has: title of the question whether to install it again. The first %@ is the app’s name, the second its version.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -31477,8 +31477,8 @@
         }
       }
     },
-    "zc.update.running %@": {
-      "comment": "Why zContainer didn’t replace an app: the app is still open. %@ is the app’s name.",
+    "nc.update.running %@": {
+      "comment": "Why Ncontainer didn’t replace an app: the app is still open. %@ is the app’s name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -31495,8 +31495,8 @@
         }
       }
     },
-    "zc.update.title %@ %@ %@": {
-      "comment": "App update to replace the copy in zContainer: title of the question whether to update it. The first %@ is the app’s name, the second the version in zContainer, the third the incoming version.",
+    "nc.update.title %@ %@ %@": {
+      "comment": "App update to replace the copy in Ncontainer: title of the question whether to update it. The first %@ is the app’s name, the second the version in Ncontainer, the third the incoming version.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -31513,7 +31513,7 @@
         }
       }
     },
-    "zc.wallpaper.failedTitle": {
+    "nc.wallpaper.failedTitle": {
       "comment": "Alert title when a picked photo can't become the wallpaper.",
       "extractionState": "manual",
       "localizations": {
@@ -31531,7 +31531,7 @@
         }
       }
     },
-    "zc.wallpaper.unreadable": {
+    "nc.wallpaper.unreadable": {
       "comment": "Alert message when a picked photo can't be read.",
       "extractionState": "manual",
       "localizations": {
@@ -31549,7 +31549,7 @@
         }
       }
     },
-    "zc.widget.calendar": {
+    "nc.widget.calendar": {
       "comment": "Home Screen widget: the Calendar app's name, under its widget and in the widget gallery.",
       "extractionState": "manual",
       "localizations": {
@@ -31567,7 +31567,7 @@
         }
       }
     },
-    "zc.widget.calendar.detail": {
+    "nc.widget.calendar.detail": {
       "comment": "Widget gallery: what the Calendar widget shows.",
       "extractionState": "manual",
       "localizations": {
@@ -31585,7 +31585,7 @@
         }
       }
     },
-    "zc.widget.calendar.noEvents": {
+    "nc.widget.calendar.noEvents": {
       "comment": "Calendar widget: shown under the date when nothing is on today.",
       "extractionState": "manual",
       "localizations": {
@@ -31603,7 +31603,7 @@
         }
       }
     },
-    "zc.widget.calendar.tomorrow": {
+    "nc.widget.calendar.tomorrow": {
       "comment": "Calendar widget: the heading over tomorrow's events and hours.",
       "extractionState": "manual",
       "localizations": {
@@ -31621,7 +31621,7 @@
         }
       }
     },
-    "zc.widget.calendar.upNext": {
+    "nc.widget.calendar.upNext": {
       "comment": "Widget gallery: the Calendar widget's name.",
       "extractionState": "manual",
       "localizations": {
@@ -31639,7 +31639,7 @@
         }
       }
     },
-    "zc.widget.clock": {
+    "nc.widget.clock": {
       "comment": "The Clock app, which the clock widget sits under.",
       "extractionState": "manual",
       "localizations": {
@@ -31657,7 +31657,7 @@
         }
       }
     },
-    "zc.widget.clock.detail": {
+    "nc.widget.clock.detail": {
       "comment": "What the clock widget shows: the time on a dial, with the digital time beside it at the medium size.",
       "extractionState": "manual",
       "localizations": {
@@ -31675,7 +31675,7 @@
         }
       }
     },
-    "zc.widget.clock.face": {
+    "nc.widget.clock.face": {
       "comment": "The clock widget's name: the face with its hands.",
       "extractionState": "manual",
       "localizations": {
@@ -31693,7 +31693,7 @@
         }
       }
     },
-    "zc.widget.gallery.add": {
+    "nc.widget.gallery.add": {
       "comment": "Widget gallery: the button that adds the widget shown, at the size picked.",
       "extractionState": "manual",
       "localizations": {
@@ -31711,7 +31711,7 @@
         }
       }
     },
-    "zc.widget.gallery.search": {
+    "nc.widget.gallery.search": {
       "comment": "Widget gallery: the search field's placeholder.",
       "extractionState": "manual",
       "localizations": {
@@ -31729,7 +31729,7 @@
         }
       }
     },
-    "zc.widget.maps": {
+    "nc.widget.maps": {
       "comment": "Home Screen widget: the Maps app's name, under its widget and in the widget gallery.",
       "extractionState": "manual",
       "localizations": {
@@ -31747,7 +31747,7 @@
         }
       }
     },
-    "zc.widget.maps.detail": {
+    "nc.widget.maps.detail": {
       "comment": "Widget gallery: what the Maps widget shows.",
       "extractionState": "manual",
       "localizations": {
@@ -31765,7 +31765,7 @@
         }
       }
     },
-    "zc.widget.maps.map": {
+    "nc.widget.maps.map": {
       "comment": "Widget gallery: the Maps widget's name.",
       "extractionState": "manual",
       "localizations": {
@@ -31783,7 +31783,7 @@
         }
       }
     },
-    "zc.widget.news": {
+    "nc.widget.news": {
       "comment": "Home Screen widget: the News app's name, under its widget and in the widget gallery.",
       "extractionState": "manual",
       "localizations": {
@@ -31801,7 +31801,7 @@
         }
       }
     },
-    "zc.widget.news.detail": {
+    "nc.widget.news.detail": {
       "comment": "Widget gallery: what the News widget shows.",
       "extractionState": "manual",
       "localizations": {
@@ -31819,7 +31819,7 @@
         }
       }
     },
-    "zc.widget.news.noStories": {
+    "nc.widget.news.noStories": {
       "comment": "News widget: shown when there are no stories to show.",
       "extractionState": "manual",
       "localizations": {
@@ -31837,7 +31837,7 @@
         }
       }
     },
-    "zc.widget.news.today": {
+    "nc.widget.news.today": {
       "comment": "Widget gallery: the News widget's name.",
       "extractionState": "manual",
       "localizations": {
@@ -31855,7 +31855,7 @@
         }
       }
     },
-    "zc.widget.news.topStories": {
+    "nc.widget.news.topStories": {
       "comment": "News widget: the heading of the day's top stories.",
       "extractionState": "manual",
       "localizations": {
@@ -31873,7 +31873,7 @@
         }
       }
     },
-    "zc.widget.news.trending": {
+    "nc.widget.news.trending": {
       "comment": "News widget: the heading of the stories trending now.",
       "extractionState": "manual",
       "localizations": {
@@ -31891,7 +31891,7 @@
         }
       }
     },
-    "zc.widget.photos": {
+    "nc.widget.photos": {
       "comment": "Home Screen widget: the Photos app's name, under its widget and in the widget gallery.",
       "extractionState": "manual",
       "localizations": {
@@ -31909,7 +31909,7 @@
         }
       }
     },
-    "zc.widget.photos.detail": {
+    "nc.widget.photos.detail": {
       "comment": "Widget gallery: what the Photos widget shows.",
       "extractionState": "manual",
       "localizations": {
@@ -31927,7 +31927,7 @@
         }
       }
     },
-    "zc.widget.photos.featured": {
+    "nc.widget.photos.featured": {
       "comment": "Widget gallery: the Photos widget's name.",
       "extractionState": "manual",
       "localizations": {
@@ -31945,7 +31945,7 @@
         }
       }
     },
-    "zc.widget.photos.processing": {
+    "nc.widget.photos.processing": {
       "comment": "Photos widget: shown before there are photos to feature.",
       "extractionState": "manual",
       "localizations": {
@@ -31963,7 +31963,7 @@
         }
       }
     },
-    "zc.widget.reminders": {
+    "nc.widget.reminders": {
       "comment": "Home Screen widget: the Reminders app's name, under its widget and in the widget gallery.",
       "extractionState": "manual",
       "localizations": {
@@ -31981,7 +31981,7 @@
         }
       }
     },
-    "zc.widget.reminders.complete %@": {
+    "nc.widget.reminders.complete %@": {
       "comment": "Reminders widget: what VoiceOver says for the circle that checks a reminder off. %@ is the reminder.",
       "extractionState": "manual",
       "localizations": {
@@ -31999,7 +31999,7 @@
         }
       }
     },
-    "zc.widget.reminders.detail": {
+    "nc.widget.reminders.detail": {
       "comment": "Widget gallery: what the Reminders widget shows.",
       "extractionState": "manual",
       "localizations": {
@@ -32017,7 +32017,7 @@
         }
       }
     },
-    "zc.widget.reminders.list": {
+    "nc.widget.reminders.list": {
       "comment": "Widget gallery: the Reminders widget's name.",
       "extractionState": "manual",
       "localizations": {
@@ -32035,7 +32035,7 @@
         }
       }
     },
-    "zc.widget.reminders.none": {
+    "nc.widget.reminders.none": {
       "comment": "Reminders widget: shown when the list is empty.",
       "extractionState": "manual",
       "localizations": {
@@ -32053,7 +32053,7 @@
         }
       }
     },
-    "zc.widget.reminders.today": {
+    "nc.widget.reminders.today": {
       "comment": "Reminders widget: when a reminder is due, today.",
       "extractionState": "manual",
       "localizations": {
@@ -32071,7 +32071,7 @@
         }
       }
     },
-    "zc.widget.reminders.tomorrow": {
+    "nc.widget.reminders.tomorrow": {
       "comment": "Reminders widget: when a reminder is due, tomorrow.",
       "extractionState": "manual",
       "localizations": {
@@ -32089,7 +32089,7 @@
         }
       }
     },
-    "zc.widget.reminders.yesterday": {
+    "nc.widget.reminders.yesterday": {
       "comment": "Reminders widget: when an overdue reminder was due, yesterday.",
       "extractionState": "manual",
       "localizations": {
@@ -32107,7 +32107,7 @@
         }
       }
     },
-    "zc.widget.remove": {
+    "nc.widget.remove": {
       "comment": "A widget's long-press menu: takes the widget off the Home Screen.",
       "extractionState": "manual",
       "localizations": {
@@ -32125,7 +32125,7 @@
         }
       }
     },
-    "zc.widget.removeConfirm": {
+    "nc.widget.removeConfirm": {
       "comment": "The button that removes a widget, in the question asked first.",
       "extractionState": "manual",
       "localizations": {
@@ -32143,7 +32143,7 @@
         }
       }
     },
-    "zc.widget.removeMessage": {
+    "nc.widget.removeMessage": {
       "comment": "The question asked before a widget is removed: what removing it does.",
       "extractionState": "manual",
       "localizations": {
@@ -32161,7 +32161,7 @@
         }
       }
     },
-    "zc.widget.removeTitle %@": {
+    "nc.widget.removeTitle %@": {
       "comment": "The question asked before a widget is removed. %@ is the widget's name.",
       "extractionState": "manual",
       "localizations": {
@@ -32179,7 +32179,7 @@
         }
       }
     },
-    "zc.widget.stack": {
+    "nc.widget.stack": {
       "comment": "Home Screen widget: a stack of widgets that swipes from one to the next, as VoiceOver names it.",
       "extractionState": "manual",
       "localizations": {
@@ -32197,7 +32197,7 @@
         }
       }
     },
-    "zc.update.mismatch %@ %@": {
+    "nc.update.mismatch %@ %@": {
       "comment": "Why an install was turned away: the file holds another app than the one named. The first %@ is the bundle ID named, the second the one found.",
       "extractionState": "manual",
       "localizations": {
@@ -32437,7 +32437,7 @@
         }
       }
     },
-    "zc.settings.appearance.zoomAllowOffscreen": {
+    "nc.settings.appearance.zoomAllowOffscreen": {
       "comment": "Settings > Appearance: switch letting a deep edge swipe carry the shrunken screen past the far edge.",
       "extractionState": "manual",
       "localizations": {
@@ -32455,7 +32455,7 @@
         }
       }
     },
-    "zc.install.fromThisDevice": {
+    "nc.install.fromThisDevice": {
       "comment": "Name shown for an app sent by a one-time local install link until it is installed.",
       "extractionState": "manual",
       "localizations": {

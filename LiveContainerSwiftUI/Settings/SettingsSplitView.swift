@@ -63,7 +63,7 @@ struct SettingsSplitView: View {
     /// Whether the Home button sits at the bottom of the sidebar instead of in
     /// a bar across the screen: on iPad, while the window is wide enough for
     /// the sidebar to show beside a page, and the iPad's Home button, which
-    /// zContainer's goes beside, is below the screen (`edge`).
+    /// Ncontainer's goes beside, is below the screen (`edge`).
     /// HomePresentedScreenView leaves its bar out then.
     static func placesHomeButtonInSidebar(_ sizeClass: UserInterfaceSizeClass?, edge: HomeButtonEdge) -> Bool {
         !SharedModel.isPhone && sizeClass == .regular && edge == .bottom

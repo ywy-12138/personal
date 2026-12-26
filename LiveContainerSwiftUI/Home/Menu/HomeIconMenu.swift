@@ -33,33 +33,33 @@ struct HomeIconMenu: View {
                 if model.isFourPlaceFolder(item) {
                     // A four-place folder's two layouts, offered above the
                     // rest: the wide and tall ones keep the cluster they show.
-                    Button("zc.home.styleFour".loc, systemImage: "square.grid.2x2") {
+                    Button("nc.home.styleFour".loc, systemImage: "square.grid.2x2") {
                         model.setFolderStyle(.four, for: item)
                     }
-                    Button("zc.home.styleNine".loc, systemImage: "square.grid.3x3") {
+                    Button("nc.home.styleNine".loc, systemImage: "square.grid.3x3") {
                         model.setFolderStyle(.nine, for: item)
                     }
                 }
-                Button("zc.home.renameFolder".loc, systemImage: "pencil") {
+                Button("nc.home.renameFolder".loc, systemImage: "pencil") {
                     model.renameFolderFromMenu(id)
                 }
-                Button("zc.home.dissolveFolder".loc, systemImage: "rectangle.split.2x2") {
+                Button("nc.home.dissolveFolder".loc, systemImage: "rectangle.split.2x2") {
                     model.requestRemoval(of: item)
                 }
-                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
+                Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
                     model.beginEditingAfterMenu(item: item, isRecent: isRecent)
                 }
             case .settings, .sources:
-                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
+                Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
                     model.beginEditingAfterMenu(item: item, isRecent: isRecent)
                 }
             case .blank:
                 EmptyView()
             case .widget:
-                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
+                Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
                     model.beginEditingAfterMenu(item: item, isRecent: isRecent)
                 }
-                Button("zc.widget.remove".loc, systemImage: "minus.circle", role: .destructive) {
+                Button("nc.widget.remove".loc, systemImage: "minus.circle", role: .destructive) {
                     model.requestRemoval(of: item)
                 }
             }

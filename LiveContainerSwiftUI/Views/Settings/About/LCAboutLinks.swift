@@ -2,7 +2,7 @@
 //  LCAboutLinks.swift
 //  LiveContainerSwiftUI
 //
-//  Where the About page points: zContainer's own source and the project it is
+//  Where the About page points: Ncontainer's own source and the project it is
 //  built on.
 //
 

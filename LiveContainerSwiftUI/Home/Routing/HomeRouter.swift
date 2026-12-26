@@ -136,7 +136,7 @@ final class HomeRouter {
         return true
     }
 
-    /// Opens the page an app asked zContainer to show, through
+    /// Opens the page an app asked Ncontainer to show, through
     /// `LCSharedUtils.setWebPageUrlForNextLaunch`, in the built-in browser.
     private func openWebPageForThisLaunch() {
         guard let webPage = UserDefaults.standard.string(forKey: "webPageToOpen") else {

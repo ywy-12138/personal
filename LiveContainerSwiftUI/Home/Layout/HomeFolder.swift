@@ -127,7 +127,7 @@ struct HomeFolder: Codable, Equatable, Sendable {
 
     /// The name a new folder gets, and one whose name was cleared.
     static var defaultName: String {
-        "zc.home.folderName".loc
+        "nc.home.folderName".loc
     }
 
     /// Whether the folder takes more than an icon's place.

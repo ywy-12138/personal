@@ -12,7 +12,7 @@ struct CertificateSection: View {
 
     var body: some View {
         Section {
-            LabeledContent("zc.settings.certificate.status".loc) {
+            LabeledContent("nc.settings.certificate.status".loc) {
                 CertificateValidityLabel(validity: certificate.validity)
             }
 
@@ -21,13 +21,13 @@ struct CertificateSection: View {
             }
 
             if let expiresAt = certificate.expiresAt {
-                LabeledContent("zc.settings.certificate.expires".loc) {
+                LabeledContent("nc.settings.certificate.expires".loc) {
                     Text(expiresAt, format: .dateTime.day().month().year())
                         .foregroundStyle(certificate.isExpired ? Color.red : Color.secondary)
                 }
             }
         } header: {
-            Text("zc.settings.certificate.certificate".loc)
+            Text("nc.settings.certificate.certificate".loc)
         } footer: {
             CertificateFooter()
         }

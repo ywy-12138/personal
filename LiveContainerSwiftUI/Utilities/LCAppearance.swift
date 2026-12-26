@@ -2,7 +2,7 @@
 //  LCAppearance.swift
 //  LiveContainerSwiftUI
 //
-//  Appearance mode (zContainer-style settings round,
+//  Appearance mode (Ncontainer-style settings round,
 //  2026-12-13): one three-state choice — automatic
 //  (follow iOS), light, or dark — replaces the old
 //  "dark mode icon" switch. The mode is stored in the

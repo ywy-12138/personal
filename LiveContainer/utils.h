@@ -8,7 +8,7 @@
 /// The Darwin notification an app in a multitasking window posts as a touch
 /// begins on it, followed by the folder name of its container, so the window
 /// it's in comes to the front. A touch on the app goes straight to it, past
-/// zContainer.
+/// Ncontainer.
 #define LC_WINDOW_TOUCHED_NOTIFICATION_PREFIX "com.kdt.ncontainer.windowTouched."
 
 /// The Darwin notification whose *state* (notify_set_state / notify_get_state,

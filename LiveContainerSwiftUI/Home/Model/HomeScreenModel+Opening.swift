@@ -6,7 +6,7 @@
 import SwiftUI
 
 /// Opening things from the Home Screen: apps, which zoom open from their icon
-/// before zContainer turns into them, Settings and an app's settings, which
+/// before Ncontainer turns into them, Settings and an app's settings, which
 /// open over the Home Screen, and the actions in an app's long-press menu.
 extension HomeScreenModel {
     /// Opens what an icon stands for, unless edit mode is on or search covers
@@ -40,10 +40,10 @@ extension HomeScreenModel {
         }
     }
 
-    /// Launches an app through the coordinator. Just before zContainer turns
+    /// Launches an app through the coordinator. Just before Ncontainer turns
     /// into the app, the app zooms open from `startFrame`, or else from its
     /// icon, or from the middle of the screen when its icon isn't showing.
-    /// The page showing is saved then, as zContainer quits on the way into
+    /// The page showing is saved then, as Ncontainer quits on the way into
     /// the app and comes back to it. The iPad dock's recent apps note it
     /// once the zoom covers them, as iPadOS's change behind the app, or once
     /// it has opened without the zoom, with JIT or in a window.
@@ -61,7 +61,7 @@ extension HomeScreenModel {
         let returnPage = page ?? 0
         let opened = app.homeKey.map(HomeItem.app)
         // An app that needs JIT goes to it without the zoom, so its page is
-        // saved now. Any other app saves it as zContainer quits into it.
+        // saved now. Any other app saves it as Ncontainer quits into it.
         if app.appInfo.isJITNeeded || app.appInfo.is32bit {
             HomeLayoutStorage.saveReturnPage(returnPage)
         }
@@ -87,7 +87,7 @@ extension HomeScreenModel {
             launchZoomContinuation = continuation
             launchZoom = zoom
         }
-        // zContainer quits as the app opens. If it's still here after a few
+        // Ncontainer quits as the app opens. If it's still here after a few
         // seconds, the launch didn't happen, so the Home Screen comes back.
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))

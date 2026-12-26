@@ -54,7 +54,7 @@ struct SettingsRootList: View {
 extension View {
     /// Puts the search field of a page of Settings along the bottom on
     /// iPhone, as the Settings app has its search and Apps' on iOS 26 and
-    /// later, with zContainer's Home button beside it, in place of the bar
+    /// later, with Ncontainer's Home button beside it, in place of the bar
     /// under the screen, which would push the field up. iPad keeps search at
     /// the top.
     func settingsBottomSearch() -> some View {
@@ -83,7 +83,7 @@ private struct SettingsBottomSearch: ViewModifier {
     }
 }
 
-/// Puts a page's search field along the bottom on iPhone, with zContainer's
+/// Puts a page's search field along the bottom on iPhone, with Ncontainer's
 /// Home button beside it.
 private struct SettingsBottomSearchField: ViewModifier {
     /// What the Home button does.

@@ -2,12 +2,12 @@
 //  LCWindowSnapManager.swift
 //  LiveContainerSwiftUI
 //
-//  Adapter for the transplanted old-zc Home Screen (§57): old zc's
+//  Adapter for the transplanted old-nc Home Screen (§57): old nc's
 //  split screen is run by an Objective-C LCWindowSnapManager; the
 //  fork's windows already implement halves themselves
 //  (DecoratedAppSceneViewController snapToSlot, the pending split
 //  slot a new window opens into, the divider and its ratio). This
-//  keeps old zc's interface for the desktop and forwards to those.
+//  keeps old nc's interface for the desktop and forwards to those.
 //
 
 import SwiftUI

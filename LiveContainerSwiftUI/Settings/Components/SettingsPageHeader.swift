@@ -50,7 +50,7 @@ extension SettingsPageHeader where Icon == SettingsIcon {
 extension SettingsPageHeader where Icon == SettingsAppIcon {
     /// The card at the top of an app's page, with the app's icon.
     init(app: LCAppModel) {
-        self.init(title: app.displayName, detail: String(format: "zc.settings.app.detail".loc, app.displayName)) {
+        self.init(title: app.displayName, detail: String(format: "nc.settings.app.detail".loc, app.displayName)) {
             SettingsAppIcon(app: app, size: SettingsDesign.pageHeaderIconSize)
         }
     }

@@ -28,27 +28,27 @@ struct HomePresentations: ViewModifier {
                 HomeRemovalActions(app: app)
             } message: { app in
                 if !app.uiContainers.isEmpty {
-                    Text("zc.home.deleteKeepDataMessage".loc)
+                    Text("nc.home.deleteKeepDataMessage".loc)
                 }
             }
             .alert(
-                "zc.widget.removeTitle %@".localizeWithFormat(model.pendingWidgetRemoval.map(model.title(of:)) ?? ""),
+                "nc.widget.removeTitle %@".localizeWithFormat(model.pendingWidgetRemoval.map(model.title(of:)) ?? ""),
                 isPresented: Binding<Bool>.isPresented(for: $model.pendingWidgetRemoval),
                 presenting: model.pendingWidgetRemoval
             ) { _ in
-                Button("zc.widget.removeConfirm".loc, role: .destructive, action: model.removePendingWidget)
+                Button("nc.widget.removeConfirm".loc, role: .destructive, action: model.removePendingWidget)
                 Button("lc.common.cancel".loc, role: .cancel) { }
             } message: { _ in
-                Text("zc.widget.removeMessage".loc)
+                Text("nc.widget.removeMessage".loc)
             }
             .alert(
                 model.dissolveFolderTitle,
                 isPresented: Binding<Bool>.isPresented(for: $model.pendingFolderRemoval)
             ) {
-                Button("zc.home.dissolveConfirm".loc, role: .destructive, action: model.dissolvePendingFolder)
+                Button("nc.home.dissolveConfirm".loc, role: .destructive, action: model.dissolvePendingFolder)
                 Button("lc.common.cancel".loc, role: .cancel) { }
             } message: {
-                Text("zc.home.dissolveMessage".loc)
+                Text("nc.home.dissolveMessage".loc)
             }
             .modifier(HomeWidgetGalleryPresentation(isPresented: $model.isAddingWidget))
             .sheet(isPresented: $model.isCustomizing) {

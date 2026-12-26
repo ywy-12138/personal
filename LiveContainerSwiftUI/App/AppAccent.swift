@@ -14,7 +14,7 @@ enum AppAccent {
     static let uiColor = UIColor(red: 0x4D / 255, green: 0x71 / 255, blue: 0xF2 / 255, alpha: 1)
     static let color = Color(uiColor: uiColor)
 
-    /// Tints every window zContainer opens, before the first one is made, so
+    /// Tints every window Ncontainer opens, before the first one is made, so
     /// UIKit's alerts and menus, and the screens SwiftUI presents over its
     /// own, such as Settings, are pink too.
     @MainActor

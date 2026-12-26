@@ -23,16 +23,16 @@ struct HomeIconMoveActions: ViewModifier {
         content.accessibilityActions {
             if model.isEditing && isEnabled {
                 if let before = model.accessibilityNeighbor(of: item, by: -1) {
-                    Button("zc.home.moveBefore %@".localizeWithFormat(model.title(of: before)), action: moveBefore)
+                    Button("nc.home.moveBefore %@".localizeWithFormat(model.title(of: before)), action: moveBefore)
                 }
                 if let after = model.accessibilityNeighbor(of: item, by: 1) {
-                    Button("zc.home.moveAfter %@".localizeWithFormat(model.title(of: after)), action: moveAfter)
+                    Button("nc.home.moveAfter %@".localizeWithFormat(model.title(of: after)), action: moveAfter)
                 }
                 if model.canMoveToDock(item) {
-                    Button("zc.home.moveToDock".loc, action: moveToDock)
+                    Button("nc.home.moveToDock".loc, action: moveToDock)
                 }
                 if model.canMoveOutOfDock(item) {
-                    Button("zc.home.moveOutOfDock".loc, action: moveOutOfDock)
+                    Button("nc.home.moveOutOfDock".loc, action: moveOutOfDock)
                 }
             }
         }

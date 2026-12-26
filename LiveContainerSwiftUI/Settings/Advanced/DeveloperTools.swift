@@ -6,7 +6,7 @@
 import Foundation
 
 /// What the buttons of Settings > Advanced > Developer do: copying files out
-/// to zContainer's Documents folder, which Files shows, resetting the symbol
+/// to Ncontainer's Documents folder, which Files shows, resetting the symbol
 /// cache, and showing FLEX when a tweak has loaded it.
 enum DeveloperTools {
     private static var documents: URL {
@@ -56,18 +56,18 @@ enum DeveloperTools {
         return [name]
     }
 
-    /// Forgets the symbol offsets zContainer found in the system's libraries,
+    /// Forgets the symbol offsets Ncontainer found in the system's libraries,
     /// so they are looked up again on the next launch.
     static func resetSymbolOffsets() {
         LCUtils.appGroupUserDefault.removeObject(forKey: "symbolOffsetCache")
     }
 
-    /// Whether FLEX is loaded, which a tweak in zContainer itself can do.
+    /// Whether FLEX is loaded, which a tweak in Ncontainer itself can do.
     static var isFLEXAvailable: Bool {
         NSClassFromString("FLEXManager") != nil
     }
 
-    /// Shows FLEX's explorer over zContainer.
+    /// Shows FLEX's explorer over Ncontainer.
     static func showFLEXOverlay() {
         let manager = (NSClassFromString("FLEXManager") as? NSObject.Type)?
             .perform(NSSelectorFromString("sharedManager"))?

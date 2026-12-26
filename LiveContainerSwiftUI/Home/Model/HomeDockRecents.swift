@@ -11,7 +11,7 @@ import Foundation
 /// While there are fewer than three, an app opened goes in first, next to
 /// the divider. Once there are three, it takes the place of the one opened
 /// longest ago, and the others stay where they are. Opening one that's there
-/// already moves nothing. HomeLayoutStorage saves them, as zContainer quits
+/// already moves nothing. HomeLayoutStorage saves them, as Ncontainer quits
 /// on the way into an app.
 struct HomeDockRecents: Codable, Equatable {
     /// The recent apps in the dock's order, with when each was last opened.

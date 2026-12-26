@@ -2,7 +2,7 @@
 //  NCDownloadedPackages.swift
 //  LiveContainerSwiftUI
 //
-//  The packages zContainer keeps after installing them, LiveContainer's saved
+//  The packages Ncontainer keeps after installing them, LiveContainer's saved
 //  downloads: each IPA a source downloads (or you install from a link) is
 //  copied into Documents/SavedPackages, where the Files app can show it and
 //  the Downloads page can install it again. Each copy is named after the app

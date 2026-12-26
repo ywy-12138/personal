@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// Where a large folder's icons sit on its 2x2 tile, as the old app and zc 2.0
+/// Where a large folder's icons sit on its 2x2 tile, as the old app and nc 2.0
 /// lay one out: the first three icons large in the top left, top right and
 /// bottom left quadrants, and the rest small in a 2x2 cluster in the bottom
 /// right. A folder of four icons or fewer fills all four quadrants instead,

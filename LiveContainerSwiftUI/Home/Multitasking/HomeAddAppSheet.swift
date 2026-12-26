@@ -21,9 +21,9 @@ struct HomeAddAppSheet: View {
             Group {
                 if apps.isEmpty {
                     ContentUnavailableView {
-                        Label("zc.multitask.addApp".loc, systemImage: "square.stack")
+                        Label("nc.multitask.addApp".loc, systemImage: "square.stack")
                     } description: {
-                        Text("zc.multitask.addApp.noApps".loc)
+                        Text("nc.multitask.addApp.noApps".loc)
                     }
                 } else {
                     ScrollView {
@@ -34,7 +34,7 @@ struct HomeAddAppSheet: View {
                     .scrollIndicators(.hidden)
                 }
             }
-            .navigationTitle("zc.multitask.addApp".loc)
+            .navigationTitle("nc.multitask.addApp".loc)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

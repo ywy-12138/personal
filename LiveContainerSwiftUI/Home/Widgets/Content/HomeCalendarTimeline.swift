@@ -43,7 +43,7 @@ struct HomeCalendarTimeline<Header: View>: View {
             header
                 .padding(.leading, Self.headerLeading)
                 .padding(.top, Self.top)
-            Text("zc.widget.calendar.tomorrow".loc.uppercased())
+            Text("nc.widget.calendar.tomorrow".loc.uppercased())
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

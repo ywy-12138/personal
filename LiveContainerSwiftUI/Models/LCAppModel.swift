@@ -6,7 +6,7 @@ import Foundation
 @MainActor
 protocol LCAppModelDelegate: AnyObject {
     /// Whether an install is running, which an app can't start during:
-    /// zContainer would quit into it, cutting the install short, or sign it
+    /// Ncontainer would quit into it, cutting the install short, or sign it
     /// alongside the install.
     var isInstalling: Bool { get }
     func closeNavigationView()
@@ -258,7 +258,7 @@ class LCAppModel: ObservableObject, Hashable {
     }
     
     // You should let LCAppModel.runApp to decide whether to run in multitask mode, but you may override the multitask parameter if necessary.
-    // `willLaunch` runs just before zContainer turns into the app the classic way, after signing, so the Home Screen can zoom into it.
+    // `willLaunch` runs just before Ncontainer turns into the app the classic way, after signing, so the Home Screen can zoom into it.
     func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil, willLaunch: (@MainActor () async -> Void)? = nil, sourceRect: CGRect? = nil) async throws{
         if isAppRunning {
             return
@@ -297,7 +297,7 @@ class LCAppModel: ObservableObject, Hashable {
         }
 
         if await MainActor.run(body: { delegate?.isInstalling ?? false }) {
-            throw "zc.install.busy".loc
+            throw "nc.install.busy".loc
         }
         
         // this is rerouted to bringing app to front, so not needed here?

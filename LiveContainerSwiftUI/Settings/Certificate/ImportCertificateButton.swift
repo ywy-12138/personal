@@ -28,17 +28,17 @@ struct ImportCertificateButton: View {
             .disabled(isImporting)
             .fileImporter(isPresented: $isPickingFile, allowedContentTypes: [.p12], onCompletion: filePicked)
             .alert(
-                "zc.settings.certificate.passwordTitle".loc,
+                "nc.settings.certificate.passwordTitle".loc,
                 isPresented: Binding<Bool>.isPresented(for: $pickedCertificate),
                 presenting: pickedCertificate
             ) { picked in
-                SecureField("zc.settings.certificate.password".loc, text: $password)
-                Button("zc.settings.certificate.import".loc) {
+                SecureField("nc.settings.certificate.password".loc, text: $password)
+                Button("nc.settings.certificate.import".loc) {
                     importCertificate(picked)
                 }
                 Button("lc.common.cancel".loc, role: .cancel, action: forgetPassword)
             } message: { _ in
-                Text("zc.settings.certificate.passwordMessage".loc)
+                Text("nc.settings.certificate.passwordMessage".loc)
             }
             .alert(
                 "lc.common.error".loc,

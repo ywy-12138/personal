@@ -13,7 +13,7 @@ import UIKit
 /// as wide as they need, but never narrower than four icons, even when the
 /// dock is empty. Its bottom edge is 8 points above the screen's. When they
 /// don't all fit across the room the dock has, the icons and the space
-/// around them shrink together, so the dock never wraps. zContainer has no
+/// around them shrink together, so the dock never wraps. Ncontainer has no
 /// App Library, so its dock has no App Library icon after the recent apps.
 struct HomePadDock: Equatable {
     /// The glass, on screen.

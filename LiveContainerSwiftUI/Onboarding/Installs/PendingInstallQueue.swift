@@ -94,11 +94,11 @@ final class PendingInstallQueue {
         return true
     }
 
-    /// Takes an IPA picked in Files, which Files copied for zContainer.
+    /// Takes an IPA picked in Files, which Files copied for Ncontainer.
     func add(pickedFile url: URL) {
         let id = UUID()
         // Files copies into the temporary folder, which iOS may empty while
-        // zContainer is closed, so the copy moves in beside the downloads.
+        // Ncontainer is closed, so the copy moves in beside the downloads.
         let file = (try? PendingInstallStore.moveIn(url, for: id)) ?? url
         add(PendingInstall(id: id, source: .pickedFile(file)))
     }
@@ -114,9 +114,9 @@ final class PendingInstallQueue {
         installNext()
     }
 
-    /// A bookmark that finds an opened IPA again if zContainer closes before
+    /// A bookmark that finds an opened IPA again if Ncontainer closes before
     /// it's installed, and that installing it reads it through. One shared
-    /// to zContainer may be reachable only through the share extension's
+    /// to Ncontainer may be reachable only through the share extension's
     /// bookmark, when it names this file, which the item keeps its own copy
     /// of, since the next file shared replaces it.
     private static func bookmark(forOpenedFile url: URL) -> Data? {
@@ -132,7 +132,7 @@ final class PendingInstallQueue {
         return InstallLinkPolicy.sharedFileBookmark(for: url)?.bookmark
     }
 
-    /// Where an opened IPA can be read: where it is, when zContainer can
+    /// Where an opened IPA can be read: where it is, when Ncontainer can
     /// read it there, as it can a file in the Inbox, or else where its own
     /// security-scoped bookmark finds it, rather than the share extension's,
     /// which names only the file shared last.
@@ -188,7 +188,7 @@ final class PendingInstallQueue {
             saveItems()
         } catch {
             PendingInstallStore.removeFolder(for: item.id)
-            fail(item, because: "zc.install.downloadFailed %@".localizeWithFormat(error.localizedDescription))
+            fail(item, because: "nc.install.downloadFailed %@".localizeWithFormat(error.localizedDescription))
         }
         installNext()
     }
@@ -227,7 +227,7 @@ final class PendingInstallQueue {
         item.startInstalling()
         saveItems()
 
-        // An opened IPA may lie outside zContainer, as one shared to it does,
+        // An opened IPA may lie outside Ncontainer, as one shared to it does,
         // and only opens with access granted. It's found through its own
         // bookmark, since the share extension's names only the file shared last.
         let file = item.source.isOwnCopy ? storedFile : Self.reachableFile(storedFile, bookmark: item.bookmark)
@@ -268,7 +268,7 @@ final class PendingInstallQueue {
         item.fail(reason)
         saveItems()
         if reportsFailures {
-            coordinator.errorMessage = "zc.install.failedAlert %@ %@".localizeWithFormat(item.name, reason)
+            coordinator.errorMessage = "nc.install.failedAlert %@ %@".localizeWithFormat(item.name, reason)
         }
     }
 

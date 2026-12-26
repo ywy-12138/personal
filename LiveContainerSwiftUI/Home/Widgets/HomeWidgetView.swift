@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// What a widget shows, at its size, light or dark as zContainer's theme is,
+/// What a widget shows, at its size, light or dark as Ncontainer's theme is,
 /// with its corners rounded as iOS rounds widgets. A stack's widgets sit one
 /// above the next and swipe up and down, a page at a time, with dots at the
 /// side while they move, as iOS's Smart Stack does.
@@ -52,7 +52,7 @@ struct HomeWidgetView: View {
             }
         }
         // The Home Screen's window stays dark for the status bar; widgets are
-        // light or dark as zContainer's theme is, as iOS's follow Dark Mode.
+        // light or dark as Ncontainer's theme is, as iOS's follow Dark Mode.
         .environment(\.colorScheme, system.isDark ? .dark : .light)
     }
 

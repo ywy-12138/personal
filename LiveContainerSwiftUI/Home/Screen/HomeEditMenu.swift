@@ -21,9 +21,9 @@ struct HomeEditMenu: View {
     var body: some View {
         Menu {
             Section {
-                Button("zc.home.addWidget".loc, systemImage: "widget.small.badge.plus", action: addWidget)
-                Button("zc.home.customize".loc, systemImage: "paintbrush", action: customize)
-                Button("zc.home.editWallpaper".loc, systemImage: "camera.macro", action: chooseWallpaper)
+                Button("nc.home.addWidget".loc, systemImage: "widget.small.badge.plus", action: addWidget)
+                Button("nc.home.customize".loc, systemImage: "paintbrush", action: customize)
+                Button("nc.home.editWallpaper".loc, systemImage: "camera.macro", action: chooseWallpaper)
             }
             Section {
                 Button("lc.appList.installFromIpa".loc, systemImage: "doc.badge.plus", action: model.chooseIPA)
@@ -32,7 +32,7 @@ struct HomeEditMenu: View {
                     .disabled(coordinator.isInstalling)
             }
         } label: {
-            HomeEditCapsule(title: "zc.home.edit".loc, size: size)
+            HomeEditCapsule(title: "nc.home.edit".loc, size: size)
         }
         // Its items' symbols white, as iOS's are, not in the accent.
         .tint(.primary)

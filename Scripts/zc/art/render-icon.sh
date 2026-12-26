@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Renders zContainer's icon from AppIcon.svg into every PNG the app uses, so the
+# Renders Ncontainer's icon from AppIcon.svg into every PNG the app uses, so the
 # SVG stays the only source. Run it after changing the SVG, then commit the PNGs:
 #
 #   Scripts/zc/art/render-icon.sh
@@ -52,7 +52,7 @@ render 152 "$REPO/Resources/AppIconGrey76x76@2x~ipad.png" "$GREYED"
 
 # The icons Settings > Home Screen offers instead, at the sizes iOS asks for, in
 # Resources/AppIcons, which the Linux build copies into the app and lists in
-# Info.plist's CFBundleAlternateIcons by name. OG is zContainer's first icon
+# Info.plist's CFBundleAlternateIcons by name. OG is Ncontainer's first icon
 # (AppIconOG.svg); the rest are the grid on other colors.
 ALTERNATES="$REPO/Resources/AppIcons"
 mkdir -p "$ALTERNATES"

@@ -49,13 +49,13 @@ GEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gen')
 PROJECT = pbxproj.Project(REPO)
 # The app's bundle ID comes from this xcconfig variable; extensions append to it.
 OVERRIDES = {'LIVECONTAINER_BUNDLE_IDENTIFIER': ENV['ZC_BUNDLE_ID']}
-URL_SCHEME = ENV.get('ZC_URL_SCHEME') or 'zcontainer'
+URL_SCHEME = ENV.get('ZC_URL_SCHEME') or 'ncontainer'
 # The license texts the About page shows (LCLicense.swift), named as the app's
 # Licenses folder holds them, from each project's own LICENSE file. The Xcode
 # target's Run Script copies the same files, and every .txt in Resources/Licenses
 # (the licenses the source doesn't otherwise hold) after them.
 LICENSES = {
-    'zContainer.txt': 'LICENSE',
+    'Ncontainer.txt': 'LICENSE',
     'OpenSSL.txt': 'OpenSSL/LICENSE.txt',
     'ElleKit.txt': 'Resources/Frameworks/CydiaSubstrate.framework/LICENSE',
     'litehook.txt': 'litehook/LICENSE',

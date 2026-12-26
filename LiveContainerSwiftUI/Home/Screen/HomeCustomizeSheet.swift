@@ -19,7 +19,7 @@ struct HomeCustomizeSheet: View {
                     AppThemePicker(appearance: $appearance)
                 }
             }
-            .navigationTitle("zc.home.customize".loc)
+            .navigationTitle("nc.home.customize".loc)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

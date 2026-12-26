@@ -5,9 +5,9 @@
 
 import UIKit
 
-/// zContainer's app theme, chosen in Settings > Appearance: light or dark as
+/// Ncontainer's app theme, chosen in Settings > Appearance: light or dark as
 /// iOS is, or always Light or Dark whatever iOS uses. SystemAppearance gives
-/// zContainer's scenes the choice, so its screens, the Home Screen's glass
+/// Ncontainer's scenes the choice, so its screens, the Home Screen's glass
 /// and wallpaper, and apps' icons all follow it.
 enum AppAppearance: String, CaseIterable, Identifiable {
     case automatic
@@ -25,15 +25,15 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .automatic:
-            "zc.settings.appearance.theme.automatic".loc
+            "nc.settings.appearance.theme.automatic".loc
         case .light:
-            "zc.settings.appearance.theme.light".loc
+            "nc.settings.appearance.theme.light".loc
         case .dark:
-            "zc.settings.appearance.theme.dark".loc
+            "nc.settings.appearance.theme.dark".loc
         }
     }
 
-    /// The style zContainer's scenes are given, or nil to follow iOS.
+    /// The style Ncontainer's scenes are given, or nil to follow iOS.
     var interfaceStyle: UIUserInterfaceStyle? {
         switch self {
         case .automatic:

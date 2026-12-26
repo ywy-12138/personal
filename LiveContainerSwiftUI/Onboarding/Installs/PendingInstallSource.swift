@@ -10,11 +10,11 @@ enum PendingInstallSource: Equatable {
     /// An install link's web address.
     case link(URL)
 
-    /// An IPA opened with zContainer or shared to it. It may need a bookmark
+    /// An IPA opened with Ncontainer or shared to it. It may need a bookmark
     /// or security-scoped access to read, which the install takes care of.
     case openedFile(URL)
 
-    /// An IPA picked in Files, which Files copied for zContainer.
+    /// An IPA picked in Files, which Files copied for Ncontainer.
     case pickedFile(URL)
 
 
@@ -37,7 +37,7 @@ enum PendingInstallSource: Equatable {
         switch self {
         case .link(let url):
             if Self.isLocal(url) {
-                "zc.install.fromThisDevice".loc
+                "nc.install.fromThisDevice".loc
             } else if Self.isIPA(url) {
                 url.deletingPathExtension().lastPathComponent
             } else {

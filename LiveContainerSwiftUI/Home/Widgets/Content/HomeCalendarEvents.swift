@@ -6,7 +6,7 @@
 import EventKit
 import SwiftUI
 
-/// The events the Calendar widget shows, once zContainer may read the
+/// The events the Calendar widget shows, once Ncontainer may read the
 /// calendars: today's, all-day events first, as Calendar's widget lists them,
 /// holidays and birthdays among them, then the rest from now on; and those of
 /// the week ahead, day by day, which Up Next shows beside today's. The
@@ -38,7 +38,7 @@ final class HomeCalendarEvents {
         }
     }
 
-    /// Today's events not yet over, or none while zContainer may not read
+    /// Today's events not yet over, or none while Ncontainer may not read
     /// the calendars.
     private(set) var events: [Event] = []
     /// Today's events with a time, ended or not, for the large widget's day.
@@ -55,7 +55,7 @@ final class HomeCalendarEvents {
     /// How many days ahead Up Next looks.
     private static let daysAhead = 7
 
-    /// Whether zContainer may ask to read the calendars, which it hasn't yet.
+    /// Whether Ncontainer may ask to read the calendars, which it hasn't yet.
     var canAsk: Bool {
         EKEventStore.authorizationStatus(for: .event) == .notDetermined
     }

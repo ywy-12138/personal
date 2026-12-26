@@ -10,7 +10,7 @@ import UIKit
 /// it already had. Tweaks; the JIT enabler and the 32-bit
 /// emulator; Don't Sign New Apps; whether guest apps switch apps and open
 /// links without asking; the frame on icons made by Add to Home Screen; and
-/// the JIT-less diagnosis. zContainer's version sits at the bottom, and five
+/// the JIT-less diagnosis. Ncontainer's version sits at the bottom, and five
 /// taps on it add the Developer page.
 struct AdvancedSettingsView: View {
     @EnvironmentObject private var sharedModel: SharedModel
@@ -36,7 +36,7 @@ struct AdvancedSettingsView: View {
 
     var body: some View {
         List {
-            // A second zContainer uses the first one's tweaks.
+            // A second Ncontainer uses the first one's tweaks.
             if sharedModel.multiLCStatus != 2 {
                 Section {
                     NavigationLink {
@@ -77,16 +77,16 @@ struct AdvancedSettingsView: View {
                     JITSettingsView()
                         .settingsPageMargins()
                 } label: {
-                    LabeledContent("zc.settings.advanced.jit".loc, value: displayedJITName)
+                    LabeledContent("nc.settings.advanced.jit".loc, value: displayedJITName)
                 }
 
                 if sharedModel.arm32EmuApps.isEmpty {
                     // No translation-layer app installed: show a plain Default
                     // value instead of drilling into an empty "None" list.
-                    LabeledContent("zc.settings.advanced.emulator".loc,
+                    LabeledContent("nc.settings.advanced.emulator".loc,
                                    value: "lc.common.default".loc)
                 } else {
-                    Picker("zc.settings.advanced.emulator".loc, selection: $selected32BitEmulator) {
+                    Picker("nc.settings.advanced.emulator".loc, selection: $selected32BitEmulator) {
                         Text("lc.common.default".loc)
                             .tag("")
                         ForEach(sharedModel.arm32EmuApps, id: \.self) { app in
@@ -97,7 +97,7 @@ struct AdvancedSettingsView: View {
                     .pickerStyle(.navigationLink)
                 }
             } footer: {
-                Text("zc.settings.advanced.emulatorFooter".loc)
+                Text("nc.settings.advanced.emulatorFooter".loc)
             }
 
             Section {
@@ -121,7 +121,7 @@ struct AdvancedSettingsView: View {
             Section {
                 Toggle("lc.settings.FrameIcon".loc, isOn: $frameShortcutIcons)
             } footer: {
-                Text("zc.settings.advanced.frameIconsFooter".deviceLoc)
+                Text("nc.settings.advanced.frameIconsFooter".deviceLoc)
             }
 
             Section {
@@ -137,7 +137,7 @@ struct AdvancedSettingsView: View {
                         DeveloperSettingsView()
                             .settingsPageMargins()
                     } label: {
-                        Text("zc.settings.developer".loc)
+                        Text("nc.settings.developer".loc)
                     }
                 }
 
@@ -154,7 +154,7 @@ struct AdvancedSettingsView: View {
                 SettingsVersionFooter()
             }
         }
-        .navigationTitle("zc.settings.advanced".loc)
+        .navigationTitle("nc.settings.advanced".loc)
         .navigationBarTitleDisplayMode(.inline)
     }
 

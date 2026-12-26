@@ -7,7 +7,7 @@ import Photos
 import SwiftUI
 import UIKit
 
-/// The photos the Photos widget features, once zContainer may see the
+/// The photos the Photos widget features, once Ncontainer may see the
 /// library: tapping the widget asks, as the widget is the only thing that
 /// looks. The person's favorites when they have some, as the photos they'd
 /// most like to see, and otherwise their latest, a different one each hour,
@@ -29,7 +29,7 @@ final class HomeFeaturedPhotos {
     /// How many photos it picks from, at most.
     private static let candidateLimit = 60
 
-    /// Whether zContainer may ask to see the library, which it hasn't yet.
+    /// Whether Ncontainer may ask to see the library, which it hasn't yet.
     var canAsk: Bool {
         PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined
     }

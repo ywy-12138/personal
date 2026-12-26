@@ -29,28 +29,28 @@ struct DeveloperSettingsView: View {
             }
 
             Section {
-                Toggle("zc.settings.developer.ignoreJIT".loc, isOn: $ignoreJITOnLaunch)
-                Toggle("zc.settings.developer.keepSelected".loc, isOn: $keepSelectedWhenQuit)
-                Toggle("zc.settings.developer.waitForDebugger".loc, isOn: $waitForDebugger)
-                Toggle("zc.settings.developer.sharePrivateData".loc, isOn: $sharePrivateDataWithLiveProcess)
-                Toggle("zc.settings.developer.noWatchdog".loc, isOn: $disableLiveProcessWatchdog)
+                Toggle("nc.settings.developer.ignoreJIT".loc, isOn: $ignoreJITOnLaunch)
+                Toggle("nc.settings.developer.keepSelected".loc, isOn: $keepSelectedWhenQuit)
+                Toggle("nc.settings.developer.waitForDebugger".loc, isOn: $waitForDebugger)
+                Toggle("nc.settings.developer.sharePrivateData".loc, isOn: $sharePrivateDataWithLiveProcess)
+                Toggle("nc.settings.developer.noWatchdog".loc, isOn: $disableLiveProcessWatchdog)
             }
 
             Section {
-                Button("zc.settings.developer.exportCertificate".loc, action: exportCertificate)
-                Button("zc.settings.developer.exportDyld".loc, action: exportDyld)
-                Button("zc.settings.developer.exportBundle".loc, action: exportMainBundle)
+                Button("nc.settings.developer.exportCertificate".loc, action: exportCertificate)
+                Button("nc.settings.developer.exportDyld".loc, action: exportDyld)
+                Button("nc.settings.developer.exportBundle".loc, action: exportMainBundle)
             } footer: {
-                Text("zc.settings.developer.exportFooter".loc)
+                Text("nc.settings.developer.exportFooter".loc)
             }
 
             Section {
-                Button("zc.settings.developer.resetSymbolOffsets".loc, action: DeveloperTools.resetSymbolOffsets)
-                Button("zc.settings.developer.flex".loc, action: DeveloperTools.showFLEXOverlay)
+                Button("nc.settings.developer.resetSymbolOffsets".loc, action: DeveloperTools.resetSymbolOffsets)
+                Button("nc.settings.developer.flex".loc, action: DeveloperTools.showFLEXOverlay)
                     .disabled(!DeveloperTools.isFLEXAvailable)
             }
         }
-        .navigationTitle("zc.settings.developer".loc)
+        .navigationTitle("nc.settings.developer".loc)
         .navigationBarTitleDisplayMode(.inline)
         .alert(
             "lc.common.success".loc,
@@ -95,9 +95,9 @@ struct DeveloperSettingsView: View {
 
     private func exportMessage(for files: [String]) -> String {
         if files.isEmpty {
-            "zc.settings.developer.exportedNothing".loc
+            "nc.settings.developer.exportedNothing".loc
         } else {
-            "zc.settings.developer.exported %@".localizeWithFormat(files.formatted())
+            "nc.settings.developer.exported %@".localizeWithFormat(files.formatted())
         }
     }
 }

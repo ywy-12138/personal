@@ -47,7 +47,7 @@ extension HomeRouter {
             }
             lockedCertificate = LockedCertificate(data: data, isRetry: false)
         } catch {
-            launchProblem = "zc.certificateImport.unreadable".loc
+            launchProblem = "nc.certificateImport.unreadable".loc
         }
     }
 
@@ -92,7 +92,7 @@ extension HomeRouter {
     /// first one's certificate, so it says where to import instead.
     private func acceptsCertificates() -> Bool {
         guard sharedModel.multiLCStatus != 2 else {
-            launchProblem = "zc.certificateImport.secondary".loc
+            launchProblem = "nc.certificateImport.secondary".loc
             return false
         }
         return true
@@ -104,7 +104,7 @@ extension HomeRouter {
     /// declined, since only one shows at a time.
     func askToUse(_ certificate: CertificateLink, teamID: String, source: CertificateSource) {
         if let ownTeamID = LCSharedUtils.teamIdentifier(), ownTeamID != teamID {
-            launchProblem = "zc.certificateImport.otherTeam %@ %@".localizeWithFormat(teamID, ownTeamID)
+            launchProblem = "nc.certificateImport.otherTeam %@ %@".localizeWithFormat(teamID, ownTeamID)
             return
         }
         if let openOffer = certificateOffer {

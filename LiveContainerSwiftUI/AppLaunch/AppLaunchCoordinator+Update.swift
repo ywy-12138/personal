@@ -10,8 +10,8 @@ import Foundation
 /// settings.
 extension AppLaunchCoordinator {
     /// Throws `AppInstallError.running` when the app is open through any of
-    /// its containers: starting up in zContainer, in a multitasking window, or
-    /// in another zContainer.
+    /// its containers: starting up in Ncontainer, in a multitasking window, or
+    /// in another Ncontainer.
     func checkNotRunning(_ app: LCAppModel) throws {
         let folderNames = app.uiContainers.map(\.folderName)
         var isRunning = app.isAppRunning
@@ -39,7 +39,7 @@ extension AppLaunchCoordinator {
     /// Puts the unpacked app at `source` in the place of `target`, keeping its
     /// data and settings. The new app moves in beside the old one, takes the
     /// old app's settings there and saves them, and only then do the two
-    /// folders swap places (`AppBundleSwap`), so whenever zContainer stops,
+    /// folders swap places (`AppBundleSwap`), so whenever Ncontainer stops,
     /// the folder holds one whole app with the link to its data. The app
     /// left over, the old one or the new one when it can't go in, is deleted
     /// off the main actor.
@@ -122,7 +122,7 @@ extension AppLaunchCoordinator {
     /// app's icon, menu and settings work until the new app takes its place,
     /// but since the swap the old app doesn't save, so each setting that
     /// changed since `settingsAtSwap` is copied over and saved in one write.
-    /// Use zContainer's Bundle ID goes through its setter, which rewrites the
+    /// Use Ncontainer's Bundle ID goes through its setter, which rewrites the
     /// new app's Info.plist from its own copy, since the old app's setter
     /// wrote the old app's Info.plist there.
     static func carryChanges(from oldApp: LCAppInfo, since settingsAtSwap: NSDictionary, to newApp: LCAppInfo) {

@@ -6,7 +6,7 @@
 import EventKit
 import SwiftUI
 
-/// The reminders the Reminders widget shows, once zContainer may read them:
+/// The reminders the Reminders widget shows, once Ncontainer may read them:
 /// tapping the widget asks, as the widget is the only thing that reads them.
 /// It shows the list new reminders go into, as iOS's widget does until
 /// another list is picked: its name and color, and the reminders not yet
@@ -32,7 +32,7 @@ final class HomeReminders {
         let color: Color
     }
 
-    /// The list shown, or nil while zContainer may not read reminders.
+    /// The list shown, or nil while Ncontainer may not read reminders.
     private(set) var list: List?
     /// The list's reminders not yet done.
     private(set) var reminders: [Reminder] = []
@@ -41,7 +41,7 @@ final class HomeReminders {
     @ObservationIgnored private var observer: (any NSObjectProtocol)?
     @ObservationIgnored private var hasLoaded = false
 
-    /// Whether zContainer may ask to read reminders, which it hasn't yet.
+    /// Whether Ncontainer may ask to read reminders, which it hasn't yet.
     var canAsk: Bool {
         EKEventStore.authorizationStatus(for: .reminder) == .notDetermined
     }
@@ -60,7 +60,7 @@ final class HomeReminders {
     }
 
     /// Reads the list once, then again whenever reminders change, in
-    /// zContainer or in Reminders.
+    /// Ncontainer or in Reminders.
     func load() {
         guard isAllowed, !hasLoaded else {
             return

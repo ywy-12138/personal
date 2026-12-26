@@ -1,5 +1,5 @@
 """
-zContainer's default wallpaper: the halo behind the phone on the social
+Ncontainer's default wallpaper: the halo behind the phone on the social
 banner, with no phone, framed for a
 screen. The halo itself, the BACKGROUND section below, is copied unchanged from
 the banner, so the colors, the lens blur and the bloom match it; only where

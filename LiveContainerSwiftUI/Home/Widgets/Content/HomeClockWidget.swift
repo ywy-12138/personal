@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// Clock's widget, as zc 2.0 and the old app draw it: a black tile with a
+/// Clock's widget, as nc 2.0 and the old app draw it: a black tile with a
 /// white dial, black hands and the orange second hand, ticking once a second
 /// like the Clock app's own icon. The medium size sets the dial beside the
 /// digital time and the date; the large one is the dial alone, filling the

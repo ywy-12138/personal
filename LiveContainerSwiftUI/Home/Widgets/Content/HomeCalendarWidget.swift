@@ -123,7 +123,7 @@ struct HomeCalendarWidget: View {
     /// No Events Today, lower down, two thirds of the way down the widget,
     /// as iOS sets it.
     private func noEvents(leading: Double) -> some View {
-        Text("zc.widget.calendar.noEvents".loc)
+        Text("nc.widget.calendar.noEvents".loc)
             .font(.system(size: 14.3, weight: .regular))
             .foregroundStyle(.secondary)
             .lineLimit(2)
@@ -164,7 +164,7 @@ struct HomeCalendarWidget: View {
     /// TOMORROW, or the day's name and date, as Up Next heads a later day.
     private func dayTitle(_ day: Date, today: Date) -> String {
         if Calendar.current.isDate(day, inSameDayAs: Calendar.current.date(byAdding: .day, value: 1, to: today) ?? today) {
-            return "zc.widget.calendar.tomorrow".loc.uppercased()
+            return "nc.widget.calendar.tomorrow".loc.uppercased()
         }
         return day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()).uppercased()
     }

@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// What the Home Screen shows behind its icons: the halo zContainer comes
+/// What the Home Screen shows behind its icons: the halo Ncontainer comes
 /// with, or a photo chosen in Settings > Wallpaper or from edit mode's add
 /// button. It keeps a blurred copy for behind search, and whether Dark Mode
 /// dims a photo. A photo is kept as a file the size of the largest screens;
@@ -22,7 +22,7 @@ final class WallpaperStore {
     private(set) var blurredImage: UIImage?
 
     /// Whether the wallpaper is a photo the person chose, rather than the
-    /// halo zContainer comes with.
+    /// halo Ncontainer comes with.
     private(set) var isCustom = false
 
     /// How bright the wallpaper is behind parts of the screen, for the
@@ -108,7 +108,7 @@ final class WallpaperStore {
         isCustom = true
     }
 
-    /// Goes back to the halo zContainer comes with. The photo stays, dimmed as
+    /// Goes back to the halo Ncontainer comes with. The photo stays, dimmed as
     /// it was, until the halo has loaded and takes its place.
     func useDefault() {
         generation += 1

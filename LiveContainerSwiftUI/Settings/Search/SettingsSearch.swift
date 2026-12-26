@@ -63,32 +63,32 @@ enum SettingsSearch {
         switch page {
         case .certificate, .attention:
             [
-                "zc.settings.certificate.certificate",
-                "zc.settings.certificate.status",
-                "zc.settings.certificate.expires",
+                "nc.settings.certificate.certificate",
+                "nc.settings.certificate.status",
+                "nc.settings.certificate.expires",
                 "lc.jitlessDiag.teamId",
-                "zc.settings.setup",
+                "nc.settings.setup",
             ]
         case .general:
             [
-                "zc.settings.about",
-                "zc.settings.storage",
+                "nc.settings.about",
+                "nc.settings.storage",
                 "lc.settings.dataManagement",
                 "lc.common.reset",
             ]
         case .appearance:
             [
-                "zc.settings.appearance.theme",
-                "zc.settings.appearance.theme.light",
-                "zc.settings.appearance.theme.dark",
-                "zc.settings.appearance.homeButtonInApps",
-                "zc.settings.appIcon",
-            ] + (SharedModel.isPhone ? [] : ["zc.settings.appearance.dockRecents"])
+                "nc.settings.appearance.theme",
+                "nc.settings.appearance.theme.light",
+                "nc.settings.appearance.theme.dark",
+                "nc.settings.appearance.homeButtonInApps",
+                "nc.settings.appIcon",
+            ] + (SharedModel.isPhone ? [] : ["nc.settings.appearance.dockRecents"])
         case .wallpaper:
             [
-                "zc.settings.wallpaper.choose",
-                "zc.settings.wallpaper.dim",
-                "zc.settings.wallpaper.useDefault",
+                "nc.settings.wallpaper.choose",
+                "nc.settings.wallpaper.dim",
+                "nc.settings.wallpaper.useDefault",
             ]
         case .multitasking:
             [
@@ -104,14 +104,14 @@ enum SettingsSearch {
         case .advanced:
             [
                 "lc.tabView.tweaks",
-                "zc.settings.advanced.jit",
-                "zc.settings.advanced.emulator",
+                "nc.settings.advanced.jit",
+                "nc.settings.advanced.emulator",
                 "lc.settings.dontSign",
                 "lc.settings.silentSwitchApp",
                 "lc.settings.silentOpenWebPage",
                 "lc.settings.FrameIcon",
                 "lc.settings.jitlessDiagnose",
-                "zc.settings.developer",
+                "nc.settings.developer",
             ]
         case .sourceManagement:
             [

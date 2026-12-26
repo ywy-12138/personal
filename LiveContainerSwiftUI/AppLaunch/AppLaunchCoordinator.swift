@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// Installs, launches, hides and removes the apps inside zContainer, whichever
+/// Installs, launches, hides and removes the apps inside Ncontainer, whichever
 /// screen asks. It is the delegate of every LCAppModel, so JIT launches and the
 /// question about stopping multitasking apps work from any screen. It keeps
 /// what its flows need to show (errors, questions, the JIT log, install
@@ -33,7 +33,7 @@ final class AppLaunchCoordinator {
     /// wait in onboarding's queue (HomeRouter), the queue's installs and IPAs
     /// picked in Files wait their turn (`waitForInstallTurn()`), and an
     /// install started some other way meanwhile, such as an itms-services
-    /// link from the built-in browser or an `open-url` link, says zContainer
+    /// link from the built-in browser or an `open-url` link, says Ncontainer
     /// is busy.
     var isInstalling = false
     /// How far unpacking and signing the current IPA has come, from 0 to 1.
@@ -180,7 +180,7 @@ final class AppLaunchCoordinator {
     /// web addresses.
     func installFromPlist(urlStr: String, showsDownloadCard: Bool = true, policy: AppInstallPolicy = .ask) async {
         if isInstalling {
-            errorMessage = "zc.install.busy".loc
+            errorMessage = "nc.install.busy".loc
             return
         }
         if sharedModel.multiLCStatus == 2 {
@@ -227,7 +227,7 @@ final class AppLaunchCoordinator {
     }
 
     /// Installs the IPA at a web address, downloading it first, or at a file
-    /// URL, such as an IPA opened with zContainer or shared to it. Any other
+    /// URL, such as an IPA opened with Ncontainer or shared to it. Any other
     /// scheme is turned away.
     func installFromUrl(urlStr: String, showsDownloadCard: Bool = true, policy: AppInstallPolicy = .ask) async {
         guard let installUrl = claimInstall(urlStr: urlStr) else {
@@ -237,13 +237,13 @@ final class AppLaunchCoordinator {
     }
 
     /// Marks an install from `urlStr` as running and returns its URL, or says
-    /// why it can't start (busy, a secondary zContainer, or an address that is
+    /// why it can't start (busy, a secondary Ncontainer, or an address that is
     /// neither a file URL nor a web address) and returns nil. It never
     /// suspends, so nothing can start an install between the check and the
     /// claim.
     private func claimInstall(urlStr: String) -> URL? {
         if isInstalling {
-            errorMessage = "zc.install.busy".loc
+            errorMessage = "nc.install.busy".loc
             return nil
         }
         if sharedModel.multiLCStatus == 2 {
@@ -306,10 +306,10 @@ final class AppLaunchCoordinator {
     /// UUID.
     private nonisolated static let unpackFolderPrefix = "Unpack-"
 
-    /// Deletes the download and unpack folders of installs that zContainer
+    /// Deletes the download and unpack folders of installs that Ncontainer
     /// stopping cut short, such as iOS ending it halfway through unpacking a
     /// large IPA, since their own cleanup never ran. It also deletes what
-    /// `moveToTmp(_:)` moved there and zContainer stopped before deleting:
+    /// `moveToTmp(_:)` moved there and Ncontainer stopped before deleting:
     /// old apps a swap left behind, apps `AppBundleSwap.recover(in:)` cleared
     /// away at this launch, removed apps and their data, and containers
     /// removed and data deleted in an app's settings. It runs before any
@@ -333,7 +333,7 @@ final class AppLaunchCoordinator {
         }
     }
 
-    /// Moves a folder zContainer is done with, such as the old app a replace
+    /// Moves a folder Ncontainer is done with, such as the old app a replace
     /// leaves behind, into tmp under a name `removeLeftoverInstallFolders()`
     /// deletes, so the deleting can wait. It's one rename, never a copy.
     /// - Returns: Where the folder went, or nil when it couldn't be moved and
@@ -360,12 +360,12 @@ final class AppLaunchCoordinator {
         }
     }
 
-    /// Whether a URL is a web address, the only kind zContainer downloads.
+    /// Whether a URL is a web address, the only kind Ncontainer downloads.
     private static func isWebAddress(_ url: URL) -> Bool {
         ["http", "https"].contains(url.scheme?.lowercased() ?? "")
     }
 
-    /// Installs an IPA from a file URL. When zContainer can't read the file
+    /// Installs an IPA from a file URL. When Ncontainer can't read the file
     /// itself, it tries the bookmark the share extension leaves, when it
     /// names this file, and then security-scoped access. An IPA in the Inbox
     /// is deleted afterwards. The caller marks the install as running.
@@ -423,7 +423,7 @@ final class AppLaunchCoordinator {
     /// and signs it, and adds it to the Home Screen. When an app with the
     /// same bundle ID is installed, `policy` decides what happens. A replaced app keeps
     /// its data and settings, and its folder is swapped in one step, so
-    /// zContainer stopping halfway never loses the link to its data. A signing
+    /// Ncontainer stopping halfway never loses the link to its data. A signing
     /// problem doesn't stop the install: the app stays unsigned and the problem
     /// is shown.
     /// - Returns: The app added or replaced, or `.cancelled` when the person
@@ -477,7 +477,7 @@ final class AppLaunchCoordinator {
         guard !isSymbolicLink(appFolderPath) else {
             throw "lc.appList.bundleNotFondError".loc
         }
-        // zContainer writes an app's settings itself: the old app's for a
+        // Ncontainer writes an app's settings itself: the old app's for a
         // replace, its own defaults for a new app. Settings the IPA carries
         // would pick the app's data folders and bundle ID, so they go: an
         // LCAppInfo.plist, and the keys an old LiveContainer kept in
@@ -493,7 +493,7 @@ final class AppLaunchCoordinator {
               let bundleIdentifier = newAppInfo.bundleIdentifier() else {
             throw "lc.appList.infoPlistCannotReadError".loc
         }
-        // An executable zContainer can't run, like an encrypted one, is turned
+        // An executable Ncontainer can't run, like an encrypted one, is turned
         // away before anything is asked about it, and before it could take
         // the place of a copy that works.
         if let problem = newAppInfo.executableProblem() {
@@ -875,10 +875,10 @@ final class AppLaunchCoordinator {
     /// Opens an app tapped on the Home Screen. When the app already runs in a
     /// multitasking window, that window comes forward. Otherwise a locked app
     /// asks for Face ID first, and the app runs: signed if it needs to be, then
-    /// in a multitasking window or with zContainer turning into it, as its
+    /// in a multitasking window or with Ncontainer turning into it, as its
     /// settings say, and with JIT when `forceJIT` asks, as Open with JIT does.
     /// `multitask` overrides the settings, as Open in Split Screen does.
-    /// `willLaunch` runs just before zContainer turns into the app, after
+    /// `willLaunch` runs just before Ncontainer turns into the app, after
     /// signing, so the Home Screen can zoom into it. Returns whether the app
     /// opened or came forward, which it doesn't when Face ID is cancelled or
     /// running it fails.
@@ -903,10 +903,10 @@ final class AppLaunchCoordinator {
             }
         }
 
-        // Opening an app can quit zContainer to turn into it, which would cut
+        // Opening an app can quit Ncontainer to turn into it, which would cut
         // the install short.
         guard !isInstalling else {
-            errorMessage = "zc.install.busy".loc
+            errorMessage = "nc.install.busy".loc
             return false
         }
 
@@ -1042,7 +1042,7 @@ extension AppLaunchCoordinator: LCAppModelDelegate {
     }
 
     /// Moves an app between the Home Screen and the hidden apps after it was
-    /// hidden or shown. A hidden app's URL schemes stop counting as zContainer's,
+    /// hidden or shown. A hidden app's URL schemes stop counting as Ncontainer's,
     /// unless an app on the Home Screen declares them too.
     func changeAppVisibility(app: LCAppModel) {
         if app.appInfo.isHidden {
@@ -1129,8 +1129,8 @@ extension AppLaunchCoordinator: LCAppModelDelegate {
         await runWhenMultitaskPrompt.ask()
     }
 
-    /// Whether an app inside zContainer declares the URL scheme and can run
-    /// here: in a secondary zContainer, only shared apps can.
+    /// Whether an app inside Ncontainer declares the URL scheme and can run
+    /// here: in a secondary Ncontainer, only shared apps can.
     private func hasSharedApp(withScheme scheme: String) -> Bool {
         sharedModel.apps.contains { app in
             app.appInfo.urlSchemes().contains(scheme) && (sharedModel.multiLCStatus != 2 || app.appInfo.isShared)

@@ -537,7 +537,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     }
 
     /// The cancelled dismissal settling under the cards: the
-    /// system's own signals, as zContainer's Settings zoom uses
+    /// system's own signals, as Ncontainer's Settings zoom uses
     /// (`onDismiss` for a close, the appearance report and the
     /// transition coordinator's completion for a spring-back).
     /// No polling and no deadline: whichever system signal

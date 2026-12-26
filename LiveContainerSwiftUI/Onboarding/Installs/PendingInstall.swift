@@ -27,12 +27,12 @@ final class PendingInstall: Identifiable {
 
     /// The IPA on this iPhone, once it's there.
     @ObservationIgnored private(set) var file: URL?
-    /// For an opened IPA, the bookmark that finds it again if zContainer
+    /// For an opened IPA, the bookmark that finds it again if Ncontainer
     /// closes before it's installed.
     let bookmark: Data?
 
     /// - Parameters:
-    ///   - id: The app's id, which one brought back after zContainer closed
+    ///   - id: The app's id, which one brought back after Ncontainer closed
     ///     keeps.
     ///   - source: Where the app came from.
     ///   - name: What to call it until it's installed, or nil for what the

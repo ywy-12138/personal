@@ -12,7 +12,7 @@ import Foundation
 /// old app's settings and saves them. Then the two folders swap places
 /// (`renamex_np` with `RENAME_SWAP`), and the `.zcnew` folder, which now
 /// holds the old app, moves to tmp and is deleted there in the background.
-/// Whenever zContainer stops, the folder holds either the old app or the new
+/// Whenever Ncontainer stops, the folder holds either the old app or the new
 /// one with its settings, and `recover(in:)` clears away what's left at the
 /// next launch. No scan of the Applications folders takes a `.zcnew` folder
 /// for an app, since its name doesn't end in `.app`.

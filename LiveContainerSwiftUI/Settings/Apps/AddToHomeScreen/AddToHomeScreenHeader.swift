@@ -6,12 +6,12 @@
 import SwiftUI
 
 /// The top of Add to Home Screen's sheet, as in Safari's: the icon the Home
-/// Screen will show, with zContainer's frame when Frame Shortcut Icons is on,
+/// Screen will show, with Ncontainer's frame when Frame Shortcut Icons is on,
 /// beside the name under it, which the person can change, and the app it
 /// opens.
 struct AddToHomeScreenHeader: View {
     let app: LCAppModel
-    /// The icon's style, as zContainer's Home Screen shows it.
+    /// The icon's style, as Ncontainer's Home Screen shows it.
     let style: GeneratedIconStyle
     @Binding var name: String
 
@@ -34,9 +34,9 @@ struct AddToHomeScreenHeader: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: SettingsDesign.subtitleSpacing) {
-                TextField("zc.shortcut.name".loc, text: $name, prompt: Text(appName))
+                TextField("nc.shortcut.name".loc, text: $name, prompt: Text(appName))
                     .submitLabel(.done)
-                Text("zc.shortcut.opensIn %@".localizeWithFormat(appName))
+                Text("nc.shortcut.opensIn %@".localizeWithFormat(appName))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

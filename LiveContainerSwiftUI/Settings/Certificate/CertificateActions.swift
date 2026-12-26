@@ -28,7 +28,7 @@ struct CertificateActions: View {
 
     private var footer: String {
         certificate.hasCertificate
-            ? "zc.settings.certificate.actionsFooterImported".loc
-            : "zc.settings.certificate.actionsFooterNone".loc
+            ? "nc.settings.certificate.actionsFooterImported".loc
+            : "nc.settings.certificate.actionsFooterNone".loc
     }
 }

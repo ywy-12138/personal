@@ -6,7 +6,7 @@
 import SwiftUI
 
 /// Settings > Apps, like the Apps page of the Settings app: every app inside
-/// zContainer by name, under its first letter, each opening its settings,
+/// Ncontainer by name, under its first letter, each opening its settings,
 /// with a search field and, on iOS 26 and later, the index of letters along
 /// the edge. Hidden Apps comes last and opens after Face ID, Touch ID or the
 /// passcode, as on iOS. The plus at the top right adds an app, as Settings'
@@ -25,9 +25,9 @@ struct AppsSettingsView: View {
             if sharedModel.apps.isEmpty {
                 Section {
                     ContentUnavailableView(
-                        "zc.settings.apps.empty".loc,
+                        "nc.settings.apps.empty".loc,
                         systemImage: "square.grid.2x2",
-                        description: Text("zc.settings.apps.emptyDetail".loc)
+                        description: Text("nc.settings.apps.emptyDetail".loc)
                     )
                 }
                 .listRowBackground(Color.clear)
@@ -79,7 +79,7 @@ struct AppsSettingsView: View {
                 }
             }
         }
-        .searchable(text: $searchText, prompt: "zc.settings.apps.search".loc)
+        .searchable(text: $searchText, prompt: "nc.settings.apps.search".loc)
         .settingsBottomSearch()
         .navigationDestination(isPresented: $isShowingHiddenApps) {
             HiddenAppsSettingsView()
@@ -96,7 +96,7 @@ struct AppsSettingsView: View {
     }
 
     /// Opens Hidden Apps once Face ID, Touch ID or the passcode passes, which
-    /// shows the hidden apps until zContainer quits.
+    /// shows the hidden apps until Ncontainer quits.
     private func showHiddenApps() {
         Task {
             do {

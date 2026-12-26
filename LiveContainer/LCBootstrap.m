@@ -662,7 +662,7 @@ int LiveContainerMain(int argc, char *argv[]) {
     lcAppUrlScheme = NSBundle.mainBundle.infoDictionary[@"CFBundleURLTypes"][0][@"CFBundleURLSchemes"][0];
     lcAppGroupPath = [[NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[NSClassFromString(@"LCSharedUtils") appGroupID]] path];
     isLiveProcess = [lcAppUrlScheme isEqualToString:@"liveprocess"];
-    // Settings and the app groups of apps inside, kept before zContainer had its
+    // Settings and the app groups of apps inside, kept before Ncontainer had its
     // app group, move into the group before anything below, the UI or a guest app
     // reads them.
     if(!isLiveProcess) {

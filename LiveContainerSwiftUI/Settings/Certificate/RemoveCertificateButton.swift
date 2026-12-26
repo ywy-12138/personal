@@ -13,10 +13,10 @@ struct RemoveCertificateButton: View {
 
     var body: some View {
         Button("lc.settings.removeCertificate".loc, role: .destructive, action: confirm)
-            .confirmationDialog("zc.settings.certificate.removeTitle".loc, isPresented: $isConfirming, titleVisibility: .visible) {
+            .confirmationDialog("nc.settings.certificate.removeTitle".loc, isPresented: $isConfirming, titleVisibility: .visible) {
                 Button("lc.common.remove".loc, role: .destructive, action: remove)
             } message: {
-                Text("zc.settings.certificate.removeMessage".loc)
+                Text("nc.settings.certificate.removeMessage".loc)
             }
     }
 

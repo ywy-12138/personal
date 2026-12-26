@@ -29,7 +29,7 @@ struct NCInstallProgressRing: View {
         }
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(download.isDownloading ? "lc.common.loading".loc : "zc.home.installing".loc)
+        .accessibilityLabel(download.isDownloading ? "lc.common.loading".loc : "nc.home.installing".loc)
         .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))
     }
 

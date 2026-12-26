@@ -185,8 +185,8 @@ struct HomeSearchSuggestions: View {
         if !apps.isEmpty {
             VStack(spacing: 0) {
                 HomeSearchSectionHeader(
-                    title: "zc.home.search.suggestions".loc,
-                    actionTitle: apps.count > columns ? (showsMore ? "zc.home.search.showLess" : "zc.home.search.showMore").loc : nil,
+                    title: "nc.home.search.suggestions".loc,
+                    actionTitle: apps.count > columns ? (showsMore ? "nc.home.search.showLess" : "nc.home.search.showMore").loc : nil,
                     action: toggleShowsMore
                 )
                 HomeSearchAppPanel(apps: Array(apps.prefix(showsMore ? columns * 2 : columns)), columns: columns, metrics: metrics)
@@ -217,11 +217,11 @@ struct HomeSearchFoundApps: View {
     var body: some View {
         if let topHit = apps.first {
             VStack(spacing: 0) {
-                HomeSearchSectionHeader(title: "zc.home.search.topHit".loc)
+                HomeSearchSectionHeader(title: "nc.home.search.topHit".loc)
                 HomeSearchAppPanel(apps: [topHit], columns: columns, metrics: metrics, highlightsFirst: true)
                 let others = apps.dropFirst()
                 if !others.isEmpty {
-                    HomeSearchSectionHeader(title: "zc.home.search.apps".loc, isFirst: false)
+                    HomeSearchSectionHeader(title: "nc.home.search.apps".loc, isFirst: false)
                         .padding(.top, layout.panelSectionSpacing)
                     ForEach(Array(others.enumerated()), id: \.element) { index, app in
                         HomeSearchAppRow(app: app, metrics: metrics, showsSeparator: index < others.count - 1)

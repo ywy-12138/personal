@@ -6,7 +6,7 @@
 import SwiftUI
 import UIKit
 
-/// The edge of the screen zContainer's Home button sits against. On an iPad
+/// The edge of the screen Ncontainer's Home button sits against. On an iPad
 /// it's the edge a physical Home button is beside on the iPads that have
 /// one, which turns with the iPad: below the screen in portrait, on the left
 /// or the right in landscape, and above it upside down. On an iPhone it's
@@ -43,7 +43,7 @@ private struct HomeButtonEdgeKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// The edge zContainer's Home button sits against in this window.
+    /// The edge Ncontainer's Home button sits against in this window.
     var homeButtonEdge: HomeButtonEdge {
         get { self[HomeButtonEdgeKey.self] }
         set { self[HomeButtonEdgeKey.self] = newValue }

@@ -8,10 +8,10 @@ import MapKit
 import SwiftUI
 
 /// Maps' widget, as iOS draws it: a map of where you are, with the blue dot
-/// of your location in its middle, once zContainer may know where you are,
+/// of your location in its middle, once Ncontainer may know where you are,
 /// which the widget asks when it first shows; until then, a map of the
 /// country the device is set to. It follows you while it's on screen. When
-/// zContainer may only know roughly where you are, it shows more of the map
+/// Ncontainer may only know roughly where you are, it shows more of the map
 /// around you, with the area you're in shaded, as Maps does, rather than a
 /// dot that may be in the wrong place. Light or dark as the theme is. MapKit
 /// draws each map once, and it's kept in Caches.
@@ -99,17 +99,17 @@ private struct HomeMapApproximateArea: View {
     }
 }
 
-/// Where you are, for the Maps widget, once zContainer may know: followed
+/// Where you are, for the Maps widget, once Ncontainer may know: followed
 /// while a Maps widget is on screen, as you move.
 @MainActor
 @Observable
 final class HomeMapLocation: NSObject, CLLocationManagerDelegate {
     static let shared = HomeMapLocation()
 
-    /// Where you are, or nil until it's known, or while zContainer may not
+    /// Where you are, or nil until it's known, or while Ncontainer may not
     /// know.
     private(set) var coordinate: CLLocationCoordinate2D?
-    /// Whether zContainer may only know roughly where you are, which iOS
+    /// Whether Ncontainer may only know roughly where you are, which iOS
     /// allows unless Precise Location is on for it.
     private(set) var isApproximate = false
     @ObservationIgnored private let manager = CLLocationManager()
@@ -144,7 +144,7 @@ final class HomeMapLocation: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    /// Whether zContainer may ask where you are, which it hasn't yet.
+    /// Whether Ncontainer may ask where you are, which it hasn't yet.
     var canAsk: Bool {
         manager.authorizationStatus == .notDetermined
     }
@@ -154,7 +154,7 @@ final class HomeMapLocation: NSObject, CLLocationManagerDelegate {
         return status == .authorizedWhenInUse || status == .authorizedAlways
     }
 
-    /// Asks to know where you are while zContainer is open, as the Maps
+    /// Asks to know where you are while Ncontainer is open, as the Maps
     /// widget needs.
     func requestAccess() {
         manager.requestWhenInUseAuthorization()

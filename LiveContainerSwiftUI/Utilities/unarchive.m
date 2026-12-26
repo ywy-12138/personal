@@ -109,8 +109,8 @@ int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progr
 
     /* Restore only the times and permissions an app needs. File flags or
      * ACLs from an archive, which pax and xar can carry, could stop
-     * zContainer deleting what it unpacked, and so could a mode that locks
-     * zContainer out, which the loop takes off each entry first. */
+     * Ncontainer deleting what it unpacked, and so could a mode that locks
+     * Ncontainer out, which the loop takes off each entry first. */
     flags = ARCHIVE_EXTRACT_TIME;
     flags |= ARCHIVE_EXTRACT_PERM;
     /* Also refuse entries whose path has "..", as the loop does first. */
@@ -177,7 +177,7 @@ int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progr
             //printf("extracting %@ to %@\n", currentFile, fullOutputPath);
             archive_entry_set_pathname(entry, fullOutputPath.fileSystemRepresentation);
 
-            // zContainer can always read and write what it unpacks, and look
+            // Ncontainer can always read and write what it unpacks, and look
             // in and change its folders, whatever modes the archive gives, so
             // it can move the app out and delete the rest. libarchive applies
             // an entry's mode, minus the umask, even without

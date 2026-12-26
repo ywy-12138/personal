@@ -6,9 +6,9 @@
 import SwiftUI
 
 /// Works out whether apps' icons show in their dark versions, for every view
-/// under it, and follows zContainer's appearance from the scene it shows in:
+/// under it, and follows Ncontainer's appearance from the scene it shows in:
 /// iOS's, or the app theme chosen in Settings > Appearance, which it hands on
-/// to the scenes. Icons follow the theme, dark while zContainer is dark. The
+/// to the scenes. Icons follow the theme, dark while Ncontainer is dark. The
 /// answer is also saved as LiveContainer's dark icon setting, which its
 /// multitasking windows read.
 struct AppIconAppearance: ViewModifier {

@@ -195,7 +195,7 @@ final class HomeScreenModel {
     /// menu, for AppShortcutPresenter to put there.
     var shortcutRequest: AppShortcutRequest?
 
-    /// The app zooming open from its icon, just before zContainer turns into it.
+    /// The app zooming open from its icon, just before Ncontainer turns into it.
     var launchZoom: HomeLaunchZoom?
     /// On iPhone, whether the split screen's first half holds an app and the
     /// second waits for one, which the Home Screen then offers there.
@@ -225,7 +225,7 @@ final class HomeScreenModel {
 
     /// Loads the saved layout, or makes the first one from LiveContainer's
     /// custom order or the install order, and brings it in line with the apps.
-    /// When zContainer comes back from an app, it opens on the page the app
+    /// When Ncontainer comes back from an app, it opens on the page the app
     /// was opened from, as iOS does.
     init(coordinator: AppLaunchCoordinator) {
         self.coordinator = coordinator

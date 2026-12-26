@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// The look of zContainer's Settings in one place, matched to the Settings
+/// The look of Ncontainer's Settings in one place, matched to the Settings
 /// app. Sizes are in points at the default text size; the views scale them
 /// with Dynamic Type.
 enum SettingsDesign {

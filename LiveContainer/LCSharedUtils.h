@@ -8,7 +8,7 @@
 // Copies the settings saved while the app had no app group (the "Unknown"
 // suite in its own preferences) into the group's, once per group. Settings the
 // group holds already are kept, and the certificate is only copied into a group
-// without one. The first time zContainer has a group, it also moves the app
+// without one. The first time Ncontainer has a group, it also moves the app
 // groups of apps inside into it, except names the group holds already. The main
 // app calls it at launch, before anything reads them.
 + (void)migrateSharedDefaultsIfNeeded;
@@ -23,7 +23,7 @@
 + (NSBundle*)findBundleWithBundleId:(NSString*)bundleId isSharedAppOut:(bool*)isSharedAppOut;
 + (void)dumpPreferenceToPath:(NSString*)plistLocationTo dataUUID:(NSString*)dataUUID;
 + (NSString*)findDefaultContainerWithBundleId:(NSString*)bundleId;
-// The URL scheme this zContainer answers to (see LCSharedUtils.m).
+// The URL scheme this Ncontainer answers to (see LCSharedUtils.m).
 + (NSString *)hostAppUrlScheme;
 + (NSArray<NSString*>*)lcUnorderedUrlSchemes;
 + (NSArray<NSString*>*)lcUrlSchemes;

@@ -5,7 +5,7 @@
 
 import Foundation
 
-/// A widget on the Home Screen: one of iOS's own, which zContainer draws the
+/// A widget on the Home Screen: one of iOS's own, which Ncontainer draws the
 /// way iOS does, at one of the sizes iOS offers, or a stack of them, which
 /// swipes from one to the next as iOS's Smart Stack does. The layout saves it
 /// in its `widgets`, by the id its HomeItem carries.
@@ -53,7 +53,7 @@ enum HomeWidgetSize: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// The widgets zContainer draws: iOS's own, from the apps iOS's Home Screen
+/// The widgets Ncontainer draws: iOS's own, from the apps iOS's Home Screen
 /// starts with them for.
 enum HomeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Calendar's Up Next: the day, the date and what's on.
@@ -78,17 +78,17 @@ enum HomeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .calendar:
-            "zc.widget.calendar".loc
+            "nc.widget.calendar".loc
         case .clock:
-            "zc.widget.clock".loc
+            "nc.widget.clock".loc
         case .maps:
-            "zc.widget.maps".loc
+            "nc.widget.maps".loc
         case .news:
-            "zc.widget.news".loc
+            "nc.widget.news".loc
         case .photos:
-            "zc.widget.photos".loc
+            "nc.widget.photos".loc
         case .reminders:
-            "zc.widget.reminders".loc
+            "nc.widget.reminders".loc
         }
     }
 
@@ -96,17 +96,17 @@ enum HomeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var widgetTitle: String {
         switch self {
         case .calendar:
-            "zc.widget.calendar.upNext".loc
+            "nc.widget.calendar.upNext".loc
         case .clock:
-            "zc.widget.clock.face".loc
+            "nc.widget.clock.face".loc
         case .maps:
-            "zc.widget.maps.map".loc
+            "nc.widget.maps.map".loc
         case .news:
-            "zc.widget.news.today".loc
+            "nc.widget.news.today".loc
         case .photos:
-            "zc.widget.photos.featured".loc
+            "nc.widget.photos.featured".loc
         case .reminders:
-            "zc.widget.reminders.list".loc
+            "nc.widget.reminders.list".loc
         }
     }
 
@@ -114,17 +114,17 @@ enum HomeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var detail: String {
         switch self {
         case .calendar:
-            "zc.widget.calendar.detail".loc
+            "nc.widget.calendar.detail".loc
         case .clock:
-            "zc.widget.clock.detail".loc
+            "nc.widget.clock.detail".loc
         case .maps:
-            "zc.widget.maps.detail".loc
+            "nc.widget.maps.detail".loc
         case .news:
-            "zc.widget.news.detail".loc
+            "nc.widget.news.detail".loc
         case .photos:
-            "zc.widget.photos.detail".loc
+            "nc.widget.photos.detail".loc
         case .reminders:
-            "zc.widget.reminders.detail".loc
+            "nc.widget.reminders.detail".loc
         }
     }
 

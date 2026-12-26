@@ -6,10 +6,10 @@
 import SwiftUI
 import UIKit
 
-/// The icons the Settings app draws beside its rows, which zContainer's rows
+/// The icons the Settings app draws beside its rows, which Ncontainer's rows
 /// show where the Settings app has one for the same thing: IconServices'
 /// graphic icons, such as com.apple.graphic-icon.gear for General, drawn by
-/// the system, so they're the Settings app's own and zContainer carries none
+/// the system, so they're the Settings app's own and Ncontainer carries none
 /// of Apple's artwork. Each is drawn once for its size, off the main thread,
 /// in its light version, which the Settings app shows in Dark Mode too; until
 /// then, or where the system has none, SettingsIcon draws its own tile.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fills zContainer's Home Screen in the iOS Simulator with placeholder apps and
+"""Fills Ncontainer's Home Screen in the iOS Simulator with placeholder apps and
 folders, laid out like a new iPhone's, to compare it with the real SpringBoard
 and to try paging, folders and editing. It also skips onboarding.
 
@@ -10,7 +10,7 @@ of the same name, which mac-app-icon.swift turns into iOS icon files.
 
 usage: Scripts/simulator/seed-home-screen.py [device]
   device               a simulator's UDID or name; the booted one by default
-  ZC_SIM_BUNDLE_ID     zContainer's bundle ID (com.kdt.ncontainer.AAAAA11111)
+  ZC_SIM_BUNDLE_ID     Ncontainer's bundle ID (com.kdt.ncontainer.AAAAA11111)
 
 Running it again replaces the placeholders and the layout; other apps stay.
 """
@@ -27,7 +27,7 @@ DEVICE = sys.argv[1] if len(sys.argv) > 1 else "booted"
 BUNDLE_ID = os.environ.get("ZC_SIM_BUNDLE_ID", "com.kdt.ncontainer.AAAAA11111")
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Left in each placeholder, so a second run knows which apps are its own.
-MARKER = ".zc-placeholder"
+MARKER = ".nc-placeholder"
 
 # The Simulator's own apps, by bundle ID, with the name each shows.
 SIMULATOR_APPS = {
@@ -74,7 +74,7 @@ MAC_APPS = {
     "com.apple.GenerativePlaygroundApp": ("Image Playground", "Image Playground"),
 }
 
-# Where everything goes, by name. "Settings" is zContainer's own Settings.
+# Where everything goes, by name. "Settings" is Ncontainer's own Settings.
 DOCK = ["Phone", "Safari", "Messages", "Music"]
 PAGES = [
     ["FaceTime", "Calendar", "Photos", "Mail",
@@ -160,7 +160,7 @@ def main():
     data = simctl("get_app_container", DEVICE, BUNDLE_ID, "data")
     applications = os.path.join(data, "Documents", "Applications")
     os.makedirs(applications, exist_ok=True)
-    # zContainer saves its layout when it quits, which would undo this one.
+    # Ncontainer saves its layout when it quits, which would undo this one.
     subprocess.run(["xcrun", "simctl", "terminate", DEVICE, BUNDLE_ID], capture_output=True)
 
     for entry in os.listdir(applications):
@@ -214,7 +214,7 @@ def main():
         },
     }
     # Without an app group, which the Simulator build has none of, the layout
-    # is kept in the "Unknown" suite of zContainer's own preferences.
+    # is kept in the "Unknown" suite of Ncontainer's own preferences.
     preferences = os.path.join(data, "Library", "Preferences")
     encoded = json.dumps(layout, separators=(",", ":")).encode().hex()
     simctl("spawn", DEVICE, "defaults", "write", os.path.join(preferences, "Unknown"),

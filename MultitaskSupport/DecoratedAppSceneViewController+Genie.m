@@ -5,7 +5,7 @@
 #pragma mark - Close / minimize / maximize
 
 - (void)closeWindow {
-    // zContainer 2.0's red dot: the window fades out shrinking a
+    // Ncontainer 2.0's red dot: the window fades out shrinking a
     // touch, full screen and small alike. A picture of it, in the
     // window on top of everything, does the fading while the real
     // close below runs exactly as it always did and at once -- no
@@ -117,7 +117,7 @@
     // Minimizing one half: the other takes the whole screen until this
     // window comes back to its half.
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
-    // zc's minimize: a picture of the window goes into the dock in its
+    // nc's minimize: a picture of the window goes into the dock in its
     // place, and the window itself hides at once, untouched — nothing that
     // moves or resizes the window meanwhile can throw the animation off, and
     // the app isn't scaled on the way.
@@ -141,7 +141,7 @@
     BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
     // The quick bar off and a small or split window with its icon
     // showing: the macOS genie into that icon, below. The bar on
-    // keeps zc's flyer into the bar exactly as it was, full screen
+    // keeps nc's flyer into the bar exactly as it was, full screen
     // keeps the system's zoom (or, with no cover up, the flyer it
     // always had), and Reduce Motion and a missing icon keep the
     // fade in place.

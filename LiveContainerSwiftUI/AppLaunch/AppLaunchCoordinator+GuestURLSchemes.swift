@@ -6,11 +6,11 @@
 import Foundation
 
 /// The URL schemes of the apps on the Home Screen, which the guest hook reads
-/// (`LCGuestURLSchemes`) to send links for them back to zContainer.
+/// (`LCGuestURLSchemes`) to send links for them back to Ncontainer.
 extension AppLaunchCoordinator {
     /// Writes the schemes down again from the apps on the Home Screen, the way
     /// launch does, after an app is installed, replaced, removed, hidden or
-    /// shown. Hidden apps' schemes don't count. A secondary zContainer leaves
+    /// shown. Hidden apps' schemes don't count. A secondary Ncontainer leaves
     /// the list to the primary one.
     func refreshGuestURLSchemes() {
         guard sharedModel.multiLCStatus != 2 else {

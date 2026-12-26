@@ -12,7 +12,7 @@
 /// How far the divider's view reaches into the windows on either
 /// side of the gap, for touches around its pill.
 static const CGFloat LCSplitDividerOverlap = 12;
-/// The pill's length and thickness, as zContainer draws it.
+/// The pill's length and thickness, as Ncontainer draws it.
 static const CGFloat LCSplitDividerPillLength = 56;
 static const CGFloat LCSplitDividerPillThickness = 5;
 /// How far around the pill a touch still grabs it, into the windows.
@@ -40,7 +40,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
 /// differently, and swaps the windows on a double tap. It takes
 /// touches all along the gap, and a little into the windows around
 /// the pill, so it's easy to grab without covering the windows'
-/// top strips. Adapted from zContainer's LCSplitDividerView.
+/// top strips. Adapted from Ncontainer's LCSplitDividerView.
 @interface LCSplitDividerView : UIView
 /// Whether the windows are stacked top and bottom, so the divider
 /// runs across the screen. In landscape they sit side by side.
@@ -193,7 +193,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
 
 @interface VirtualWindowsHostView () <UIGestureRecognizerDelegate, LCSplitDividerViewDelegate>
 @property(nonatomic) LCSplitDividerView *splitDivider;
-/// The black behind a split screen's two windows, as zContainer
+/// The black behind a split screen's two windows, as Ncontainer
 /// puts there: the gap between the halves and any area they do
 /// not cover show this, never the desktop behind them. Only
 /// while both halves hold a window — while one half waits with

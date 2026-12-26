@@ -71,7 +71,7 @@ struct HomePadWidgetGallery: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("zc.widget.gallery.search".loc, text: $query)
+                TextField("nc.widget.gallery.search".loc, text: $query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
@@ -242,7 +242,7 @@ private struct HomePadWidgetSizes: View {
             .accessibilityHidden(true)
 
             Button(action: add) {
-                Label("zc.widget.gallery.add".loc, systemImage: "plus.circle.fill")
+                Label("nc.widget.gallery.add".loc, systemImage: "plus.circle.fill")
                     .font(.headline)
                     .foregroundStyle(.white)
                     .frame(width: Design.buttonWidth, height: Design.buttonHeight)

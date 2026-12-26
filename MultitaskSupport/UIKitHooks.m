@@ -12,7 +12,7 @@
 //  is gone. On iOS 27.3.1 the host died right after that hook
 //  group installed, and before that inside its wrapped
 //  updateSettings; official LiveContainer and open-source
-//  zContainer, which never intercept the scene, open fine.
+//  Ncontainer, which never intercept the scene, open fine.
 //  Backgrounding is now one settings write (foreground off) plus
 //  hiding, the way upstream does it; reopening unhides and the
 //  hosting controller activates on its own. Nothing here answers

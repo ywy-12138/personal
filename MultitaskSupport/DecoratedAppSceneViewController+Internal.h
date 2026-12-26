@@ -15,7 +15,7 @@
 #include <notify.h>
 
 // The strip along the top of a window that drags it, as in
-// zContainer: a transparent view over the content's top edge — the
+// Ncontainer: a transparent view over the content's top edge — the
 // app shows through it and is told to keep it clear (see
 // applyWindowedInsetsToSettings:) — with the traffic-light capsule
 // floating over its leading end. There is no window bar; the
@@ -147,7 +147,7 @@ static const CGFloat LCStashFlingVelocity = 1100.0;
 static const CGFloat LCStashOffscreenShare = 0.5;
 static const CGFloat LCStashReturnMargin = 6.0;
 // Going into / coming out of the multitask dock: the window's picture
-// travels to/from its icon in the dock (zc's flyer animation).
+// travels to/from its icon in the dock (nc's flyer animation).
 static const NSTimeInterval LCDockAnimationDuration = 0.45;
 static const CGFloat LCDockFadeShare = 0.35;
 // The quick bar off, a small window goes into its Home Screen icon
@@ -210,7 +210,7 @@ static const CGFloat LCSplitGap = 4;
 // which bounds how far the divider slides.
 static const CGFloat LCSplitMinimumLength = 160;
 // How close to an edge the finger has to come for a dragged window
-// to snap there, as zContainer's snap manager has it. The bottom's
+// to snap there, as Ncontainer's snap manager has it. The bottom's
 // reaches furthest, since a finger holding a tall window's top
 // strip can't get near the bottom edge.
 static const CGFloat LCSnapTopZone = 44;
@@ -231,12 +231,12 @@ static const CGFloat LCSnapExitHysteresis = 24;
 // small capsule stays showing below the clock, never hidden.
 static const NSTimeInterval LCControlsFirstOpenDuration = 6.0;
 // The resize handle draws itself in the Home indicator's
-// luma-dodging material (ResizeHandleView, as zContainer):
+// luma-dodging material (ResizeHandleView, as Ncontainer):
 // black over a light guest, white over a dark one, gray
 // while it cannot tell. No snapshot sampling here.
 // A touch inside the guest app goes straight to it, past this
 // window, so the guest says so with a Darwin notification named
-// for its container, as zContainer's guest hook does
+// for its container, as Ncontainer's guest hook does
 // (UIApplication sendEvent: posting
 // "com.kdt.ncontainer.windowTouched.<dataUUID>"), and the
 // controls collapse for it without the touch being touched.
@@ -287,13 +287,13 @@ extern CGFloat LCSplitRatio;
 @property(nonatomic) int pid;
 @property(nonatomic) CGRect originalFrame;
 
-// zContainer-style window controls: the red/yellow/green dots live
+// Ncontainer-style window controls: the red/yellow/green dots live
 // in a Liquid Glass capsule floating over the window's top-left
 // corner (closed, a small 41x22 capsule with three muted dots;
 // tapped, 80x32 with three bright buttons). It is an overlay only
 // and never takes layout space from the app. A long press on it
 // shows the window menu (full screen / halves / small window, PID,
-// picture in picture, scale), as in zContainer.
+// picture in picture, scale), as in Ncontainer.
 @property(nonatomic) LCTrafficLightsView *lightsView;
 @property(nonatomic) UIVisualEffectView *lightsGlassView;
 /// The closed capsule's expand tap. Disabled while expanded,

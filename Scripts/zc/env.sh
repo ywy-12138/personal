@@ -13,13 +13,13 @@
 : "${ZC_EXTENSIONS:=1}"                       # 0 leaves out every .appex
 : "${ZC_DISPLAY_NAME:=}"                      # empty keeps CFBundleDisplayName from Info.plist
 # URL scheme the app declares first and builds its own links with. Only a
-# build that must sit next to zContainer on one iPhone takes another (for
-# example zcontainer-test).
-: "${ZC_URL_SCHEME:=zcontainer}"
-: "${ZC_IPA_NAME:=zContainer.ipa}"            # file name of the IPA in $ZC_BUILD_DIR
+# build that must sit next to Ncontainer on one iPhone takes another (for
+# example ncontainer-test).
+: "${ZC_URL_SCHEME:=ncontainer}"
+: "${ZC_IPA_NAME:=Ncontainer.ipa}"            # file name of the IPA in $ZC_BUILD_DIR
 : "${ZC_MIN_IOS:=17.0}"                       # deployment target of every binary we build
 # SDK version the binaries record (LC_BUILD_VERSION) and Info.plist names. iOS
-# turns on "linked on or after" behavior by it, for zContainer's own UI and for
+# turns on "linked on or after" behavior by it, for Ncontainer's own UI and for
 # every guest app that doesn't spoof its own SDK, so it stays at what the official
 # build uses (Xcode 26.2) rather than the newer SDK the headers come from.
 : "${ZC_RECORDED_SDK:=26.2}"

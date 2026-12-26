@@ -8,7 +8,7 @@ import SwiftUI
 /// The checks `start(in:)` runs when the main window opens. Each one reports
 /// what it finds through `launchProblem` or `crashReport`.
 extension HomeRouter {
-    /// Shows the error the last app launch left, or that zContainer stopped
+    /// Shows the error the last app launch left, or that Ncontainer stopped
     /// while signing an app, then forgets it.
     func checkLastLaunchError() {
         var errorStr = UserDefaults.standard.string(forKey: "error")
@@ -61,7 +61,7 @@ extension HomeRouter {
 
     /// Records a secondary copy's bundle ID for the primary one, and
     /// checks once that the bundle ID in Info.plist matches the App ID
-    /// zContainer was signed with.
+    /// Ncontainer was signed with.
     func checkAndSaveBundleId() {
         if sharedModel.multiLCStatus == 2 {
             let scheme = UserDefaults.lcAppUrlScheme() ?? ""

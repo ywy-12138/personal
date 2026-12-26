@@ -1,9 +1,9 @@
 #!/bin/bash
 #
-# Builds zContainer for the iOS Simulator, installs it and opens it, to work on
+# Builds Ncontainer for the iOS Simulator, installs it and opens it, to work on
 # its interface: the Simulator can't run the apps inside it. The build uses
 # xcconfigs/Simulator.xcconfig, which on an Intel Mac leaves out the ARM-only
-# code that runs them, and gives it the entitlements in zContainer.entitlements.
+# code that runs them, and gives it the entitlements in Ncontainer.entitlements.
 #
 # usage: Scripts/simulator/run.sh [device]
 #   device   a simulator's UDID or name; the booted one by default
@@ -38,4 +38,4 @@ BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.pl
 xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
 xcrun simctl install "$UDID" "$APP"
 xcrun simctl launch "$UDID" "$BUNDLE_ID" >/dev/null
-echo "zContainer ($BUNDLE_ID) is open in simulator $UDID."
+echo "Ncontainer ($BUNDLE_ID) is open in simulator $UDID."

@@ -20,11 +20,11 @@ enum CertificateAttention: Equatable {
     var title: String {
         switch self {
         case .notSetUp:
-            "zc.settings.attention.notSetUp".loc
+            "nc.settings.attention.notSetUp".loc
         case .expired:
-            "zc.settings.attention.expired".loc
+            "nc.settings.attention.expired".loc
         case .revoked:
-            "zc.settings.attention.revoked".loc
+            "nc.settings.attention.revoked".loc
         }
     }
 }

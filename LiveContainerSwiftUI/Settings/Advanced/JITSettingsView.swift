@@ -54,7 +54,7 @@ struct JITSettingsView: View {
                 }
             }
         }
-        .navigationTitle("zc.settings.advanced.jit".loc)
+        .navigationTitle("nc.settings.advanced.jit".loc)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             // A saved choice with no case left moves to the upstream

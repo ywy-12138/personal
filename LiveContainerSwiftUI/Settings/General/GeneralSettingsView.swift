@@ -7,14 +7,14 @@ import SwiftUI
 
 /// Settings > General, laid out like the General page of the Settings app:
 /// the card that says what the page is for, then rows with the Settings
-/// app's icons for About zContainer (the credits and licenses), the space the
+/// app's icons for About Ncontainer (the credits and licenses), the space the
 /// apps take and the tools that tidy their data, and Reset.
 struct GeneralSettingsView: View {
     @EnvironmentObject private var sharedModel: SharedModel
 
     var body: some View {
         List {
-            SettingsPageHeader(page: .general, detail: "zc.settings.general.detail".loc)
+            SettingsPageHeader(page: .general, detail: "nc.settings.general.detail".loc)
 
             Section {
                 NavigationLink {
@@ -22,7 +22,7 @@ struct GeneralSettingsView: View {
                         .settingsPageMargins()
                 } label: {
                     // The Settings app's About, which is about the device.
-                    SettingsRow(title: "zc.settings.about".loc, systemImage: SharedModel.isPhone ? "iphone" : "ipad", color: .gray, graphicIcon: "com.apple.graphic-icon.about-current-device") {
+                    SettingsRow(title: "nc.settings.about".loc, systemImage: SharedModel.isPhone ? "iphone" : "ipad", color: .gray, graphicIcon: "com.apple.graphic-icon.about-current-device") {
                         Text(Self.version)
                     }
                 }
@@ -31,14 +31,14 @@ struct GeneralSettingsView: View {
             }
 
             Section {
-                // A second zContainer keeps no apps of its own to measure.
+                // A second Ncontainer keeps no apps of its own to measure.
                 if sharedModel.multiLCStatus != 2 {
                     NavigationLink {
                         LCStorageManagementView()
                             .settingsPageMargins()
                     } label: {
                         // iPhone Storage's.
-                        SettingsRow(title: "zc.settings.storage".loc, systemImage: "internaldrive.fill", color: .gray, graphicIcon: "com.apple.graphic-icon.internal-drive")
+                        SettingsRow(title: "nc.settings.storage".loc, systemImage: "internaldrive.fill", color: .gray, graphicIcon: "com.apple.graphic-icon.internal-drive")
                     }
                 }
 
@@ -61,11 +61,11 @@ struct GeneralSettingsView: View {
                 }
             }
         }
-        .navigationTitle("zc.settings.general".loc)
+        .navigationTitle("nc.settings.general".loc)
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// zContainer's version, as About shows it in full.
+    /// Ncontainer's version, as About shows it in full.
     private static var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     }

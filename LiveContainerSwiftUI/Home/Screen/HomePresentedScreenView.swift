@@ -6,7 +6,7 @@
 import SwiftUI
 import UIKit
 
-/// The screen open over the Home Screen: zContainer's Settings, or an app's
+/// The screen open over the Home Screen: Ncontainer's Settings, or an app's
 /// settings. The Home button at the bottom goes back to the Home Screen from
 /// any of its pages, or on an iPad, beside the edge the iPad's own Home
 /// button is on as it's turned. Settings on an iPad wide enough for its
@@ -255,7 +255,7 @@ final class HomeBuiltInCardSession {
 
     func screenDidAppear() {
         // The spring-back landed under the cards: this appearance
-        // is the system signal (zc's onDismiss counterpart for a
+        // is the system signal (nc's onDismiss counterpart for a
         // cancelled dismissal), so the cover comes down now.
         if switcherPending { tearDownCoverUnderCards(); return }
         isGone = false

@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// zContainer's app theme in Settings > Appearance, picked as the Settings
+/// Ncontainer's app theme in Settings > Appearance, picked as the Settings
 /// app's Display & Brightness picks Light or Dark: a small picture of the Home
 /// Screen in each, with its name and a check under the one showing, then
 /// Automatic, which follows iOS. Picking Light or Dark turns Automatic off;

@@ -20,24 +20,24 @@ struct CertificateImportPresentation: ViewModifier {
 
         content
             .alert(
-                "zc.settings.certificate.passwordTitle".loc,
+                "nc.settings.certificate.passwordTitle".loc,
                 isPresented: Binding<Bool>.isPresented(for: $router.lockedCertificate),
                 presenting: router.lockedCertificate
             ) { locked in
-                SecureField("zc.settings.certificate.password".loc, text: $password)
+                SecureField("nc.settings.certificate.password".loc, text: $password)
                 Button("lc.common.continue".loc) {
                     unlock(locked)
                 }
                 Button("lc.common.cancel".loc, role: .cancel, action: forgetPassword)
             } message: { locked in
-                Text(locked.isRetry ? "zc.certificateImport.wrongPassword".loc : "zc.settings.certificate.passwordMessage".loc)
+                Text(locked.isRetry ? "nc.certificateImport.wrongPassword".loc : "nc.settings.certificate.passwordMessage".loc)
             }
             .alert(
-                "zc.certificateImport.title".loc,
+                "nc.certificateImport.title".loc,
                 isPresented: Binding<Bool>.isPresented(for: $router.certificateOffer),
                 presenting: router.certificateOffer
             ) { offer in
-                Button("zc.certificateImport.use".loc) {
+                Button("nc.certificateImport.use".loc) {
                     use(offer)
                 }
                 Button("lc.common.cancel".loc, role: .cancel) {
@@ -47,20 +47,20 @@ struct CertificateImportPresentation: ViewModifier {
                 Text(message(for: offer))
             }
             .alert(
-                "zc.certificateImport.readyTitle".loc,
+                "nc.certificateImport.readyTitle".loc,
                 isPresented: Binding<Bool>.isPresented(for: $router.storedCertificateTeam),
                 presenting: router.storedCertificateTeam
             ) { _ in
                 Button("lc.common.ok".loc) { }
             } message: { teamID in
-                Text("zc.certificateImport.readyMessage %@".localizeWithFormat(teamID))
+                Text("nc.certificateImport.readyMessage %@".localizeWithFormat(teamID))
             }
     }
 
     /// What the question says: the certificate's team, and that it takes the
-    /// place of the certificate zContainer has, when it has one.
+    /// place of the certificate Ncontainer has, when it has one.
     private func message(for offer: CertificateOffer) -> String {
-        let key = offer.replacesCurrent ? "zc.certificateImport.replaceMessage %@" : "zc.certificateImport.message %@"
+        let key = offer.replacesCurrent ? "nc.certificateImport.replaceMessage %@" : "nc.certificateImport.message %@"
         return key.localizeWithFormat(offer.teamID)
     }
 

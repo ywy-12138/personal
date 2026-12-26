@@ -8,7 +8,7 @@ import Foundation
 /// A screen that opens over the Home Screen the way an app opens: zooming out
 /// of the icon it belongs to.
 enum HomePresentedScreen: Identifiable {
-    /// zContainer's Settings.
+    /// Ncontainer's Settings.
     case settings
     /// NContainer's Sources.
     case sources

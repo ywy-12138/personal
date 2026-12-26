@@ -12,17 +12,17 @@ extension SettingsPage {
         case .certificate, .attention:
             "nc.settings.title".loc
         case .general:
-            "zc.settings.general".loc
+            "nc.settings.general".loc
         case .appearance:
-            "zc.settings.appearance".loc
+            "nc.settings.appearance".loc
         case .wallpaper:
-            "zc.settings.wallpaper".loc
+            "nc.settings.wallpaper".loc
         case .multitasking:
             "lc.appBanner.multitask".loc
         case .apps, .app:
             "lc.tabView.apps".loc
         case .advanced:
-            "zc.settings.advanced".loc
+            "nc.settings.advanced".loc
         case .sourceManagement:
             "lc.settings.sourceManagement".loc
         }

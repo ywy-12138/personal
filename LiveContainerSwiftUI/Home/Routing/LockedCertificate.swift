@@ -5,7 +5,7 @@
 
 import Foundation
 
-/// A .p12 file zContainer was asked to open, while the person is asked for
+/// A .p12 file Ncontainer was asked to open, while the person is asked for
 /// the password that opens it.
 struct LockedCertificate: Equatable {
     /// The certificate and its private key, as a .p12.

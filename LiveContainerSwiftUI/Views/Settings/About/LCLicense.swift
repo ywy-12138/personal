@@ -70,12 +70,12 @@ struct LCLicense: Identifiable, Sendable {
 }
 
 extension LCLicense {
-    /// zContainer's own license, which it keeps from LiveContainer: the LICENSE
+    /// Ncontainer's own license, which it keeps from LiveContainer: the LICENSE
     /// file at the root of the source.
-    static let zContainer = LCLicense(
+    static let Ncontainer = LCLicense(
         name: "NContainer",
         licenseName: "GNU Affero General Public License v3.0",
-        fileName: "zContainer.txt",
+        fileName: "Ncontainer.txt",
         url: LCAboutLinks.license
     )
 

@@ -27,7 +27,7 @@ struct HomeWidgetGallery: View {
                 }
                 .padding(20)
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "zc.widget.gallery.search".loc)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "nc.widget.gallery.search".loc)
             .navigationDestination(for: HomeWidgetKind.self) { kind in
                 HomeWidgetSizes(kind: kind)
             }
@@ -106,7 +106,7 @@ private struct HomeWidgetSizes: View {
             .indexViewStyle(.page(backgroundDisplayMode: .always))
 
             Button(action: add) {
-                Label("zc.widget.gallery.add".loc, systemImage: "plus.circle.fill")
+                Label("nc.widget.gallery.add".loc, systemImage: "plus.circle.fill")
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 50)
             }

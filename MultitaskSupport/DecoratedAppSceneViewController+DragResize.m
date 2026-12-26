@@ -773,7 +773,7 @@
 /// screen, only the status bar or home indicator that half
 /// covers — no strip on top of it, so the top half's content
 /// starts just below the clock with the capsule floating over
-/// that clear space, as zContainer's phone split has it. The
+/// that clear space, as Ncontainer's phone split has it. The
 /// halves themselves still fill the screen edge to edge,
 /// Dynamic Island area included — only the guest's own layout
 /// keeps clear.

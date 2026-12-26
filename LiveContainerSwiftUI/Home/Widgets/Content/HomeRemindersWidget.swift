@@ -11,7 +11,7 @@ import SwiftUI
 /// top; the medium one puts the list's round icon above them in a column at
 /// its left, with the reminders beside them; the large one puts the count
 /// and the name at its top left, the icon at its top right and a line under
-/// them. Until zContainer may read reminders, which tapping the widget asks,
+/// them. Until Ncontainer may read reminders, which tapping the widget asks,
 /// or while the list is empty, it says No Reminders.
 struct HomeRemindersWidget: View {
     let size: HomeWidgetSize
@@ -120,7 +120,7 @@ struct HomeRemindersWidget: View {
 
     /// The list's name, in its color.
     private func listName(size: Double) -> some View {
-        Text(HomeReminders.shared.list?.title ?? "zc.widget.reminders".loc)
+        Text(HomeReminders.shared.list?.title ?? "nc.widget.reminders".loc)
             .font(.system(size: size, weight: .semibold))
             .foregroundStyle(listColor)
             .lineLimit(1)
@@ -145,7 +145,7 @@ struct HomeRemindersWidget: View {
     private func rows(style: HomeReminderRowStyle) -> some View {
         let shown = Array(HomeReminders.shared.reminders.prefix(style.rows))
         if shown.isEmpty {
-            Text("zc.widget.reminders.none".loc)
+            Text("nc.widget.reminders.none".loc)
                 .font(.system(size: 15))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -228,11 +228,11 @@ private struct HomeReminderRow: View {
         let calendar = Calendar.current
         let day: String
         if calendar.isDateInToday(due) {
-            day = "zc.widget.reminders.today".loc
+            day = "nc.widget.reminders.today".loc
         } else if calendar.isDateInTomorrow(due) {
-            day = "zc.widget.reminders.tomorrow".loc
+            day = "nc.widget.reminders.tomorrow".loc
         } else if calendar.isDateInYesterday(due) {
-            day = "zc.widget.reminders.yesterday".loc
+            day = "nc.widget.reminders.yesterday".loc
         } else {
             day = due.formatted(date: .numeric, time: .omitted)
         }

@@ -4,7 +4,7 @@
 
 #pragma mark - Window menu
 
-// The long-press menu on the capsule, as zContainer's screenshot:
+// The long-press menu on the capsule, as Ncontainer's screenshot:
 // titled "App name (PID: n)", then full screen / the halves /
 // small window as the current state calls for, copy PID, picture
 // in picture, and the scale slider. Built fresh each time it
@@ -705,18 +705,18 @@
 }
 
 // Places the capsule and lays its dots out for the closed or open
-// state, with zContainer's phone metrics: open 80x32 at (12, 10);
-// closed 41x22 at (21, 15) — zContainer's iPad closed x, a little
+// state, with Ncontainer's phone metrics: open 80x32 at (12, 10);
+// closed 41x22 at (21, 15) — Ncontainer's iPad closed x, a little
 // further left than the phone metrics' 31.5, which sat too far
 // in from a small window's corner. A window filling the screen
 // or the top half of it keeps the capsule just below the clock:
 // its top a few points under the status bar's height, rather
 // than a whole status bar plus the floating offset down, so the
 // expanded capsule clears the app's own top bar. There the
-// closed capsule keeps zContainer's phone metric x=31.5
+// closed capsule keeps Ncontainer's phone metric x=31.5
 // (plus the leading safe area) instead of aligning with
 // the clock (54pt read too far right on device), and the
-// expanded capsule sits at x=17: zc's x=12 read too far
+// expanded capsule sits at x=17: nc's x=12 read too far
 // left against the guest's content once expanded, so it
 // steps 5pt right and 2pt down from the phone metrics —
 // its centre y then matches the closed capsule's, so
@@ -766,7 +766,7 @@
         CGFloat windowTop = CGRectGetMinY([self.view convertRect:self.view.bounds toView:nil]);
         UIStatusBarManager *statusBar = self.view.window.windowScene.statusBarManager;
         // Full screen and both split halves: expanded
-        // x=17, closed x=31.5 (zc's phone metric),
+        // x=17, closed x=31.5 (nc's phone metric),
         // clear of the leading safe area. A maximized
         // window counts wherever its frame's top sits
         // — the safe-area inset can hold it below 1.
@@ -923,7 +923,7 @@
         changes();
         return;
     }
-    // zContainer's capsule spring: 0.45s, damping 0.82.
+    // Ncontainer's capsule spring: 0.45s, damping 0.82.
     [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:changes completion:nil];
 }
 
@@ -988,7 +988,7 @@
         // clear of the status bar the half covers (see
         // applyWindowedInsetsToSettings:), and adding the strip
         // on top pushed the top half's content a strip's height
-        // too far down, as zContainer's phone split has it.
+        // too far down, as Ncontainer's phone split has it.
         BOOL addsStrip = !self.isMaximized && self.snapSlot == 0;
         UIEdgeInsets insets = UIEdgeInsetsMake(addsStrip ? LCWindowTopStripHeight : 0, 0, 0, 0);
         if (!UIEdgeInsetsEqualToEdgeInsets(self.appSceneVC.additionalSafeAreaInsets, insets)) {

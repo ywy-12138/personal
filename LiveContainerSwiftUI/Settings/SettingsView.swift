@@ -236,7 +236,7 @@ struct SettingsView: View {
 
     var body: some View {
         Group {
-            // SharedModel.isPhone never changes while zContainer runs, so
+            // SharedModel.isPhone never changes while Ncontainer runs, so
             // Settings never switches between the two layouts.
             if SharedModel.isPhone {
                 phoneStack

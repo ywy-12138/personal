@@ -43,7 +43,7 @@ struct HomeSplitScreenPicker: View {
                 } else {
                     header
                     if candidates.isEmpty {
-                        Text("zc.splitScreen.noApps".loc)
+                        Text("nc.splitScreen.noApps".loc)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -75,7 +75,7 @@ struct HomeSplitScreenPicker: View {
     /// rests at the trailing edge where the halves meet.
     private var header: some View {
         ZStack {
-            Text("zc.splitScreen.chooseApp".loc)
+            Text("nc.splitScreen.chooseApp".loc)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, 44)

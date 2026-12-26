@@ -155,7 +155,7 @@ enum PendingInstallStore {
                 return nil
             }
             // DownloadHelper moves the IPA in only once all of it has come,
-            // so one that's there is whole, even when zContainer closed
+            // so one that's there is whole, even when Ncontainer closed
             // before noting that it had downloaded.
             let file = file(for: record, otherwise: PendingInstallSource.downloadName(for: url))
             let isDownloaded = FileManager.default.fileExists(atPath: file.path)

@@ -25,14 +25,14 @@ struct HomeHiddenApps: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HomeSearchSectionHeader(
-                title: "zc.home.hidden".loc,
-                actionTitle: sharedModel.isHiddenAppUnlocked ? nil : "zc.home.search.showHidden".loc,
+                title: "nc.home.hidden".loc,
+                actionTitle: sharedModel.isHiddenAppUnlocked ? nil : "nc.home.search.showHidden".loc,
                 action: unlock,
                 isFirst: isFirst
             )
             if sharedModel.isHiddenAppUnlocked {
                 if sharedModel.hiddenApps.isEmpty {
-                    Text("zc.home.noHiddenApps".loc)
+                    Text("nc.home.noHiddenApps".loc)
                         .font(.system(size: HomeDesign.searchHeaderFontSize))
                         .foregroundStyle(.white.opacity(HomeDesign.searchHeaderOpacity))
                         .padding(.top, HomeDesign.searchRowPadding)
@@ -43,7 +43,7 @@ struct HomeHiddenApps: View {
         }
     }
 
-    /// Asks for Face ID, which shows the hidden apps until zContainer quits.
+    /// Asks for Face ID, which shows the hidden apps until Ncontainer quits.
     private func unlock() {
         Task {
             do {

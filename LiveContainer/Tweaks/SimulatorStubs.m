@@ -2,11 +2,11 @@
 //  SimulatorStubs.m
 //  LiveContainer
 //
-//  Stand-ins for the parts of zContainer that run guest apps, in the iOS
+//  Stand-ins for the parts of Ncontainer that run guest apps, in the iOS
 //  Simulator on an Intel Mac. There they can't build, being ARM through and
 //  through, so xcconfigs/Simulator.xcconfig leaves out litehook.c,
 //  dyld_bypass_validation.m and Tweaks/Dyld.m. The Simulator only runs
-//  zContainer's own interface, with no guest apps, so nothing here is called
+//  Ncontainer's own interface, with no guest apps, so nothing here is called
 //  for real: launching a guest stops before it would be. Everywhere else this
 //  file is empty.
 //

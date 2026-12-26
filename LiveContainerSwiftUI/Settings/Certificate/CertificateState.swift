@@ -72,9 +72,9 @@ final class CertificateState {
             return "lc.settings.multiLCIsSecond".loc
         }
         guard hasCertificate else {
-            return "zc.settings.certificate.noCertificate".loc
+            return "nc.settings.certificate.noCertificate".loc
         }
-        var parts = ["zc.settings.certificate.importedCertificate".loc]
+        var parts = ["nc.settings.certificate.importedCertificate".loc]
         if let teamID {
             parts.append("lc.certificate.team %@".localizeWithFormat(teamID))
         }
@@ -150,7 +150,7 @@ final class CertificateState {
         }
         // Apps signed with another team's certificate wouldn't open.
         if let ownTeam = LCSharedUtils.teamIdentifier(), ownTeam != team {
-            throw "zc.certificateImport.otherTeam %@ %@".localizeWithFormat(team, ownTeam)
+            throw "nc.certificateImport.otherTeam %@ %@".localizeWithFormat(team, ownTeam)
         }
         LCCertificateImport.store(data, password: password)
         certificateChanged()

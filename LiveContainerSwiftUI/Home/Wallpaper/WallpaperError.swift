@@ -13,7 +13,7 @@ enum WallpaperError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unreadable:
-            "zc.wallpaper.unreadable".loc
+            "nc.wallpaper.unreadable".loc
         }
     }
 }

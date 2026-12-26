@@ -2,8 +2,8 @@
 //  LCAboutView.swift
 //  LiveContainerSwiftUI
 //
-//  Settings > About zContainer: who made LiveContainer, which zContainer is
-//  built on, where zContainer's source is, the notices the AGPL asks a
+//  Settings > About Ncontainer: who made LiveContainer, which Ncontainer is
+//  built on, where Ncontainer's source is, the notices the AGPL asks a
 //  modified version to show, and the license texts that come with the app.
 //
 
@@ -36,9 +36,9 @@ struct LCAboutView: View {
                 LCAboutLinkRow(title: "lc.about.sourceCode".loc, detail: LCAboutLinks.display(LCAboutLinks.source),
                                url: LCAboutLinks.source)
                 NavigationLink {
-                    LCLicenseView(license: .zContainer)
+                    LCLicenseView(license: .Ncontainer)
                 } label: {
-                    LCAboutRowLabel(title: LCLicense.zContainer.licenseName, detail: "lc.about.licenseDetail".loc)
+                    LCAboutRowLabel(title: LCLicense.Ncontainer.licenseName, detail: "lc.about.licenseDetail".loc)
                 }
                 NavigationLink {
                     LCLicensesView()

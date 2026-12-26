@@ -40,13 +40,13 @@ struct HomeAppMenu: View {
             .pickerStyle(.menu)
         }
 
-        // Arranged like zContainer 2.0's app menu (see the reference
+        // Arranged like Ncontainer 2.0's app menu (see the reference
         // screenshots): opening in a window and as a small window at the top,
         // then a "More Options" submenu holding the JIT and split-screen opens
         // with the container, Home Screen and lock choices, beside App
         // Settings; then Edit Home Screen and Remove App.
         Section {
-            Toggle("zc.home.openInWindow".loc, systemImage: "macwindow", isOn: $app.opensInWindow)
+            Toggle("nc.home.openInWindow".loc, systemImage: "macwindow", isOn: $app.opensInWindow)
             Button("lc.appBanner.runSmallWindow".loc, systemImage: "macwindow", action: openAsSmallWindow)
                 .disabled(!model.canRunWithMultitasking(app))
         }
@@ -56,32 +56,32 @@ struct HomeAppMenu: View {
                 if SharedModel.isPhone {
                     // An iPhone has no windows: an app with multitasking fills
                     // the screen, or a half of the split screen.
-                    Button("zc.home.openInSplitScreen".loc, systemImage: "rectangle.split.1x2", action: openInSplitScreen)
+                    Button("nc.home.openInSplitScreen".loc, systemImage: "rectangle.split.1x2", action: openInSplitScreen)
                         .disabled(!model.canOpenInSplitScreen(app))
                 }
-                Button("zc.home.openWithJIT".loc, systemImage: "bolt", action: openWithJIT)
+                Button("nc.home.openWithJIT".loc, systemImage: "bolt", action: openWithJIT)
                 // A 32-bit app always opens with JIT.
-                Toggle("zc.home.alwaysOpenWithJIT".loc, systemImage: "bolt.badge.automatic", isOn: $app.uiIsJITNeeded)
+                Toggle("nc.home.alwaysOpenWithJIT".loc, systemImage: "bolt.badge.automatic", isOn: $app.uiIsJITNeeded)
                     .disabled(app.uiIs32bit)
                 Divider()
-                Button("zc.home.openInNewContainer".loc, systemImage: "plus.square.on.square", action: openInNewContainer)
+                Button("nc.home.openInNewContainer".loc, systemImage: "plus.square.on.square", action: openInNewContainer)
                 Button("lc.appBanner.addToHomeScreen".loc, systemImage: "plus.app", action: addToHomeScreen)
                 Divider()
                 HomeLockMenu(app: app)
             } label: {
-                Label("zc.home.moreOptions".loc, systemImage: "slider.horizontal.3")
+                Label("nc.home.moreOptions".loc, systemImage: "slider.horizontal.3")
             }
-            Button("zc.home.appSettings".loc, systemImage: "gearshape", action: showSettings)
+            Button("nc.home.appSettings".loc, systemImage: "gearshape", action: showSettings)
         }
 
         Section {
             if showsEditHomeScreen {
-                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
+                Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
                     model.beginEditingAfterMenu(item: homeItem, isRecent: isRecent)
                 }
             }
             if !app.uiIsShared {
-                Button("zc.home.removeApp".loc, systemImage: "minus.circle", role: .destructive, action: requestRemoval)
+                Button("nc.home.removeApp".loc, systemImage: "minus.circle", role: .destructive, action: requestRemoval)
             }
         }
     }

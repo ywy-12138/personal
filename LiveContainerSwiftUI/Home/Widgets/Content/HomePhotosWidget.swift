@@ -7,7 +7,7 @@ import SwiftUI
 import UIKit
 
 /// Photos' featured photos widget: a photo from the library filling it, a
-/// different one each hour, once zContainer may see the library, which
+/// different one each hour, once Ncontainer may see the library, which
 /// tapping the widget asks. Until then, and while the library has none, it
 /// shows what iOS's does before it has photos to feature: the Photos icon
 /// and a line saying they'll appear once processed.
@@ -67,7 +67,7 @@ struct HomePhotosWidget: View {
             }
             .frame(width: Self.iconSize, height: Self.iconSize)
             .clipShape(.rect(cornerRadius: Self.iconSize * HomeDesign.iconCornerFraction, style: .continuous))
-            Text("zc.widget.photos.processing".loc)
+            Text("nc.widget.photos.processing".loc)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

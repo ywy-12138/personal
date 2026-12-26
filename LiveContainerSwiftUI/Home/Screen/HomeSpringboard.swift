@@ -55,7 +55,7 @@ struct HomeSpringboard: View {
                         .position(metrics.pillCenter)
 
                     // An iPad turned so its Home button is beside the screen,
-                    // or above it, has zContainer's Home button there instead.
+                    // or above it, has Ncontainer's Home button there instead.
                     if homeButtonEdge != .bottom {
                         HomeEdgeButton(edge: homeButtonEdge, metrics: metrics)
                     }

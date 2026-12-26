@@ -67,9 +67,9 @@
         return liveProcessBundle.bundleIdentifier;
     }
     
-    // in LC2, attempt to guess LC1's LiveProcess extension. Only zContainer's own
+    // in LC2, attempt to guess LC1's LiveProcess extension. Only Ncontainer's own
     // copies guess, so a build under another App ID (the test build) never runs its
-    // apps in zContainer's extension.
+    // apps in Ncontainer's extension.
     NSString *ownBundleID = NSBundle.mainBundle.bundleIdentifier;
     if(![ownBundleID isEqualToString:@"com.kdt.ncontainer"] && ![ownBundleID hasPrefix:@"com.kdt.ncontainer."]) {
         return nil;
@@ -87,7 +87,7 @@
 }
 
 + (void)launchMultitaskGuestApp:(NSString *)displayName sourceRect:(CGRect)sourceRect completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler {
-    // Taken before anything can fail: left behind, zContainer's next start
+    // Taken before anything can fail: left behind, Ncontainer's next start
     // would turn into the app, without asking for Face ID for a locked one.
     NSUserDefaults *lcUserDefaults = NSUserDefaults.standardUserDefaults;
     NSString* bundleId = [lcUserDefaults stringForKey:@"selected"];

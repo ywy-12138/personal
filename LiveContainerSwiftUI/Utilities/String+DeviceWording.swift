@@ -5,14 +5,14 @@
 
 import Foundation
 
-/// Words and symbols that name the device zContainer runs on, so an iPad
+/// Words and symbols that name the device Ncontainer runs on, so an iPad
 /// isn't called an iPhone. The string catalog says iPhone in a key and iPad
 /// in the key's `.ipad` sibling.
 extension String {
     /// Like `loc`, for a key whose text names the device: on iPad it reads
     /// the key's `.ipad` sibling instead, which says iPad where the key says
     /// iPhone. Call sites name the iPhone key, as in
-    /// `"zc.settings.certificate.noCertificate".deviceLoc`.
+    /// `"nc.settings.certificate.noCertificate".deviceLoc`.
     var deviceLoc: String {
         SharedModel.isPhone ? loc : "\(self).ipad".loc
     }

@@ -5,7 +5,7 @@
 
 import Foundation
 
-/// One thing on the Home Screen: an app inside zContainer, zContainer's own
+/// One thing on the Home Screen: an app inside Ncontainer, Ncontainer's own
 /// Settings, a folder of them, or a widget. The layout saves each item as its
 /// `id`.
 enum HomeItem: Hashable, Identifiable, Sendable {
@@ -15,7 +15,7 @@ enum HomeItem: Hashable, Identifiable, Sendable {
     /// shared storage, so the icon keeps its place.
     case app(String)
 
-    /// zContainer's Settings. It can be moved but not removed.
+    /// Ncontainer's Settings. It can be moved but not removed.
     case settings
 
     /// NContainer's Sources: the catalogues apps are installed from. Like

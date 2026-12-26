@@ -16,7 +16,7 @@ final class HomeWidgetAccess {
     /// The question being asked, which the next one waits for.
     private var current: Task<Void, Never>?
 
-    /// Asks what a widget of `kind` needs, unless zContainer has been
+    /// Asks what a widget of `kind` needs, unless Ncontainer has been
     /// allowed or refused before, after any question already showing.
     func request(for kind: HomeWidgetKind) {
         guard needsAsking(kind) else {

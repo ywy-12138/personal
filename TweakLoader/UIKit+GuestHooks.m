@@ -12,7 +12,7 @@ NSMutableArray<NSString*>* LCSupportedUrlSchemes = nil;
 BOOL launchURLProcessed = NO;
 static void LCInstallFBSSceneParametersOrientationHook(void);
 
-/// Tells zContainer a touch began on this app, in its multitasking window,
+/// Tells Ncontainer a touch began on this app, in its multitasking window,
 /// so the window comes to the front. The notification is named for the app's
 /// container: the last part of the home folder it was given.
 static void LCPostWindowTouched(void) {
@@ -784,10 +784,10 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
         return LCControlAppURLHandlingStop;
     }
 
-    // A certificate link holds a private key, so only zContainer's own
+    // A certificate link holds a private key, so only Ncontainer's own
     // screens take it, after asking.
     if([urlHost isEqualToString:@"certificate"]) {
-        LCShowAlert(@"zc.guestTweak.restartToImportCertificate".loc);
+        LCShowAlert(@"nc.guestTweak.restartToImportCertificate".loc);
         return LCControlAppURLHandlingStop;
     }
 

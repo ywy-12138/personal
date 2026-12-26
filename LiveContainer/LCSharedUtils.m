@@ -208,7 +208,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
         [shared setObject:unknown[key] forKey:key];
         copied++;
     }
-    // Only the first group zContainer has takes in the app groups it kept
+    // Only the first group Ncontainer has takes in the app groups it kept
     // without one.
     if(!migratedTo) {
         [self moveGuestAppGroupsIntoAppGroup];
@@ -503,9 +503,9 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 
 // The first URL scheme in the app's own Info.plist, read from the host app when
 // this runs in one of its extensions (LiveProcess, the share and launch
-// extensions), which sit two folders down in PlugIns. It is "zcontainer" unless
+// extensions), which sit two folders down in PlugIns. It is "ncontainer" unless
 // a build sets another (ZC_URL_SCHEME in the Linux build), so a test build can
-// sit next to zContainer without taking its links. Every link zContainer makes
+// sit next to Ncontainer without taking its links. Every link Ncontainer makes
 // for itself, or checks as its own, uses this rather than a literal scheme.
 + (NSString *)hostAppUrlScheme {
     static NSString *scheme = nil;

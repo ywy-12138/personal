@@ -46,7 +46,7 @@ struct HomeSearchPill: View {
                 .frame(height: HomeDesign.minimumTouchSize)
                 .contentShape(.rect)
                 .accessibilityElement()
-                .accessibilityLabel("zc.home.pageIndicator %lld %lld".localizeWithFormat(currentPage + 1, pageCount))
+                .accessibilityLabel("nc.home.pageIndicator %lld %lld".localizeWithFormat(currentPage + 1, pageCount))
         }
     }
 
@@ -72,7 +72,7 @@ struct HomeSearchPill: View {
         }
         .buttonStyle(.plain)
         .animation(HomeDesign.modeChange, value: showsPageDots)
-        .accessibilityLabel("zc.home.search".loc)
-        .accessibilityValue("zc.home.pageIndicator %lld %lld".localizeWithFormat(currentPage + 1, pageCount))
+        .accessibilityLabel("nc.home.search".loc)
+        .accessibilityValue("nc.home.pageIndicator %lld %lld".localizeWithFormat(currentPage + 1, pageCount))
     }
 }

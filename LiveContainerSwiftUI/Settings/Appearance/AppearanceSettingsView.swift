@@ -5,13 +5,13 @@
 
 import SwiftUI
 
-/// Settings > Appearance: zContainer's app theme, Light, Dark or Automatic as
+/// Settings > Appearance: Ncontainer's app theme, Light, Dark or Automatic as
 /// iOS is, which apps' icons follow too; whether the Home button floats over
 /// the apps you open, which it doesn't until it's turned on here, while
-/// zContainer's own screens always show it; on iPad, whether the dock shows
+/// Ncontainer's own screens always show it; on iPad, whether the dock shows
 /// the apps opened most recently after its icons, as iPadOS's Show Suggested
-/// and Recent Apps in Dock does, on until it's turned off; and zContainer's
-/// own icon on the iPhone's Home Screen, which a second zContainer doesn't
+/// and Recent Apps in Dock does, on until it's turned off; and Ncontainer's
+/// own icon on the iPhone's Home Screen, which a second Ncontainer doesn't
 /// offer, so it keeps the icon that tells it apart.
 struct AppearanceSettingsView: View {
     @AppStorage(AppAppearance.storageKey, store: LCUtils.appGroupUserDefault) private var appearance = AppAppearance.automatic
@@ -41,43 +41,43 @@ struct AppearanceSettingsView: View {
             Section {
                 AppThemePicker(appearance: $appearance)
             } header: {
-                Text("zc.settings.appearance.theme".loc)
+                Text("nc.settings.appearance.theme".loc)
                     .settingsSectionHeader()
             }
 
             Section {
-                Toggle("zc.settings.appearance.homeButtonInApps".loc, isOn: $showsHomeButtonInApps)
+                Toggle("nc.settings.appearance.homeButtonInApps".loc, isOn: $showsHomeButtonInApps)
             } footer: {
-                Text("zc.settings.appearance.homeButtonInAppsFooter".loc)
+                Text("nc.settings.appearance.homeButtonInAppsFooter".loc)
             }
 
             Section {
-                Toggle("zc.settings.appearance.zoomBlur".loc, isOn: $zoomBackdropBlur)
+                Toggle("nc.settings.appearance.zoomBlur".loc, isOn: $zoomBackdropBlur)
             } footer: {
-                Text("zc.settings.appearance.zoomBlurFooter".loc)
+                Text("nc.settings.appearance.zoomBlurFooter".loc)
             }
 
             if !SharedModel.isPhone {
                 Section {
-                    Toggle("zc.settings.appearance.dockRecents".loc, isOn: $showsDockRecents)
+                    Toggle("nc.settings.appearance.dockRecents".loc, isOn: $showsDockRecents)
                 } footer: {
-                    Text("zc.settings.appearance.dockRecentsFooter".loc)
+                    Text("nc.settings.appearance.dockRecentsFooter".loc)
                 }
             }
 
             Section {
-                Toggle("zc.settings.appearance.zoomAnimation".loc, isOn: $customZoomAnimation)
+                Toggle("nc.settings.appearance.zoomAnimation".loc, isOn: $customZoomAnimation)
                 if customZoomAnimation {
                     ZoomAnimationSliders()
                 }
             } footer: {
-                Text("zc.settings.appearance.zoomAnimationFooter".loc)
+                Text("nc.settings.appearance.zoomAnimationFooter".loc)
             }
 
         }
         .animation(.easeInOut(duration: 0.25), value: customZoomAnimation)
         .onAppear { HomeZoomAnimationSettings.migrateIfNeeded() }
-        .navigationTitle("zc.settings.appearance".loc)
+        .navigationTitle("nc.settings.appearance".loc)
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -108,44 +108,44 @@ private struct ZoomAnimationSliders: View {
 
     var body: some View {
         Group {
-            zoomSlider("zc.settings.appearance.zoomShrink".loc,
+            zoomSlider("nc.settings.appearance.zoomShrink".loc,
                        value: $zoomShrink,
                        in: 0.9...1.8,
                        step: 0.05,
                        reading: String(format: "%.2f×", zoomShrink))
-            zoomSlider("zc.settings.appearance.zoomMinimum".loc,
+            zoomSlider("nc.settings.appearance.zoomMinimum".loc,
                        value: $zoomMinimumScale,
                        in: 0.15...0.45,
                        step: 0.01,
                        reading: "\(Int((zoomMinimumScale * 100).rounded()))%")
-            zoomSlider("zc.settings.appearance.zoomMargin".loc,
+            zoomSlider("nc.settings.appearance.zoomMargin".loc,
                        value: $zoomMargin,
                        in: 0...40,
                        step: 1,
                        reading: "\(Int(zoomMargin.rounded()))pt")
-            Toggle("zc.settings.appearance.zoomAllowOffscreen".loc,
+            Toggle("nc.settings.appearance.zoomAllowOffscreen".loc,
                    isOn: $zoomAllowOffscreen)
-            zoomSlider("zc.settings.appearance.zoomDeepClose".loc,
+            zoomSlider("nc.settings.appearance.zoomDeepClose".loc,
                        value: $zoomDeepClose,
                        in: 0.15...0.60,
                        step: 0.01,
                        reading: "\(Int((zoomDeepClose * 100).rounded()))%")
-            zoomSlider("zc.settings.appearance.zoomFlickTravel".loc,
+            zoomSlider("nc.settings.appearance.zoomFlickTravel".loc,
                        value: $zoomFlickTravel,
                        in: 12...80,
                        step: 2,
                        reading: "\(Int(zoomFlickTravel.rounded()))pt")
-            zoomSlider("zc.settings.appearance.zoomFlickVelocity".loc,
+            zoomSlider("nc.settings.appearance.zoomFlickVelocity".loc,
                        value: $zoomFlickVelocity,
                        in: 0.50...2.50,
                        step: 0.01,
                        reading: String(format: "%.2f×/s", zoomFlickVelocity))
-            zoomSlider("zc.settings.appearance.zoomHoldDuration".loc,
+            zoomSlider("nc.settings.appearance.zoomHoldDuration".loc,
                        value: $zoomHoldDuration,
                        in: 0.05...0.50,
                        step: 0.01,
                        reading: String(format: "%.2fs", zoomHoldDuration))
-            zoomSlider("zc.settings.appearance.zoomFollowRatio".loc,
+            zoomSlider("nc.settings.appearance.zoomFollowRatio".loc,
                        value: $zoomFollowRatio,
                        in: 0.50...1.50,
                        step: 0.05,

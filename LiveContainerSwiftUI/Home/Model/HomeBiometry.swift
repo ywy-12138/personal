@@ -32,11 +32,11 @@ enum HomeBiometry {
     var requireTitle: String {
         switch self {
         case .faceID:
-            "zc.home.requireFaceID".loc
+            "nc.home.requireFaceID".loc
         case .touchID:
-            "zc.home.requireTouchID".loc
+            "nc.home.requireTouchID".loc
         case .passcode:
-            "zc.home.requirePasscode".loc
+            "nc.home.requirePasscode".loc
         }
     }
 
@@ -44,11 +44,11 @@ enum HomeBiometry {
     var dontRequireTitle: String {
         switch self {
         case .faceID:
-            "zc.home.dontRequireFaceID".loc
+            "nc.home.dontRequireFaceID".loc
         case .touchID:
-            "zc.home.dontRequireTouchID".loc
+            "nc.home.dontRequireTouchID".loc
         case .passcode:
-            "zc.home.dontRequirePasscode".loc
+            "nc.home.dontRequirePasscode".loc
         }
     }
 
@@ -56,11 +56,11 @@ enum HomeBiometry {
     var hideTitle: String {
         switch self {
         case .faceID:
-            "zc.home.hideAndRequireFaceID".loc
+            "nc.home.hideAndRequireFaceID".loc
         case .touchID:
-            "zc.home.hideAndRequireTouchID".loc
+            "nc.home.hideAndRequireTouchID".loc
         case .passcode:
-            "zc.home.hideAndRequirePasscode".loc
+            "nc.home.hideAndRequirePasscode".loc
         }
     }
 

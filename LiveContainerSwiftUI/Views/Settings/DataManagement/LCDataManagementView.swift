@@ -340,7 +340,7 @@ struct LCDataManagementView : View {
         defer { isCleaning = false }
 
         let allApps = sharedModel.apps + sharedModel.hiddenApps
-        // Every container's caches, then zContainer's own.
+        // Every container's caches, then Ncontainer's own.
         let cacheFolders = allApps.flatMap { app in
             app.uiContainers.map { container in
                 container.containerURL.appendingPathComponent("Library/Caches")
@@ -418,7 +418,7 @@ struct LCDataManagementView : View {
                 try fm.moveItem(at: LCPath.lcGroupDataPath.appendingPathComponent(sharedDataFolder), to: movedDataURL)
                 movedDataFolderCount += 1
                 // Added the way launch lists the data folders, so it shows
-                // before zContainer opens again.
+                // before Ncontainer opens again.
                 var isDataDirectory : ObjCBool = false
                 if fm.fileExists(atPath: movedDataURL.path, isDirectory: &isDataDirectory), isDataDirectory.boolValue, !sharedModel.appDataFolderNames.contains(sharedDataFolder) {
                     sharedModel.appDataFolderNames.append(sharedDataFolder)

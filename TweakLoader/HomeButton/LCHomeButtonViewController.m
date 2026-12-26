@@ -17,7 +17,7 @@ static const CGFloat LCHomeButtonFlingCarry = 0.12;
 // Where the button was moved to, or nil while it rests in its first place,
 // which follows an iPad as it's turned.
 @property (nonatomic, nullable) LCHomeButtonPlacement *placement;
-// The black view over the app while zContainer opens.
+// The black view over the app while Ncontainer opens.
 @property (nonatomic, nullable) UIView *cover;
 @property (nonatomic) BOOL isDragging;
 // Where the finger holds the button, from the button's center.
@@ -194,7 +194,7 @@ static const CGFloat LCHomeButtonFlingCarry = 0.12;
     });
 }
 
-#pragma mark Going back to zContainer
+#pragma mark Going back to Ncontainer
 
 - (void)fadeOutWithCompletion:(void (^)(void))completion {
     [self.cover removeFromSuperview];

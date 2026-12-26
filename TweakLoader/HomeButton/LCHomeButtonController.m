@@ -6,9 +6,9 @@
 #import "../../LiveContainer/utils.h"
 
 // How long the app gets to finish what it does on entering the background,
-// such as saving, before zContainer opens and the app's process ends.
+// such as saving, before Ncontainer opens and the app's process ends.
 static const NSTimeInterval LCHomeButtonSaveTime = 0.3;
-// How long to wait for zContainer to open before giving the app back.
+// How long to wait for Ncontainer to open before giving the app back.
 static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
 
 @interface LCHomeButtonController ()
@@ -52,7 +52,7 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
 
 // Whether a scene is on the iPhone's or iPad's own screen, rather than an
 // external display an app shows video or slides on, where the button would
-// leave the iPhone with no way back to zContainer.
+// leave the iPhone with no way back to Ncontainer.
 - (BOOL)isOwnScreen:(UIWindowScene *)scene {
     return [scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication];
 }
@@ -111,7 +111,7 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
         LCHomeButtonViewController *buttonController = [[LCHomeButtonViewController alloc] init];
         __weak LCHomeButtonController *weakSelf = self;
         buttonController.pressHandler = ^{
-            [weakSelf goBackToZContainer];
+            [weakSelf goBackToNcontainer];
         };
         LCHomeButtonWindow *window = [[LCHomeButtonWindow alloc] initWithWindowScene:scene];
         window.windowLevel = UIWindowLevelAlert + 1;
@@ -125,12 +125,12 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
     }
 }
 
-// Opens zContainer again with no app chosen, after covering the app in black
+// Opens Ncontainer again with no app chosen, after covering the app in black
 // and telling it that it is going to the background, as pressing Home would,
-// so it can save. zContainer's launch ends this process as soon as iOS has
-// zContainer open; if it's still here a few seconds later, opening didn't
+// so it can save. Ncontainer's launch ends this process as soon as iOS has
+// Ncontainer open; if it's still here a few seconds later, opening didn't
 // work, so the app comes back to the foreground.
-- (void)goBackToZContainer {
+- (void)goBackToNcontainer {
     Class sharedUtils = NSClassFromString(@"LCSharedUtils");
     if (self.isLeaving || ![sharedUtils respondsToSelector:@selector(launchToGuestAppWithClassicMode:)]) {
         return;
@@ -144,18 +144,18 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
         [defaults synchronize];
         [weakSelf.departure leave];
         // The app's background work runs on the main queue too, so it gets a
-        // turn before zContainer opens.
+        // turn before Ncontainer opens.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LCHomeButtonSaveTime * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf openZContainerWith:sharedUtils];
+            [weakSelf openNcontainerWith:sharedUtils];
         });
     }];
 }
 
-- (void)openZContainerWith:(Class)sharedUtils {
+- (void)openNcontainerWith:(Class)sharedUtils {
     @try {
         [sharedUtils launchToGuestAppWithClassicMode:0];
     } @catch (NSException *exception) {
-        NSLog(@"[LC] zContainer couldn't open: %@", exception);
+        NSLog(@"[LC] Ncontainer couldn't open: %@", exception);
     }
     __weak LCHomeButtonController *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LCHomeButtonLeaveTimeout * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -168,9 +168,9 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
 
 @end
 
-// Shows the Home button in apps zContainer runs itself, once Settings >
+// Shows the Home button in apps Ncontainer runs itself, once Settings >
 // Appearance turns it on for apps, which it isn't until then, unless the app's
-// settings turn it off. TweakLoader also loads into zContainer's own screens
+// settings turn it off. TweakLoader also loads into Ncontainer's own screens
 // when tweaks are set to load there, which have no app chosen and keep their
 // own Home button.
 __attribute__((constructor))

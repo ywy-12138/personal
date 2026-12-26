@@ -81,7 +81,7 @@ struct HomeSearchField: View {
 
     private func field(fontSize: Double, placeholderOpacity: Double) -> some View {
         TextField(text: $text, prompt: placeholder(opacity: placeholderOpacity)) {
-            Text("zc.home.search".loc)
+            Text("nc.home.search".loc)
         }
         .font(.system(size: fontSize, weight: .medium))
         .foregroundStyle(.white)
@@ -97,7 +97,7 @@ struct HomeSearchField: View {
 
     private func clearButton(size: Double, weight: Font.Weight, opacity: Double) -> some View {
         Button(action: clear) {
-            Label("zc.home.clearSearch".loc, systemImage: "xmark.circle.fill")
+            Label("nc.home.clearSearch".loc, systemImage: "xmark.circle.fill")
                 .labelStyle(.iconOnly)
                 .font(.system(size: size, weight: weight))
                 .symbolRenderingMode(.monochrome)
@@ -109,7 +109,7 @@ struct HomeSearchField: View {
     }
 
     private func placeholder(opacity: Double) -> Text {
-        Text("zc.home.search".loc)
+        Text("nc.home.search".loc)
             .foregroundStyle(.white.opacity(opacity))
     }
 
