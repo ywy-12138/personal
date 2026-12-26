@@ -1,0 +1,856 @@
+#import "DecoratedAppSceneViewController+Internal.h"
+
+@implementation DecoratedAppSceneViewController
+
+#pragma mark - App scene delegate
+
+- (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
+    BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
+    BOOL isManual = _isAppTerminationRequested;
+    if (self.zoomSnapshotVC) {
+        // A crash that shows the terminated screen keeps its window on stage,
+        // plain, as it always has; only a window really leaving goes home.
+        [self lc_dismissZoomAnimated:NO goesHome:isManual || skipTerminationScreen completion:nil];
+    }
+    if (isManual || skipTerminationScreen) {
+        // The app leaving its half — closed by hand (already
+        // promoted in closeWindow, so this finds no partner) or
+        // exited on its own — leaves the other half the whole
+        // screen.
+        [self promoteSplitPartnerToFullScreenCanReturn:NO];
+        [self clearSplitLinkageMarkersForPartnerUUID:self.dataUUID];
+        MultitaskDockManager *dock = [MultitaskDockManager shared];
+        [dock removeRunningApp:self.dataUUID];
+        if (self.stashTab) {
+            [self.stashTab removeFromSuperview];
+            self.stashTab = nil;
+        }
+        self.isStashed = NO;
+        self.dockFlyer = nil;
+
+        [self cancelLightsAutoDismiss];
+        [self dismissSplitPicker];
+        [self hideSnapPreview];
+        self.view.layer.masksToBounds = NO;
+        // No exit animation: whether the red dot closed it or the
+        // app exited on its own, the window is simply removed.
+        self.view.hidden = YES;
+        UIView *hostView = self.view.superview;
+        // View and controller leave together. Only the view was
+        // removed here, leaving this window the stage's child
+        // with no view, retained by the root for the process's
+        // life. If a zoom dismissal is still in flight, its
+        // cleanup finds no superview and no cover parent and
+        // returns without re-staging a dead window.
+        [self lc_detachFromParentViewController];
+        if ([hostView isKindOfClass:VirtualWindowsHostView.class]) {
+            [(VirtualWindowsHostView *)hostView refreshSplitDivider];
+        }
+
+        if (skipTerminationScreen) {
+            [MultitaskRelaunchManager scheduleRelaunchIfNeededWithBundleId:self.appSceneVC.bundleId dataUUID:self.dataUUID isManualTermination:isManual];
+        }
+    } else {
+        UILabel *label = [[UILabel alloc] initWithFrame:self.view.bounds];
+        label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        label.lineBreakMode = NSLineBreakByWordWrapping;
+        label.numberOfLines = 0;
+        label.text = NSLocalizedString(@"lc.multitaskAppWindow.appTerminated", @"");
+        label.textAlignment = NSTextAlignmentCenter;
+        [self.view insertSubview:label atIndex:0];
+    }
+    // Died hidden: the scene view is in no window, so no
+    // viewDidMoveToWindow:nil will ever clear the strong
+    // delegate restored for exactly this
+    // report. The report has landed; the cycle goes with it,
+    // or every window killed at home or in the cards would
+    // stand in memory for the process's life.
+    if (!vc.parentViewController && !vc.view.superview) vc.delegate = nil;
+}
+
+- (void)appSceneVC:(AppSceneViewController*)vc didInitializeWithError:(NSError *)error {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (error) {
+            [vc appTerminationCleanUp];
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"lc.common.error".loc message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.ok".loc style:UIAlertActionStyleCancel handler:nil]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.copy".loc style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+                UIPasteboard.generalPasteboard.string = error.localizedDescription;
+            }]];
+            [self presentViewController:alert animated:YES completion:nil];
+        } else {
+            self.pid = vc.pid;
+            [self updateOriginalFrame];
+            if (self.pidAvailableHandler) {
+                self.pidAvailableHandler(@(self.pid), nil);
+            }
+        }
+    });
+}
+
+- (void)appSceneVCWillActivateScene:(AppSceneViewController *)vc {
+    // Set up initial settings such as frame, safe area, etc
+    [self appSceneVC:vc didUpdateFromSettings:vc.presenter.scene.settings.mutableCopy transitionContext:nil lifecycleActionType:0];
+}
+
+- (void)appSceneVC:(AppSceneViewController*)vc didUpdateFromSettings:(UIMutableApplicationSceneSettings *)baseSettings transitionContext:(id)newContext lifecycleActionType:(uint32_t)actionType {
+    // A background-held guest is not poked at all: this update
+    // writes foreground=YES with its frame, and answering a
+    // settings diff that arrived while the window is home — the
+    // hosting controller's return propagation above all — is one
+    // of the doors that set a held app playing again. The hold
+    // alone, not mere hiddenness: willActivate and the zoom cover
+    // legitimately run this with the live view hidden, and small
+    // or split windows carry no background hold, so nothing on
+    // stage changes. A reopen clears the hold before it shows the
+    // window, and the frame syncs then.
+    if ([baseSettings respondsToSelector:@selector(deactivationReasons)]) {
+        [vc lc_noteDeactivationReasons:baseSettings.deactivationReasons];
+    }
+    if (vc.lc_sceneSentHome) return;
+    [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+        settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
+        settings.interfaceOrientation = baseSettings.interfaceOrientation;
+        settings.deviceOrientation = baseSettings.deviceOrientation;
+        settings.foreground = YES;
+
+        if (self.isMaximized) {
+            [self updateMaximizedFrameWithSettings:settings];
+        } else {
+            [self updateWindowedFrameWithSettings:settings];
+        }
+        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height);
+
+        if (UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
+            settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
+        } else {
+            settings.frame = CGRectMake(0, 0, newFrame.size.width, newFrame.size.height);
+        }
+    }];
+}
+
+#pragma mark - Tap-outside scrim
+
+- (void)setTapOutsideScrimVisible:(BOOL)visible {
+    if (visible) {
+        if (self.tapOutsideScrim) return;
+        UIView *scrim = [[UIView alloc] initWithFrame:self.view.bounds];
+        scrim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        // Fade in with the dock's expansion instead of snapping
+        // on: an instant full-screen dim reads as a black flash.
+        scrim.alpha = 0;
+        // The scrim must carry a slight tint: fully clear views
+        // do not claim touches in this window stack. Black 0.20
+        // while the dock is expanded, matching the quick
+        // switch's dim.
+        scrim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.20];
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapOutsideScrimTapped)];
+        [scrim addGestureRecognizer:tap];
+        // Above the scene view, below the window controls and the
+        // resize handle, which must stay interactive.
+        NSInteger targetIndex = (NSInteger)self.view.subviews.count;
+        for (UIView *above in @[self.lightsView ?: [NSNull null], self.resizeHandle ?: [NSNull null]]) {
+            if ([above isKindOfClass:UIView.class]) {
+                NSInteger index = [self.view.subviews indexOfObject:above];
+                if (index != NSNotFound) {
+                    targetIndex = MIN(targetIndex, index);
+                }
+            }
+        }
+        [self.view insertSubview:scrim atIndex:targetIndex];
+        self.tapOutsideScrim = scrim;
+        ((LCWindowView *)self.view).tapOutsideScrim = scrim;
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            scrim.alpha = 1;
+        } completion:nil];
+    } else {
+        UIView *scrim = self.tapOutsideScrim;
+        if (!scrim) return;
+        self.tapOutsideScrim = nil;
+        ((LCWindowView *)self.view).tapOutsideScrim = nil;
+        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            scrim.alpha = 0;
+        } completion:^(BOOL finished) {
+            [scrim removeFromSuperview];
+        }];
+    }
+}
+
+- (void)tapOutsideScrimTapped {
+    // The tap is consumed by the scrim (the guest app never sees
+    // it); all it does is collapse the dock.
+    [[MultitaskDockManager shared] toggleDockCollapse];
+}
+
+#pragma mark - Tucking away (zc2.0 side pull)
+
+/// The screen's safe area, in the view the windows are in.
+- (CGRect)lc_screenSafeArea {
+    UIView *hostView = self.view.superview;
+    CGRect bounds = hostView ? hostView.bounds : self.view.window.bounds;
+    if (CGRectIsEmpty(bounds)) {
+        bounds = UIScreen.mainScreen.bounds;
+    }
+    return UIEdgeInsetsInsetRect(bounds, self.view.window.safeAreaInsets);
+}
+
+/// The part of the screen a window tucks against: its safe area.
+- (CGRect)stashArea {
+    return [self lc_screenSafeArea];
+}
+
+/// Which side to tuck the window into as it's let go: the side it's flung
+/// toward, or the one it's past half way. -1 for the left, 1 for the right,
+/// 0 for neither.
+- (NSInteger)stashSideForVelocity:(CGPoint)velocity flung:(BOOL)flung {
+    if (flung) {
+        return velocity.x < 0 ? -1 : 1;
+    }
+    CGRect area = [self stashArea];
+    CGRect frame = self.view.frame;
+    if (frame.size.width <= 0) {
+        return 0;
+    }
+    if ((CGRectGetMinX(area) - CGRectGetMinX(frame)) / frame.size.width >= LCStashOffscreenShare) {
+        return -1;
+    }
+    if ((CGRectGetMaxX(frame) - CGRectGetMaxX(area)) / frame.size.width >= LCStashOffscreenShare) {
+        return 1;
+    }
+    return 0;
+}
+
+/// Where a window tucked into a side sits: past it, all but the handle, at
+/// the same height.
+- (CGRect)stashedFrameIntoLeftSide:(BOOL)left fromFrame:(CGRect)frame {
+    CGRect area = [self stashArea];
+    frame.origin.x = left ? CGRectGetMinX(area) - frame.size.width + LCStashTabWidth : CGRectGetMaxX(area) - LCStashTabWidth;
+    frame.origin.y = MAX(CGRectGetMinY(area), MIN(frame.origin.y, CGRectGetMaxY(area) - frame.size.height));
+    return frame;
+}
+
+/// Where a window brought back out of a side sits: fully on screen, against
+/// that side, at the same height.
+- (CGRect)frameOutOfStash:(CGRect)frame {
+    CGRect area = [self stashArea];
+    if (frame.size.width >= area.size.width - LCStashReturnMargin * 2) {
+        frame.origin.x = CGRectGetMinX(area);
+    } else {
+        frame.origin.x = self.stashesLeft ? CGRectGetMinX(area) + LCStashReturnMargin : CGRectGetMaxX(area) - frame.size.width - LCStashReturnMargin;
+    }
+    frame.origin.y = MAX(CGRectGetMinY(area), MIN(frame.origin.y, CGRectGetMaxY(area) - frame.size.height));
+    return frame;
+}
+
+/// Tucks the window into a side, as iPadOS tucks away a Stage Manager window.
+- (void)stashIntoLeftSide:(BOOL)left {
+    self.isStashed = YES;
+    self.stashesLeft = left;
+    [self showStashTab];
+    CGRect frame = [self stashedFrameIntoLeftSide:left fromFrame:self.view.frame];
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        self.view.frame = frame;
+        self.stashTab.alpha = 1;
+        self.resizeHandle.alpha = 0;
+        [self updateLightsVisibility];
+    } completion:nil];
+}
+
+- (void)unstashAnimated:(BOOL)animated {
+    if (!self.isStashed) {
+        return;
+    }
+    self.isStashed = NO;
+    CGRect frame = [self frameOutOfStash:self.view.frame];
+    UIView *tab = self.stashTab;
+    void (^changes)(void) = ^{
+        self.view.frame = frame;
+        tab.alpha = 0;
+        self.resizeHandle.alpha = self.isMaximized ? 0 : 1;
+        [self updateLightsVisibility];
+    };
+    void (^completion)(BOOL) = ^(BOOL finished) {
+        if (!self.isStashed) {
+            [tab removeFromSuperview];
+        }
+    };
+    if (animated) {
+        [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:changes completion:completion];
+    } else {
+        changes();
+        completion(YES);
+    }
+    [self updateOriginalFrame];
+    [self layoutTrafficLightsAnimated:NO];
+}
+
+/// A drag on the handle pulls the window out wherever the finger takes it.
+- (void)leaveStashForDrag {
+    self.isStashed = NO;
+    UIView *tab = self.stashTab;
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        tab.alpha = 0;
+        self.resizeHandle.alpha = 1;
+        [self updateLightsVisibility];
+    } completion:^(BOOL finished) {
+        if (!self.isStashed) {
+            [tab removeFromSuperview];
+        }
+    }];
+}
+
+- (void)stashTabTapped {
+    [self unstashAnimated:YES];
+}
+
+/// The handle over the sliver of a tucked-away window left on screen: glass,
+/// with a chevron pointing back onto the screen.
+- (void)showStashTab {
+    if (!self.stashTab) {
+        UIVisualEffectView *tab = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
+        tab.clipsToBounds = YES;
+        tab.layer.cornerRadius = LCWindowCornerRadius;
+        tab.layer.cornerCurve = kCACornerCurveContinuous;
+        tab.alpha = 0;
+
+        UIImageView *chevron = [[UIImageView alloc] init];
+        chevron.translatesAutoresizingMaskIntoConstraints = NO;
+        chevron.tintColor = [UIColor colorWithWhite:1.0 alpha:0.9];
+        chevron.tag = 1;
+        [tab.contentView addSubview:chevron];
+        [NSLayoutConstraint activateConstraints:@[
+            [chevron.centerXAnchor constraintEqualToAnchor:tab.contentView.centerXAnchor],
+            [chevron.centerYAnchor constraintEqualToAnchor:tab.contentView.centerYAnchor],
+        ]];
+
+        [tab addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(stashTabTapped)]];
+        UIPanGestureRecognizer *pull = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveWindow:)];
+        pull.maximumNumberOfTouches = 1;
+        [tab addGestureRecognizer:pull];
+
+        tab.isAccessibilityElement = YES;
+        tab.accessibilityTraits = UIAccessibilityTraitButton;
+        self.stashTab = tab;
+    }
+    UIVisualEffectView *tab = self.stashTab;
+    BOOL left = self.stashesLeft;
+    CGRect bounds = self.view.bounds;
+    // Over the part left on screen, rounded on that side as the window is.
+    tab.frame = left ? CGRectMake(bounds.size.width - LCStashTabWidth, 0, LCStashTabWidth, bounds.size.height) : CGRectMake(0, 0, LCStashTabWidth, bounds.size.height);
+    tab.autoresizingMask = UIViewAutoresizingFlexibleHeight | (left ? UIViewAutoresizingFlexibleLeftMargin : UIViewAutoresizingFlexibleRightMargin);
+    tab.layer.maskedCorners = left ? (kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner) : (kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner);
+    UIImageView *chevron = (UIImageView *)[tab.contentView viewWithTag:1];
+    UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightSemibold];
+    chevron.image = [[UIImage systemImageNamed:left ? @"chevron.compact.right" : @"chevron.compact.left"] imageWithConfiguration:configuration];
+    tab.accessibilityLabel = @"Show Window";
+    if (tab.superview != self.view) {
+        [self.view addSubview:tab];
+    }
+    [self.view bringSubviewToFront:tab];
+}
+
+#pragma mark - Drag and resize
+
+// The window drags by the transparent strip along its top edge
+// (topStripView, above the guest scene and below the capsule, so
+// capsule taps still reach the buttons and everything below the
+// strip is the app's). Dragging to the top or bottom of the
+// screen previews the half it would fill; letting go there snaps
+// it into that half and offers the apps for the other half.
+// Full screen the strip is hidden and there is no drag.
+- (void)moveWindow:(UIGestureRecognizer*)sender {
+    if (_isMaximized) return;
+    // A window on its way out — minimizing, or fading into
+    // picture in picture (model alpha already 0) — is not
+    // grabbed back by its strip: the exit finishes and the
+    // drag never starts. An entrance's model alpha is
+    // already 1, so a window grabbed while it grows in
+    // still drags (below).
+    if (self.isMinimizing || self.view.alpha < 0.99) return;
+
+    CGPoint finger = [sender locationInView:self.view.superview];
+    if (sender.state == UIGestureRecognizerStateBegan) {
+        // The finger takes the window over from whatever
+        // transition was running — entrance, snap, restore,
+        // settle: finish it now (their completions write
+        // the settled frame unconditionally) rather than
+        // fighting its animation for the transform the
+        // drag is about to drive.
+        if (self.view.layer.animationKeys.count) {
+            [self.view.layer removeAllAnimations];
+        }
+        if (self.isStashed) {
+            // Pulling a tucked-away window out: it comes fully on screen
+            // under the finger, and the handle goes away.
+            self.view.frame = [self frameOutOfStash:self.view.frame];
+            [self leaveStashForDrag];
+        }
+        [self dismissLights];
+        [self dismissSplitPicker];
+        [self raiseWindowForTouch];
+        // Built now, inserted only if a snap zone is
+        // reached: creating the blur view on the first
+        // move into a zone stuttered the drag.
+        [self lc_ensureSnapPreviewView];
+        self.isDraggingFloatingWindow = YES;
+        self.dragOriginSlot = self.snapSlot;
+        self.dragLastFingerLocation = finger;
+        self.dragTranslation = CGPointZero;
+        self.dragLastMoveTime = CACurrentMediaTime();
+        self.dragVelocity = CGPointZero;
+        self.dragBaseTransform = self.view.transform;
+        self.dragSnapSlot = -1;
+        // The resize arc's luminance sampling watches the
+        // guest corner under it, which travels with the
+        // window: sampling it again on every move is work
+        // for a colour that cannot change by moving.
+        [(ResizeHandleView *)self.resizeHandle setLuminanceSamplingSuspended:YES];
+        if (self.snapSlot == 0) {
+            // The floating frame this drag started from, so a
+            // snap at the end of it can return here.
+            self.frameBeforeSnap = self.view.frame;
+        } else {
+            // Dragging a snapped window takes it out of its half,
+            // back at its small-window size under the finger at
+            // the same point along its top strip; letting go at
+            // an edge snaps it again (below), so split and small
+            // window are both reachable by drag. The other half
+            // takes the whole screen behind the drag; letting go
+            // at an edge snaps this window back in and restores
+            // the pair (or swaps the halves) in snapToSlot:.
+            self.isOpeningIntoSplitSlot = NO;
+            [self promoteSplitPartnerToFullScreenCanReturn:YES];
+            CGRect snapped = self.view.frame;
+            CGSize size = CGRectIsEmpty(self.frameBeforeSnap) ? snapped.size : self.frameBeforeSnap.size;
+            CGFloat along = snapped.size.width > 0 ? (finger.x - CGRectGetMinX(snapped)) / snapped.size.width : 0.5;
+            along = MAX(0, MIN(1, along));
+            self.snapSlot = 0;
+            self.resizeHandle.alpha = 1;
+            [self updateWindowCornerMask];
+            self.view.frame = CGRectMake(finger.x - along * size.width,
+                                         finger.y - LCWindowTopStripHeight / 2,
+                                         size.width, size.height);
+            [self refreshSplitDivider];
+            __weak typeof(self) weakSelf = self;
+            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+                [weakSelf applyWindowedInsetsToSettings:settings];
+            }];
+        }
+        if (self.dragOriginSlot == 0) {
+            // The strip's gesture began on touch-down, so
+            // no travel precedes this: the window keeps
+            // the grab offset it was touched at, and the
+            // first move is the drag's first step. (The
+            // stash tab's pan still begins after its
+            // threshold; its travel is that first step.)
+            if ([sender isKindOfClass:UIPanGestureRecognizer.class]) {
+                self.dragTranslation = [(UIPanGestureRecognizer *)sender translationInView:self.view.superview];
+                [self lc_applyDragTranslation];
+            }
+        }
+        // The finger may already stand in a snap zone (a
+        // snapped window grabbed by its strip at the top
+        // edge): preview that half from the first moment,
+        // as the old frame-writing drag did.
+        [self lc_updateSnapPreviewForFingerLocation:finger];
+        return;
+    }
+
+    if (!self.isDraggingFloatingWindow) return;
+
+    if (sender.state == UIGestureRecognizerStateChanged) {
+        CGPoint delta = CGPointMake(finger.x - self.dragLastFingerLocation.x,
+                                    finger.y - self.dragLastFingerLocation.y);
+        self.dragLastFingerLocation = finger;
+        // A move that went nowhere (coalesced touch
+        // samples repeat) writes nothing and re-judges
+        // nothing: the snap zone cannot have changed
+        // under a still finger.
+        if (delta.x == 0 && delta.y == 0) return;
+        NSTimeInterval now = CACurrentMediaTime();
+        NSTimeInterval elapsed = now - self.dragLastMoveTime;
+        if (elapsed > 0.001) {
+            self.dragVelocity = CGPointMake(delta.x / elapsed, delta.y / elapsed);
+            self.dragLastMoveTime = now;
+        }
+        self.dragTranslation = CGPointMake(self.dragTranslation.x + delta.x,
+                                           self.dragTranslation.y + delta.y);
+        [self lc_applyDragTranslation];
+        // The remembered frame updates once, when the drag
+        // ends — not on every move.
+        [self lc_updateSnapPreviewForFingerLocation:finger];
+    } else if (sender.state == UIGestureRecognizerStateEnded) {
+        // The finger's last step, between the final move
+        // and lifting, is travel too.
+        self.dragTranslation = CGPointMake(self.dragTranslation.x + finger.x - self.dragLastFingerLocation.x,
+                                           self.dragTranslation.y + finger.y - self.dragLastFingerLocation.y);
+        self.dragLastFingerLocation = finger;
+        // Judged while the preview is still up, so the
+        // exit hysteresis applies to letting go too.
+        CGPoint velocity = [sender isKindOfClass:UIPanGestureRecognizer.class]
+            ? [(UIPanGestureRecognizer *)sender velocityInView:self.view.superview]
+            : self.dragVelocity;
+        NSInteger slot = [self snapSlotForFingerLocation:finger];
+        BOOL isFlungSideways = fabs(velocity.x) > LCStashFlingVelocity && fabs(velocity.x) > fabs(velocity.y) * 1.5;
+        [self hideSnapPreview];
+        self.isDraggingFloatingWindow = NO;
+        [self lc_bakeDragTranslation];
+        [(ResizeHandleView *)self.resizeHandle setLuminanceSamplingSuspended:NO];
+        if (slot != 0 && !isFlungSideways) {
+            // frameBeforeSnap must stay the floating frame from
+            // before this drag reached the edge.
+            CGRect floatingFrame = self.frameBeforeSnap;
+            if (self.dragOriginSlot == 3 - slot && [self windowInSnapSlot:slot]) {
+                // Dragged from one half onto the other: the two
+                // windows swap halves instead of one floating.
+                self.snapSlot = self.dragOriginSlot;
+            }
+            [self snapToSlot:slot showPicker:YES];
+            if (!CGRectIsEmpty(floatingFrame)) {
+                self.frameBeforeSnap = floatingFrame;
+            }
+        } else {
+            // Flung to a side, or mostly past it: tuck into the edge like
+            // zc2.0. Otherwise it settles wholly back on screen.
+            NSInteger side = [self stashSideForVelocity:velocity flung:isFlungSideways];
+            if (side != 0) {
+                [self stashIntoLeftSide:side < 0];
+            } else {
+                [self lc_settleFloatingWindowAfterDrag];
+            }
+        }
+        self.dragOriginSlot = 0;
+        self.dragSnapSlot = -1;
+    } else if (sender.state == UIGestureRecognizerStateCancelled || sender.state == UIGestureRecognizerStateFailed) {
+        self.dragTranslation = CGPointMake(self.dragTranslation.x + finger.x - self.dragLastFingerLocation.x,
+                                           self.dragTranslation.y + finger.y - self.dragLastFingerLocation.y);
+        self.dragLastFingerLocation = finger;
+        [self hideSnapPreview];
+        self.isDraggingFloatingWindow = NO;
+        [self lc_bakeDragTranslation];
+        [(ResizeHandleView *)self.resizeHandle setLuminanceSamplingSuspended:NO];
+        [self lc_settleFloatingWindowAfterDrag];
+        self.dragOriginSlot = 0;
+        self.dragSnapSlot = -1;
+    }
+}
+
+/// Puts the drag's travel on the view's transform. The
+/// travel rides there, not on the frame: writing the
+/// centre every move made UIKit recompute the window's
+/// safe area as it crossed the screen's edges — a layout
+/// pass through the whole window, the guest's layout
+/// callback and its debounced scene sync behind it —
+/// exactly where the snap zones are. A transform is the
+/// compositor's alone: no layout, no safe area, no scene
+/// geometry until the drop bakes it into the frame once.
+/// Rounded to the pixel grid, so the guest's layer is
+/// never resampled at a fractional offset while it
+/// travels.
+- (void)lc_applyDragTranslation {
+    static CGFloat screenScale;
+    static dispatch_once_t scaleOnce;
+    dispatch_once(&scaleOnce, ^{
+        screenScale = UIScreen.mainScreen.scale;
+    });
+    CGPoint applied = CGPointMake(round(self.dragTranslation.x * screenScale) / screenScale,
+                                  round(self.dragTranslation.y * screenScale) / screenScale);
+    self.view.transform = CGAffineTransformConcat(self.dragBaseTransform,
+                                                  CGAffineTransformMakeTranslation(applied.x, applied.y));
+}
+
+/// Shows or hides the snap preview for where the finger
+/// stands, only when the half it stands in has changed
+/// since the last move: inside one zone every move used
+/// to re-ask, and each ask walked the host's subviews to
+/// confirm the preview was already where it belonged.
+- (void)lc_updateSnapPreviewForFingerLocation:(CGPoint)finger {
+    NSInteger slot = [self snapSlotForFingerLocation:finger];
+    if (slot == self.dragSnapSlot) return;
+    self.dragSnapSlot = slot;
+    if (slot != 0) {
+        [self showSnapPreviewForSlot:slot];
+    } else {
+        [self hideSnapPreview];
+    }
+}
+
+/// Lands the drag's travel in the frame, once, where the
+/// finger let go: the transform goes back to what it was
+/// when the drag began and the centre takes the travel,
+/// pixel-rounded as it was applied, so the window does
+/// not jump by the rounding at the drop. Everything
+/// after the drag — snap, settle, the remembered frame,
+/// the guest's safe area — reads the frame as it always
+/// did.
+- (void)lc_bakeDragTranslation {
+    CGPoint translation = self.dragTranslation;
+    self.dragTranslation = CGPointZero;
+    self.view.transform = self.dragBaseTransform;
+    if (translation.x == 0 && translation.y == 0) return;
+    CGFloat screenScale = UIScreen.mainScreen.scale;
+    CGPoint applied = CGPointMake(round(translation.x * screenScale) / screenScale,
+                                  round(translation.y * screenScale) / screenScale);
+    self.view.center = CGPointMake(self.view.center.x + applied.x,
+                                   self.view.center.y + applied.y);
+}
+
+/// A floating drag ended without snapping: the window may
+/// have been pulled partly off screen, so it settles
+/// wholly back inside over 0.25s, and only then is its
+/// remembered frame updated and the capsule re-placed
+/// (layout skipped both while the drag ran).
+- (void)lc_settleFloatingWindowAfterDrag {
+    CGRect settled = [self lc_clampedFloatingFrame:self.view.frame];
+    if (CGRectEqualToRect(settled, self.view.frame)) {
+        [self updateOriginalFrame];
+        [self layoutTrafficLightsAnimated:NO];
+        return;
+    }
+    self.isWindowFrameTransitioning = YES;
+    [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+        self.view.frame = settled;
+    } completion:^(BOOL finished) {
+        self.isWindowFrameTransitioning = NO;
+        self.view.frame = [self lc_clampedFloatingFrame:settled];
+        [self updateOriginalFrame];
+        [self layoutTrafficLightsAnimated:NO];
+    }];
+}
+
+- (void)resizeWindow:(UILongPressGestureRecognizer*)sender {
+    if (_isMaximized || self.snapSlot != 0) return;
+    // The finger in the host's coordinates: the window's
+    // top-left stays put while it resizes, so the finger's
+    // delta is the size's delta, with no rounding and no
+    // threshold to travel first.
+    CGPoint location = [sender locationInView:self.view.superview];
+    if (sender.state == UIGestureRecognizerStateBegan) {
+        self.lastResizeLocation = location;
+        [self dismissLights];
+        [self hideSnapPreview];
+        [self raiseWindowForTouch];
+        return;
+    }
+    if (sender.state == UIGestureRecognizerStateEnded
+        || sender.state == UIGestureRecognizerStateCancelled
+        || sender.state == UIGestureRecognizerStateFailed) {
+        [self updateOriginalFrame];
+        return;
+    }
+    if (sender.state != UIGestureRecognizerStateChanged) return;
+
+    CGPoint delta = CGPointMake(location.x - self.lastResizeLocation.x,
+                                location.y - self.lastResizeLocation.y);
+    self.lastResizeLocation = location;
+
+    CGRect frame = self.view.frame;
+    // At least 50, and never past the host's right or
+    // bottom edge: the corner the finger holds stays on
+    // screen, so the window cannot grow off it.
+    CGRect host = self.view.superview ? self.view.superview.bounds : CGRectZero;
+    CGFloat maxWidth = CGRectIsEmpty(host) ? CGFLOAT_MAX : MAX(50, CGRectGetMaxX(host) - frame.origin.x);
+    CGFloat maxHeight = CGRectIsEmpty(host) ? CGFLOAT_MAX : MAX(50, CGRectGetMaxY(host) - frame.origin.y);
+    frame.size.width = MIN(maxWidth, MAX(50, frame.size.width + delta.x));
+    frame.size.height = MIN(maxHeight, MAX(50, frame.size.height + delta.y));
+    self.view.frame = frame;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesBegan:touches withEvent:event];
+    // A touch on the window but not its controls — the drag strip
+    // included — closes them, as a touch on the app does. The
+    // host's touch observer runs for the same touch too, so a
+    // transition it just made is not undone here.
+    if (NSDate.timeIntervalSinceReferenceDate - self.lastLightsTransitionTime < 0.35) {
+        [self raiseWindowForTouch];
+        return;
+    }
+    for (UITouch *touch in touches) {
+        CGPoint location = [touch locationInView:self.view];
+        CGRect capsuleGround = CGRectMake(CGRectGetMinX(self.lightsView.frame) - LCLightsExpandedSlopX,
+                                          CGRectGetMinY(self.lightsView.frame) - LCLightsExpandedSlopY,
+                                          CGRectGetWidth(self.lightsView.frame) + LCLightsExpandedSlopX + LCLightsExpandedSlopRight,
+                                          CGRectGetHeight(self.lightsView.frame) + LCLightsExpandedSlopY + LCLightsExpandedSlopBottom);
+        if (!self.lightsView || self.lightsView.hidden
+            || !CGRectContainsPoint(capsuleGround, location)) {
+            [self dismissLights];
+            break;
+        }
+    }
+    [self raiseWindowForTouch];
+}
+
+#pragma mark - Layout and scene settings
+
+- (void)updateVerticalConstraints {
+    [self updateVerticalConstraintsAnimated:YES];
+}
+
+// The content is full-bleed in every state — small, split and
+// full screen alike — with the capsule floating over it. This
+// only re-pins the scene view to the window and refreshes the
+// controls' visibility; the name is the one callers already use.
+- (void)updateVerticalConstraintsAnimated:(BOOL)animated {
+    // Hidden, there is no scene view in this
+    // window to pin: activating constraints between views
+    // with no common ancestor throws, and a hidden window at
+    // home has no layout to refresh either. The reopen builds
+    // the pins as it puts the scene back.
+    if (self.appSceneVC && self.appSceneVC.parentViewController != self) return;
+    [self.view layoutIfNeeded];
+    void (^changes)(void) = ^{
+        if (self.isMaximized) {
+            self.appSceneVC.shouldSkipDebounceOnce = YES;
+            __weak typeof(self) weakSelf = self;
+            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+                [weakSelf updateMaximizedFrameWithSettings:settings];
+            }];
+        }
+
+        // The scene view is pinned to the window's top and
+        // bottom in every state, so the pair is built once
+        // and left active: tearing it down and rebuilding
+        // the same two constraints on every state change
+        // only invalidated the layout it then forced.
+        if (!self.activatedVerticalConstraints) {
+            self.activatedVerticalConstraints = @[
+                [self.appSceneVC.view.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+                [self.appSceneVC.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+            ];
+            [NSLayoutConstraint activateConstraints:self.activatedVerticalConstraints];
+        }
+
+        [self.view layoutIfNeeded];
+    };
+    if (animated) {
+        [UIView animateWithDuration:0.3 animations:changes];
+    } else {
+        // Initial layout is not animated: a maximized window
+        // would otherwise slide in from the top of the screen.
+        [UIView performWithoutAnimation:^{
+            changes();
+            [self.view layoutIfNeeded];
+        }];
+    }
+    [self updateLightsVisibility];
+}
+
+// Full screen the guest gets the screen's safe area as its
+// periphery insets and the window fills the screen edge to edge.
+- (UIEdgeInsets)updateMaximizedSafeAreaWithSettings:(UIMutableApplicationSceneSettings *)settings {
+    UIEdgeInsets safeAreaInsets = self.view.window.safeAreaInsets;
+    settings.peripheryInsets = safeAreaInsets;
+
+    // scale peripheryInsets to match the scale ratio
+    settings.peripheryInsets = UIEdgeInsetsMake(settings.peripheryInsets.top/_scaleRatio, settings.peripheryInsets.left/_scaleRatio, settings.peripheryInsets.bottom/_scaleRatio, settings.peripheryInsets.right/_scaleRatio);
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) {
+        UIInterfaceOrientation currentOrientation = UIApp.statusBarOrientation;
+        settings.safeAreaInsetsPortrait = LCUIEdgeInsetsRotateToOrientation(settings.peripheryInsets, currentOrientation);
+    } else {
+        settings.safeAreaInsetsPortrait = UIEdgeInsetsMake(settings.peripheryInsets.top, settings.peripheryInsets.left, settings.peripheryInsets.bottom, settings.peripheryInsets.right);
+    }
+
+    return UIEdgeInsetsZero;
+}
+
+- (void)updateMaximizedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
+    // The host's bounds, not the window's frame: the host
+    // is the area windows actually live in, and the two
+    // disagreeing (rotation, a host not yet full size) put
+    // the maximized window off its own stage. The safe
+    // area still goes to the guest as periphery insets.
+    [self updateMaximizedSafeAreaWithSettings:settings];
+    CGRect hostBounds = self.view.superview ? self.view.superview.bounds : CGRectZero;
+    self.view.frame = CGRectIsEmpty(hostBounds) ? self.view.window.frame : hostBounds;
+}
+
+/// What a windowed guest is told about the screen around it: a
+/// floating window's drag strip along its top, which its layout
+/// keeps clear so the capsule floats over empty space and the
+/// strip never covers its top UI; or, in a half of a split
+/// screen, only the status bar or home indicator that half
+/// covers — no strip on top of it, so the top half's content
+/// starts just below the clock with the capsule floating over
+/// that clear space, as zContainer's phone split has it. The
+/// halves themselves still fill the screen edge to edge,
+/// Dynamic Island area included — only the guest's own layout
+/// keeps clear.
+- (void)applyWindowedInsetsToSettings:(UIMutableApplicationSceneSettings *)settings {
+    UIEdgeInsets insets = UIEdgeInsetsZero;
+    if (self.snapSlot != 0 && !self.isMaximized) {
+        insets = self.view.safeAreaInsets;
+    } else if (!self.isMaximized) {
+        insets.top = LCWindowTopStripHeight;
+    }
+    insets = UIEdgeInsetsMake(insets.top/_scaleRatio, insets.left/_scaleRatio, insets.bottom/_scaleRatio, insets.right/_scaleRatio);
+    settings.peripheryInsets = insets;
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) {
+        settings.safeAreaInsetsPortrait = LCUIEdgeInsetsRotateToOrientation(insets, UIApp.statusBarOrientation);
+    } else {
+        settings.safeAreaInsetsPortrait = insets;
+    }
+}
+
+- (void)updateWindowedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
+    if (self.isWindowFrameTransitioning || self.isDraggingFloatingWindow) {
+        // A restore / maximize / settle animation owns the
+        // frame right now — or the finger does, through
+        // the drag's transform, with the frame still
+        // standing where the drag began. A settings sync
+        // arriving mid-flight applies its insets and
+        // leaves the frame to the animation's completion,
+        // or to the drop that bakes the travel into it;
+        // animating the frame to the remembered place
+        // under the finger would fight the drag.
+        [self applyWindowedInsetsToSettings:settings];
+        return;
+    }
+    if (self.snapSlot != 0 && !self.isMaximized) {
+        // A snapped window keeps to its half, as when the screen
+        // rotates; the picker in the other half follows.
+        self.view.frame = [self snapFrameForSlot:self.snapSlot];
+        [self updateWindowCornerMask];
+        if (self.splitPickerVC) {
+            self.splitPickerVC.view.frame = [self snapFrameForSlot:self.splitPickerSlot];
+        }
+        [self.view layoutIfNeeded];
+        [self applyWindowedInsetsToSettings:settings];
+        [self layoutTrafficLightsAnimated:NO];
+        return;
+    }
+    [self applyWindowedInsetsToSettings:settings];
+    if (self.isStashed) {
+        // A tucked-away window stays tucked into its side through rotation
+        // and settings syncs.
+        CGRect stashed = [self stashedFrameIntoLeftSide:self.stashesLeft fromFrame:self.view.frame];
+        [UIView animateWithDuration:0.3 animations:^{
+            self.view.frame = stashed;
+        }];
+        return;
+    }
+    // Back where it floated, by travel ratio, wholly on
+    // screen — no out-of-bounds allowance: a window the
+    // settings sync places is never placed off the edge.
+    CGRect frame = [self lc_floatingFrameFromOriginalFrame];
+    self.isWindowFrameTransitioning = YES;
+    [UIView animateWithDuration:0.3 animations:^{
+        self.view.frame = frame;
+    } completion:^(BOOL finished) {
+        self.isWindowFrameTransitioning = NO;
+        self.view.frame = [self lc_clampedFloatingFrame:frame];
+    }];
+}
+
+- (void)updateOriginalFrame {
+    // A maximized or snapped window keeps where it last floated.
+    if (_isMaximized || self.snapSlot != 0 || self.isStashed) return;
+    if (!self.view.superview || CGRectIsEmpty(self.view.superview.bounds)) return;
+    // Clamped first, then stored as travel ratios, so the
+    // remembered frame is always one that fits on screen.
+    self.originalFrame = [self lc_originalFrameForFloatingFrame:self.view.frame];
+}
+
+
+@end
