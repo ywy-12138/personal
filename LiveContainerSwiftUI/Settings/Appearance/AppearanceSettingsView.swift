@@ -103,8 +103,6 @@ private struct ZoomAnimationSliders: View {
     private var zoomFlickVelocity = Double(HomeZoomAnimationSettings.defaultFlickVelocity)
     @AppStorage(HomeZoomAnimationSettings.holdDurationKey)
     private var zoomHoldDuration = Double(HomeZoomAnimationSettings.defaultHoldDuration)
-    @AppStorage(HomeZoomAnimationSettings.holdLockShareKey)
-    private var zoomHoldLockShare = Double(HomeZoomAnimationSettings.defaultHoldLockShare)
     @AppStorage(HomeZoomAnimationSettings.followRatioKey)
     private var zoomFollowRatio = Double(HomeZoomAnimationSettings.defaultFollowRatio)
 
@@ -147,11 +145,6 @@ private struct ZoomAnimationSliders: View {
                        in: 0.05...0.50,
                        step: 0.01,
                        reading: String(format: "%.2fs", zoomHoldDuration))
-            zoomSlider("zc.settings.appearance.zoomHoldLockShare".loc,
-                       value: $zoomHoldLockShare,
-                       in: 0.01...0.50,
-                       step: 0.01,
-                       reading: "\(Int((zoomHoldLockShare * 100).rounded()))%")
             zoomSlider("zc.settings.appearance.zoomFollowRatio".loc,
                        value: $zoomFollowRatio,
                        in: 0.50...1.50,

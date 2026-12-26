@@ -166,24 +166,15 @@
     // At this point, the process is spawned and we're ready to create a scene to render in our app
     RBSProcessHandle* processHandle = [PrivClass(RBSProcessHandle) handleForPredicate:predicate error:nil];
     [manager registerProcessForAuditToken:processHandle.auditToken];
-    Class specificationClass = NSClassFromString(@"UIApplicationSceneSpecification");
-    UIApplicationSceneSpecification *specification =
-        [specificationClass respondsToSelector:@selector(specification)]
-            ? [specificationClass specification] : nil;
+    UIApplicationSceneSpecification *specification = [UIApplicationSceneSpecification specification];
     
     void (^updateSceneSettings)(id) = ^void(UIMutableApplicationSceneSettings *settings) {
         settings.canShowAlerts = YES;
         [self applyCornerRadiusConfigurationToSettings:settings];
-        if ([settings respondsToSelector:@selector(setDisplayConfiguration:)]) {
-            settings.displayConfiguration = UIScreen.mainScreen.displayConfiguration;
-        }
-        if ([settings respondsToSelector:@selector(setForeground:)]) {
-            settings.foreground = YES;
-        }
+        settings.displayConfiguration = UIScreen.mainScreen.displayConfiguration;
+        settings.foreground = YES;
         //settings.interruptionPolicy = 2; // reconnect
-        if ([settings respondsToSelector:@selector(setLevel:)]) {
-            settings.level = 1;
-        }
+        settings.level = 1;
         settings.persistenceIdentifier = self.dataUUID;
         settings.statusBarDisabled = !self.isNativeWindow;
         //settings.previewMaximumSize =
@@ -199,45 +190,19 @@
 
     if (@available(iOS 18.0, *)) {
         // Use new API for iOS 18+. While some of these APIs are available since 17.0, we're only interested in fixing event deferring issue
-        // Symbol classes by name, responds-checked: a renamed
-        // private class degrades to the delegate error path
-        // instead of a link-time symbol or a crash.
-        Class configClass = NSClassFromString(@"_UISceneHostingControllerAdvancedConfiguration");
-        Class hostingClass = NSClassFromString(@"_UISceneHostingController");
-        if (!configClass || !hostingClass
-            || ![configClass instancesRespondToSelector:@selector(initWithProcessIdentity:)]
-            || ![hostingClass instancesRespondToSelector:@selector(initWithAdvancedConfiguration:)]) {
-            NSError *error = [NSError errorWithDomain:@"LiveProcess" code:4 userInfo:@{NSLocalizedDescriptionKey: @"Scene hosting classes unavailable on this iOS version"}];
-            [self.delegate appSceneVC:self didInitializeWithError:error];
-            return;
-        }
-        _UISceneHostingControllerAdvancedConfiguration *config = [[configClass alloc] initWithProcessIdentity:processHandle.identity];
-        if ([config respondsToSelector:@selector(setSceneSpecification:)]) {
-            config.sceneSpecification = specification;
-        }
-        if (@available(iOS 27.0, *)) {} else if ([config respondsToSelector:@selector(setAdditionalExtensions:)]) {
+        _UISceneHostingControllerAdvancedConfiguration *config = [[_UISceneHostingControllerAdvancedConfiguration alloc] initWithProcessIdentity:processHandle.identity];
+        config.sceneSpecification = specification;
+        if (@available(iOS 27.0, *)) {} else {
             // on 27 manually adding this is not need, also setAdditionalExtensions: doesn't exist for some reason
-            Class extensionClass = PrivClass(_UISceneHostingEventDeferringExtension);
-            if (extensionClass) {
-                config.additionalExtensions = [NSOrderedSet orderedSetWithArray:@[extensionClass]];
-            }
+            config.additionalExtensions = [NSOrderedSet orderedSetWithArray:@[
+                PrivClass(_UISceneHostingEventDeferringExtension),
+            ]];
         }
-        self.hostingController = [[hostingClass alloc] initWithAdvancedConfiguration:config];
+        self.hostingController = [[_UISceneHostingController alloc] initWithAdvancedConfiguration:config];
         /// !! do NOT use self.hostingController.sceneView here as it breaks keyboard focus on iOS 26 below. I have no idea why this happens even though both return the same object. Maybe sceneView didn't initialize its ViewController properly?
         self.contentView = self.hostingController.sceneViewController.view;
-        // _scenePresenter was a property in 26, but made only ivar in 27.
-        // KVC on a renamed ivar raises; degrade to no presenter
-        // (the delegate error path) instead of crashing.
-        @try {
-            self.presenter = [self.contentView valueForKey:@"_scenePresenter"];
-        } @catch (NSException *exception) {
-            self.presenter = nil;
-        }
-        if (!self.presenter) {
-            NSError *error = [NSError errorWithDomain:@"LiveProcess" code:3 userInfo:@{NSLocalizedDescriptionKey: @"Scene presenter unavailable on this iOS version"}];
-            [self.delegate appSceneVC:self didInitializeWithError:error];
-            return;
-        }
+        // _scenePresenter was a property in 26, but made only ivar in 27
+        self.presenter = [self.contentView valueForKey:@"_scenePresenter"];
         self.sceneID = self.presenter.identifier;
         FBScene *scene = self.presenter.scene;
         [scene configureParameters:^(FBSMutableSceneParameters *parameters) {
@@ -267,19 +232,7 @@
         
         // Now it's time to get the initial settings from decorated VC
         [self.delegate appSceneVCWillActivateScene:self];
-        // Never addChild over a standing parent: a scene
-        // controller already parented elsewhere is
-        // detached formally first, one already ours is
-        // left standing.
-        UIViewController *hostingSceneVC = self.hostingController.sceneViewController;
-        if (hostingSceneVC.parentViewController && hostingSceneVC.parentViewController != self) {
-            [hostingSceneVC willMoveToParentViewController:nil];
-            [hostingSceneVC.view removeFromSuperview];
-            [hostingSceneVC removeFromParentViewController];
-        }
-        if (hostingSceneVC.parentViewController != self) {
-            [self addChildViewController:hostingSceneVC];
-        }
+        [self addChildViewController:self.hostingController.sceneViewController];
         
         // For new API, let FBSSceneObserver send host scene events instead of NSExtensionContext
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
@@ -342,11 +295,7 @@
     self.contentView.layer.anchorPoint = CGPointMake(0, 0);
     self.contentView.layer.position = CGPointMake(0, 0);
     
-    UIWindowScene *windowScene = self.view.window.windowScene;
-    if (self.sceneID
-        && [windowScene respondsToSelector:@selector(_registerSettingsDiffActionArray:forKey:)]) {
-        [windowScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
-    }
+    [self.view.window.windowScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
 }
 
 /// Clips this controller's view and the scene's content
@@ -413,17 +362,8 @@
 - (void)terminate {
     if(self.isAppRunning) {
         [self.extension _kill:SIGTERM];
-        // Weak and pid-checked: three seconds on, this
-        // controller may be gone, or the guest may have
-        // exited and its pid been reused — the SIGKILL
-        // is only for the same still-running guest.
-        __weak typeof(self) weakSelf = self;
-        int pid = self.pid;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            typeof(self) strongSelf = weakSelf;
-            if (strongSelf && strongSelf.pid == pid && strongSelf.isAppRunning) {
-                [strongSelf.extension _kill:SIGKILL];
-            }
+            [self.extension _kill:SIGKILL];
         });
     }
 }
@@ -441,17 +381,12 @@
 }
 
 - (void)viewWillLayoutSubviews {
-    if (_frameSyncSuppressed) return;
     /// For native window we let iPadOS handle it however it wants, which is usually live resize (autoresizingMask set in appSceneVCWillActivateScene)
     if(_contentView.autoresizingMask != (UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight)) {
         [self updateFrameWithSettingsBlock:nil];
     }
 }
 - (void)updateFrameWithSettingsBlock:(void (^)(UIMutableApplicationSceneSettings *settings))block {
-    // A plain layout sync during a frame transition is the
-    // second telling the transition exists to prevent; a
-    // caller carrying its own settings still runs.
-    if (!block && _frameSyncSuppressed) return;
     // A plain frame sync (no extra settings to apply) at
     // the size the guest already has queues nothing: the
     // layout callback above fires for moves and safe-area
@@ -481,12 +416,8 @@
             return;
         }
         [self updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-            if ([settings respondsToSelector:@selector(setDeviceOrientation:)]) {
-                settings.deviceOrientation = UIDevice.currentDevice.orientation;
-            }
-            if ([settings respondsToSelector:@selector(setInterfaceOrientation:)]) {
-                settings.interfaceOrientation = self.view.window.windowScene.interfaceOrientation;
-            }
+            settings.deviceOrientation = UIDevice.currentDevice.orientation;
+            settings.interfaceOrientation = self.view.window.windowScene.interfaceOrientation;
             CGRect frame = self.view.frame;
             if(!self.usesHostingControllerAPI) {
                 frame.size.width /= self.scaleRatio;
@@ -497,9 +428,7 @@
                 frame.size.width = size.height;
                 frame.size.height = size.width;
             }
-            if ([settings respondsToSelector:@selector(setFrame:)]) {
-                settings.frame = frame;
-            }
+            settings.frame = frame;
             if(block) {
                 block(settings);
             }
@@ -565,10 +494,6 @@
     }
     _isAppTerminationCleanUpCalled = true;
     dispatch_async(dispatch_get_main_queue(), ^{
-        // Captured before any teardown: leaving the
-        // window clears the delegate, and the exit must
-        // still be reported exactly once, below.
-        id<AppSceneViewControllerDelegate> delegate = self.delegate;
         if(self.sceneID) {
             [[PrivClass(FBSceneManager) sharedInstance] destroyScene:self.sceneID withTransitionContext:nil];
         }
@@ -594,9 +519,8 @@
             [self.presenter invalidate];
         }
         self.presenter = nil;
-
-        self.delegate = nil;
-        [delegate appSceneVCAppDidExit:self];
+        
+        [self.delegate appSceneVCAppDidExit:self];
         [MultitaskManager unregisterMultitaskContainerWithContainer:self.dataUUID];
     });
 }
@@ -606,12 +530,8 @@
         /// Issue with new API: FBSSceneObserver takes priority over to send UIApplicationWillResignActiveNotification regressed #942,
         /// so here we make it foreground (UIApplicationDidBecomeActiveNotification) again.
         [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-            if ([settings respondsToSelector:@selector(setForeground:)]) {
-                settings.foreground = YES;
-            }
-            if ([settings respondsToSelector:@selector(setDeactivationReasons:)]) {
-                settings.deactivationReasons = 0;
-            }
+            settings.foreground = YES;
+            settings.deactivationReasons = 0;
         }];
         return;
     }
@@ -627,16 +547,38 @@
     }
 }
 
+- (void)lc_pinSceneForeground {
+    // No presenter (the guest has exited, or has not landed yet):
+    // nothing to pin, and no scene to wake.
+    if(!self.presenter.scene) return;
+    // Already foreground and active: nothing to pin, and no diff
+    // sent for it. A window switch calls this at every step of the
+    // swap (adopted, cleaned up, settled), and under the hold the
+    // scene is already standing there at each of them — three
+    // settings updates for nothing, in the turns the guest is
+    // relaying itself out at a new size, read on device as part of
+    // the switch's hitch. A scene really left in the background or
+    // deactivated still gets the write, which is the case this
+    // exists for.
+    id current = [self.presenter.scene settings];
+    if([current respondsToSelector:@selector(isForeground)] && [current isForeground]
+       && (![current respondsToSelector:@selector(deactivationReasons)]
+           || [current deactivationReasons] == 0)) {
+        return;
+    }
+    if(![self.presenter.scene respondsToSelector:@selector(updateSettingsWithBlock:)]) return;
+    [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+        if([settings respondsToSelector:@selector(setForeground:)]) settings.foreground = YES;
+        if([settings respondsToSelector:@selector(setDeactivationReasons:)]) settings.deactivationReasons = 0;
+    }];
+    LCNavLogF(@"[LCNav] scene pinned foreground bundleId=%@", self.bundleId);
+}
+
 - (void)viewDidMoveToWindow:(UIWindow *)newWindow shouldAppearOrDisappear:(BOOL)appear {
-    // Captured before super: once out of the window,
-    // self.view.window is nil and the unregister below
-    // would silently address nobody.
-    UIWindowScene *windowScene = self.view.window.windowScene;
     [super viewDidMoveToWindow:newWindow shouldAppearOrDisappear:appear];
     if(!newWindow) {
-        if(self.sceneID
-           && [windowScene respondsToSelector:@selector(_unregisterSettingsDiffActionArrayForKey:)]) {
-            [windowScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
+        if(self.sceneID) {
+            [self.view.window.windowScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
         }
         self.delegate = nil;
     }

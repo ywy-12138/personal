@@ -107,13 +107,6 @@ API_AVAILABLE(ios(16.0))
 /// app itself never reach the host — the guest reports those
 /// separately (see the implementation).
 - (void)hostViewDidReceiveTouchAtPoint:(CGPoint)point isFrontmost:(BOOL)isFrontmost;
-/// The traffic-light capsule's whole hit ground — its frame
-/// plus the slop its hit test allows — in host coordinates,
-/// or CGRectNull with no capsule standing. The host's
-/// long-press claim over a floating window leaves exactly
-/// this ground to the capsule (its buttons and menu) and
-/// claims the rest of the window, top strip included.
-@property(nonatomic, readonly) CGRect lc_lightsGroundRect;
 /// A status bar tap, as UIStatusBarManager reports it. Returns YES
 /// only when the tap lands on the capsule's own ground inside the
 /// status bar band (or while its menu is up): the nearest button

@@ -19,28 +19,6 @@ import SwiftUI
 import UIKit
 import Combine
 
-/// The decorated window owning a view, without trusting the
-/// private `_viewDelegate` blindly: responds-checked on first
-/// sight, then held in a weak view->controller map, so a
-/// system that drops or renames the private accessor degrades
-/// to nil instead of crashing, and no view or controller is
-/// kept alive by the map.
-extension UIView {
-    private static let lcDecoratedWindows =
-        NSMapTable<UIView, DecoratedAppSceneViewController>.weakToWeakObjects()
-
-    var lc_decoratedWindow: DecoratedAppSceneViewController? {
-        if let known = Self.lcDecoratedWindows.object(forKey: self) {
-            return known
-        }
-        guard responds(to: Selector(("_viewDelegate"))),
-              let decorated = _viewDelegate() as? DecoratedAppSceneViewController
-        else { return nil }
-        Self.lcDecoratedWindows.setObject(decorated, forKey: self)
-        return decorated
-    }
-}
-
 // MARK: - App Info Provider
 class AppInfoProvider {
     
@@ -166,51 +144,6 @@ class AppInfoProvider {
 }
 
 
-/// A desktop item's own place in the window, read live when
-/// its long-press menu is asked for: a clear probe view in
-/// the item's background, whose frame at that moment is the
-/// item's. Covered by a visible window (the manager's
-/// published rects, read live), the item's menu items are
-/// empty, so a press on the window over it opens nothing.
-/// No state is published from the probe and nothing redraws
-/// as pages scroll; the frame is only ever read at a press.
-/// The visible windows' rects as SwiftUI state, its own tiny
-/// object: desktop items observe this so their menu gate
-/// re-evaluates when a window moves over them. Observing the
-/// dock manager itself would drag the whole dock into
-/// existence on the desktop's first frame and re-render every
-/// icon on any of its published changes.
-final class LCWindowCoverState: ObservableObject {
-    static let shared = LCWindowCoverState()
-    @Published var rects: [CGRect] = []
-    private init() {}
-}
-
-final class LCWindowCoverProbe {
-    weak var view: UIView?
-
-    var isCoveredByVisibleWindow: Bool {
-        guard let view, view.window != nil, !view.bounds.isEmpty else { return false }
-        return MultitaskDockManager.shared.isCoveredByVisibleWindow(view.convert(view.bounds, to: nil))
-    }
-}
-
-struct LCWindowCoverProbeView: UIViewRepresentable {
-    let probe: LCWindowCoverProbe
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        view.backgroundColor = .clear
-        probe.view = view
-        return view
-    }
-
-    func updateUIView(_ uiView: UIView, context: Context) {
-        probe.view = uiView
-    }
-}
-
 // MARK: - MultitaskDockView Manager
 @available(iOS 16.0, *)
 @objc public class MultitaskDockManager: NSObject, ObservableObject {
@@ -279,64 +212,6 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
         !shared.apps.isEmpty
     }
 
-    /// The visible windows' rects in window coordinates,
-    /// published on every visibility refresh. A desktop
-    /// icon/folder/widget/search item whose own rect
-    /// intersects one of these returns empty menu items, and
-    /// the wallpaper's long press checks its touch point
-    /// against them — a long press on a window must not fall
-    /// through to the desktop underneath it. That replaces
-    /// the shield long press that used to stand on every
-    /// window itself. The check below reads the rects live
-    /// at press time (a drag or resize publishes nothing),
-    /// so the published set is the standing record and the
-    /// live read is the answer.
-    @Published private(set) var visibleWindowRects: [CGRect] = []
-
-    func currentVisibleWindowRects() -> [CGRect] {
-        apps.compactMap { app in
-            guard let view = app.view, !view.isHidden, view.alpha >= 0.1,
-                  view.window != nil, !view.bounds.isEmpty else { return nil }
-            return view.convert(view.bounds, to: nil)
-        }
-    }
-
-    func isCoveredByVisibleWindow(_ rect: CGRect) -> Bool {
-        guard !rect.isEmpty else { return false }
-        return currentVisibleWindowRects().contains { windowRect in
-            // The item's centre under the window, or a third
-            // of it covered: a window's top strip lying over
-            // an icon's top is the press that kept reaching
-            // the icon, and a sliver of overlap at an edge
-            // must not kill the visible part's tap.
-            if windowRect.contains(CGPoint(x: rect.midX, y: rect.midY)) { return true }
-            let overlap = windowRect.intersection(rect)
-            return overlap.width * overlap.height > rect.width * rect.height / 3
-        }
-    }
-
-    func isPointCoveredByVisibleWindow(_ point: CGPoint) -> Bool {
-        currentVisibleWindowRects().contains { $0.contains(point) }
-    }
-
-    /// Publishes the visible windows' rects as they stand
-    /// right now, synchronously. Desktop items observe the
-    /// published set, so this is what makes their menu gate
-    /// re-evaluate against the window's current place: the
-    /// host calls it as a touch lands, before any long press
-    /// can ask for a menu, so no drag, resize or bring-to-
-    /// front path has to remember to publish for the gate to
-    /// be fresh at the press. Only a change publishes (and
-    /// logs), so a touch on a settled desktop costs a rect
-    /// comparison and nothing redraws.
-    @objc public func publishWindowCoverRectsNow() {
-        let rects = currentVisibleWindowRects()
-        guard rects != LCWindowCoverState.shared.rects else { return }
-        visibleWindowRects = rects
-        LCWindowCoverState.shared.rects = rects
-        LCNavLog("[LCNav] window cover rects published n=%ld", rects.count)
-    }
-
     /// Puts the apps' windows back above the Home Screen, after a screen
     /// that covered it, like Settings, has closed.
     @objc public func keepWindowsAboveHomeScreen() {
@@ -396,7 +271,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
     /// closing behaviour included.
     @objc public func lc_restoreSceneDelegates() {
         for subview in windowHostingView.subviews {
-            if let vc = subview.lc_decoratedWindow {
+            if let vc = subview._viewDelegate() as? DecoratedAppSceneViewController {
                 vc.appSceneVC.delegate = vc
             }
         }
@@ -985,7 +860,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
                 // The window may already be frontmost inside its host while
                 // the host itself has been buried under the desktop by a
                 // re-render; bring the host back above the desktop too.
-                let decorated = targetView.lc_decoratedWindow
+                let decorated = targetView._viewDelegate() as? DecoratedAppSceneViewController
                 if let decorated, decorated.lc_isDead {
                     // A window whose termination was asked for, or whose
                     // process is gone and whose exit report was lost:
@@ -1035,11 +910,10 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
                 // scheme the fresh launch is about to need.
                 passURLSchemeToView(targetView)
                 // A PiP window is a hidden one; only then is PiPManager even
-                // asked, and asked without creating it: no instance yet is
-                // plainly not in picture in picture, and the first reopen
-                // must not pay for an audio session it never uses.
+                // asked (its shared instance sets up an audio session, which
+                // the plain entrance also only reaches for a hidden window).
                 let inPiP = (targetView.isHidden || targetView.alpha < 0.1)
-                    && decorated.map { PiPManager.lc_isPiP(withDecoratedVC: $0) } == true
+                    && decorated.map { PiPManager.shared?.isPiP(withDecoratedVC: $0) } == true
                 if #available(iOS 18.0, *),
                    let decoratedVC = decorated,
                    decoratedVC.isMaximized, !inPiP,
@@ -1082,7 +956,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
     private func passURLSchemeToView(_ view: UIView) {
         if let launchUrl = UserDefaults.standard.string(forKey: "launchAppUrlScheme") {
             UserDefaults.standard.removeObject(forKey: "launchAppUrlScheme")
-            if let decoratedVC = view.lc_decoratedWindow {
+            if let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController {
                 decoratedVC.appSceneVC.openURLScheme(launchUrl)
             }
         }
@@ -1090,7 +964,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
 
     private func animateViewAppearance(_ view: UIView, from sourceRect: CGRect?, in window: UIWindow) {
         let isHidden = view.isHidden || view.alpha < 0.1
-        let decoratedVC = view.lc_decoratedWindow
+        let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController
         let isMaximized = decoratedVC?.isMaximized ?? false
 
         // when a fullscreen multitask app is brought to front, optionally hide other windows
@@ -1106,10 +980,10 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
             view.layer.removeAllAnimations()
             view.isHidden = true
             view.transform = .identity
-            if let decoratedVC,
-               PiPManager.lc_isPiP(withDecoratedVC: decoratedVC) {
+            if let decoratedVC, let pipManager = PiPManager.shared,
+               pipManager.isPiP(withDecoratedVC: decoratedVC) {
                 bringViewToFront(view, in: window)
-                PiPManager.shared?.stopPiP()
+                pipManager.stopPiP()
                 return
             }
             if let decoratedVC {
@@ -1205,7 +1079,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
     @objc public func minimizeAllWindows(except: DecoratedAppSceneViewController? = nil) {
         DispatchQueue.main.async {
             self.apps.forEach { app in
-                if let vc = app.view?.lc_decoratedWindow,
+                if let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController,
                    vc != except {
                     app.view?.layer.removeAllAnimations()
                     vc.minimizeWindow()
@@ -1271,13 +1145,6 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
             if hidden != self.hiddenAppUUIDs {
                 self.hiddenAppUUIDs = hidden
             }
-            let rects = self.currentVisibleWindowRects()
-            if rects != self.visibleWindowRects {
-                self.visibleWindowRects = rects
-            }
-            if rects != LCWindowCoverState.shared.rects {
-                LCWindowCoverState.shared.rects = rects
-            }
             // The green dot before a desktop name (HomeIconDots),
             // read on this same refresh — which already runs
             // whenever a window is added, minimized (hideInDock),
@@ -1300,7 +1167,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
             // goes with it.
             let smallOpen = Set(self.apps.compactMap { app -> String? in
                 guard let view = app.view,
-                      let decorated = view.lc_decoratedWindow,
+                      let decorated = view._viewDelegate() as? DecoratedAppSceneViewController,
                       !decorated.isMaximized, decorated.snapSlot == 0,
                       !decorated.lc_isDead else { return nil }
                 return app.appUUID
@@ -1441,7 +1308,7 @@ struct LCWindowCoverProbeView: UIViewRepresentable {
             let app = apps[index]
             frontUUID = app.appUUID
             if let info = app.appInfo, info.statusBarFix,
-               let vc = app.view?.lc_decoratedWindow {
+               let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController {
                 hide = vc.isMaximized
             }
         }
@@ -1773,10 +1640,13 @@ struct AppIconView: View {
     @EnvironmentObject var dockManager: MultitaskDockManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    // The colour scheme is the chosen appearance itself
-    // (SystemAppearance gives it to the scene as a trait), so
-    // it alone answers and refreshes the icon variant.
-    private var darkModeIcon: Bool { colorScheme == .dark }
+    @AppStorage(LCAppearance.defaultsKey, store: LCUtils.appGroupUserDefault)
+    private var appearanceModeRawValue = LCAppearanceMode.automatic.rawValue
+
+    private var darkModeIcon: Bool {
+        LCAppearance.isDarkIcon(modeRawValue: appearanceModeRawValue,
+                                systemIsDark: colorScheme == .dark)
+    }
 
     private var iconSize: CGFloat {
         return dockManager.adaptiveIconSize
@@ -1916,7 +1786,7 @@ struct AppIconView: View {
     /// Closes the app's window, as its red dot does, which also takes the
     /// app out of the dock.
     private func closeAppWindow() {
-        (app.view?.lc_decoratedWindow)?.closeWindow()
+        (app.view?._viewDelegate() as? DecoratedAppSceneViewController)?.closeWindow()
     }
 
     /// Shows the app's Home Screen icon: the app's own image, unmasked, so

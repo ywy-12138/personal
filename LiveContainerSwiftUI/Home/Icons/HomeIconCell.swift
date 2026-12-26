@@ -51,10 +51,6 @@ struct HomeIconCell: View {
     /// Keeps the system's own context-menu platter over this dock icon's
     /// slot, one press at a time; see HomeDockContextMenuCalibrator.
     @State private var dockMenuCalibrator = HomeDockContextMenuCalibrator()
-    /// This icon's place in the window, for the covered-by-a-
-    /// window menu gate (see LCWindowCoverProbe).
-    @State private var coverProbe = LCWindowCoverProbe()
-    @ObservedObject private var windowCover = LCWindowCoverState.shared
 
     /// The parallel-download queue job updating this exact app, while it
     /// downloads, waits or installs.
@@ -206,17 +202,6 @@ struct HomeIconCell: View {
                     .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
             }
         }
-        .background { LCWindowCoverProbeView(probe: coverProbe) }
-        // Covered by a visible window, this icon takes no
-        // touch at all: empty menu items alone still let
-        // the system lift the icon under the window's top
-        // strip (the press that kept reaching it). The
-        // published rects re-evaluate this at touch-down,
-        // before any long press can ask. A menu drag in
-        // flight keeps its hand.
-        .allowsHitTesting(windowCover.rects.count < 0
-            || !coverProbe.isCoveredByVisibleWindow
-            || model.isMenuDragging || model.keepsClosingMenuActions)
         .highPriorityGesture(editGesture, including: model.isEditing && !isRecent ? .all : .subviews)
         .onChange(of: isHeld) { wasHeld, isHeld in
             if wasHeld && !isHeld {
@@ -261,8 +246,8 @@ struct HomeIconCell: View {
                     model.folderResizeEnded(item)
                 }
                 .offset(x: iconLeft)
-                // No appearance transition: the handle only
-                // follows the icon's jiggle.
+                .transition(HomeWidgetResizeHandle.transition(size: CGSize(width: side, height: side),
+                                                              cornerRadius: metrics.iconCornerRadius))
             }
         }
         // The one badge that waits: the icon whose menu Edit Home Screen
@@ -319,10 +304,7 @@ struct HomeIconCell: View {
     /// being dragged out of its menu, for the reason where it is attached.
     @ViewBuilder
     private var menuItems: some View {
-        // Covered by a visible window: the press belongs to
-        // the window, and this menu stays empty.
-        if (windowCover.rects.count < 0 || !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions),
-           !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
+        if !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
             HomeIconMenu(item: item, app: app, isRecent: isRecent)
                 .environment(model)
                 .environment(\.prefersDarkAppIcons, darkModeIcon)

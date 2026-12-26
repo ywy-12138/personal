@@ -728,6 +728,16 @@ final class AppLaunchCoordinator {
         return await updatePrompt.ask() ?? false
     }
 
+    /// The folder a new app goes into: one named after its bundle ID, or a
+    /// unique one when that's taken.
+    func newAppFolderName(for folderStem: String) -> String {
+        let folderName = "\(folderStem).app"
+        if FileManager.default.fileExists(atPath: LCPath.bundlePath.appending(path: folderName).path) {
+            return Self.uniqueFolderName(for: folderStem)
+        }
+        return folderName
+    }
+
     /// A folder named after the bundle ID and the time, for a copy installed
     /// beside the others.
     private static func uniqueFolderName(for folderStem: String) -> String {

@@ -15,7 +15,6 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, strong) AVPictureInPictureVideoCallViewController *pipVideoCallViewController;
 @property(nonatomic, strong) AVPictureInPictureController *pipController;
 @property(nonatomic) AppSceneViewController* displayingVC;
-@property(nonatomic) BOOL audioSessionActivated;
 @end
 
 
@@ -27,11 +26,6 @@ static PiPManager* sharedInstance = nil;
     if(!sharedInstance)
         sharedInstance = [[self alloc] init];
     return sharedInstance;
-}
-
-+ (BOOL)lc_isPiPWithDecoratedVC:(UIViewController*)vc {
-    if(!sharedInstance) return NO;
-    return [sharedInstance isPiPWithDecoratedVC:vc];
 }
 
 - (DecoratedAppSceneViewController *)displayingDecoratedVC {
@@ -50,21 +44,14 @@ static PiPManager* sharedInstance = nil;
     return self.pipController.isPictureInPictureActive && self.displayingDecoratedVC == vc;
 }
 
-/// The audio session picture in picture needs, set up where
-/// it really starts and only once: creating the shared
-/// instance used to do it synchronously, and the first reopen
-/// that merely asked whether a window was in picture in
-/// picture paid the activation on its way in.
-- (void)lc_activateAudioSessionIfNeeded {
-    if(self.audioSessionActivated) return;
-    self.audioSessionActivated = YES;
+- (instancetype)init {
     NSError* error = nil;
     [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&error];
     [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&error];
+    return self;
 }
 
 - (void)startPiPWithVC:(AppSceneViewController*)vc {
-    [self lc_activateAudioSessionIfNeeded];
     [self.pipController stopPictureInPicture];
     if(self.displayingVC) {
         [self.displayingDecoratedVC unminimizeWindowPiP];

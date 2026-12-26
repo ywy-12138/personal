@@ -133,11 +133,9 @@ struct HomePresentedScreenView: View {
 
     /// The edge pause, when this screen has a card; nil is what
     /// leaves the driver never dwelling.
-    private var holdHandler: ((CGFloat, CGFloat) -> Bool)? {
+    private var holdHandler: ((CGFloat) -> Bool)? {
         guard let cardSession else { return nil }
-        // No peek stands for a built-in screen, so the
-        // releasing hand's speed has nothing to commit.
-        return { scale, _ in cardSession.hold(driverScale: scale) }
+        return { scale in cardSession.hold(driverScale: scale) }
     }
 
     private var holdMovedHandler: ((CGFloat, CGRect?) -> Void)? {

@@ -6,12 +6,10 @@
 //
 #import "DecoratedAppSceneViewController.h"
 #import "VirtualWindowsHostView.h"
-#import "LiveContainerSwiftUI-Swift.h"
 // For UIView's private _viewDelegate, used to find a window
 // view's controller; until now it only arrived transitively
 // through DecoratedAppSceneViewController.h's imports.
 #import "UIKitPrivate+MultitaskSupport.h"
-#import "LCSharedUtils.h"
 
 /// How far the divider's view reaches into the windows on either
 /// side of the gap, for touches around its pill.
@@ -196,7 +194,6 @@ static const CGFloat LCSplitDetentReach = 0.05;
 @end
 
 @interface VirtualWindowsHostView () <UIGestureRecognizerDelegate, LCSplitDividerViewDelegate>
-@property(nonatomic, readwrite) CGPoint lastTouchPoint;
 @property(nonatomic) LCSplitDividerView *splitDivider;
 /// The black behind a split screen's two windows, as zContainer
 /// puts there: the gap between the halves and any area they do
@@ -239,11 +236,6 @@ static const CGFloat LCSplitDetentReach = 0.05;
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    // Window rects follow layout, so the desktop menu
-    // gate never judges a window's old place after a
-    // drag, resize or shrink lands it somewhere new.
-    // The publish itself no-ops when nothing moved.
-    [MultitaskDockManager.shared publishWindowCoverRectsNow];
     // Rotation moves the split and the divider with it; the
     // snapped windows relayout themselves. Only a bounds
     // change can move the divider, though: layout passes
@@ -280,7 +272,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
 /// (which lets them fall through to the desktop), so the observer
 /// sits on the window itself: a zero-duration long press that
 /// begins the instant a touch lands, cancels nothing, delays
-/// nothing, and recognizes with every other gesture, so the
+/// nothing, and recognizes alongside every other gesture, so the
 /// touch reaches whatever it was for exactly as if the observer
 /// weren't there. Touches inside a guest app never reach this
 /// window at all — the guest reports those itself (see
@@ -296,11 +288,6 @@ static const CGFloat LCSplitDetentReach = 0.05;
     if (!self.window) return;
     UILongPressGestureRecognizer *observer = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(windowTouchObserved:)];
     observer.minimumPressDuration = 0;
-    // No movement limit: the observer also reports the touch
-    // ending (below), and a drag or resize travels far past a
-    // long press's usual 10 points -- with the limit it failed
-    // mid-drag and the end of the drag was never seen here.
-    observer.allowableMovement = CGFLOAT_MAX;
     observer.numberOfTouchesRequired = 1;
     observer.cancelsTouchesInView = NO;
     observer.delaysTouchesBegan = NO;
@@ -309,39 +296,15 @@ static const CGFloat LCSplitDetentReach = 0.05;
     [self.window addGestureRecognizer:observer];
     self.touchObserver = observer;
     self.touchObserverWindow = self.window;
-    // No long-press claim recognizer here any more: it
-    // raced the desktop menu's own press for the same
-    // touch and lost (no claim line in the #146 log while
-    // the icon under the top strip still answered). The
-    // gate is at the desktop item itself -- covered items
-    // take no touch at all (allowsHitTesting on the
-    // published rects this observer refreshes at
-    // touch-down and layout).
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return YES;
 }
 
 - (void)windowTouchObserved:(UIGestureRecognizer *)observer {
-    if (observer.state == UIGestureRecognizerStateEnded
-        || observer.state == UIGestureRecognizerStateCancelled
-        || observer.state == UIGestureRecognizerStateFailed) {
-        // A touch ended -- a window drag or resize among
-        // them, which publish nothing while they travel.
-        // Publish the rects as they stand at lift-off so the
-        // desktop menu gate is fresh for the next press
-        // without waiting on it; the drag/resize end refresh
-        // in Decorated then publishes the settled frame.
-        // Only a change actually publishes (the manager
-        // guards), so an ordinary tap costs a comparison.
-        [MultitaskDockManager.shared publishWindowCoverRectsNow];
-        return;
-    }
     if (observer.state != UIGestureRecognizerStateBegan) return;
     CGPoint point = [observer locationInView:self];
-    // The desktop's menu gate reads the published window
-    // rects; publish them as they stand at finger-down, so
-    // a long press starting now is gated on the window's
-    // current place, not wherever it stood when some
-    // earlier path last refreshed them.
-    [MultitaskDockManager.shared publishWindowCoverRectsNow];
     [self reportTouchAtPoint:point];
 }
 
@@ -349,10 +312,9 @@ static const CGFloat LCSplitDetentReach = 0.05;
 /// shrink back to the small capsule. The touch itself is never
 /// consumed or moved by this.
 - (void)reportTouchAtPoint:(CGPoint)point {
-    self.lastTouchPoint = point;
     DecoratedAppSceneViewController *frontmost = [self frontmostWindowVC];
     for (UIView *subview in self.subviews) {
-        DecoratedAppSceneViewController *decoratedVC = LCViewDelegate(subview);
+        DecoratedAppSceneViewController *decoratedVC = (id)subview._viewDelegate;
         if ([decoratedVC isKindOfClass:DecoratedAppSceneViewController.class]) {
             [decoratedVC hostViewDidReceiveTouchAtPoint:point isFrontmost:decoratedVC == frontmost];
         }
@@ -363,7 +325,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
 - (DecoratedAppSceneViewController *)frontmostWindowVC {
     for (UIView *subview in self.subviews.reverseObjectEnumerator) {
         if (subview.hidden || subview.alpha < 0.1) continue;
-        DecoratedAppSceneViewController *decoratedVC = LCViewDelegate(subview);
+        DecoratedAppSceneViewController *decoratedVC = (id)subview._viewDelegate;
         if ([decoratedVC isKindOfClass:DecoratedAppSceneViewController.class]) {
             return decoratedVC;
         }
@@ -385,7 +347,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
     if (decoratedVC.snapSlot == 2 && !decoratedVC.isMaximized) {
         for (UIView *subview in self.subviews.reverseObjectEnumerator) {
             if (subview.hidden || subview.alpha < 0.1) continue;
-            DecoratedAppSceneViewController *candidate = LCViewDelegate(subview);
+            DecoratedAppSceneViewController *candidate = (id)subview._viewDelegate;
             if ([candidate isKindOfClass:DecoratedAppSceneViewController.class]
                 && candidate != decoratedVC
                 && (candidate.isMaximized || candidate.snapSlot == 1)) {
@@ -502,7 +464,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
     UIView *second = nil;
     for (UIView *subview in self.subviews) {
         if (subview.hidden || subview.alpha < 0.1) continue;
-        DecoratedAppSceneViewController *window = LCViewDelegate(subview);
+        DecoratedAppSceneViewController *window = (id)subview._viewDelegate;
         if (![window isKindOfClass:DecoratedAppSceneViewController.class] || window.isMaximized) continue;
         if (window.snapSlot == 1) first = subview;
         if (window.snapSlot == 2) second = subview;
@@ -553,7 +515,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
     NSUInteger lowerIndex = MIN([self.subviews indexOfObject:lower], self.subviews.count);
     for (NSUInteger index = 0; index < lowerIndex; index++) {
         UIView *subview = self.subviews[index];
-        DecoratedAppSceneViewController *window = LCViewDelegate(subview);
+        DecoratedAppSceneViewController *window = (id)subview._viewDelegate;
         if ([window isKindOfClass:DecoratedAppSceneViewController.class]) {
             lower = subview;
             lowerIndex = index;

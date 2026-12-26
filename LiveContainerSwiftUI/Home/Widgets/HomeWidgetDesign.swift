@@ -144,11 +144,20 @@ enum HomeWidgetDesign {
     static let resizeHandleInset = 1.0
     /// How far past the corner's square the handle takes touches, on each side.
     static let resizeHandleHitOutset = 15.0
-    /// The handle while a finger is on it: brighter and, in Dark
-    /// Mode, more colorful. No press scale and no spring back --
-    /// the glass host answers the touch itself.
+    /// The handle while a finger is on it: bigger, brighter and, in Dark
+    /// Mode, more colorful, getting there quickly and springing back when
+    /// let go.
+    static let resizeHandlePressedScale = 1.2
     static let resizeHandleHighlightBrightness = 0.1
     static let resizeHandleHighlightSaturation = 1.6
+    static let resizeHandlePress = Animation.spring(duration: 0.2, bounce: 0)
+    static let resizeHandleRelease = Animation.spring(duration: 0.70316, bounce: 0.5)
+    /// The handle hidden as edit mode starts and ends: a tenth of its size,
+    /// shifted toward the corner by two ninths of its 36-point line length,
+    /// and how it springs between that and showing.
+    static let resizeHandleHiddenScale = 0.1
+    static let resizeHandleHiddenShift = 8.0
+    static let resizeHandleAppearance = Animation.spring(duration: 0.34071, bounce: 0.1)
     /// Resizing a widget by its handle, from iOS 26.5's
     /// SBWidgetIconResizeGestureHandler: how far the finger goes before the
     /// widget heads for another size; how far past the corners' shape it can

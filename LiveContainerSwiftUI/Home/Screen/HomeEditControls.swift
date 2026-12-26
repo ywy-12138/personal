@@ -24,8 +24,7 @@ struct HomeEditControls: View {
             HomeEditMenu(size: size)
             Spacer()
             Button(action: model.endEditing) {
-                HomeEditCapsule(systemName: "checkmark",
-                                accessibilityTitle: "lc.common.done".loc, size: size)
+                HomeEditCapsule(title: "lc.common.done".loc, size: size)
             }
             .buttonStyle(.plain)
             .keyboardShortcut(SharedModel.isPhone ? nil : .defaultAction)

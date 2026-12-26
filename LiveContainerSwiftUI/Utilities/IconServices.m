@@ -339,53 +339,23 @@ CGImageRef loadCGImageFromURL(NSURL *url) {
                                    style:(GeneratedIconStyle)style
                                hasBorder:(BOOL)hasBorder
                       specialIconOptions:(NSUInteger)specialIconOptions {
-    // Private IconServices, checked once and cached: a
-    // system that moves or drops these classes or methods
-    // loses generated icons (callers already stand a nil
-    // icon), never the process. The exchanges below used to
-    // run unguarded behind an assert on the dlopen.
     static dispatch_once_t onceToken;
-    static BOOL iconServicesAvailable = NO;
     dispatch_once(&onceToken, ^{
         iconsNeedToGenerateOriginalIcon = [NSMutableSet new];
-
+        
         void* handle = dlopen("/System/Library/PrivateFrameworks/IconServices.framework/IconServices", RTLD_LAZY|RTLD_GLOBAL);
-        if (!handle) return;
+        assert(handle);
 
         Class isBundleClass = PrivClass(ISBundleIcon);
-        Class ifBundleClass = PrivClass(IFBundle);
-        Class recordClass = PrivClass(LSApplicationRecord);
-        Method originalGetProviderMethod = isBundleClass
-            ? class_getInstanceMethod(isBundleClass, @selector(makeResourceProvider)) : NULL;
-        Method fakeGetProviderMethod =
-            class_getInstanceMethod(ISBundleIconFake.class, @selector(makeResourceProvider));
-        Method platformMethod = ifBundleClass
-            ? class_getInstanceMethod(ifBundleClass, @selector(platform)) : NULL;
-        Method fakePlatformMethod =
-            class_getInstanceMethod(IFBundleFake.class, @selector(platform));
-        Method recordInitMethod = recordClass
-            ? class_getInstanceMethod(recordClass, @selector(initWithURL:allowPlaceholder:error:)) : NULL;
-        Method fakeRecordInitMethod =
-            class_getInstanceMethod(LSApplicationRecordFake.class, @selector(initWithURL:allowPlaceholder:error:));
-        if (!isBundleClass || !PrivClass(ISImageDescriptor)
-            || !PrivClass(ISGenerationRequest)
-            || !originalGetProviderMethod || !fakeGetProviderMethod
-            || !platformMethod || !fakePlatformMethod
-            || !recordInitMethod || !fakeRecordInitMethod
-            || ![isBundleClass instancesRespondToSelector:@selector(initWithBundleURL:)]
-            || ![PrivClass(ISImageDescriptor) respondsToSelector:@selector(imageDescriptorNamed:)]) {
-            return;
-        }
+        Method originalGetProviderMethod = class_getInstanceMethod(isBundleClass, @selector(makeResourceProvider));
         class_addMethod(isBundleClass, @selector(makeResourceProviderOrignal), method_getImplementation(originalGetProviderMethod), method_getTypeEncoding(originalGetProviderMethod));
-        method_exchangeImplementations(originalGetProviderMethod, fakeGetProviderMethod);
+        method_exchangeImplementations(originalGetProviderMethod, class_getInstanceMethod(ISBundleIconFake.class, @selector(makeResourceProvider)));
 
         // stop IFBundle from trying to connect to lsd database
-        method_exchangeImplementations(platformMethod, fakePlatformMethod);
+        method_exchangeImplementations(class_getInstanceMethod(PrivClass(IFBundle), @selector(platform)), class_getInstanceMethod(IFBundleFake.class, @selector(platform)));
         // stop LSBundleIcon from trying to connect to lsd database
-        method_exchangeImplementations(recordInitMethod, fakeRecordInitMethod);
-        iconServicesAvailable = YES;
+        method_exchangeImplementations(class_getInstanceMethod(PrivClass(LSApplicationRecord), @selector(initWithURL:allowPlaceholder:error:)), class_getInstanceMethod(LSApplicationRecordFake.class, @selector(initWithURL:allowPlaceholder:error:)));
     });
-    if (!iconServicesAvailable) return nil;
     
     if(@available(iOS 18.0, *)) {
         
@@ -395,7 +365,6 @@ CGImageRef loadCGImageFromURL(NSURL *url) {
     
     ISBundleIcon* icon = [[PrivClass(ISBundleIcon) alloc] initWithBundleURL:url];
     ISImageDescriptor *descriptor = [PrivClass(ISImageDescriptor) imageDescriptorNamed:@"com.apple.IconServices.ImageDescriptor.HomeScreen"];
-    if (!icon || !descriptor) return nil;
     
     ISGenerationRequest* request = [[PrivClass(ISGenerationRequest) alloc] init];
     [request setIcon:(ISConcreteIcon*)icon];

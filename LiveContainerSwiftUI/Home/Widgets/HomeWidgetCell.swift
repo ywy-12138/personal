@@ -33,8 +33,6 @@ struct HomeWidgetCell: View {
     @GestureState private var isHeld = false
     /// The widget showing at the top of a stack.
     @State private var shownKind: HomeWidgetKind?
-    @State private var coverProbe = LCWindowCoverProbe()
-    @ObservedObject private var windowCover = LCWindowCoverState.shared
 
     var body: some View {
         let kind = shownKind ?? widget.kinds.first ?? .calendar
@@ -44,17 +42,11 @@ struct HomeWidgetCell: View {
         content(shown: shown)
             .contentShape(shape)
             .contentShape(.contextMenuPreview, shape)
-        .background { LCWindowCoverProbeView(probe: coverProbe) }
         .environment(\.colorScheme, .dark)
         .contextMenu {
-            if windowCover.rects.count < 0 || !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions {
-                HomeIconMenu(item: item, app: nil)
-            }
+            HomeIconMenu(item: item, app: nil)
         }
         .homeChosenColorScheme()
-        .allowsHitTesting(windowCover.rects.count < 0
-            || !coverProbe.isCoveredByVisibleWindow
-            || model.isMenuDragging || model.keepsClosingMenuActions)
         // Carry a widget straight out of its long-press menu too; the drop
         // delegate drives the lifted widget copy.
         .onDrag {
@@ -81,25 +73,16 @@ struct HomeWidgetCell: View {
         // drag gesture, so touching them isn't taken for the start of a drag.
         .overlay(alignment: .topLeading) {
             if model.isEditing && !isLifted {
-                // No appearance transition of its own: the
-                // handle only follows the widget's jiggle,
-                // never shakes on its own clock.
                 HomeWidgetResizeHandle(size: shown, cornerRadius: metrics.widgetCornerRadius) { finger, start in
                     model.widgetResizeChanged(item, finger: finger, start: start)
                 } onEnd: {
                     model.widgetResizeEnded(item)
                 }
-                // Held for the menu hand-back as an app icon's
-                // badge is (HomeIconCell), or it shows under
-                // the system platter morphing back over the
-                // widget and only comes out after it leaves.
-                if model.jiggleRamp(for: item) != .held {
-                    HomeMinusBadge(title: model.title(of: item), action: requestRemoval)
-                        .position(x: HomeWidgetDesign.minusBadgeInset, y: HomeWidgetDesign.minusBadgeInset)
-                }
+                .transition(HomeWidgetResizeHandle.transition(size: shown, cornerRadius: metrics.widgetCornerRadius))
+                HomeMinusBadge(title: model.title(of: item), action: requestRemoval)
+                    .position(x: HomeWidgetDesign.minusBadgeInset, y: HomeWidgetDesign.minusBadgeInset)
             }
         }
-        .animation(HomeDesign.modeChange, value: model.jiggleRamp(for: item) == .held)
         .homeJiggle(
             isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted && !isResizing,
             seed: jiggleSeed,

@@ -314,8 +314,9 @@ enum HomeDesign {
     static let editCapsuleHeight = 28.0
     static let padEditCapsuleWidth = 59.5
     static let padEditCapsuleHeight = 25.5
-    /// The size of the symbol each carries, semibold and white.
-    static let editCapsuleIconSize = 17.0
+    /// The size and weight of their words, and the least space at each end.
+    static let editCapsuleFontSize = 15.0
+    static let editCapsulePadding = 12.0
     /// Where those capsules sit on an iPhone in portrait, where the status
     /// bar was: their centers this share of the status bar's height down, and
     /// their outer ends this share of the screen's width in from the sides,

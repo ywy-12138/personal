@@ -31,21 +31,24 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) id<AppSceneViewControllerDelegate> delegate;
 @property(nonatomic) BOOL isAppRunning;
 @property(nonatomic) BOOL shouldIgnoreSceneUpdates, shouldSkipDebounceOnce;
-/// While a window frame transition animates, the guest is
-/// told its size once, at the animation's start (the layout
-/// sync inside the animation block, debounce skipped); every
-/// further layout callback during the animation is dropped
-/// here instead of queueing another debounced sync that
-/// lands mid-flight or just after landing as a jump. The
-/// caller clears it in the completion and syncs once more
-/// only if the settled frame's size actually changed.
-@property(nonatomic) BOOL frameSyncSuppressed;
 @property(nonatomic) CGFloat scaleRatio;
 @property(nonatomic) UIView* contentView;
 @property(nonatomic) _UIScenePresenter *presenter;
 @property(nonatomic) _UISceneHostingController *hostingController API_AVAILABLE(ios(17.0));
 - (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID delegate:(id<AppSceneViewControllerDelegate>)delegate;
 - (void)setBackgroundNotificationEnabled:(bool)enabled;
+/// The guest scene told, in so many words, that it is in the
+/// foreground and deactivated for no reason. Moving a live window
+/// between the stage and a zoom cover takes its view out of the
+/// window for an instant (or, full-screen cover down, until the
+/// presenter returns), and UIKit answers that with a background
+/// settings diff — a playing video pauses for a swap the user
+/// never left. Called the moment the window lands where it is
+/// going, and again once the stage is back in the window; never
+/// on a window going home, which should pause. Deliberately not
+/// setBackgroundNotificationEnabled:, whose other branch rewires
+/// the extension's background observers.
+- (void)lc_pinSceneForeground;
 /// The window's corners as the guest scene must draw them:
 /// the per-corner radii for its cornerRadiusConfiguration
 /// (all 28 floating, none full screen, only the divider-side

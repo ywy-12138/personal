@@ -260,14 +260,6 @@ static CGFloat LCSplitRatio = 0.5;
 @end
 
 @implementation LCWindowView
-
-// No shield long press here any more: a press on this window
-// leaking to a desktop icon's menu is stopped at the menu
-// itself — MultitaskDockManager publishes the visible window
-// rects and a covered icon/folder/widget/search item returns
-// empty menu items (LCWindowCoverProbe), the wallpaper's
-// long press checking the same rects by touch point.
-
 - (CGRect)resizeGrabArea {
     UIView *handle = self.resizeHandle;
     if (!handle || handle.hidden || handle.alpha < 0.01 || !handle.userInteractionEnabled) {
@@ -584,11 +576,6 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// paths a single touch can take (host hit test, guest touch
 /// notification) do not undo the transition it just caused.
 @property(nonatomic) NSTimeInterval lastLightsTransitionTime;
-/// When a traffic-light button last took a finger down, so
-/// the guest touch that same finger also sends (full screen
-/// the guest stands under the capsule) does not shrink the
-/// controls under the resting finger and cancel the tap.
-@property(nonatomic) NSTimeInterval lastTrafficPressTime;
 
 // Split-screen snap: 0 = floating small window, 1 = first half
 // (top in portrait, left in landscape), 2 = second half.
@@ -639,6 +626,9 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// The system zoom presentation standing in for this window: a snapshot
 /// picture the system grows out of the icon and shrinks back into.
 @property(nonatomic, strong) LCZoomSnapshotViewController *zoomSnapshotVC;
+/// The invisible view the system reads its geometry from: it sits where the
+/// tapped icon was, for exactly as long as the presentation lives.
+@property(nonatomic, weak) UIView *zoomSourceView;
 /// A full-screen window waits one runloop for its icon rect (LCUtils sets it on
 /// the window it just got back) before it starts its entrance.
 @property(nonatomic) BOOL pendingZoomOpen;
@@ -693,24 +683,17 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 /// while the zoom snapshot controller is its parent instead (see
 /// lc_adoptIntoZoomPresentation). Weak: the root outlives every window.
 @property(nonatomic, weak) UIViewController *zoomStageParent;
-/// The pause standing over a close gesture, booleans only:
-/// a one-shot deactivated write, or the background fallback
-/// when no real deactivation value was ever observed.
-/// Cleared by a spring-back; a dismissal leaves it for
-/// cleanup's background mark to replace. No generation, no
-/// release timer, no resume pin.
-@property(nonatomic) BOOL zoomPauseActive;
-@property(nonatomic) BOOL zoomPauseIsBackground;
-/// A shrink to a small window / half already animated inside
-/// the zoom cover (lc_shrinkInCoverToFrame:), so the
-/// recursive maximizeWindow after the cover comes down
-/// finalizes that state instead of growing back to full.
-@property(nonatomic) BOOL lc_shrunkInCover;
-/// A red-dot close has begun (cover dismissal may still be
-/// in flight, termination not yet asked): a second close
-/// from the switcher/menu/status band must not terminate
-/// under the first one's teardown.
-@property(nonatomic) BOOL lc_closeInFlight;
+/// The generation of the foreground lifecycle hold standing over a
+/// swap (see LCSceneHoldForeground), so its release timer can only
+/// ever lift its own hold — never a newer swap's, and never the
+/// background hold a trip home put in its place.
+@property(nonatomic) NSUInteger zoomForegroundHoldGeneration;
+/// The pause standing over a close gesture: a deactivated hold's
+/// generation, or the background fallback when no real deactivation
+/// value was ever observed. Lifted by a spring-back; a dismissal
+/// leaves it for cleanup's background hold to replace.
+@property(nonatomic) NSUInteger zoomPauseHoldGeneration;
+@property(nonatomic) BOOL zoomPauseHoldIsBackground;
 /// The entrance landed under a close gesture that interrupted it:
 /// the finish waits for the gesture to settle instead of showing
 /// the live scene under the finger.
@@ -813,19 +796,17 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 - (void)lc_openFullScreenWithZoomAnimated:(BOOL)animated;
 - (void)lc_adoptIntoZoomPresentation;
 - (void)lc_returnToStageFromZoom;
-- (void)lc_logSwitch:(NSString *)stage;
-- (void)lc_shrinkInCoverToFrame:(CGRect)frame completion:(void (^)(void))completion;
 - (void)lc_detachFromParentViewController;
 - (UIViewController *)lc_viewControllerOwningView:(UIView *)view;
 - (UIViewController *)lc_stageViewControllerForHost:(UIView *)host;
 + (NSArray<DecoratedAppSceneViewController *> *)lc_allWindows;
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion;
-- (void)lc_cleanupZoomGoesHome:(BOOL)goesHome forCover:(LCZoomSnapshotViewController *)cover caller:(NSString *)caller;
+- (void)lc_cleanupZoomGoesHome:(BOOL)goesHome;
+- (void)lc_settleZoomSwapShield:(UIView *)shield host:(UIView *)host attemptsLeft:(NSInteger)attemptsLeft completion:(void (^)(void))completion;
 - (void)lc_syncZoomPresentationForFullScreen;
 - (void)lc_layoutZoomEdgeStrips;
 - (BOOL)lc_guestLeftEdgeShouldGoHome;
 - (UIView *)lc_captureZoomSnapshot;
-- (UIView *)lc_captureZoomSnapshotWithSwitcherClone:(BOOL)withSwitcherClone;
 - (void)lc_installZoomEdgeStrips;
 - (void)lc_removeZoomEdgeStrips;
 - (void)lc_restoreLiveParts;
@@ -838,6 +819,10 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 - (void)lc_restoreSiblingsAfterZoom;
 - (void)lc_applyLeftEdgeStripVisibility;
 - (void)lc_finishZoomPresentation:(LCZoomSnapshotViewController *)vc;
+- (void)lc_clearZoomHiddenIconIfOwn;
+- (NSUInteger)lc_beginSceneForegroundHold;
+- (void)lc_scheduleSceneForegroundHoldReleaseAfter:(NSTimeInterval)delay;
+- (void)lc_scheduleSceneForegroundHoldReleaseGeneration:(NSUInteger)generation after:(NSTimeInterval)delay;
 - (void)lc_clearSceneHoldForReopen;
 - (void)lc_unparkSceneVC;
 - (void)lc_pauseGuestForZoomInteraction;
@@ -865,7 +850,7 @@ static UIImage *LCTrafficGreenGlyph(BOOL inward) {
 - (void)cancelSplitPicker;
 - (void)lightsCapsuleTapped;
 - (UIView *)scaleSliderViewWithTitle:(NSString *)title min:(CGFloat)minValue max:(CGFloat)maxValue value:(CGFloat)initialValue stepInterval:(CGFloat)step;
-- (void)scaleSliderChanged:(UISlider *)slider;
+- (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider;
 - (void)showSnapPreviewForSlot:(NSInteger)slot;
 - (BOOL)isSnapSlotOccupied:(NSInteger)slot;
 - (void)splitPickerPickedContainer:(NSString *)container bundlePath:(NSString *)bundlePath slot:(NSInteger)slot;
@@ -919,7 +904,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 + (NSArray<DecoratedAppSceneViewController *> *)lc_allWindows {
     NSMutableArray<DecoratedAppSceneViewController *> *windows = [NSMutableArray array];
     for (UIView *subview in [MultitaskDockManager shared].windowHostingView.subviews) {
-        DecoratedAppSceneViewController *vc = LCViewDelegate(subview);
+        DecoratedAppSceneViewController *vc = (id)subview._viewDelegate;
         if ([vc isKindOfClass:DecoratedAppSceneViewController.class]) [windows addObject:vc];
     }
     if (LCZoomPresentedWindow && ![windows containsObject:LCZoomPresentedWindow]) {
@@ -1242,6 +1227,18 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.hasGuestNavNotifyToken = NO;
         notify_cancel(self.guestNavNotifyToken);
     }
+    // A window that goes away without its cleanup landing (the guest
+    // exited under a dismissal) must not leave its desktop icon hidden
+    // for the rest of the session.
+    NSString *bundleId = self.appSceneVC.bundleId;
+    if (bundleId.length) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LCZoomHiddenIconState *hidden = [LCZoomHiddenIconState shared];
+            if ([hidden.bundleId isEqualToString:bundleId]) {
+                hidden.bundleId = nil;
+            }
+        });
+    }
 }
 
 - (void)viewDidLayoutSubviews {
@@ -1378,24 +1375,19 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         && self.lightsView.window != nil;
 }
 
-/// And nothing beside it inside this window may keep it from
-/// beginning: the order the system asks recognizers in is not
-/// documented, and a recognizer that began first -- an edge
-/// strip's, a drag's, the window's shield long press -- would
-/// ordinarily fail this one, a long press that did nothing at
-/// all. Running beside them costs nothing, since a finger
-/// still enough for this press is travelling for none of them.
-/// The closed capsule's expand tap is the one exception: it
-/// must still lose to the long press, or lifting the finger
-/// that opened the menu would expand the capsule under it.
-/// Outside the window nothing runs beside it: a desktop
-/// icon's context menu under a small window is exactly the
-/// press this must not share the finger with.
+/// And nothing beside it may keep it from beginning: the
+/// order the system asks recognizers in is not documented,
+/// and a recognizer that began first -- an edge strip's, a
+/// drag's -- would ordinarily fail this one, a long press
+/// that did nothing at all. Running beside them costs
+/// nothing, since a finger still enough for this press is
+/// travelling for none of them. The closed capsule's expand
+/// tap is the one exception: it must still lose to the long
+/// press, or lifting the finger that opened the menu would
+/// expand the capsule under it.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    if (gestureRecognizer != self.lightsMenuLongPress
-        || otherGestureRecognizer == self.lightsTapGesture) return NO;
-    UIView *otherView = otherGestureRecognizer.view;
-    return otherView == self.view || [otherView isDescendantOfView:self.view];
+    return gestureRecognizer == self.lightsMenuLongPress
+        && otherGestureRecognizer != self.lightsTapGesture;
 }
 
 /// How far the capsule grows for its menu, by state.
@@ -1818,7 +1810,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // either way.
 - (void)trafficLightButtonPressed:(UIButton *)sender {
     if (!self.lightsExpanded) return;
-    self.lastTrafficPressTime = NSDate.timeIntervalSinceReferenceDate;
     NSInteger index = sender.tag;
     if (index < 0 || index >= (NSInteger)self.trafficPressLights.count) return;
     // A fade from an earlier tap never dims a fresh press:
@@ -2379,17 +2370,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // the guest under it; it must not shrink it again in the
     // same instant.
     if (NSDate.timeIntervalSinceReferenceDate - self.lastLightsTransitionTime < 0.35) return;
-    // Full screen the guest stands under the capsule, so the
-    // finger pressing a traffic-light button is also a guest
-    // touch: shrinking the controls here disables the button
-    // under the resting finger and the tap never lands —
-    // maximized, the lights did nothing. A guest touch right
-    // after a button press is that press, not an outside
-    // touch; the controls stay up for the tap to finish.
-    if (NSDate.timeIntervalSinceReferenceDate - self.lastTrafficPressTime < 0.5) {
-        LCNavLogF(@"[LCNav] guest touch held off by traffic press, capsule stays");
-        return;
-    }
     for (DecoratedAppSceneViewController *other in DecoratedAppSceneViewController.lc_allWindows) {
         // A window off stage is not touched by this: its capsule
         // keeps the state it went into the dock with.
@@ -2397,37 +2377,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [other dismissLights];
         }
     }
-    // The other order of the same race: this notification
-    // carries no point, and full screen the guest stands
-    // under the capsule, so a notification arriving before
-    // the button's touch-down cannot be told from a tap
-    // elsewhere in the app. Collapsing here disables the
-    // buttons under the finger and the tap never lands —
-    // maximized could not shrink. Full screen the expanded
-    // capsule therefore stays for a guest touch (a host or
-    // desktop touch, a button, the menu and the first-open
-    // timer still shrink it); a small or split window's
-    // capsule stands over the clear strip, where a button
-    // press is not a guest touch, and collapses as before.
-    if (self.isMaximized && self.lightsExpanded) {
-        LCNavLogF(@"[LCNav] guest touch kept expanded capsule (maximized)");
-    } else if (!self.lightsMenuUp) {
+    if (!self.lightsMenuUp) {
         [self dismissLights];
     }
     [self raiseWindowForTouch];
-}
-
-- (CGRect)lc_lightsGroundRect {
-    if (!self.lightsView || self.lightsView.hidden || !self.view.superview) return CGRectNull;
-    CGRect capsuleRect = [self.view.superview convertRect:self.lightsView.frame fromView:self.view];
-    CGFloat slopLeft = self.lightsExpanded ? LCLightsExpandedSlopX : 12;
-    CGFloat slopRight = self.lightsExpanded ? LCLightsExpandedSlopRight : 12;
-    CGFloat slopTop = self.lightsExpanded ? LCLightsExpandedSlopY : 12;
-    CGFloat slopBottom = self.lightsExpanded ? LCLightsExpandedSlopBottom : 12;
-    return CGRectMake(CGRectGetMinX(capsuleRect) - slopLeft,
-                      CGRectGetMinY(capsuleRect) - slopTop,
-                      CGRectGetWidth(capsuleRect) + slopLeft + slopRight,
-                      CGRectGetHeight(capsuleRect) + slopTop + slopBottom);
 }
 
 /// A touch anywhere else, reported by the host view's hit test and
@@ -2487,13 +2440,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// (its frame, horizontal slop included — 16 left and 22
 /// right expanded, 12 closed) runs the nearest button or
 /// expands the small capsule, exactly as the same tap a
-/// few points lower would; without one, the capsule's
-/// state and the tap's x decide: expanded and landing in
-/// the green button's nearest-centre ground runs green
-/// (toggling there left maximized unable to shrink when
-/// no y came), anywhere else in the clock stretch only
-/// toggles. Red and yellow are never guessed from x
-/// alone, so a clock tap cannot close or minimize.
+/// few points lower would; without one, or outside that
+/// ground, the clock-stretch rule above decides by x
+/// alone. Guessing a button from x alone is what once ran
+/// the green button for a clock tap, so x alone only ever
+/// toggles the capsule.
 - (BOOL)handleStatusBarTapAction:(UIAction *)action {
     if (self.view.hidden || !self.lightsView) return NO;
     // While the capsule's menu is up a band tap is neither
@@ -2561,38 +2512,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                 }
             }
             if (nearest) {
-                // Touch-down first, as a finger below the band
-                // sends it: the press is logged and timed, so
-                // the guest touch the same finger also sends
-                // cannot shrink the capsule under it.
-                [nearest sendActionsForControlEvents:UIControlEventTouchDown];
                 [nearest sendActionsForControlEvents:UIControlEventTouchUpInside];
                 return YES;
             }
-        }
-    }
-    // No y: the tap's x and the capsule's state are all
-    // there is. Closed, the clock stretch only expands.
-    // Expanded, a tap landing in the green button's own
-    // nearest-centre ground (past the yellow/green
-    // midpoint, inside the capsule's right slop) is the
-    // green button — toggling there was maximized never
-    // shrinking when the system sent no y. Red and yellow
-    // are never guessed from x alone: a clock tap must not
-    // close or minimize. Left of the green ground the
-    // clock stretch still only shrinks the capsule.
-    if (!tapY && self.lightsExpanded && self.trafficButtons.count > 2) {
-        CGRect capsule = [self.view convertRect:self.lightsView.frame toView:nil];
-        CGFloat yellowCenterX = [self.lightsView convertPoint:self.trafficButtons[1].center toView:nil].x;
-        CGFloat greenCenterX = [self.lightsView convertPoint:self.trafficButtons[2].center toView:nil].x;
-        CGFloat greenGroundLeft = (yellowCenterX + greenCenterX) / 2;
-        CGFloat greenGroundRight = CGRectGetMaxX(capsule) + LCLightsExpandedSlopRight;
-        if (tapX.doubleValue >= greenGroundLeft && tapX.doubleValue <= greenGroundRight) {
-            [self raiseWindowForTouch];
-            LCNavLogF(@"[LCNav] status bar tap no-y in green ground x=%.1f, green runs", tapX.doubleValue);
-            [self.trafficButtons[2] sendActionsForControlEvents:UIControlEventTouchDown];
-            [self.trafficButtons[2] sendActionsForControlEvents:UIControlEventTouchUpInside];
-            return YES;
         }
     }
     // The clock stretch toggles the capsule only — expanded
@@ -2668,26 +2590,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// The floating frame the remembered ratios restore to in
 /// the host as it is now, clamped wholly on screen.
 - (CGRect)lc_floatingFrameFromOriginalFrame {
+    if (CGRectIsEmpty(self.originalFrame)) {
+        return [self lc_clampedFloatingFrame:self.view.frame];
+    }
     UIView *hostView = self.view.superview;
     CGRect host = hostView ? hostView.bounds : CGRectZero;
-    // No remembered floating frame, or one remembered at the
-    // host's whole size (a shrink that landed full screen
-    // stored itself): the small window's default, never the
-    // current full-screen frame -- returning that made the
-    // green dot shrink to exactly where it stood.
-    if (CGRectIsEmpty(self.originalFrame)
-        || (!CGRectIsEmpty(host)
-            && self.originalFrame.size.width >= host.size.width - 1
-            && self.originalFrame.size.height >= host.size.height - 1)) {
-        BOOL isLandscape = !CGRectIsEmpty(host) && host.size.width > host.size.height;
-        CGRect frame = CGRectMake(0, 0, isLandscape ? 423 : 320,
-                                  (isLandscape ? 320 : 423) + LCWindowTopStripHeight);
-        if (!CGRectIsEmpty(host)) {
-            frame.origin = CGPointMake(host.origin.x + (host.size.width - frame.size.width) / 2 - (isLandscape ? 0 : 2.7),
-                                       host.origin.y + (host.size.height - frame.size.height) / 2 - (isLandscape ? 0 : 10.8));
-        }
-        return [self lc_clampedFloatingFrame:frame];
-    }
     if (CGRectIsEmpty(host)) {
         return [self lc_clampedFloatingFrame:CGRectMake(0, 0, self.originalFrame.size.width, self.originalFrame.size.height)];
     }
@@ -2794,27 +2701,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.view.layer.borderWidth = _isMaximized ? 0.0 : 1.0;
     self.view.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.18].CGColor;
 
-    // A scene controller whose creation failed is nil:
-    // addChild:nil and constraints on its view throw, so
-    // the shell stands empty and the close path above
-    // takes it down whole. A standing parent is detached
-    // formally first, never added over.
-    if (_appSceneVC) {
-        if (_appSceneVC.parentViewController && _appSceneVC.parentViewController != self) {
-            [_appSceneVC willMoveToParentViewController:nil];
-            [_appSceneVC.view removeFromSuperview];
-            [_appSceneVC removeFromParentViewController];
-        }
-        if (_appSceneVC.parentViewController != self) {
-            [self addChildViewController:_appSceneVC];
-            [self.view insertSubview:_appSceneVC.view atIndex:0];
-            [_appSceneVC didMoveToParentViewController:self];
-        } else if (_appSceneVC.view.superview != self.view) {
-            [self.view insertSubview:_appSceneVC.view atIndex:0];
-        }
-        _appSceneVC.view.translatesAutoresizingMaskIntoConstraints = NO;
-        _appSceneVC.view.backgroundColor = UIColor.systemBackgroundColor;
-    }
+    [self addChildViewController:_appSceneVC];
+    [self.view insertSubview:_appSceneVC.view atIndex:0];
+    [_appSceneVC didMoveToParentViewController:self];
+    _appSceneVC.view.translatesAutoresizingMaskIntoConstraints = NO;
+    _appSceneVC.view.backgroundColor = UIColor.systemBackgroundColor;
 
     // The drag strip: a transparent view over the content's whole
     // top edge, above the guest scene and below the capsule (added
@@ -2839,12 +2730,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self.view bringSubviewToFront:self.resizeHandle];
 
     [self updateVerticalConstraintsAnimated:NO];
-    if (_appSceneVC && _appSceneVC.parentViewController == self) {
-        [NSLayoutConstraint activateConstraints:@[
-            [_appSceneVC.view.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-            [_appSceneVC.view.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor]
-        ]];
-    }
+    [NSLayoutConstraint activateConstraints:@[
+        [_appSceneVC.view.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_appSceneVC.view.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor]
+    ]];
 
     [self updateOriginalFrame];
 
@@ -2924,16 +2813,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     label.font = [UIFont boldSystemFontOfSize:12.0];
     [stackView addArrangedSubview:label];
 
-    // Private slider by name; a plain UISlider stands in
-    // where the class is gone (stepping is its only extra).
-    Class sliderClass = NSClassFromString(@"_UIPrototypingMenuSlider");
-    UISlider *slider = [[(sliderClass ?: UISlider.class) alloc] init];
+    _UIPrototypingMenuSlider *slider = [[_UIPrototypingMenuSlider alloc] init];
     slider.minimumValue = minValue;
     slider.maximumValue = maxValue;
     slider.value = initialValue;
-    if ([slider respondsToSelector:@selector(setStepSize:)]) {
-        ((_UIPrototypingMenuSlider *)slider).stepSize = step;
-    }
+    slider.stepSize = step;
 
     NSLayoutConstraint *sliderHeight = [slider.heightAnchor constraintEqualToConstant:40.0];
     sliderHeight.active = YES;
@@ -2945,7 +2829,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     return containerView;
 }
 
-- (void)scaleSliderChanged:(UISlider *)slider {
+- (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider {
     self.scaleRatio = slider.value;
     self.appSceneVC.scaleRatio = _scaleRatio;
     // The menu shows the scale as it changes, as in the screenshot.
@@ -2984,7 +2868,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 + (DecoratedAppSceneViewController *)windowInSnapSlot:(NSInteger)slot hostView:(UIView *)hostView excluding:(DecoratedAppSceneViewController *)excluded {
     for (UIView *subview in hostView.subviews) {
         if (subview.hidden || subview.alpha < 0.1) continue;
-        DecoratedAppSceneViewController *other = LCViewDelegate(subview);
+        DecoratedAppSceneViewController *other = (id)subview._viewDelegate;
         if ([other isKindOfClass:DecoratedAppSceneViewController.class]
             && other != excluded && !other.isMaximized && other.snapSlot == slot) {
             return other;
@@ -3314,34 +3198,16 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)snapToSlot:(NSInteger)slot showPicker:(BOOL)showPicker {
     if (slot != 1 && slot != 2) return;
     if (self.zoomSnapshotVC) {
-        // Shrink to the half inside the cover first, then the
-        // cover comes down unanimated and the half is placed
-        // on the stage at the frame it already stands in —
-        // never a dismissal first and a placement after, which
-        // is the window vanishing and reloading.
-        CGRect frame = [self snapFrameForSlot:slot];
-        // snapSlot itself is left for the recursion below
-        // (occupant, linkage and picker all read it as the
-        // half this window is leaving); only maximized goes
-        // now, so settings syncs during the shrink apply
-        // windowed insets instead of resetting the frame to
-        // the whole host.
-        self.isMaximized = NO;
+        // Out of full screen first, app still running, then the half as usual:
+        // a split window under a zoom picture would keep the picture's strips
+        // and source for a state that has no edges to swipe.
         __weak typeof(self) weakSelf = self;
-        [self lc_shrinkInCoverToFrame:frame completion:^{
-            [weakSelf lc_dismissZoomAnimated:NO goesHome:NO completion:^{
-                [weakSelf snapToSlot:slot showPicker:showPicker];
-            }];
+        [self lc_dismissZoomAnimated:NO goesHome:NO completion:^{
+            [weakSelf snapToSlot:slot showPicker:showPicker];
         }];
         return;
     }
     self.isOpeningIntoSplitSlot = NO;
-    // Arriving from a shrink inside the cover: this window
-    // was full screen a moment ago, whatever isMaximized
-    // says now — no swap with the occupant, and the shrunk
-    // half frame is not a small-window frame to remember.
-    BOOL shrunkInCover = self.lc_shrunkInCover;
-    self.lc_shrunkInCover = NO;
     // Snapping again ends any promotion this window itself was
     // under; the pair it forms now is the one that counts.
     self.splitLinkagePartnerUUID = nil;
@@ -3363,7 +3229,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // half: this window is about to fill the half it leaves.
     DecoratedAppSceneViewController *occupant = [self windowInSnapSlot:slot];
     if (occupant) {
-        if (self.snapSlot == 3 - slot && !self.isMaximized && !shrunkInCover) {
+        if (self.snapSlot == 3 - slot && !self.isMaximized) {
             [DecoratedAppSceneViewController swapSplitWindowsInHostView:self.view.superview];
             return;
         }
@@ -3383,10 +3249,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self dismissLights];
     [self hideSnapPreview];
     [self dismissSplitPicker];
-    if (self.snapSlot == 0 && !self.isMaximized && !shrunkInCover) {
+    if (self.snapSlot == 0 && !self.isMaximized) {
         self.frameBeforeSnap = self.view.frame;
     }
-    BOOL wasMaximized = self.isMaximized || shrunkInCover;
+    BOOL wasMaximized = self.isMaximized;
     self.snapSlot = slot;
     self.isMaximized = NO;
     self.view.hidden = NO;
@@ -3397,7 +3263,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self.view.superview bringSubviewToFront:self.view];
     CGRect frame = [self snapFrameForSlot:slot];
     self.isWindowFrameTransitioning = YES;
-    self.appSceneVC.shouldSkipDebounceOnce = YES;
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.frame = frame;
         self.view.layer.borderWidth = 1;
@@ -3405,15 +3270,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.resizeHandle.alpha = 0;
         [self updateWindowCornerMask];
         [self.view layoutIfNeeded];
-        // Guest told its size once, above; no second
-        // debounced sync mid-flight or after landing.
-        self.appSceneVC.frameSyncSuppressed = YES;
         [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
         self.isWindowFrameTransitioning = NO;
-        self.appSceneVC.frameSyncSuppressed = NO;
-        self.appSceneVC.shouldSkipDebounceOnce = YES;
-
         if (self.snapSlot != 0 && !self.isMaximized) {
             self.view.frame = [self snapFrameForSlot:self.snapSlot];
         }
@@ -3543,41 +3402,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // Back to the floating small window: the frame from before it
 // snapped or maximized, or a default centred small window when
 // there is none.
-/// Where the small window stands: the frame from before it
-/// snapped or maximized, or the default centred one. Read
-/// the same inside the zoom cover (whose bounds are the
-/// screen's) as on the stage, so the shrink in the cover
-/// lands exactly where the stage placement then stands.
-- (CGRect)lc_smallWindowFrame {
-    CGRect frame = self.frameBeforeSnap;
-    if (CGRectIsEmpty(frame)) {
-        BOOL isLandscape = UIInterfaceOrientationIsLandscape(UIApp.statusBarOrientation);
-        CGSize size = isLandscape ? CGSizeMake(423, 320 + LCWindowTopStripHeight) : CGSizeMake(320, 423 + LCWindowTopStripHeight);
-        CGPoint center = self.view.superview ? self.view.superview.center : self.view.center;
-        frame = CGRectMake(center.x - size.width / 2, center.y - size.height / 2, size.width, size.height);
-        if (!isLandscape) {
-            frame.origin.x -= 2.7;
-            frame.origin.y -= 10.8;
-        }
-    }
-    return [self lc_clampedFloatingFrame:frame];
-}
-
 - (void)restoreSmallWindow {
+    // The menu's small window is the green dot's shrink by another
+    // name, and stands under the same hold from before the cover
+    // comes down or the frame moves (see maximizeWindow).
+    NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
     if (self.zoomSnapshotVC) {
-        // Shrink inside the cover to the small rect first;
-        // only then does the cover come down, unanimated,
-        // and this same method places the window on the
-        // stage at the frame it already stands in.
-        CGRect frame = [self lc_smallWindowFrame];
-        // snapSlot stays for the recursion's partner
-        // promotion; maximized goes now (see snapToSlot:).
-        self.isMaximized = NO;
         __weak typeof(self) weakSelf = self;
-        [self lc_shrinkInCoverToFrame:frame completion:^{
-            [weakSelf lc_dismissZoomAnimated:NO goesHome:NO completion:^{
-                [weakSelf restoreSmallWindow];
-            }];
+        [self lc_dismissZoomAnimated:NO goesHome:NO completion:^{
+            [weakSelf restoreSmallWindow];
         }];
         return;
     }
@@ -3593,22 +3426,32 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // screen (unless this window is only floating to make room
     // for another window snapping into its half).
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
-    BOOL wasMaximized = self.isMaximized || self.lc_shrunkInCover;
-    self.lc_shrunkInCover = NO;
+    BOOL wasMaximized = self.isMaximized;
     self.snapSlot = 0;
     self.isMaximized = NO;
     if (wasMaximized) {
         [self updateVerticalConstraints];
     }
-    CGRect frame = [self lc_smallWindowFrame];
+    CGRect frame = self.frameBeforeSnap;
+    if (CGRectIsEmpty(frame)) {
+        BOOL isLandscape = UIInterfaceOrientationIsLandscape(UIApp.statusBarOrientation);
+        CGSize size = isLandscape ? CGSizeMake(423, 320 + LCWindowTopStripHeight) : CGSizeMake(320, 423 + LCWindowTopStripHeight);
+        CGPoint center = self.view.superview ? self.view.superview.center : self.view.center;
+        frame = CGRectMake(center.x - size.width / 2, center.y - size.height / 2, size.width, size.height);
+        if (!isLandscape) {
+            // The same measured offset as a first-open
+            // small window (see setupDecoratedView).
+            frame.origin.x -= 2.7;
+            frame.origin.y -= 10.8;
+        }
+    }
+    frame = [self lc_clampedFloatingFrame:frame];
     [self.view.superview bringSubviewToFront:self.view];
     [self refreshSplitDivider];
     self.isWindowFrameTransitioning = YES;
-    // Official LiveContainer shape: animate the live
-    // frame and let the guest's size follow through the
-    // ordinary debounced sync. Telling it the final size
-    // up front and suppressing the rest left content and
-    // window disagreeing for the whole flight.
+    // The resize sync inside the animation, not debounced into it
+    // (see maximizeWindow).
+    self.appSceneVC.shouldSkipDebounceOnce = YES;
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.frame = frame;
         self.view.layer.borderWidth = 1;
@@ -3618,16 +3461,17 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self.view layoutIfNeeded];
         [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
-        // However the animation ended, the transition is
-        // over; the frame the animation left stands, with
-        // no unanimated rewrite over it.
+        // Unconditional: however the animation ended, the
+        // transition is over and the final frame stands.
         self.isWindowFrameTransitioning = NO;
+        self.view.frame = [self lc_clampedFloatingFrame:frame];
         [self updateLightsVisibility];
         [self updateOriginalFrame];
         __weak typeof(self) weakSelf = self;
         [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
+        [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
     }];
 }
 
@@ -3810,7 +3654,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         LCZoomSnapshotViewController *dead = self.zoomSnapshotVC;
         self.zoomSnapshotVC = nil;
         [dead dismissZoomAnimated:NO completion:nil]; // clears any stale cover item
-        [self lc_cleanupZoomGoesHome:YES forCover:dead caller:@"dead cover reopen"];
+        [self lc_cleanupZoomGoesHome:YES];
     }
     // Already on stage (a dock tap on a window nothing covered): the
     // presentation goes up under it unanimated, never replaying an entrance
@@ -3889,16 +3733,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// gesture gets cancelled. A hidden or empty scene keeps the last picture
 /// rather than replacing it with a blank.
 - (UIView *)lc_captureZoomSnapshot {
-    return [self lc_captureZoomSnapshotWithSwitcherClone:YES];
-}
-
-/// The same capture, with the switcher's clone optional: the
-/// genie minimize already takes its own picture of the window
-/// for the flight, and a second synchronous snapshot of the
-/// scene in the same turn only stood between the tap and the
-/// first frame — the cached picture above is what the card
-/// falls back to there.
-- (UIView *)lc_captureZoomSnapshotWithSwitcherClone:(BOOL)withSwitcherClone {
     UIView *scene = self.appSceneVC.view;
     if (!scene || self.view.hidden || scene.hidden
         || scene.bounds.size.width < 8 || scene.bounds.size.height < 8) {
@@ -3909,7 +3743,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         return self.lastZoomSnapshotView;
     }
     self.lastZoomSnapshotView = snapshot;
-    if (!withSwitcherClone) return snapshot;
     // The switcher's clone, of the scene itself at this same
     // instant (a snapshot of a snapshot view can come back empty),
     // never put in any hierarchy. Only a usable one replaces the
@@ -4080,102 +3913,52 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     return (other && other != self && other.zoomSnapshotVC) ? other : nil;
 }
 
-/// One diagnostic line per switch step, so a disappearance
-/// or reload on device can be read off the log instead of
-/// guessed at: where the window stands, whether it is
-/// hidden, in a window at all, and whether the scene
-/// delegate is still attached. No hold or pin answers a
-/// diff any more; this is how the next diff is attributed.
-- (void)lc_logSwitch:(NSString *)stage {
-    LCNavLogF(@"[LCNav] switch %@ frame=%@ hidden=%@ inWindow=%@ delegate=%@ cover=%@ maximized=%@ snap=%ld bundleId=%@",
-              stage, NSStringFromCGRect(self.view.frame),
-              self.view.hidden ? @"yes" : @"no",
-              self.view.window ? @"yes" : @"no",
-              self.appSceneVC.delegate ? @"set" : @"nil",
-              self.zoomSnapshotVC ? @"up" : @"none",
-              self.isMaximized ? @"yes" : @"no",
-              (long)self.snapSlot, self.appSceneVC.bundleId);
+/// The guest held in the foreground for the length of a swap. The
+/// one-shot pin this replaces was written after the damage and raced
+/// the hosting controller's own diff: a window changing parents,
+/// hiding, or waiting for the stage to come back under a dismissed
+/// cover earned a background diff whoever wrote last, and a playing
+/// video paused, then resumed when the pin landed. A hold opened
+/// before anything moves answers that diff inside its own update
+/// (UIKitHooks.m), so the guest is simply never told it left.
+/// Geometry still flows, so the resize itself — and any hitch the
+/// guest's own relayout makes of it — is untouched.
+- (NSUInteger)lc_beginSceneForegroundHold {
+    self.zoomForegroundHoldGeneration = LCSceneHoldForeground(self.appSceneVC.presenter.scene);
+    if (self.zoomForegroundHoldGeneration == 0) {
+        LCNavLogF(@"[LCNav] scene foreground hold: no scene yet bundleId=%@", self.appSceneVC.bundleId);
+    }
+    return self.zoomForegroundHoldGeneration;
 }
 
-/// Full screen to a small window or a half, the way that
-/// cannot vanish: the live window frame-animates to its
-/// target rect while it still stands inside the zoom cover
-/// (the snapshot picture under it hidden, the cover clear,
-/// the edge strips out), and only when that animation has
-/// landed does the caller take the cover down unanimated
-/// and place the window on the stage at the frame it
-/// already stands in. The old order — dismiss the cover,
-/// shield the gap with a snapshot, poll for the stage,
-/// place at once under the shield, pin the scene — is
-/// gone whole. Callers clear isMaximized before this, so
-/// settings syncs mid-shrink apply windowed insets and
-/// never reset the frame to the whole host.
-- (void)lc_shrinkInCoverToFrame:(CGRect)frame completion:(void (^)(void))completion {
-    LCZoomSnapshotViewController *cover = self.zoomSnapshotVC;
-    if (!cover || self.view.hidden || CGRectIsEmpty(frame)) {
-        // Hidden, there is nothing to animate, but the
-        // shrink still happened: land on the target frame
-        // and mark it, or the caller's recursion reads no
-        // shrink, finalizes the full-screen frame it still
-        // stands in, and the window bounces back maximized
-        // in size. The begin/landed pair stays in the log
-        // so this path is attributable like the animated one.
-        if (self.view.hidden && !CGRectIsEmpty(frame)) {
-            self.lc_shrunkInCover = YES;
-            self.view.frame = frame;
-            [self lc_logSwitch:@"shrink-in-cover begin"];
-            [self lc_logSwitch:@"shrink-in-cover landed"];
-        }
-        if (completion) completion();
-        return;
-    }
-    self.lc_shrunkInCover = YES;
-    [self lc_removeZoomEdgeStrips];
-    // The cover's layout fills its child to its bounds on
-    // every pass; without the override it reset this
-    // animation's frame to full screen inside the
-    // layoutIfNeeded below (the #146 landed-full log).
-    cover.childFrameOverride = frame;
-    self.view.autoresizingMask = UIViewAutoresizingNone;
-    cover.view.backgroundColor = UIColor.clearColor;
-    for (UIView *subview in cover.view.subviews) {
-        if (subview != self.view) subview.hidden = YES;
-    }
-    [self lc_logSwitch:@"shrink-in-cover begin"];
-    self.isWindowFrameTransitioning = YES;
-    // Official LiveContainer way: animate the live window
-    // frame 0.3s EaseInOut, updateSettings + layoutIfNeeded
-    // inside the animation, and let the guest's size
-    // follow through the ordinary debounced sync. No
-    // snapshot: a non-uniform snapshot transform stretches.
+/// The hold lifted a beat after the window stands where it is going,
+/// long enough for the hosting controller's last word on the move to
+/// have arrived and been answered. Only this generation: a newer
+/// swap or a trip home in the meantime keeps its own hold. If
+/// LiveContainer itself went to the background under the hold, the
+/// background diff the hold swallowed is written once, unheld, so
+/// the system's foreground diff on return still lands.
+- (void)lc_scheduleSceneForegroundHoldReleaseAfter:(NSTimeInterval)delay {
+    [self lc_scheduleSceneForegroundHoldReleaseGeneration:self.zoomForegroundHoldGeneration after:delay];
+}
+
+/// The same release, for a generation the caller took itself: a
+/// green-dot switch whose cover then opens a newer hold must not
+/// have its timer lift the cover's — this one simply finds its
+/// generation gone and does nothing, and a switch no cover follows
+/// (refused, Reduce Motion, a small window) is still released.
+- (void)lc_scheduleSceneForegroundHoldReleaseGeneration:(NSUInteger)generation after:(NSTimeInterval)delay {
+    if (generation == 0) return;
     __weak typeof(self) weakSelf = self;
-    [UIView animateWithDuration:0.3 delay:0
-                        options:UIViewAnimationOptionCurveEaseInOut
-                     animations:^{
-        self.view.frame = frame;
-        self.view.layer.borderWidth = 1;
-        self.view.layer.cornerRadius = LCWindowCornerRadius;
-        [self updateWindowCornerMask];
-        [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-            [weakSelf applyWindowedInsetsToSettings:settings];
-        }];
-        [self.view layoutIfNeeded];
-        [self layoutTrafficLightsAnimated:NO];
-    } completion:^(BOOL finished) {
-        self.isWindowFrameTransitioning = NO;
-        // Landed means landed: whatever layout did during
-        // the flight, the window stands at the target frame
-        // before the cover comes down and the recursion
-        // finalizes it -- never full screen under a
-        // not-maximized flag, lights in the status band and
-        // no edge door answering.
-        if (!CGRectEqualToRect(self.view.frame, frame)) {
-            self.view.frame = frame;
-            [self layoutTrafficLightsAnimated:NO];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        FBScene *scene = strongSelf.appSceneVC.presenter.scene;
+        if (!LCSceneReleaseForegroundHold(scene, generation)) return;
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
+            LCSceneWriteBackgroundOnce(scene);
         }
-        [self lc_logSwitch:finished ? @"shrink-in-cover landed" : @"shrink-in-cover interrupted"];
-        if (completion) completion();
-    }];
+    });
 }
 
 /// The scene controller out of this window whole, the shell
@@ -4274,7 +4057,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // (the dock passes it, then reopens in the same turn) went to
     // the FBScene itself, which parking never touched, under the
     // same background hold it always arrived under.
-    BOOL cleared = LCSceneClearBackgroundMark(self.appSceneVC.presenter.scene);
+    BOOL cleared = LCSceneClearHold(self.appSceneVC.presenter.scene);
     [self lc_unparkSceneVC];
     self.appSceneVC.view.hidden = NO;
     LCNavLogF(@"[LCNav] reopen: holdCleared=%@ shellHidden=%@ inWindow=%@ bundleId=%@",
@@ -4291,36 +4074,39 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// deactivates an app under the home gesture — foreground but
 /// inactive, so video and games pause on resigning active and resume
 /// on becoming active, which a full backgrounding does not promise.
-/// One write, no hold kept. Only when no real deactivation value
-/// was ever observed does the background mark stand in. The
-/// picture was captured before this, so what the system scales
-/// is the screen as the finger found it.
+/// Only when no real deactivation value was ever observed does the
+/// background hold stand in. The picture was captured before this,
+/// so what the system scales is the screen as the finger found it.
+/// This hold also supersedes the opening's foreground hold, whose
+/// release timer then finds its generation gone mid-gesture instead
+/// of lifting anything under the finger.
 - (void)lc_pauseGuestForZoomInteraction {
-    if (self.zoomPauseActive) return;
+    if (self.zoomPauseHoldGeneration || self.zoomPauseHoldIsBackground) return;
     FBScene *scene = self.appSceneVC.presenter.scene;
     if (!scene) return;
-    self.zoomPauseActive = YES;
-    if (!LCSceneWriteDeactivatedOnce(scene)) {
-        LCSceneMarkBackground(scene);
-        self.zoomPauseIsBackground = YES;
+    self.zoomPauseHoldGeneration = LCSceneHoldDeactivated(scene);
+    if (!self.zoomPauseHoldGeneration) {
+        LCSceneHoldBackground(scene);
+        self.zoomPauseHoldIsBackground = YES;
     }
-    [self lc_logSwitch:@"pause"];
 }
 
 /// The gesture sprang back (or the window is staying by another
-/// path): the pause flags come off and nothing is written —
-/// no resume pin. The live window standing back in front is
-/// the hosting controller's own activation to make, as
-/// upstream; the background fallback's mark is cleared so
-/// our own frame sync may write foreground again.
+/// path): the pause comes off and the guest is told it is in front
+/// and active in so many words — a merely unhidden scene may earn
+/// no diff of its own, and the pin writes only when the scene really
+/// stands deactivated or in the background.
 - (void)lc_resumeGuestAfterZoomInteraction {
-    if (!self.zoomPauseActive) return;
-    self.zoomPauseActive = NO;
-    if (self.zoomPauseIsBackground) {
-        self.zoomPauseIsBackground = NO;
-        LCSceneClearBackgroundMark(self.appSceneVC.presenter.scene);
+    FBScene *scene = self.appSceneVC.presenter.scene;
+    if (self.zoomPauseHoldIsBackground) {
+        self.zoomPauseHoldIsBackground = NO;
+        if (LCSceneClearHold(scene)) [self.appSceneVC lc_pinSceneForeground];
+    } else if (self.zoomPauseHoldGeneration) {
+        NSUInteger generation = self.zoomPauseHoldGeneration;
+        self.zoomPauseHoldGeneration = 0;
+        LCSceneReleaseForegroundHold(scene, generation);
+        [self.appSceneVC lc_pinSceneForeground];
     }
-    [self lc_logSwitch:@"resume"];
 }
 
 /// The cards are up and this window is going home under them:
@@ -4331,9 +4117,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_holdGuestBackgroundForSwitcher {
     FBScene *scene = self.appSceneVC.presenter.scene;
     if (!scene) return;
-    self.zoomPauseActive = YES;
-    self.zoomPauseIsBackground = YES;
-    LCSceneMarkBackground(scene);
+    self.zoomPauseHoldGeneration = 0;
+    self.zoomPauseHoldIsBackground = YES;
+    LCSceneHoldBackground(scene);
     LCNavLogF(@"[LCNav] guest sent home under cards: background written once, before the spring-back");
 }
 
@@ -4404,10 +4190,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // A close gesture started: the picture is retaken now, of exactly what is
     // on screen, and only then does the live scene step aside for it.
     vc.onInteractionBegan = ^{ [weakSelf lc_beginZoomInteraction]; };
-    // The swap stands at touch-down (onInteractionBegan); the
-    // guest pause rides the swipe's own began, so an edge tap
-    // that never swipes never pauses the guest.
-    vc.onInteractionSwipeBegan = ^{ [weakSelf lc_pauseGuestForZoomInteraction]; };
     vc.onInteractionTouchBegan = ^{ [weakSelf lc_prepareZoomInteraction]; };
     vc.onInteractionCancelled = ^{ [weakSelf lc_resumeLiveAfterZoomCancel]; };
     __weak LCZoomSnapshotViewController *weakVC = vc;
@@ -4415,7 +4197,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.zoomSnapshotVC != weakVC) return;
         strongSelf.zoomSnapshotVC = nil;
-        [strongSelf lc_cleanupZoomGoesHome:YES forCover:weakVC caller:@"onDismissed"];
+        [strongSelf lc_cleanupZoomGoesHome:YES];
     };
 
     vc.onPresented = ^{ [weakSelf lc_finishZoomPresentation:weakVC]; };
@@ -4444,10 +4226,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // the cover settles.
     BOOL liveSwap = !animated && !self.view.hidden;
     LCNavLogF(@"[LCNav] zoom open animated=%@ liveSwap=%@", animated ? @"yes" : @"no", liveSwap ? @"yes" : @"no");
-    // No foreground hold over the swap: a diff the move earns
-    // is the hosting controller's to answer, and lc_logSwitch
-    // plus the delegate's diff line say what it sent.
-    [self lc_logSwitch:@"zoom open"];
+    // Before anything that can earn a background diff — hiding,
+    // adopting into a controller in no window yet, the cover taking
+    // the stage out of the window, the adoption at the finish — and
+    // held until half a second after that finish stands the live
+    // window back in front.
+    [self lc_beginSceneForegroundHold];
     if (!liveSwap) {
         [self lc_hideSiblingsForZoom];
         self.view.hidden = YES;
@@ -4467,7 +4251,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // The cover refused (another landed first): tear this down and
         // simply show the window, never strand it adopted and hidden.
         self.zoomSnapshotVC = nil;
-        [self lc_cleanupZoomGoesHome:NO forCover:vc caller:@"present refused"];
+        [self lc_cleanupZoomGoesHome:NO];
+        [self lc_scheduleSceneForegroundHoldReleaseAfter:0.5];
         return;
     }
     if (liveSwap) {
@@ -4504,7 +4289,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
         strongSelf.zoomSnapshotVC = nil;
         [presented dismissZoomAnimated:NO completion:^{
-            [strongSelf lc_cleanupZoomGoesHome:NO forCover:presented caller:@"present timeout"];
+            [strongSelf lc_cleanupZoomGoesHome:NO];
+            [strongSelf lc_scheduleSceneForegroundHoldReleaseAfter:0.5];
         }];
     });
 }
@@ -4530,7 +4316,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.zoomPresenting = NO;
     if (self.zoomSnapshotVC != vc) {
         [self lc_restoreSiblingsAfterZoom];
-        [self lc_logSwitch:@"finish: cover superseded"];
+        [self lc_scheduleSceneForegroundHoldReleaseAfter:0.5];
         return;
     }
     // The adoption itself, every path, now that the cover is in
@@ -4553,12 +4339,44 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [vc notePresentationSettled];
     [self refreshSplitDivider];
     [[MultitaskDockManager shared] updateStatusBarFix];
-    // No prewarm timer after the entrance: a capture and a
-    // hierarchy scan 1.1s after every open, racing whatever
-    // switch the user made in between, cost more than the
-    // first swipe it warmed. Touch-down still captures and
-    // installs the picture before began.
-    [self lc_logSwitch:@"zoom finish"];
+    // The window stands full screen and live; the foreground hold
+    // covers the hosting controller's last word on the move, then goes.
+    [self lc_scheduleSceneForegroundHoldReleaseAfter:0.5];
+    // Prewarm, a beat on, with no finger anywhere: the remote-scene
+    // snapshot taken and installed hidden at the back, the pan cache
+    // and pinch targets asked for again. The first swipe after
+    // opening used to be the first to pay for all of it — a cold
+    // snapshot path at touch-down, a hierarchy swap inside the began
+    // the system anchors on, scans and logs around it — and it was
+    // the one that ran to the corner; later swipes, everything warm,
+    // behaved. Now the first swipe's path is the later ones' path:
+    // touch-down recaptures and re-installs hidden (the screen as
+    // the finger found it), began only unhides. What cannot be
+    // prewarmed is the system's own first dismissal anchor — a
+    // synthetic pinch would start a real dismissal — so that much
+    // stays the system's. Guarded whole: a gesture, a dismissal or
+    // another cover meanwhile and this does nothing.
+    __weak typeof(self) weakSelf = self;
+    __weak LCZoomSnapshotViewController *weakVC = vc;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        typeof(self) strongSelf = weakSelf;
+        LCZoomSnapshotViewController *cover = weakVC;
+        if (!strongSelf || !cover || strongSelf.zoomSnapshotVC != cover
+            || strongSelf.zoomPresenting || strongSelf.zoomInteractionInFlight
+            || strongSelf.view.hidden) return;
+        [cover prepareSnapshot:[strongSelf lc_captureZoomSnapshot]];
+        [cover prewarmInteraction];
+    });
+}
+
+/// The desktop icon back, but only this window's: another app's
+/// presentation may already have claimed the one hidden place.
+- (void)lc_clearZoomHiddenIconIfOwn {
+    LCZoomHiddenIconState *hidden = [LCZoomHiddenIconState shared];
+    if (self.appSceneVC.bundleId.length
+        && [hidden.bundleId isEqualToString:self.appSceneVC.bundleId]) {
+        hidden.bundleId = nil;
+    }
 }
 
 - (void)lc_hideSiblingsForZoom {
@@ -4625,11 +4443,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // updateSnapshot also shows the picture again, hidden while live.
     [self.zoomSnapshotVC updateSnapshot:fresh ? self.lastZoomSnapshotView
                                                : [self lc_captureZoomSnapshot]];
-    // The picture stands; the guest pause is not here: it rides
-    // the swipe's began (onInteractionSwipeBegan), so this swap
-    // at touch-down pauses nothing by itself. A spring-back
-    // resumes it, a dismissal leaves it paused for cleanup's
-    // background hold.
+    // The picture stands; the guest pauses under it (deactivated,
+    // as iOS does under the home gesture). A spring-back resumes it,
+    // a dismissal leaves it paused for cleanup's background hold.
+    [self lc_pauseGuestForZoomInteraction];
     // The strips stay in the container carrying the touch — hiding one
     // would cancel it — but their tint goes clear, so no band scales
     // along with the cover. Colour only; the touch is untouched.
@@ -4691,7 +4508,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_adoptIntoZoomPresentation {
     LCZoomSnapshotViewController *vc = self.zoomSnapshotVC;
     if (!vc) return;
-    vc.childFrameOverride = CGRectNull;
     if (self.parentViewController == vc) {
         // Already this cover's child; its view back inside it too if
         // anything took the view out on its own (an exit path removes
@@ -4703,7 +4519,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
         [vc.view bringSubviewToFront:self.view];
         self.appSceneVC.delegate = self;
-        [self lc_logSwitch:@"adopt (already child)"];
         return;
     }
     // Only a real stage is remembered as the stage. A window reopened
@@ -4730,12 +4545,11 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // of a retain cycle when a window really closes); this window never left
     // the stage, so it goes straight back.
     self.appSceneVC.delegate = self;
-    // No adopt pin: the reparenting's diff is the hosting
-    // controller's to settle, as upstream (which never
-    // reparents and never pins). The log line below plus
-    // the delegate's diff line attribute whatever it sends.
+    // No synchronous foreground pin here either: the foreground
+    // hold standing over the swap answers the background diff,
+    // and a pin written while the cover is not yet in a window
+    // is part of the 27.3.1 crash sequence.
     LCNavLogF(@"[LCNav] zoom swap adopted into cover, coverInWindow=%@", vc.view.window ? @"yes" : @"no");
-    [self lc_logSwitch:@"adopt"];
 }
 
 /// Out of whatever parent stands, in containment's one legal order --
@@ -4857,7 +4671,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion {
     LCZoomSnapshotViewController *vc = self.zoomSnapshotVC;
     if (!vc) {
-        if (goesHome) [self lc_cleanupZoomGoesHome:YES forCover:nil caller:@"dismiss, no cover"];
+        if (goesHome) [self lc_cleanupZoomGoesHome:YES];
         if (completion) completion();
         return;
     }
@@ -4872,50 +4686,124 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [vc updateSnapshot:[self lc_captureZoomSnapshot]];
         [self lc_hideSiblingsForZoom];
     }
-    [self lc_logSwitch:goesHome ? @"dismiss goesHome" : @"dismiss staying"];
-    if (!animated && !goesHome) {
-        // Staying — a small window, a half, picture in
-        // picture. A shrink already animated inside the
-        // cover to its target rect (lc_shrinkInCoverToFrame:);
-        // what is left is one unanimated turn: back on the
-        // stage at that same frame, the empty cover hidden
-        // and dismissed, then the caller's placement, which
-        // stands the window where it already is. No snapshot
-        // shield over the gap, no settle poll watching for
-        // the stage, no placement run early under a picture,
-        // no hold, no pin. Where the stage is out of the
-        // window under the full-screen cover, the window is
-        // placed on it hidden-by-absence and revealed whole
-        // when SwiftUI takes the cover down — at its small
-        // frame, never full screen and never gone.
-        [self lc_cleanupZoomGoesHome:NO forCover:vc caller:@"dismiss staying"];
-        vc.view.hidden = YES;
+    UIWindow *window = vc.view.window ?: self.view.window;
+    if (!animated && !goesHome && window) {
+        // Full screen to a small window, a half or picture in picture:
+        // the app never leaves, so nothing about this may look like
+        // leaving. The old path hid the live window, dismissed the
+        // cover and only cleaned up in a completion a runloop or more
+        // later — the guest out of the window and hidden across that
+        // gap, which UIKit answered with a background diff: a flash, a
+        // hitch, a playing video paused. Here the swap is one turn:
+        // the window is back on the stage, visible, before the cover is
+        // even asked to go, the scene is pinned foreground, and the
+        // caller's completion runs exactly once, from exactly one of
+        // the two branches below (the cover's own dismissal is handed
+        // no completion at all, so its onDismiss and its fallback have
+        // nothing to run twice). Cleanup cannot re-enter this: the
+        // snapshot controller was cleared above, so anything it calls
+        // that asks for a dismissal finds no presentation.
+        //
+        // The foreground hold opens before cleanup moves anything,
+        // because the same-turn swap alone did not stop the hosting
+        // controller answering the re-parenting (or the stage's
+        // absence) with a background diff — the video paused, then
+        // the pin resumed it. Under the hold that diff is answered
+        // inside its own update. It lifts about half a second after
+        // the caller's placement animation lands (the wrapper below:
+        // a small window or a half takes some 0.3s to get there),
+        // and the placement's first frame sync skips the resize
+        // debounce, so the guest is told its new size in the turn the
+        // frame starts moving instead of 50ms into the animation.
+        [self lc_beginSceneForegroundHold];
+        __weak typeof(self) weakDownSelf = self;
+        void (^placeAndRelease)(void) = ^{
+            typeof(self) strongSelf = weakDownSelf;
+            if (!strongSelf) {
+                if (completion) completion();
+                return;
+            }
+            strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
+            if (completion) completion();
+            [strongSelf lc_scheduleSceneForegroundHoldReleaseAfter:0.8];
+        };
+        UIView *host = [MultitaskDockManager shared].windowHostingView;
+        BOOL hostInWindow = host.window != nil;
+        LCNavLogF(@"[LCNav] zoom swap down hostInWindow=%@ viewHidden=%@",
+              hostInWindow ? @"yes" : @"no", self.view.hidden ? @"yes" : @"no");
+        if (hostInWindow) {
+            // The stage never left the window: the live window moves
+            // onto it in this turn, the now-empty cover is hidden so
+            // SwiftUI taking its time over the removal shows nothing,
+            // and the caller places the window at once.
+            [self lc_cleanupZoomGoesHome:NO];
+            vc.view.hidden = YES;
+            [vc dismissZoomAnimated:NO completion:nil];
+            [self.appSceneVC lc_pinSceneForeground];
+            placeAndRelease();
+            return;
+        }
+        // A full-screen cover took the presenter — stage and all — out
+        // of the window, so the stage only returns when SwiftUI takes
+        // the cover down. A picture of the window as it is this instant
+        // stands in the window for that gap (never a flash of desktop,
+        // never the cover's older picture), the live window is put back
+        // on the stage and pinned foreground in this same turn, and the
+        // shield comes down the moment the stage is in the window again.
+        UIView *shield = self.view.hidden ? nil : [self pictureOfWindow];
+        if (shield) {
+            if (self.view.superview) {
+                shield.frame = [self.view.superview convertRect:self.view.frame toView:window];
+            }
+            shield.userInteractionEnabled = NO;
+            [window addSubview:shield];
+        }
+        [self lc_cleanupZoomGoesHome:NO];
+        [self.appSceneVC lc_pinSceneForeground];
         [vc dismissZoomAnimated:NO completion:nil];
-        if (completion) completion();
-        [self lc_logSwitch:@"dismiss staying placed"];
+        [self lc_settleZoomSwapShield:shield host:host attemptsLeft:20 completion:placeAndRelease];
         return;
     }
-    // Going home: foreground off and hidden now, before
-    // the dismissal animation starts, not in cleanup
-    // after it. The picture was already updated above, so
-    // nothing on screen changes; the guest simply stops
-    // at the start of the shrink instead of playing
-    // through it and being backgrounded at the end, which
-    // is where the one-beat replay lived. Cleanup marks
-    // again before staging and writes the last word
-    // after it; both are no-ops unless a staging diff
-    // flipped the scene foreground again. No hook
-    // answers that diff — the re-writes in cleanup are
-    // the whole answer, in the same turn it lands.
-    LCSceneMarkBackground(self.appSceneVC.presenter.scene);
+    // Going home, or a down-swap with no window to swap in: the
+    // latter still never leaves, so it stands under the same hold
+    // until its placement has had its beat. Going home gets the
+    // background hold in cleanup, before the window is put back on
+    // the stage visible.
+    if (!goesHome) [self lc_beginSceneForegroundHold];
     self.view.hidden = YES;
-    self.appSceneVC.view.hidden = YES;
     __weak typeof(self) weakSelf = self;
     [vc dismissZoomAnimated:animated completion:^{
         typeof(self) strongSelf = weakSelf;
-        if (strongSelf) [strongSelf lc_cleanupZoomGoesHome:goesHome forCover:vc caller:@"dismiss goesHome completion"];
+        if (strongSelf) [strongSelf lc_cleanupZoomGoesHome:goesHome];
         if (completion) completion();
+        if (!goesHome) [strongSelf lc_scheduleSceneForegroundHoldReleaseAfter:0.8];
     }];
+}
+
+/// The stage coming back under a dismissed full-screen cover, watched a
+/// frame at a time: the snapshot shield comes down, the scene is pinned
+/// foreground again now that its view is really in the window, and the
+/// caller's completion runs — once, here or at the deadline, never
+/// wedged behind a stage that does not return.
+- (void)lc_settleZoomSwapShield:(UIView *)shield host:(UIView *)host attemptsLeft:(NSInteger)attemptsLeft completion:(void (^)(void))completion {
+    if (host.window || attemptsLeft <= 0) {
+        LCNavLogF(@"[LCNav] zoom swap settled hostInWindow=%@ attemptsLeft=%ld",
+              host.window ? @"yes" : @"no", (long)attemptsLeft);
+        [shield removeFromSuperview];
+        [self.appSceneVC lc_pinSceneForeground];
+        if (completion) completion();
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.016 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) {
+            [shield removeFromSuperview];
+            if (completion) completion();
+            return;
+        }
+        [strongSelf lc_settleZoomSwapShield:shield host:host attemptsLeft:attemptsLeft - 1 completion:completion];
+    });
 }
 
 /// Closes through the system: the picture shrinks into the icon, the same
@@ -4929,44 +4817,35 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// the host returns under the Home Screen. Going home also leaves the stage —
 /// process, state and the last snapshot kept, so tapping the icon again grows
 /// that picture back out.
-- (void)lc_cleanupZoomGoesHome:(BOOL)goesHome forCover:(LCZoomSnapshotViewController *)cover caller:(NSString *)caller {
-    // The cover this teardown belongs to is checked against
-    // the cover standing now: a different one standing means
-    // a newer presentation owns this window and this is an
-    // old dismissal reporting late (its completion block, an
-    // onDismiss, a timeout). Running it would tear the new
-    // presentation's window out of its snapshot, mark a
-    // reopened guest background and uncount a presentation
-    // still up; the new cover's own teardown does all of
-    // this, once. The same cover still standing is this
-    // teardown's own (a caller that did not clear it first)
-    // and is cleared here. No cover named and one standing
-    // is the old shape, treated as a newer cover.
-    if (self.zoomSnapshotVC && self.zoomSnapshotVC != cover) {
-        LCNavLogF(@"[LCNav] zoom cleanup skipped: newer cover owns the window caller=%@ goesHome=%@",
-                  caller, goesHome ? @"yes" : @"no");
-        [self lc_logSwitch:@"cleanup skipped"];
+- (void)lc_cleanupZoomGoesHome:(BOOL)goesHome {
+    // A newer cover owns this window: this teardown is an old
+    // dismissal reporting late (its completion block, an onDismiss, a
+    // timeout -- every caller clears zoomSnapshotVC before asking, so
+    // a cover standing here can only be a later one). Running it would
+    // tear the new presentation's window out of its snapshot, hold a
+    // reopened guest in the background and uncount a presentation
+    // still up; the new cover's own teardown does all of this, once.
+    // The caller's completion still runs where it was handed one.
+    if (self.zoomSnapshotVC) {
+        LCNavLogF(@"[LCNav] zoom cleanup skipped: a newer cover owns the window");
         return;
     }
-    if (self.zoomSnapshotVC == cover) self.zoomSnapshotVC = nil;
-    LCNavLogF(@"[LCNav] zoom cleanup caller=%@ goesHome=%@", caller, goesHome ? @"yes" : @"no");
     if (goesHome) {
         // Background before the stage, and held there. Cleanup puts
         // the window back in the host visible, restores its live
         // parts, and only then hides it — and hidden revokes no
         // appearance, so the guest's last word was foreground active
         // and its video played on at the Home Screen, after the pause
-        // The hold reads the
-        // scene as it stands and forces foreground off with the
+        // the dismissal itself had earned it. The hold reads the
+        // scene as it stands, forces foreground off with the
         // deactivation reasons the system was really last seen
-        // writing (never an invented bit); the staging below may
-        // still provoke a foreground diff, which the last-word
-        // write at cleanup's end answers. It stands until a
-        // reopen clears it. Edge swipe and
+        // writing (never an invented bit), and answers every
+        // foreground diff the staging below provokes inside its own
+        // update. It stands until a reopen clears it. Edge swipe and
         // the full-screen yellow dot both come through here; a small
         // window into the dock (hideInDock) does not, and keeps
         // playing exactly as it always has.
-        LCSceneMarkBackground(self.appSceneVC.presenter.scene);
+        LCSceneHoldBackground(self.appSceneVC.presenter.scene);
         // Hidden before the stage, window and scene alike: re-parenting
         // a visible window into the host is an appearance, and the
         // foreground diff it earns should never be provoked in the
@@ -4990,14 +4869,10 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // caller's small window or half) is stage placement, and the snapshot
     // controller this window was a child of is already gone.
     [self lc_returnToStageFromZoom];
-    // Re-staging is the step that can earn a foreground
-    // diff; answer it in this same turn, before the
-    // restore work below, not only at cleanup's end.
-    // The write checks first and sends nothing unless
-    // the scene really stands foreground again.
-    if (goesHome) LCSceneWriteBackgroundOnce(self.appSceneVC.presenter.scene);
     [self lc_restoreSiblingsAfterZoom];
     [self lc_removeZoomEdgeStrips];
+    [self.zoomSourceView removeFromSuperview];
+    self.zoomSourceView = nil;
     self.zoomPresenting = NO;
     self.zoomInteractionInFlight = NO;
     self.zoomFinishPending = NO;
@@ -5006,11 +4881,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // Staying (a small window, a half), no pause may outlive the
     // cover it was taken for.
     if (goesHome) {
-        self.zoomPauseActive = NO;
-        self.zoomPauseIsBackground = NO;
+        self.zoomPauseHoldGeneration = 0;
+        self.zoomPauseHoldIsBackground = NO;
     } else {
         [self lc_resumeGuestAfterZoomInteraction];
     }
+    [self lc_clearZoomHiddenIconIfOwn];
     if (self.zoomCountedInManager) {
         self.zoomCountedInManager = NO;
         MultitaskDockManager *dock = [MultitaskDockManager shared];
@@ -5031,16 +4907,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // The host back above the desktop, as on every open: the presentation
     // that covered it is gone.
     [[MultitaskDockManager shared] ensureWindowHostingViewOnStage];
+    // Last word, after all staging: any activating diff the
+    // re-staging provoked is answered by this one write. The
+    // still picture covered the beat in between.
+    if (goesHome) LCSceneWriteBackgroundOnce(self.appSceneVC.presenter.scene);
     [self refreshSplitDivider];
     [[MultitaskDockManager shared] updateStatusBarFix];
-    // Last word, after all staging including the divider
-    // and status-bar work above: any activating diff the
-    // re-staging provoked is answered by this write, in
-    // the same turn cleanup runs. The still picture
-    // covered the beat in between; without intercepting
-    // the scene that beat cannot be made zero, only
-    // kept inside this turn.
-    if (goesHome) LCSceneWriteBackgroundOnce(self.appSceneVC.presenter.scene);
     // No tap-outside scrim to re-sync here: the zc dock never raises one
     // (the window's own scrim is dropped with the window above).
 }
@@ -5057,14 +4929,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 #pragma mark - Close / minimize / maximize
 
 - (void)closeWindow {
-    // Once, from the first call: termination is only
-    // asked in lc_finishCloseWindow, after the cover
-    // dismissal, so without this a second close landing
-    // meanwhile (switcher kill, menu, status band) fell
-    // through to finish at once and terminated under the
-    // first teardown — the parent-mismatch shape.
-    if (_isAppTerminationRequested || self.lc_closeInFlight) return;
-    self.lc_closeInFlight = YES;
     // zContainer 2.0's red dot: the window fades out shrinking a
     // touch, full screen and small alike. A picture of it, in the
     // window on top of everything, does the fading while the real
@@ -5072,8 +4936,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // termination delayed behind an animation, no zoom teardown
     // raced, and the desktop is simply revealed as the picture
     // goes. Reduce Motion, or nothing to picture, closes plain.
-    if (!self.view.hidden && !UIAccessibilityIsReduceMotionEnabled()
-        && self.view.window && self.view.superview) {
+    if (!_isAppTerminationRequested && !self.view.hidden
+        && !UIAccessibilityIsReduceMotionEnabled() && self.view.window) {
         UIView *picture = [self pictureOfWindow];
         if (picture) {
             UIWindow *window = self.view.window;
@@ -5085,9 +4949,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                 picture.alpha = 0;
                 picture.transform = CGAffineTransformMakeScale(0.94, 0.94);
             } completion:^(BOOL finished) {
-                // The picture is retained by this block; the
-                // window it faded in may be gone by now.
-                if (picture.superview) [picture removeFromSuperview];
+                [picture removeFromSuperview];
             }];
         }
     }
@@ -5135,14 +4997,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // timing: the green dot before its desktop name goes with
     // the close itself, not whenever the process is heard from.
     [[MultitaskDockManager shared] refreshWindowVisibility];
-    if (!_appSceneVC) {
-        // No scene ever stood (its creation failed): the
-        // window still leaves whole, parent and view
-        // together, with nobody to terminate or report.
-        self.view.hidden = YES;
-        [[MultitaskDockManager shared] removeRunningApp:self.dataUUID];
-        [self lc_detachFromParentViewController];
-    } else if ([_appSceneVC isAppRunning]) {
+    if ([_appSceneVC isAppRunning]) {
         [_appSceneVC terminate];
     } else {
         [self appSceneVCAppDidExit:self.appSceneVC];
@@ -5176,9 +5031,23 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         return;
     }
     self.isOpeningIntoSplitSlot = NO;
-    // Where it is going, read before anything moves: the genie
-    // decision below is needed up here, because a genie trip
-    // skips the switcher clone in the capture that follows.
+    // The window's one cached picture, taken while it still shows: a
+    // full-screen window's cover captures its own on the way down
+    // (the branch above), but a small or split window, or a full
+    // screen with no cover up, used to hide with whatever picture an
+    // earlier zoom left, or none — and hidden, the guest cannot be
+    // pictured again. The app switcher's card is what reads it.
+    [self lc_captureZoomSnapshot];
+    // Minimizing one half: the other takes the whole screen until this
+    // window comes back to its half.
+    [self promoteSplitPartnerToFullScreenCanReturn:YES];
+    // zc's minimize: a picture of the window goes into the dock in its
+    // place, and the window itself hides at once, untouched — nothing that
+    // moves or resizes the window meanwhile can throw the animation off, and
+    // the app isn't scaled on the way.
+    [self.view.layer removeAllAnimations];
+    self.view.transform = CGAffineTransformIdentity;
+    self.view.alpha = 1;
     UIView *hostView = self.view.superview;
     CGRect icon = hostView ? [self lc_minimizeTargetRectInHost:hostView] : CGRectNull;
     // A floating small window whose icon plainly stands on
@@ -5204,27 +5073,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     BOOL genie = hostView && !self.isMaximized && !reduceMotion
         && !CGRectIsNull(icon)
         && ![MultitaskDockManager shared].isQuickBarEnabled;
-    // The window's one cached picture, taken while it still shows: a
-    // full-screen window's cover captures its own on the way down
-    // (the branch above), but a small or split window, or a full
-    // screen with no cover up, used to hide with whatever picture an
-    // earlier zoom left, or none — and hidden, the guest cannot be
-    // pictured again. The app switcher's card is what reads it. A
-    // genie trip takes its own picture for the flight below, so the
-    // capture's switcher clone is skipped there — one synchronous
-    // snapshot fewer between the tap and the first frame, and the
-    // cached picture stands for the card.
-    [self lc_captureZoomSnapshotWithSwitcherClone:!genie];
-    // Minimizing one half: the other takes the whole screen until this
-    // window comes back to its half.
-    [self promoteSplitPartnerToFullScreenCanReturn:YES];
-    // zc's minimize: a picture of the window goes into the dock in its
-    // place, and the window itself hides at once, untouched — nothing that
-    // moves or resizes the window meanwhile can throw the animation off, and
-    // the app isn't scaled on the way.
-    [self.view.layer removeAllAnimations];
-    self.view.transform = CGAffineTransformIdentity;
-    self.view.alpha = 1;
     // One snapshot picture either way -- the flyer's own. The genie
     // deforms that one quad (lc_animateGeniePicture:); it takes no
     // second capture, and nothing synchronous stands between the
@@ -5249,7 +5097,7 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // the dock keeps playing exactly as it always has, and a reopen
     // clears the hold (restoreFromDock, the open path).
     if (self.isMaximized) {
-        LCSceneMarkBackground(self.appSceneVC.presenter.scene);
+        LCSceneHoldBackground(self.appSceneVC.presenter.scene);
     }
     [self hideInDock];
     if (self.isMaximized) LCSceneWriteBackgroundOnce(self.appSceneVC.presenter.scene);
@@ -5809,54 +5657,31 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 // screen (a split window returns to its half, a small one to its
 // frame). The menu's 小窗 always lands on the small window.
 - (void)maximizeWindow {
-    // No foreground hold either way: the frame animation and
-    // the cover swap stand on their own, and a diff the move
-    // earns is the hosting controller's to settle.
+    // Held in the foreground from before anything moves, either
+    // way. This switch used to stand under no hold at all: growing,
+    // the first hold opened only in the cover swap after the frame
+    // animation had already landed, so whatever the hosting
+    // controller answered the resize, the corners and the safe-area
+    // change with — a deactivation, a background diff — reached the
+    // guest unanswered and a playing video paused, then resumed on
+    // the swap's pin. Shrinking with no cover up had no hold from
+    // end to end. With a cover up the dismissal and the recursive
+    // call below each open a newer generation over this one, which
+    // is why the releases name theirs. A hidden window is not
+    // woken: whatever is placing it, it is not on stage.
+    NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
     [self cancelLightsAutoDismiss];
     [self hideSnapPreview];
     [self dismissSplitPicker];
     self.isOpeningIntoSplitSlot = NO;
     [self.view layoutIfNeeded];
-    [self lc_logSwitch:@"maximizeWindow"];
-    if (self.lc_shrunkInCover && !self.isMaximized && !self.zoomSnapshotVC) {
-        // The shrink already animated inside the cover and
-        // the cover is down; this recursion only finalizes
-        // the state it landed in — it must not grow back.
-        self.lc_shrunkInCover = NO;
-        self.splitLinkagePartnerUUID = nil;
-        [self setLightsExpanded:NO animated:NO];
-        [self updateVerticalConstraints];
-        if (self.snapSlot == 0) {
-            self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
-            [self updateOriginalFrame];
-        } else {
-            self.view.frame = [self snapFrameForSlot:self.snapSlot];
-        }
-        self.resizeHandle.alpha = self.snapSlot != 0 ? 0 : 1;
-        [self updateWindowCornerMask];
-        [self layoutTrafficLightsAnimated:NO];
-        [self updateLightsVisibility];
-        [self refreshSplitDivider];
-        [[MultitaskDockManager shared] updateStatusBarFix];
-        [[MultitaskDockManager shared] publishWindowCoverRectsNow];
-        [self lc_logSwitch:@"maximizeWindow shrink finalized"];
-        return;
-    }
     if (self.isMaximized && self.zoomSnapshotVC) {
-        // The green dot out of full screen (and a promoted
-        // partner put back in its half, which comes through
-        // here): shrink inside the cover to the half or the
-        // floating frame first, then the cover down
-        // unanimated and the recursion above finalizes.
-        CGRect frame = self.snapSlot != 0
-            ? [self snapFrameForSlot:self.snapSlot]
-            : [self lc_floatingFrameFromOriginalFrame];
-        self.isMaximized = NO;
+        // The green dot out of full screen (and a promoted partner put back in
+        // its half, which comes through here): presentation down first, app
+        // still running, then the frame animation below from a clean stage.
         __weak typeof(self) weakSelf = self;
-        [self lc_shrinkInCoverToFrame:frame completion:^{
-            [weakSelf lc_dismissZoomAnimated:NO goesHome:NO completion:^{
-                [weakSelf maximizeWindow];
-            }];
+        [self lc_dismissZoomAnimated:NO goesHome:NO completion:^{
+            [weakSelf maximizeWindow];
         }];
         return;
     }
@@ -5878,11 +5703,18 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self refreshSplitDivider];
         __weak typeof(self) weakSelf = self;
         self.isWindowFrameTransitioning = YES;
-        // Official LiveContainer shape: live frame animated
-        // 0.3s EaseInOut, updateSettings + layoutIfNeeded
-        // inside the animation, guest size following
-        // through the ordinary debounced sync.
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        // The guest told its new size inside the animation, not 50ms
+        // into it. On the hosting-controller path the settings write
+        // below only sets the content view to the scene's old frame;
+        // the real resize is the layout callback's frame sync, and
+        // debounced it landed a twentieth of a second into a 0.3s
+        // animation as one unanimated jump of the whole guest —
+        // the visible hitch in the middle of every switch. Skipping
+        // the debounce once runs that sync from layoutIfNeeded
+        // inside the animation block, so the guest's frame animates
+        // with the window's.
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
             self.view.frame = newFrame;
             self.view.layer.borderWidth = 1;
             self.view.layer.cornerRadius = LCWindowCornerRadius;
@@ -5894,14 +5726,21 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [self.view layoutIfNeeded];
             [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
+            // Unconditional clear, and the settled frame
+            // written back over anything a settings sync
+            // tried to place mid-flight.
             self.isWindowFrameTransitioning = NO;
-            if (!self.isMaximized && self.snapSlot == 0) {
+            if (self.isMaximized) {
+                CGRect hostBounds = self.view.superview.bounds;
+                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
+            } else if (self.snapSlot == 0) {
+                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
                 [self updateOriginalFrame];
             }
             [self updateLightsVisibility];
             [self refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
-            [self lc_logSwitch:@"maximizeWindow shrink landed"];
+            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
         }];
     } else {
         if (self.isStashed) {
@@ -5913,59 +5752,58 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [self updateOriginalFrame];
         }
         self.isWindowFrameTransitioning = YES;
-        self.isMaximized = YES;
-        [self setLightsExpanded:NO animated:NO];
-        // One animation only: updateVerticalConstraints'
-        // own 0.3s, whose maximized branch writes the
-        // scene settings once and skips the debounce for
-        // the layout inside it (the official pairing).
-        // The outer animation that used to wrap it nested
-        // a second 0.3s inside itself and wrote the same
-        // maximized settings a second time, and with the
-        // debounce skip deleted the guest's resize landed
-        // 50ms into the flight as a jump — the pause.
-        // The chrome animates beside it, not around it;
-        // the transaction's completion is the landed
-        // moment the outer animation's used to be.
-        [self.view layoutIfNeeded];
+        // As shrinking above: the resize sync inside the animation,
+        // never a debounced jump 50ms into it.
         self.appSceneVC.shouldSkipDebounceOnce = YES;
-        __weak typeof(self) weakSelf = self;
-        [CATransaction begin];
-        [CATransaction setCompletionBlock:^{
-            typeof(self) strongSelf = weakSelf;
-            if (!strongSelf) return;
-            // A shrink that started mid-grow owns the
-            // transition flag and the landing now.
-            if (!strongSelf.isMaximized) return;
-            strongSelf.isWindowFrameTransitioning = NO;
-            [strongSelf updateLightsVisibility];
-            [strongSelf refreshSplitDivider];
-            [[MultitaskDockManager shared] updateStatusBarFix];
-            // Full screen however it was reached — green dot, a partner
-            // promoted, a split picker cancelled: the presentation and its
-            // edge swipes go up under the settled window, unanimated.
-            [strongSelf lc_syncZoomPresentationForFullScreen];
-            [strongSelf lc_logSwitch:@"maximizeWindow grow landed"];
-        }];
-        [self updateVerticalConstraints];
-        [self refreshSplitDivider];
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+            self.isMaximized = YES;
+            [self setLightsExpanded:NO animated:NO];
+            [self updateVerticalConstraints];
+            [self refreshSplitDivider];
+
             self.view.layer.borderWidth = 0;
             self.view.layer.cornerRadius = 0;
             self.resizeHandle.alpha = 0;
             [self updateWindowCornerMask];
+
+            __weak typeof(self) weakSelf = self;
+            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+                [weakSelf updateMaximizedFrameWithSettings:settings];
+            }];
+
+            [self.view layoutIfNeeded];
             [self layoutTrafficLightsAnimated:NO];
-        } completion:nil];
-        [CATransaction commit];
+        } completion:^(BOOL finished) {
+            // Unconditional clear, and the settled frame
+            // written back over anything a settings sync
+            // tried to place mid-flight.
+            self.isWindowFrameTransitioning = NO;
+            if (self.isMaximized) {
+                CGRect hostBounds = self.view.superview.bounds;
+                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
+            } else if (self.snapSlot == 0) {
+                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+                [self updateOriginalFrame];
+            }
+            [self updateLightsVisibility];
+            [self refreshSplitDivider];
+            [[MultitaskDockManager shared] updateStatusBarFix];
+            // Full screen however it was reached — green dot, a partner
+            // promoted, a split picker cancelled: the presentation and its
+            // edge swipes go up under the settled window, unanimated.
+            [self lc_syncZoomPresentationForFullScreen];
+            // A cover that went up opened its own generation and
+            // releases that; this timer then finds nothing of its
+            // own. No cover (refused, no icon, Reduce Motion) and
+            // this is the release.
+            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
+        }];
     }
 }
 
 #pragma mark - App scene delegate
 
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
-    // A stale scene controller reporting late must not
-    // tear down the window standing now.
-    if (vc && self.appSceneVC && vc != self.appSceneVC) return;
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
     if (self.zoomSnapshotVC) {
@@ -6003,8 +5841,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // life. If a zoom dismissal is still in flight, its
         // cleanup finds no superview and no cover parent and
         // returns without re-staging a dead window.
-        if (LCZoomPresentedWindow == self) LCZoomPresentedWindow = nil;
-        self.zoomStageParent = nil;
         [self lc_detachFromParentViewController];
         if ([hostView isKindOfClass:VirtualWindowsHostView.class]) {
             [(VirtualWindowsHostView *)hostView refreshSplitDivider];
@@ -6067,41 +5903,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // or split windows carry no background hold, so nothing on
     // stage changes. A reopen clears the hold before it shows the
     // window, and the frame syncs then.
-    NSUInteger deactivation = [baseSettings respondsToSelector:@selector(deactivationReasons)]
-        ? baseSettings.deactivationReasons : 0;
-    if (deactivation) {
-        LCSceneNoteDeactivationReasons(vc.presenter.scene, deactivation);
+    if ([baseSettings respondsToSelector:@selector(deactivationReasons)]) {
+        LCSceneNoteDeactivationReasons(vc.presenter.scene, baseSettings.deactivationReasons);
     }
-    BOOL diffForeground = ![baseSettings respondsToSelector:@selector(isForeground)]
-        || [baseSettings isForeground];
-    if (!diffForeground || deactivation || !self.view.window || !vc.delegate) {
-        // The switch diagnostic: a background/deactivated
-        // diff, or one arriving with no window or no
-        // delegate, is logged with the window's state and
-        // answered by nobody — no hold, no pin.
-        LCNavLogF(@"[LCNav] switch diff foreground=%@ deactivationReasons=%lu inWindow=%@ delegate=%@ hidden=%@ frame=%@ pause=%@ backgroundMarked=%@",
-                  diffForeground ? @"yes" : @"no", (unsigned long)deactivation,
-                  self.view.window ? @"yes" : @"no",
-                  vc.delegate ? @"set" : @"nil",
-                  self.view.hidden ? @"yes" : @"no",
-                  NSStringFromCGRect(self.view.frame),
-                  self.zoomPauseActive ? @"yes" : @"no",
-                  LCSceneIsBackgroundMarked(vc.presenter.scene) ? @"yes" : @"no");
-    }
-    if (LCSceneIsBackgroundMarked(vc.presenter.scene)) return;
+    if (LCSceneIsBackgroundHeld(vc.presenter.scene)) return;
     [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-        if ([settings respondsToSelector:@selector(setUserInterfaceStyle:)]) {
-            settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
-        }
-        if ([settings respondsToSelector:@selector(setInterfaceOrientation:)]) {
-            settings.interfaceOrientation = baseSettings.interfaceOrientation;
-        }
-        if ([settings respondsToSelector:@selector(setDeviceOrientation:)]) {
-            settings.deviceOrientation = baseSettings.deviceOrientation;
-        }
-        if ([settings respondsToSelector:@selector(setForeground:)]) {
-            settings.foreground = YES;
-        }
+        settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
+        settings.interfaceOrientation = baseSettings.interfaceOrientation;
+        settings.deviceOrientation = baseSettings.deviceOrientation;
+        settings.foreground = YES;
 
         if (self.isMaximized) {
             [self updateMaximizedFrameWithSettings:settings];
@@ -6110,16 +5920,12 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
         CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height);
 
-        if ([settings respondsToSelector:@selector(setFrame:)]) {
-            settings.frame = UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)
-                ? CGRectMake(0, 0, newFrame.size.height, newFrame.size.width)
-                : CGRectMake(0, 0, newFrame.size.width, newFrame.size.height);
+        if (UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
+            settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
+        } else {
+            settings.frame = CGRectMake(0, 0, newFrame.size.width, newFrame.size.height);
         }
     }];
-    // No delegate answer pin after the write-back: a
-    // deactivation diff a swap earns stands until the
-    // hosting controller's next word, exactly as upstream,
-    // and the diff line above is the record of it.
 }
 
 #pragma mark - Tap-outside scrim
@@ -6504,9 +6310,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
         self.dragOriginSlot = 0;
         self.dragSnapSlot = -1;
-        // The window stands somewhere new: desktop items
-        // under it must re-judge their long-press menus.
-        [[MultitaskDockManager shared] refreshWindowVisibility];
     } else if (sender.state == UIGestureRecognizerStateCancelled || sender.state == UIGestureRecognizerStateFailed) {
         self.dragTranslation = CGPointMake(self.dragTranslation.x + finger.x - self.dragLastFingerLocation.x,
                                            self.dragTranslation.y + finger.y - self.dragLastFingerLocation.y);
@@ -6518,7 +6321,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [self lc_settleFloatingWindowAfterDrag];
         self.dragOriginSlot = 0;
         self.dragSnapSlot = -1;
-        [[MultitaskDockManager shared] refreshWindowVisibility];
     }
 }
 
@@ -6623,7 +6425,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         || sender.state == UIGestureRecognizerStateCancelled
         || sender.state == UIGestureRecognizerStateFailed) {
         [self updateOriginalFrame];
-        [[MultitaskDockManager shared] refreshWindowVisibility];
         return;
     }
     if (sender.state != UIGestureRecognizerStateChanged) return;
@@ -6689,12 +6490,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self.view layoutIfNeeded];
     void (^changes)(void) = ^{
         if (self.isMaximized) {
-            // The official pairing, restored: the layout
-            // below tells the guest its full-screen size
-            // inside this animation, not debounced 50ms
-            // into it as one unanimated jump — the pause
-            // in every small-to-full-screen grow since the
-            // skip was deleted here and in maximizeWindow.
             self.appSceneVC.shouldSkipDebounceOnce = YES;
             __weak typeof(self) weakSelf = self;
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
@@ -6840,11 +6635,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // A maximized or snapped window keeps where it last floated.
     if (_isMaximized || self.snapSlot != 0 || self.isStashed) return;
     if (!self.view.superview || CGRectIsEmpty(self.view.superview.bounds)) return;
-    // A frame filling the host is not a floating frame,
-    // whatever the flags say mid-teardown: storing it made
-    // every later shrink target full screen.
-    if (self.view.frame.size.width >= self.view.superview.bounds.size.width - 1
-        && self.view.frame.size.height >= self.view.superview.bounds.size.height - 1) return;
     // Clamped first, then stored as travel ratios, so the
     // remembered frame is always one that fits on screen.
     self.originalFrame = [self lc_originalFrameForFloatingFrame:self.view.frame];

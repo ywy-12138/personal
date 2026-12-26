@@ -168,7 +168,7 @@ final class LCWindowSnapManager {
 
     private func windows() -> [DecoratedAppSceneViewController] {
         MultitaskDockManager.shared.apps.compactMap { app in
-            app.view?.lc_decoratedWindow
+            app.view?._viewDelegate() as? DecoratedAppSceneViewController
         }
     }
 
@@ -183,7 +183,7 @@ final class LCWindowSnapManager {
     private func frontmostWindow() -> DecoratedAppSceneViewController? {
         let host = MultitaskDockManager.shared.windowHostingView
         for subview in host.subviews.reversed() where !subview.isHidden {
-            if let window = subview.lc_decoratedWindow {
+            if let window = subview._viewDelegate() as? DecoratedAppSceneViewController {
                 return window
             }
         }

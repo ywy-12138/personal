@@ -46,7 +46,7 @@ enum MultitaskMode : Int {
         if #available(iOS 16.0, *) {
             if let app = MultitaskDockManager.shared.apps.first(where: { $0.appUUID == container }),
                let view = app.view,
-               let decoratedVC = view.lc_decoratedWindow {
+               let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController {
                 decoratedVC.closeWindow()
                 return true
             }
@@ -224,10 +224,12 @@ private struct SplitScreenPickerCell: View {
     let app: LCAppModel
     @State private var icon: UIImage?
     @Environment(\.colorScheme) private var colorScheme
-    // The colour scheme is the chosen appearance itself
-    // (SystemAppearance gives it to the scene as a trait), so
-    // it alone answers and refreshes the icon variant.
-    private var darkModeIcon: Bool { colorScheme == .dark }
+    @AppStorage(LCAppearance.defaultsKey, store: LCUtils.appGroupUserDefault)
+    private var appearanceModeRawValue = LCAppearanceMode.automatic.rawValue
+    private var darkModeIcon: Bool {
+        LCAppearance.isDarkIcon(modeRawValue: appearanceModeRawValue,
+                                systemIsDark: colorScheme == .dark)
+    }
 
     var body: some View {
         VStack(spacing: 6) {

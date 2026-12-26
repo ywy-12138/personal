@@ -96,8 +96,6 @@ struct HomeFolderCell: View {
     @Environment(HomeScreenModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
-    @State private var coverProbe = LCWindowCoverProbe()
-    @ObservedObject private var windowCover = LCWindowCoverState.shared
 
     /// The status dots (HomeIconDots): before a 1x1 folder's name,
     /// and centred under each place of a larger tile. Read in the
@@ -138,17 +136,12 @@ struct HomeFolderCell: View {
             // wrapper rebuilt the folder's glass on entering edit mode and
             // made its edges flash. Menu items are empty while editing.
             .environment(\.colorScheme, .dark)
-            .background { LCWindowCoverProbeView(probe: coverProbe) }
             .contextMenu {
-                if (windowCover.rects.count < 0 || !coverProbe.isCoveredByVisibleWindow || model.isMenuDragging || model.keepsClosingMenuActions),
-                   !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
+                if !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
                     HomeIconMenu(item: item, app: nil)
                 }
             }
             .homeChosenColorScheme()
-            .allowsHitTesting(windowCover.rects.count < 0
-                || !coverProbe.isCoveredByVisibleWindow
-                || model.isMenuDragging || model.keepsClosingMenuActions)
             // A folder can be carried straight out of its long-press menu, as
             // an app icon can; the Home Screen's drop delegate drives the
             // lifted folder copy.
@@ -167,30 +160,18 @@ struct HomeFolderCell: View {
             // drag gesture, so touching them isn't taken for a drag.
             .overlay(alignment: .topLeading) {
                 if model.isEditing && !isLifted {
-                    // No appearance transition of its own: the
-                    // handle only follows the tile's jiggle
-                    // (homeJiggle below wraps the whole cell),
-                    // never grows or shakes on its own clock.
                     HomeWidgetResizeHandle(size: shown, cornerRadius: radius) { finger, _ in
                         model.folderResizeChanged(item, finger: finger)
                     } onEnd: {
                         model.folderResizeEnded(item)
                     }
+                    .transition(HomeWidgetResizeHandle.transition(size: shown, cornerRadius: radius))
                     // A folder's badge takes it apart, so it's always there
-                    // in edit mode, as a small folder's is — held
-                    // for the menu hand-back exactly as an app
-                    // icon's badge is (HomeIconCell): shown as
-                    // edit mode starts it sat under the system
-                    // platter still morphing back over the tile,
-                    // covered first and out after. It fades in
-                    // on the hand-back instead.
-                    if model.jiggleRamp(for: item) != .held {
-                        HomeMinusBadge(title: model.title(of: item), action: requestRemoval)
-                            .position(x: badgeInset, y: badgeInset)
-                    }
+                    // in edit mode, as a small folder's is.
+                    HomeMinusBadge(title: model.title(of: item), action: requestRemoval)
+                        .position(x: badgeInset, y: badgeInset)
                 }
             }
-            .animation(HomeDesign.modeChange, value: model.jiggleRamp(for: item) == .held)
             // Past the largest shape the stretch deforms the whole tile with
             // its corner handle and minus badge, pinned to the top leading
             // corner, so the handle travels with the pulled corner instead of
