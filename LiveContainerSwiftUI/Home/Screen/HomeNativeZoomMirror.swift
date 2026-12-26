@@ -216,7 +216,7 @@ enum HomeCrossPageClose {
     /// container, not under the cover, and its source is the
     /// real icon, so the system knows it lives on the other page
     /// and finishes its dismissal there. The switcher learned
-    /// this first, but its quarantine only truly isolates with
+    /// this first, but its cover hiding only truly isolates with
     /// cards standing; this close has its own, bounded one
     /// (`HomeCrossPageCloneIsolation`), and neither touches the
     /// other.
@@ -354,7 +354,7 @@ enum HomeCrossPageClose {
 
 /// The system's zoom clone, kept off the glass for one
 /// cross-page close — this close's own isolation, deliberately
-/// not the switcher's quarantine reused: that one is wound
+/// not the switcher's cover hiding reused: that one is wound
 /// through the cards' still, dimming share, shrink guard and
 /// teardown softener, and only truly isolates while a switcher
 /// controller stands, which a cross-page close never has.
@@ -484,7 +484,7 @@ private final class HomeCrossPageCloneIsolation: NSObject {
         let shared = ancestors(of: cover).first { rootChain.contains(ObjectIdentifier($0)) }
         let stage = shared ?? window
         container = stage
-        let exempt = HomeWallpaperLayer.quarantineExemptViews
+        let exempt = HomeWallpaperLayer.coverHidingExemptViews
         func sweep(_ stage: UIView, sparing spared: UIView?) {
             for sub in stage.subviews {
                 if sub === picture { continue }

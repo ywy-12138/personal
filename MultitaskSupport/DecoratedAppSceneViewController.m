@@ -4122,21 +4122,6 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
 }
 
-/// The cards are up and this window is going home under them:
-/// background written once now, before the spring-back, and
-/// again as cleanup's last word. The card picture covers the
-/// screen; a beat of audio is the accepted cost of not
-/// intercepting the scene.
-- (void)lc_holdGuestBackgroundForSwitcher {
-    FBScene *scene = self.appSceneVC.presenter.scene;
-    if (!scene) return;
-    self.zoomPauseHoldGeneration = 0;
-    self.zoomPauseHoldIsBackground = YES;
-    [self lc_bumpSceneGeneration];
-    [self.appSceneVC lc_sendSceneHome];
-    LCNavLogF(@"[LCNav] guest sent home under cards: background written once, before the spring-back");
-}
-
 /// Presents a snapshot of this window through the system's zoom transition. The
 /// system does all of the animating — the curve, the spring, the interactive
 /// dismissal — out of and back into the icon, exactly as it does for the
@@ -4683,6 +4668,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// window — a small window, a half, picture in picture — from the completion,
 /// with the presentation, strips and source already gone.
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion {
+    // Going home writes the background here, in the home
+    // path itself, before any dismissal or spring-back can
+    // reactivate the guest under the cards.
+    if (goesHome && !animated && self.appSceneVC.presenter.scene) {
+        self.zoomPauseHoldGeneration = 0;
+        self.zoomPauseHoldIsBackground = YES;
+        [self lc_bumpSceneGeneration];
+        [self.appSceneVC lc_sendSceneHome];
+    }
     LCZoomSnapshotViewController *vc = self.zoomSnapshotVC;
     if (!vc) {
         if (goesHome) [self lc_cleanupZoomGoesHome:YES];

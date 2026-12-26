@@ -54,7 +54,6 @@ API_AVAILABLE(ios(16.0))
 /// background hold now, before the driver is cancelled, so the
 /// spring-back's activation is suppressed instead of replaying
 /// the guest under the cards.
-- (void)lc_holdGuestBackgroundForSwitcher;
 /// The container the window's app runs in.
 @property(nonatomic, readonly) NSString *dataUUID;
 /// Which half of the screen the window is snapped to: 0 floating,

@@ -262,7 +262,6 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// swipe is handed back whole.
     private var switcherTeardownPending = false
     private var switcherDecorated: DecoratedAppSceneViewController?
-    private var switcherTeardownDeadline: DispatchWorkItem?
 
     /// A close gesture has begun: capture the scene as it is right now, hand it
     /// to `updateSnapshot`, then hide the live scene (not the whole window —
@@ -487,9 +486,8 @@ final class LCZoomSnapshotViewController: UIViewController {
         // this returns): the pause becomes the background hold,
         // so the spring-back's activation cannot replay the
         // guest under the forming card.
-        decorated.lc_holdGuestBackgroundForSwitcher()
-        HomeAppSwitcher.quarantineCover(coverAncestor.viewIfLoaded)
-        LCNavLog("[LCNav] guest hold: cards up, picture=%@ cover quarantined; waiting for the spring-back to settle",
+        HomeAppSwitcher.hideCoverUnderCards(coverAncestor.viewIfLoaded)
+        LCNavLog("[LCNav] guest hold: cards up, picture=%@ cover hidden; waiting for the spring-back to settle",
                  cardPicture != nil ? "copied" : "MISSING")
         awaitSwitcherTeardown(decorated: decorated)
         return true
@@ -530,7 +528,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         // in the guard above and the cover hides in this same
         // turn, so nothing visible moves; the spring-back and
         // the teardown are then appearances of an empty shell.
-        decorated.lc_holdGuestBackgroundForSwitcher()
         coverAncestor.viewIfLoaded?.isHidden = true
         HomeCrossPageClose.animate(picture: picture, from: rect, in: window,
                                    hidingCover: coverAncestor.viewIfLoaded)
@@ -543,20 +540,10 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// system's own signals, as zContainer's Settings zoom uses
     /// (`onDismiss` for a close, the appearance report and the
     /// transition coordinator's completion for a spring-back).
-    /// No polling: whichever signal lands first tears the cover
-    /// down under the cards, and one deadline stands behind them
-    /// for a transition that never reports, so the cards never
-    /// stand over a cover nobody can reach.
+    /// No polling and no deadline: whichever system signal
+    /// lands first tears the cover down under the cards.
     private func awaitSwitcherTeardown(decorated: DecoratedAppSceneViewController) {
         switcherDecorated = decorated
-        let deadline = DispatchWorkItem { [weak self] in
-            guard let self, self.switcherTeardownPending,
-                  let decorated = self.switcherDecorated else { return }
-            LCNavLog("[LCNav] guest hold teardown: deadline, no system signal")
-            self.tearDownUnderSwitcher(decorated: decorated)
-        }
-        switcherTeardownDeadline = deadline
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: deadline)
         // The coordinator for the dismissal the driver is about
         // to cancel may not exist on this turn; ask once on the
         // next, and let its completion own the spring-back.
@@ -588,8 +575,6 @@ final class LCZoomSnapshotViewController: UIViewController {
     private func tearDownUnderSwitcher(decorated: DecoratedAppSceneViewController) {
         guard switcherDecorated === decorated else { return }
         switcherDecorated = nil
-        switcherTeardownDeadline?.cancel()
-        switcherTeardownDeadline = nil
         let live = {
             LCNavLog("[LCNav] guest hold teardown done; cards live")
             HomeAppSwitcher.enableInteraction()
