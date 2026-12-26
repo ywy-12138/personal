@@ -121,6 +121,7 @@ final class HomeRouter {
     private func acceptMainWindow(_ scene: UIWindowScene?) -> Bool {
         defer {
             sharedModel.mainWindowOpened = true
+            NotificationCenter.default.post(name: NSNotification.MainWindowOpened, object: nil)
         }
         if !SharedModel.isPhone, let scene, let mainScene = MainWindow.scene, mainScene === scene {
             return false

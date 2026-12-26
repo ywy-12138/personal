@@ -1359,6 +1359,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         && !self.view.layer.animationKeys.count) {
         [self layoutTrafficLightsAnimated:NO];
     }
+    if (self.snapSlot != 0 && !self.view.hidden) {
+        [self refreshSplitDivider];
+    }
     [self lc_layoutZoomEdgeStrips];
     // Rotation needs no re-anchoring: SwiftUI's zoom source is the real
     // icon, wherever the desktop puts it now.
@@ -1691,7 +1694,15 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lightsCapsuleLongPressed:(UILongPressGestureRecognizer *)sender {
     if (sender.state != UIGestureRecognizerStateBegan) return;
     UIWindow *window = self.lightsView.window;
-    if (self.lightsMenuUp || self.lightsMenuButton || !window) return;
+    if (self.lightsMenuUp || !window) return;
+    if (self.lightsMenuButton) {
+        // A presentation the system declined reported neither
+        // callback; its clear anchor is taken back here, at
+        // the next press, instead of on a delayed look.
+        [self lowerLightsCapsuleFromMenuWithAnimator:nil];
+        [self.lightsMenuButton removeFromSuperview];
+        self.lightsMenuButton = nil;
+    }
     // The controls must not shrink on the first-open timer in
     // the beat between the press and the menu standing.
     [self cancelLightsAutoDismiss];
@@ -1813,19 +1824,8 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // primary action is the menu, set above.
     [button performPrimaryAction];
     // A presentation the system declined reports neither
-    // callback, and a clear button left standing would refuse
-    // every later long press (the guard above). One delayed
-    // look per menu, not a timer: a menu that came up, or came
-    // up and already went, is left alone.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf || strongSelf.lightsMenuButton != button || strongSelf.lightsMenuUp) return;
-        LCNavLogF(@"[LCNav] lights menu: control menu never displayed, anchor taken back");
-        [strongSelf lowerLightsCapsuleFromMenuWithAnimator:nil];
-        strongSelf.lightsMenuButton = nil;
-        [button removeFromSuperview];
-    });
+    // callback; the clear anchor is taken back at the next
+    // long press (above), no delayed look.
 }
 
 
@@ -3081,13 +3081,9 @@ static __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self lc_clearSceneHoldForReopen];
     if (self.snapSlot == 0) return;
     [self restoreSplitLinkagePartnerToSlot:3 - self.snapSlot];
-    // This window is still hidden while it grows back in, so
-    // the divider cannot see the pair yet; refresh it once the
-    // entrance has landed.
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [weakSelf refreshSplitDivider];
-    });
+    // The divider refreshes from layout (viewDidLayoutSubviews
+    // below and the host's own pass) once this window shows
+    // again; no delayed refresh.
 }
 
 + (BOOL)hasSplitPairInHostView:(UIView *)hostView {

@@ -34,6 +34,8 @@ extension NSNotification {
     static let MultitaskRunningAppsChanged = Notification.Name("MultitaskRunningAppsChanged")
     /// Posted to ask a window to close itself, for the dock's close button.
     static let MultitaskCloseWindowRequested = Notification.Name("MultitaskCloseWindowRequested")
+    /// Posted when the main window is accepted.
+    static let MainWindowOpened = Notification.Name("LCMainWindowOpened")
 }
 
 /// Which half of the split screen a window goes into.

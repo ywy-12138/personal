@@ -207,22 +207,24 @@ struct MultitaskAppWindow: View {
                     requestSceneDestruction(isManual: true)
                 }
                 .buttonStyle(.bordered)
-            }.onAppear {
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSNotification.MainWindowOpened)) { _ in
+                // The main scene is up; this first-scene stand-in
+                // can close now, on the callback, not a timer.
+                if appInfo == nil {
+                    requestSceneDestruction()
+                }
+            }
+            .onAppear {
                 // appInfo == nil indicates this is the first scene opened in this launch. We don't want this so we open lc's main scene and close this view
-                // however lc's main view may already be starting in another scene so we wait a bit before opening the main view
-                // also we have to keep the view open for a little bit otherwise lc will be killed by iOS
+                // however lc's main view may already be starting in another scene; if it is not
+                // open yet, asking for it now is safe (a second main scene is refused there),
+                // and the MainWindowOpened callback above closes this view once it lands.
                 if appInfo == nil {
                     if DataManager.shared.model.mainWindowOpened {
                         requestSceneDestruction()
                     } else {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                            if !DataManager.shared.model.mainWindowOpened {
-                                openWindow(id: "Main")
-                            }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                requestSceneDestruction()
-                            }
-                        }
+                        openWindow(id: "Main")
                     }
                 }
             }

@@ -15,6 +15,7 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, strong) AVPictureInPictureVideoCallViewController *pipVideoCallViewController;
 @property(nonatomic, strong) AVPictureInPictureController *pipController;
 @property(nonatomic) AppSceneViewController* displayingVC;
+@property(nonatomic) AppSceneViewController* pendingVC;
 @end
 
 
@@ -52,34 +53,35 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)startPiPWithVC:(AppSceneViewController*)vc {
-    [self.pipController stopPictureInPicture];
-    if(self.displayingVC) {
+    if (self.pipController.isPictureInPictureActive) {
+        // The old PiP stops first; the delegate's didStop
+        // starts this one, no timed wait.
+        self.pendingVC = vc;
+        [self.pipController stopPictureInPicture];
+        return;
+    }
+    if (self.displayingVC) {
         [self.displayingDecoratedVC unminimizeWindowPiP];
         [self pictureInPictureControllerDidStopPictureInPicture:self.pipController];
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([self.pipController isPictureInPictureActive] * 0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        self.displayingVC = vc;
-        self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
-        self.pipVideoCallViewController.preferredContentSize = vc.view.bounds.size;
-        if(vc.usesHostingControllerAPI) {
-            self.pipVideoCallContentView = [[UIView alloc] initWithFrame:self.pipVideoCallViewController.view.bounds];
-            //self.pipVideoCallContentView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            self.pipVideoCallContentView.layer.anchorPoint = CGPointMake(0, 0);
-            self.pipVideoCallContentView.layer.position = CGPointMake(0, 0);
-            [self.pipVideoCallViewController.view addSubview:self.pipVideoCallContentView];
-        } else {
-            self.pipVideoCallContentView = vc.contentView;
-        }
-        AVPictureInPictureControllerContentSource* contentSource =  [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:vc.view contentViewController:self.pipVideoCallViewController];
-        self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:contentSource];
-        self.pipController.canStartPictureInPictureAutomaticallyFromInline = YES;
-        self.pipController.delegate = self;
-        [self.pipController setValue:@1 forKey:@"controlsStyle"];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self.pipController startPictureInPicture];
-        });
-    });
-
+    self.displayingVC = vc;
+    self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
+    self.pipVideoCallViewController.preferredContentSize = vc.view.bounds.size;
+    if (vc.usesHostingControllerAPI) {
+        self.pipVideoCallContentView = [[UIView alloc] initWithFrame:self.pipVideoCallViewController.view.bounds];
+        self.pipVideoCallContentView.layer.anchorPoint = CGPointMake(0, 0);
+        self.pipVideoCallContentView.layer.position = CGPointMake(0, 0);
+        [self.pipVideoCallViewController.view addSubview:self.pipVideoCallContentView];
+    } else {
+        self.pipVideoCallContentView = vc.contentView;
+    }
+    AVPictureInPictureControllerContentSource* contentSource = [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:vc.view contentViewController:self.pipVideoCallViewController];
+    self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:contentSource];
+    self.pipController.canStartPictureInPictureAutomaticallyFromInline = YES;
+    self.pipController.delegate = self;
+    [self.pipController setValue:@1 forKey:@"controlsStyle"];
+    [self.pipVideoCallViewController.view layoutIfNeeded];
+    [self.pipController startPictureInPicture];
 }
 
 - (void)stopPiP {
@@ -128,10 +130,17 @@ static PiPManager* sharedInstance = nil;
         self.pipController = nil;
         self.pipVideoCallViewController = nil;
     }
+    if (self.pendingVC) {
+        AppSceneViewController* pending = self.pendingVC;
+        self.pendingVC = nil;
+        self.displayingVC = nil;
+        [self startPiPWithVC:pending];
+    }
     // FIXME: HostingController path causes a tiny flicker during transition to and from PiP.
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController failedToStartPictureInPictureWithError:(NSError *)error {
+    self.pendingVC = nil;
     NSLog(@"%@", error.description);
 }
 
