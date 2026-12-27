@@ -398,14 +398,10 @@
     if (self.snapSlot == 0 && !self.isMaximized) {
         self.frameBeforeSnap = self.view.frame;
     }
-    BOOL wasMaximized = self.isMaximized;
     self.snapSlot = slot;
     self.isMaximized = NO;
     self.view.hidden = NO;
     self.view.alpha = 1;
-    if (wasMaximized) {
-        [self updateVerticalConstraints];
-    }
     [self.view.superview bringSubviewToFront:self.view];
     CGRect frame = [self snapFrameForSlot:slot];
     self.isWindowFrameTransitioning = YES;
@@ -415,12 +411,19 @@
         self.view.layer.cornerRadius = LCWindowCornerRadius;
         self.resizeHandle.alpha = 0;
         [self updateWindowCornerMask];
+        self.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsZero;
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
         [self.view layoutIfNeeded];
         [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
         self.isWindowFrameTransitioning = NO;
         if (self.snapSlot != 0 && !self.isMaximized) {
-            self.view.frame = [self snapFrameForSlot:self.snapSlot];
+            CGRect settledFrame = [self snapFrameForSlot:self.snapSlot];
+            if (!CGRectEqualToRect(settledFrame, self.view.frame)) {
+                self.view.frame = settledFrame;
+                self.appSceneVC.shouldSkipDebounceOnce = YES;
+                [self.view layoutIfNeeded];
+            }
         }
         [self updateLightsVisibility];
         // Now the frame is final, the safe area it covers is
@@ -571,12 +574,8 @@
     // screen (unless this window is only floating to make room
     // for another window snapping into its half).
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
-    BOOL wasMaximized = self.isMaximized;
     self.snapSlot = 0;
     self.isMaximized = NO;
-    if (wasMaximized) {
-        [self updateVerticalConstraints];
-    }
     CGRect frame = self.frameBeforeSnap;
     if (CGRectIsEmpty(frame)) {
         BOOL isLandscape = UIInterfaceOrientationIsLandscape(UIApp.statusBarOrientation);
@@ -602,13 +601,24 @@
         self.view.layer.cornerRadius = LCWindowCornerRadius;
         self.resizeHandle.alpha = 1;
         [self updateWindowCornerMask];
+        self.appSceneVC.additionalSafeAreaInsets =
+            UIEdgeInsetsMake(LCWindowTopStripHeight, 0, 0, 0);
+        // The guest told its new size inside the animation:
+        // without this the layout sync debounced 50ms into
+        // it and the guest jumped mid-shrink.
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
         [self.view layoutIfNeeded];
         [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
         // Unconditional: however the animation ended, the
         // transition is over and the final frame stands.
         self.isWindowFrameTransitioning = NO;
-        self.view.frame = [self lc_clampedFloatingFrame:frame];
+        CGRect settledFrame = [self lc_clampedFloatingFrame:frame];
+        if (!CGRectEqualToRect(settledFrame, self.view.frame)) {
+            self.view.frame = settledFrame;
+            self.appSceneVC.shouldSkipDebounceOnce = YES;
+            [self.view layoutIfNeeded];
+        }
         [self updateLightsVisibility];
         [self updateOriginalFrame];
         __weak typeof(self) weakSelf = self;

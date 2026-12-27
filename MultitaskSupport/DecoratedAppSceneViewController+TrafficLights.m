@@ -111,6 +111,30 @@
             && otherGestureRecognizer == self.lightsMenuLongPress);
 }
 
+/// The strip and the capsule own their ground. SwiftUI installs
+/// the desktop icons' context-menu recognizers on a common
+/// ancestor of the desktop and the window host, so a stationary
+/// press on the strip was offered to the icon underneath as
+/// well as to the strip, and simultaneity let the icon's menu
+/// win after its half second even though hit-testing had given
+/// the touch to the window. A long press elsewhere therefore
+/// waits for the strip's drag (which begins on touch-down) or
+/// the capsule's menu press to fail; either beginning fails it.
+/// The window-level touch observer is exempt: it only reports
+/// the touch so other windows' controls can shrink.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    if (gestureRecognizer != self.topStripGesture
+        && gestureRecognizer != self.lightsMenuLongPress) {
+        return NO;
+    }
+    if (otherGestureRecognizer == self.topStripGesture
+        || otherGestureRecognizer == self.lightsMenuLongPress
+        || [otherGestureRecognizer.view isKindOfClass:UIWindow.class]) {
+        return NO;
+    }
+    return [otherGestureRecognizer isKindOfClass:UILongPressGestureRecognizer.class];
+}
+
 /// How far the capsule grows for its menu, by state.
 - (CGFloat)lightsMenuLiftScale {
     return self.lightsExpanded ? LCLightsMenuLiftScaleExpanded : LCLightsMenuLiftScaleClosed;

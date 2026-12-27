@@ -751,7 +751,6 @@
     [self dismissSplitPicker];
     self.isOpeningIntoSplitSlot = NO;
     NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
-    self.appSceneVC.shouldSkipDebounceOnce = YES;
     [self.view layoutIfNeeded];
     if (self.isMaximized && self.zoomSnapshotVC) {
         // The green dot out of full screen (and a promoted partner put back in
@@ -777,7 +776,6 @@
         } else {
             newFrame = [self lc_floatingFrameFromOriginalFrame];
         }
-        [self updateVerticalConstraints];
         [self refreshSplitDivider];
         self.isWindowFrameTransitioning = YES;
         // The guest told its new size inside the animation, not 50ms
@@ -800,15 +798,30 @@
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
                 [weakShrinkSelf applyWindowedInsetsToSettings:settings];
             }];
+            self.appSceneVC.additionalSafeAreaInsets =
+                UIEdgeInsetsMake(self.snapSlot == 0 ? LCWindowTopStripHeight : 0, 0, 0, 0);
+            // Armed here, at the new size: armed before the
+            // settling layout above, that layout consumed it at
+            // the old size and this sync debounced 50ms into
+            // the animation as one unanimated guest jump.
+            self.appSceneVC.shouldSkipDebounceOnce = YES;
             [self.view layoutIfNeeded];
             [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
             self.isWindowFrameTransitioning = NO;
+            CGRect settledFrame = self.view.frame;
             if (self.isMaximized) {
                 CGRect hostBounds = self.view.superview.bounds;
-                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
+                if (!CGRectIsEmpty(hostBounds)) settledFrame = hostBounds;
             } else if (self.snapSlot == 0) {
-                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+                settledFrame = [self lc_clampedFloatingFrame:self.view.frame];
+            }
+            if (!CGRectEqualToRect(settledFrame, self.view.frame)) {
+                self.view.frame = settledFrame;
+                self.appSceneVC.shouldSkipDebounceOnce = YES;
+                [self.view layoutIfNeeded];
+            }
+            if (!self.isMaximized && self.snapSlot == 0) {
                 [self updateOriginalFrame];
             }
             [self updateLightsVisibility];
@@ -832,7 +845,6 @@
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.isMaximized = YES;
             [self setLightsExpanded:NO animated:NO];
-            [self updateVerticalConstraints];
             [self refreshSplitDivider];
 
             self.view.layer.borderWidth = 0;
@@ -842,6 +854,8 @@
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
                 [weakGrowSelf updateMaximizedFrameWithSettings:settings];
             }];
+            self.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsZero;
+            self.appSceneVC.shouldSkipDebounceOnce = YES;
             [self.view layoutIfNeeded];
             [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
@@ -849,11 +863,19 @@
             // written back over anything a settings sync
             // tried to place mid-flight.
             self.isWindowFrameTransitioning = NO;
+            CGRect settledFrame = self.view.frame;
             if (self.isMaximized) {
                 CGRect hostBounds = self.view.superview.bounds;
-                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
+                if (!CGRectIsEmpty(hostBounds)) settledFrame = hostBounds;
             } else if (self.snapSlot == 0) {
-                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+                settledFrame = [self lc_clampedFloatingFrame:self.view.frame];
+            }
+            if (!CGRectEqualToRect(settledFrame, self.view.frame)) {
+                self.view.frame = settledFrame;
+                self.appSceneVC.shouldSkipDebounceOnce = YES;
+                [self.view layoutIfNeeded];
+            }
+            if (!self.isMaximized && self.snapSlot == 0) {
                 [self updateOriginalFrame];
             }
             [self updateLightsVisibility];
