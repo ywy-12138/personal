@@ -730,86 +730,149 @@
 }
 
 /// One switch between full screen and the small or split
-/// window, either way. The travel rides on the window's
-/// transform, not its frame: writing the final frame inside
-/// the animation told the guest its final size at once, and
-/// the insets, corner radii and safe-area writes beside it
-/// each landed as their own scene diff, so the guest
-/// relaid out several times while the window was still
-/// travelling -- the stop-and-restart hitch growing, and
-/// the long stall shrinking. A transform is the
-/// compositor's alone: the guest keeps its starting size
-/// for the whole travel, scaled with the window, and is
-/// told the new size, insets and corners exactly once,
-/// when the frame lands. The chrome scales with the window
-/// for the same 0.3s and is laid out again at the landing.
+/// window, either way. A picture of the window makes the
+/// trip; the live window does not. Travelling live -- frame
+/// or transform -- scaled the remote guest scene and the
+/// glass capsule through the compositor every frame and
+/// still landed every heavy thing in one turn at the end:
+/// the final frame, the guest's one resize, the corner
+/// radii, the safe area, the chrome layout, and growing
+/// the zoom cover's synchronous snapshot on top. That turn
+/// was the stop-and-restart hitch growing, and shrinking
+/// paid the cover teardown before anything moved at all.
+/// Here the picture -- one snapshot layer, nothing live in
+/// it -- animates in the window while, in parallel under
+/// it, the cover comes down (shrinking), the live window
+/// is placed at its final frame hidden, and the guest is
+/// told its new size, insets and corners exactly once and
+/// relaid out where nobody sees it. The landing only
+/// unhides the live window and takes the picture away.
+/// The guest's picture stands still for the 0.3s trip, as
+/// it does in the genie; its process never pauses.
 - (void)lc_switchWindowToFrame:(CGRect)newFrame maximized:(BOOL)maximized holdGeneration:(NSUInteger)holdGeneration {
     CGRect startFrame = self.view.frame;
     if (CGRectIsEmpty(startFrame) || CGRectIsEmpty(newFrame)) return;
+    CGRect finalFrame = maximized ? newFrame
+        : (self.snapSlot == 0 ? [self lc_clampedFloatingFrame:newFrame] : newFrame);
+    UIView *picture = [self pictureOfWindow];
+    UIWindow *window = self.view.window;
+    if (!picture || !window || !self.view.superview) {
+        // Nothing to picture: place the window and tell the
+        // guest once, unanimated, rather than strand it.
+        self.isMaximized = maximized;
+        self.view.frame = finalFrame;
+        [self updateWindowCornerMask];
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
+        __weak typeof(self) weakSelf = self;
+        [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
+            if (maximized) {
+                [weakSelf updateMaximizedSafeAreaWithSettings:settings];
+            } else {
+                [weakSelf applyWindowedInsetsToSettings:settings];
+            }
+        }];
+        [self updateLightsVisibility];
+        [self refreshSplitDivider];
+        [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
+        if (maximized) [self lc_syncZoomPresentationForFullScreen];
+        return;
+    }
+    // The picture trips in window coordinates, above
+    // whichever hierarchy the live window is leaving --
+    // the stage growing, the zoom cover shrinking, whose
+    // dismissal under the picture must not take the
+    // picture with it.
+    CGRect pictureStart = [self.view.superview convertRect:startFrame toView:window];
+    CGRect pictureEnd = [self.view.superview convertRect:finalFrame toView:window];
+    picture.frame = pictureStart;
+    picture.subviews.firstObject.autoresizingMask =
+        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    picture.layer.shadowOpacity = 0;
+    [window addSubview:picture];
+
     self.isMaximized = maximized;
     [self setLightsExpanded:NO animated:NO];
-    [self refreshSplitDivider];
     self.isWindowFrameTransitioning = YES;
-    // Nothing grabs the window mid-travel: a drag beginning
-    // here would take over a transform that is not the
-    // frame, and a second switch would stack on the first.
     self.topStripGesture.enabled = NO;
     self.lightsView.userInteractionEnabled = NO;
     if (self.topStripView) {
         self.topStripView.hidden = maximized;
     }
-    CGFloat scaleX = newFrame.size.width / startFrame.size.width;
-    CGFloat scaleY = newFrame.size.height / startFrame.size.height;
-    CGPoint centerDelta = CGPointMake(CGRectGetMidX(newFrame) - CGRectGetMidX(startFrame),
-                                      CGRectGetMidY(newFrame) - CGRectGetMidY(startFrame));
-    CGAffineTransform travel = CGAffineTransformConcat(
-        CGAffineTransformMakeScale(scaleX, scaleY),
-        CGAffineTransformMakeTranslation(centerDelta.x, centerDelta.y));
+    self.view.hidden = YES;
+
     __weak typeof(self) weakSelf = self;
-    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-        self.view.transform = travel;
-        self.view.layer.borderWidth = maximized ? 0 : 1;
-        self.view.layer.cornerRadius = maximized ? 0 : LCWindowCornerRadius;
-        self.resizeHandle.alpha = (maximized || self.snapSlot != 0) ? 0 : 1;
+    [UIView animateWithDuration:0.3 delay:0
+                        options:UIViewAnimationOptionCurveEaseInOut
+                     animations:^{
+        picture.frame = pictureEnd;
+        picture.subviews.firstObject.layer.cornerRadius =
+            maximized ? 0 : LCWindowCornerRadius;
     } completion:^(BOOL finished) {
         typeof(self) strongSelf = weakSelf;
+        [picture removeFromSuperview];
         if (!strongSelf) return;
-        // Land: transform off, final frame on, and the one
-        // guest sync -- size, insets, corners, safe area --
-        // in this turn, not debounced behind it.
-        strongSelf.view.transform = CGAffineTransformIdentity;
-        strongSelf.view.frame = maximized ? newFrame
-            : (strongSelf.snapSlot == 0
-                   ? [strongSelf lc_clampedFloatingFrame:newFrame]
-                   : newFrame);
+        strongSelf.view.hidden = NO;
         strongSelf.isWindowFrameTransitioning = NO;
-        [strongSelf updateWindowCornerMask];
-        [strongSelf.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-            if (maximized) {
-                [weakSelf updateMaximizedFrameWithSettings:settings];
-            } else {
-                [weakSelf applyWindowedInsetsToSettings:settings];
-            }
-        }];
-        strongSelf.appSceneVC.additionalSafeAreaInsets =
-            UIEdgeInsetsMake(!maximized && strongSelf.snapSlot == 0
-                                 ? LCWindowTopStripHeight : 0, 0, 0, 0);
-        strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
-        [strongSelf.view layoutIfNeeded];
         strongSelf.topStripGesture.enabled = YES;
         strongSelf.lightsView.userInteractionEnabled = YES;
-        if (!maximized && strongSelf.snapSlot == 0) {
-            [strongSelf updateOriginalFrame];
-        }
         [strongSelf updateLightsVisibility];
         [strongSelf refreshSplitDivider];
         [[MultitaskDockManager shared] updateStatusBarFix];
         [strongSelf lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
         if (maximized) {
-            // Full screen however it was reached: the
-            // presentation and its edge swipes go up under
-            // the settled window, unanimated.
-            [strongSelf lc_syncZoomPresentationForFullScreen];
+            // The cover and its edge swipes go up under the
+            // settled window, a turn after the landing frame
+            // has presented: its synchronous snapshot must
+            // not sit in the landing turn itself.
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf lc_syncZoomPresentationForFullScreen];
+            });
+        }
+    }];
+
+    // Under the travelling picture, in the next turn so
+    // the animation is already committed to the render
+    // server: the cover down, the live window placed at
+    // its final frame, and the guest told once -- size,
+    // insets, corners, safe area in the one sync -- and
+    // relaid out hidden. None of it can hold a frame of
+    // the picture's trip.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        void (^placeLiveWindow)(void) = ^{
+            strongSelf.view.transform = CGAffineTransformIdentity;
+            strongSelf.view.frame = finalFrame;
+            strongSelf.view.layer.borderWidth = maximized ? 0 : 1;
+            strongSelf.view.layer.cornerRadius = maximized ? 0 : LCWindowCornerRadius;
+            strongSelf.resizeHandle.alpha = (maximized || strongSelf.snapSlot != 0) ? 0 : 1;
+            [strongSelf updateWindowCornerMask];
+            strongSelf.appSceneVC.additionalSafeAreaInsets =
+                UIEdgeInsetsMake(!maximized && strongSelf.snapSlot == 0
+                                     ? LCWindowTopStripHeight : 0, 0, 0, 0);
+            strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
+            [strongSelf.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
+                if (maximized) {
+                    [weakSelf updateMaximizedSafeAreaWithSettings:settings];
+                } else {
+                    [weakSelf applyWindowedInsetsToSettings:settings];
+                }
+            }];
+            [strongSelf.view layoutIfNeeded];
+            if (strongSelf.isWindowFrameTransitioning) {
+                strongSelf.view.hidden = YES;
+            }
+            if (!maximized && strongSelf.snapSlot == 0) {
+                [strongSelf updateOriginalFrame];
+            }
+        };
+        if (!maximized && strongSelf.zoomSnapshotVC) {
+            // Shrinking out of the cover: it comes down
+            // under the picture, and its completion places
+            // the live window on the stage it returned to.
+            [strongSelf lc_dismissZoomAnimated:NO goesHome:NO completion:placeLiveWindow];
+        } else {
+            placeLiveWindow();
         }
     }];
 }
@@ -836,17 +899,10 @@
     [self dismissSplitPicker];
     self.isOpeningIntoSplitSlot = NO;
     NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
-    [self.view layoutIfNeeded];
-    if (self.isMaximized && self.zoomSnapshotVC) {
-        // The green dot out of full screen (and a promoted partner put back in
-        // its half, which comes through here): presentation down first, app
-        // still running, then the frame animation below from a clean stage.
-        __weak typeof(self) weakSelf = self;
-        [self lc_dismissZoomAnimated:NO goesHome:NO completion:^{
-            [weakSelf maximizeWindow];
-        }];
-        return;
-    }
+    // The cover, when one stands, comes down inside the
+    // switch, under the travelling picture -- dismissing
+    // it here first paid the whole teardown, reparenting
+    // and SwiftUI removal included, before a frame moved.
     if (self.isMaximized) {
         // Leaving full screen by hand ends any promotion: the
         // window it was promoted for no longer restores it.
