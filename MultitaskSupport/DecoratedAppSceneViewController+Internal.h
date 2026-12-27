@@ -136,6 +136,19 @@ static const CGFloat LCLightsMenuLiftPeakShare = 0.40;
 static const CGFloat LCLightsMenuAnchorGap = 12;
 static const CGFloat LCLightsMenuAnchorHeight = 4;
 static const CGFloat LCWindowCornerRadius = 28;
+// Small window <-> full screen (and into/out of a half): one
+// clock for the frame and the corners. 0.30s ease-in-out read
+// slow on device not for its length alone -- ease-in-out spends
+// its first third barely moving, so the window answered the tap
+// late and then hurried. Ease-out at 0.24 starts at once and
+// settles into the landing: about 90% of the travel is done by
+// ~0.13s (against ~0.22s for the old curve), while the tail
+// still lands gently and nothing overshoots the screen edge or
+// the small frame. The guest resize sync, the foreground hold
+// and the cover swap around it are untouched -- those are what
+// keep a playing guest from pausing or flashing, and none of
+// them was the wait the hand felt.
+static const NSTimeInterval LCWindowTransitionDuration = 0.24;
 
 /// This screen's own corner radius, as iOS gives it (the same key the
 /// Home Screen's dock reads, HomeMetrics.systemDisplayCornerRadius),
@@ -153,6 +166,21 @@ static inline CGFloat LCDisplayCornerRadius(void) {
         }
     }
     return radius;
+}
+/// The corners a full-screen window stands with: the display's
+/// own, as a full-screen app's scene is given by iOS, never 0.
+/// Square was the sharp-cornered switch on device: growing, the
+/// radius interpolated 28 -> 0 against a frame still short of
+/// the glass, so four points stood out against the desktop the
+/// whole way; shrinking, it started square at full size. With
+/// the display radius as the target the corners round further
+/// as the window fills the glass and come back to the small
+/// window's 28 as it leaves, one interpolation with the frame.
+/// A display that reports no radius keeps the window's 28 --
+/// still never square mid-flight.
+static inline CGFloat LCMaximizedCornerRadius(void) {
+    CGFloat display = LCDisplayCornerRadius();
+    return display > 0 ? display : LCWindowCornerRadius;
 }
 // Tucking a floating window into the screen edge (Ncontainer side pull): past
 // half the window out of the safe area, or flung sideways, it tucks away
@@ -476,157 +504,14 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) UIInterfaceOrientation lc_guestDesiredOrientation;
 @property(nonatomic) BOOL lc_forcedHostLandscape;
 @property(nonatomic) NSTimeInterval lc_lastOrientationRequestTime;
-/// A close gesture has begun and not yet settled: the strip carrying it
-/// must not be hidden or shown under the finger, whatever the guest
-/// publishes meanwhile.
-@property(nonatomic) BOOL zoomInteractionInFlight;
-/// Host siblings (other windows, the split backdrop) hidden while the zoom
-/// picture is what the system is animating: the desktop shows around a
-/// growing or shrinking picture, and another window floating full-size over
-/// it is not the desktop the icon belongs to. Restored the moment the live window is
-/// back, or the presentation is gone.
-@property(nonatomic) NSArray<UIView *> *zoomHiddenSiblings;
-/// The Home Screen controller this window belongs to on the stage, remembered
-/// while the zoom snapshot controller is its parent instead (see
-/// lc_adoptIntoZoomPresentation). Weak: the root outlives every window.
-@property(nonatomic, weak) UIViewController *zoomStageParent;
-/// The generation of the foreground lifecycle hold standing over a
-/// swap, so its release timer can only
-/// ever lift its own hold — never a newer swap's, and never the
-/// background hold a trip home put in its place.
-@property(nonatomic) NSUInteger zoomForegroundHoldGeneration;
-/// The pause standing over a close gesture: a deactivated hold's
-/// generation, or the background fallback when no real deactivation
-/// value was ever observed. Lifted by a spring-back; a dismissal
-/// leaves it for cleanup's background hold to replace.
-@property(nonatomic) NSUInteger zoomPauseHoldGeneration;
-@property(nonatomic) BOOL zoomPauseHoldIsBackground;
-/// The entrance landed under a close gesture that interrupted it:
-/// the finish waits for the gesture to settle instead of showing
-/// the live scene under the finger.
-@property(nonatomic) BOOL zoomFinishPending;
-/// lc_onOpenSettled is declared in the public header;
-/// lc_reportOpenSettled:reason: calls it once, then clears it
-/// (a finish deferred under a close gesture tells it only
-/// when the finish itself runs; a dismissal or close in its
-/// place tells it standing NO instead).
-/// The transparent drag strip over the content's top edge.
-@property(nonatomic) UIView *topStripView;
-@property(nonatomic) UIGestureRecognizer *topStripGesture;
-/// The half this window was dragged out of, while a drag runs, so
-/// letting go over the other half swaps with its window.
-@property(nonatomic) NSInteger dragOriginSlot;
-/// The Darwin-notification registration for guest-app touches.
-@property(nonatomic) int guestTouchNotifyToken;
-@property(nonatomic) BOOL isListeningForGuestTouches;
-/// Whether the capsule's long-press menu is up: touches on it
-/// must not collapse the controls under it.
-@property(nonatomic) BOOL lightsMenuUp;
-/// The long press that opens the capsule's menu as a system
-/// control menu, wherever the capsule stands (see
-/// LCLightsMenuButton). The one recognition of the press:
-/// no plain interaction stands beside it any more.
-@property(nonatomic) UILongPressGestureRecognizer *lightsMenuLongPress;
-/// That menu's clear anchor strip, clear of the grown capsule
-/// for exactly as long as its menu is up, nil otherwise.
-@property(nonatomic) LCLightsMenuButton *lightsMenuButton;
-/// Whether the capsule stands grown for that menu (see
-/// liftLightsCapsuleForMenu). Layout reads it: a frame
-/// is never written or compared through the lift's transform.
-@property(nonatomic) BOOL lightsMenuLifted;
-/// Split-screen linkage: while this window fills the screen
-/// because its split partner closed, minimized or shrank to a
-/// small window, the partner's container — so the partner coming
-/// back (or snapping again) puts this window back in its half.
-/// Nil for a window maximized by hand, and when the partner
-/// closed for good.
-@property(nonatomic, copy) NSString *splitLinkagePartnerUUID;
-/// Set while another window takes this window's half and floats
-/// it to make room: the partner in the other half stays put
-/// instead of taking the whole screen.
-@property(nonatomic) BOOL suppressSplitLinkage;
-/// Opening straight into a half from the split-screen picker.
-/// The launch path centres every non-maximized window after
-/// creating it, which would pull this one out of its half to the
-/// middle of the screen and then snap it back; while this is set,
-/// layout puts the frame back in the half at once, so the
-/// entrance animation lands in the half directly.
-@property(nonatomic) BOOL isOpeningIntoSplitSlot;
-/// A floating-window drag is running: layout passes the
-/// drag itself triggers must not re-place the capsule on
-/// every move (it does not move with the window), so
-/// viewDidLayoutSubviews skips it until the drag ends.
-@property(nonatomic) BOOL isDraggingFloatingWindow;
-/// The drag's finger tracking, in the host's coordinates:
-/// where the finger last was, and the whole travel since
-/// the drag began. The travel rides on the view's
-/// transform while the drag runs (see moveWindow:) and is
-/// baked into the frame when it ends, so a move never
-/// writes the frame — no layout pass, no safe-area
-/// recompute, no scene-geometry sync per move.
-@property(nonatomic) CGPoint dragLastFingerLocation;
-@property(nonatomic) CGPoint dragTranslation;
-/// The drag's last move time and velocity, tracked here:
-/// the strip's gesture begins on touch-down (below), so
-/// it is no pan and reports no velocity of its own.
-@property(nonatomic) NSTimeInterval dragLastMoveTime;
-@property(nonatomic) CGPoint dragVelocity;
-/// The transform the window carried when the drag began
-/// (identity in every resting state), restored when the
-/// travel is baked into the frame at the drag's end.
-@property(nonatomic) CGAffineTransform dragBaseTransform;
-/// The snap half the drag last previewed (-1 before the
-/// first judgement), so a move inside one zone does not
-/// re-ask the preview to show or hide itself.
-@property(nonatomic) NSInteger dragSnapSlot;
-/// The capsule state layoutTrafficLightsAnimated: last
-/// laid out, so a layout pass that changes nothing the
-/// capsule depends on writes nothing (see there).
-@property(nonatomic) BOOL lastLightsLayoutExpanded;
-@property(nonatomic) BOOL hasLaidOutLights;
-/// A frame animation (restore / maximize either way /
-/// settings-driven windowed placement) is running: scene
-/// settings callbacks arriving mid-flight must not grab
-/// the frame back, so they apply insets only and the
-/// animation's completion writes the final frame.
-@property(nonatomic) BOOL isWindowFrameTransitioning;
-/// Where the resizing finger last was, in the host's
-/// coordinates, so each move applies its own delta.
-@property(nonatomic) CGPoint lastResizeLocation;
-- (UIButton *)trafficLightButtonWithColor:(UIColor *)color action:(SEL)action;
-- (void)trafficLightButtonTapped:(UIButton *)sender;
-- (void)trafficLightButtonPressed:(UIButton *)sender;
-- (void)trafficLightButtonReleased:(UIButton *)sender;
-- (void)clearTrafficLightPressHighlights;
-- (void)bounceTrafficLightAtIndex:(NSInteger)index;
-- (void)performTrafficLightActionAtIndex:(NSInteger)index;
-- (void)layoutTrafficLightsAnimated:(BOOL)animated;
-- (void)lc_layoutTrafficLightsAnimated:(BOOL)animated;
-- (void)setLightsExpanded:(BOOL)expanded animated:(BOOL)animated;
-- (void)updateLightsVisibility;
-- (void)dismissLights;
-- (void)scheduleLightsAutoDismissAfter:(NSTimeInterval)duration;
-- (void)cancelLightsAutoDismiss;
-- (CGRect)snapFrameForSlot:(NSInteger)slot;
-- (NSInteger)snapSlotForFingerLocation:(CGPoint)location;
-- (void)restoreSmallWindow;
-- (void)hideSnapPreview;
-- (void)lc_openFullScreenWithZoomAnimated:(BOOL)animated;
-- (void)lc_adoptIntoZoomPresentation;
-- (void)lc_returnToStageFromZoom;
-- (void)lc_detachFromParentViewController;
-- (UIViewController *)lc_viewControllerOwningView:(UIView *)view;
-- (UIViewController *)lc_stageViewControllerForHost:(UIView *)host;
-+ (NSArray<DecoratedAppSceneViewController *> *)lc_allWindows;
-- (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion;
-- (void)lc_cleanupZoomGoesHome:(BOOL)goesHome;
-- (void)lc_settleZoomSwapShield:(UIView *)shield host:(UIView *)host attemptsLeft:(NSInteger)attemptsLeft completion:(void (^)(void))completion;
-- (void)lc_syncZoomPresentationForFullScreen;
-/// A guest settings diff named the orientation it wants: full
-/// screen on a phone, turn the host to match (see
-/// lc_guestDesiredOrientation). Small and split windows never
-/// turn the host; their guest keeps the host's orientation.
-- (void)lc_noteGuestDesiredOrientation:(UIInterfaceOrientation)orientation;
+/// The Darwin registration for the guest's desired orientation (see
+/// LC_GUEST_ORIENTATION_STATE_NOTIFICATION_PREFIX), and whether that
+/// channel has ever spoken for this window: once it has, it outranks
+/// the scene settings diff, which only ever echoes the orientation
+/// the host already handed the guest.
+@property(nonatomic) int guestOrientationNotifyToken;
+@property(nonatomic) BOOL hasGuestOrientationNotifyToken;
+@property(nonatomic) BOOL hasGuestOrientationState;
 /// Full screen again (reopen, maximize landing, back from PiP):
 /// re-ask for the guest's standing landscape, if it has one.
 - (void)lc_reapplyGuestOrientationIfNeeded;

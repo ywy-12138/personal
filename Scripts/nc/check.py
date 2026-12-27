@@ -377,15 +377,6 @@ class Checker:
         lacking = [i for i in icons if not any(n.startswith(i) and n.endswith('.png') for n in names)]
         self.expect(icons and not lacking and 'CFBundleIconName' not in app_info,
                     f'icons {sorted(set(icons))} are loose PNGs', ', '.join(lacking))
-        # The icons Settings > Home Screen offers, which iOS finds by these names.
-        alternates = {}
-        for key in ('CFBundleIcons', 'CFBundleIcons~ipad'):
-            for name, entry in app_info.get(key, {}).get('CFBundleAlternateIcons', {}).items():
-                alternates.setdefault(name, []).extend(entry.get('CFBundleIconFiles', []))
-        missing = sorted({f for files in alternates.values() for f in files
-                          if not any(n.startswith(f) and n.endswith('.png') for n in names)})
-        self.expect(alternates and not missing, f'{len(alternates)} alternate icons are loose PNGs ({", ".join(sorted(alternates))})',
-                    ', '.join(missing))
         intents = os.path.join(self.app, 'PlugIns', 'LaunchAppExtension.appex', 'Metadata.appintents')
         if os.path.isdir(intents):
             try:

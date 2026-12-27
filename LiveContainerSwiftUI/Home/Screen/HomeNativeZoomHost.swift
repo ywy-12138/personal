@@ -104,7 +104,7 @@ struct HomeNativeZoomHost: UIViewRepresentable {
     /// The edge pause that opens the cards, for a screen that has
     /// a card to open them from (Settings/Sources on a phone);
     /// nil leaves the driver never dwelling, as before.
-    var onHold: ((CGFloat) -> Bool)? = nil
+    var onHold: ((CGFloat, LCEdgeSide?) -> Bool)? = nil
     var onHoldArmedMoved: ((CGFloat, CGRect?) -> Void)? = nil
     var onCrossPageClose: ((CGRect?) -> Bool)? = nil
     /// Who was presented and in which window, each time the host
@@ -183,7 +183,7 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         /// Kept in step with the representable's, and handed to
         /// the mirror at once: the driver may already stand, and
         /// its `holdSupported` follows this through the mirror.
-        var onHold: ((CGFloat) -> Bool)? {
+        var onHold: ((CGFloat, LCEdgeSide?) -> Bool)? {
             didSet { mirror.onEdgeInteractionHeld = onHold }
         }
         var onInstall: ((UIViewController?, UIWindow) -> Void)?

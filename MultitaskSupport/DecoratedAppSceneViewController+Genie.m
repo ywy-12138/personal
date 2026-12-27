@@ -838,10 +838,9 @@
         // from layoutIfNeeded inside the animation block, so the
         // guest's frame animates with the window's.
         self.appSceneVC.shouldSkipDebounceOnce = YES;
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        [UIView animateWithDuration:LCWindowTransitionDuration delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
             self.view.frame = newFrame;
             self.view.layer.borderWidth = 1;
-            self.view.layer.cornerRadius = LCWindowCornerRadius;
             self.resizeHandle.alpha = self.snapSlot != 0 ? 0 : 1;
             [self updateWindowCornerMask];
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
@@ -851,6 +850,13 @@
             [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
             self.isWindowFrameTransitioning = NO;
+            // The guest's own corner radii land with the frame:
+            // growing held them at the small window's while the
+            // layers interpolated (see updateWindowCornerMask),
+            // so this is the push that gives the scene the
+            // display corners; shrinking already pushed and
+            // this re-syncs the same values, pushing nothing.
+            [self updateWindowCornerMask];
             if (self.isMaximized) {
                 CGRect hostBounds = self.view.superview.bounds;
                 if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
@@ -876,13 +882,12 @@
         // As shrinking above: the resize sync inside the animation,
         // never a debounced jump 50ms into it.
         self.appSceneVC.shouldSkipDebounceOnce = YES;
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        [UIView animateWithDuration:LCWindowTransitionDuration delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
             self.isMaximized = YES;
             [self setLightsExpanded:NO animated:NO];
             [self updateVerticalConstraints];
             [self refreshSplitDivider];
             self.view.layer.borderWidth = 0;
-            self.view.layer.cornerRadius = 0;
             self.resizeHandle.alpha = 0;
             [self updateWindowCornerMask];
             __weak typeof(self) weakSelf = self;
@@ -893,6 +898,13 @@
             [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
             self.isWindowFrameTransitioning = NO;
+            // The guest's own corner radii land with the frame:
+            // growing held them at the small window's while the
+            // layers interpolated (see updateWindowCornerMask),
+            // so this is the push that gives the scene the
+            // display corners; shrinking already pushed and
+            // this re-syncs the same values, pushing nothing.
+            [self updateWindowCornerMask];
             if (self.isMaximized) {
                 CGRect hostBounds = self.view.superview.bounds;
                 if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;

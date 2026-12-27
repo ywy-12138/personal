@@ -63,7 +63,7 @@ final class HomeNativeZoomMirror {
     /// the driver never dwells at all, which is what `holdSupported`
     /// carries into it: the driver's own `onHold` closure is always
     /// installed, so its presence says nothing.
-    var onEdgeInteractionHeld: ((CGFloat) -> Bool)? {
+    var onEdgeInteractionHeld: ((CGFloat, LCEdgeSide?) -> Bool)? {
         didSet { driver?.holdSupported = onEdgeInteractionHeld != nil }
     }
     /// The pause is armed and the hand moved (or it just armed):
@@ -347,7 +347,7 @@ final class HomeNativeZoomMirror {
             self?.onEdgeTouchAbandoned?()
             self?.retryDeferredAttemptIfNeeded()
         }
-        gesture.onHold = { [weak self] scale in self?.onEdgeInteractionHeld?(scale) ?? false }
+        gesture.onHold = { [weak self] scale, edge in self?.onEdgeInteractionHeld?(scale, edge) ?? false }
         gesture.onHoldArmedMoved = { [weak self] scale, rect in self?.onEdgeHoldArmedMoved?(scale, rect) }
         gesture.onCrossPageClose = { [weak self] rect in self?.onEdgeCrossPageClose?(rect) ?? false }
         gesture.holdSupported = onEdgeInteractionHeld != nil

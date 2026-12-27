@@ -381,12 +381,22 @@
     @try {
         Class configurationClass = PrivClass(BSCornerRadiusConfiguration);
         if (!configurationClass) return;
-        settings.cornerRadiusConfiguration = [[configurationClass alloc] initWithTopLeft:self.sceneCornerRadiusTopLeft bottomLeft:self.sceneCornerRadiusBottomLeft bottomRight:self.sceneCornerRadiusBottomRight topRight:self.sceneCornerRadiusTopRight];
+        // The radii the guest was last pushed, not the
+        // stored target: mid-grow the target is the display
+        // corners, deferred to the landing, and a settings
+        // update carrying them early would cut the guest's
+        // corners out inside the still-small window.
+        BOOL pushed = self.hasPushedSceneCornerRadii;
+        settings.cornerRadiusConfiguration = [[configurationClass alloc]
+            initWithTopLeft:pushed ? self.pushedCornerRadiusTopLeft : self.sceneCornerRadiusTopLeft
+                 bottomLeft:pushed ? self.pushedCornerRadiusBottomLeft : self.sceneCornerRadiusBottomLeft
+                bottomRight:pushed ? self.pushedCornerRadiusBottomRight : self.sceneCornerRadiusBottomRight
+                   topRight:pushed ? self.pushedCornerRadiusTopRight : self.sceneCornerRadiusTopRight];
     } @catch (NSException *exception) {
     }
 }
 
-- (void)setSceneCornerRadiiTopLeft:(CGFloat)topLeft bottomLeft:(CGFloat)bottomLeft bottomRight:(CGFloat)bottomRight topRight:(CGFloat)topRight maskedCorners:(CACornerMask)maskedCorners layerCornerRadius:(CGFloat)layerCornerRadius {
+- (void)setSceneCornerRadiiTopLeft:(CGFloat)topLeft bottomLeft:(CGFloat)bottomLeft bottomRight:(CGFloat)bottomRight topRight:(CGFloat)topRight maskedCorners:(CACornerMask)maskedCorners layerCornerRadius:(CGFloat)layerCornerRadius pushToScene:(BOOL)pushToScene {
     self.sceneCornerRadiusTopLeft = topLeft;
     self.sceneCornerRadiusBottomLeft = bottomLeft;
     self.sceneCornerRadiusBottomRight = bottomRight;
@@ -394,6 +404,11 @@
     self.sceneMaskedCorners = maskedCorners;
     self.sceneLayerCornerRadius = layerCornerRadius;
     [self applySceneCornerLayers];
+    // Deferred (the growing window's flight): the layers
+    // above stand at the target and interpolate to it, the
+    // guest keeps its last pushed radii, and the landing's
+    // re-sync -- same values, push asked -- is the push.
+    if (!pushToScene) return;
     // Push a real change to the scene now — the hosting
     // path's settings updates never reach it (only the frame
     // is taken from them), so waiting for one would leave

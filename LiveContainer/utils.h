@@ -22,6 +22,17 @@
 #define LC_GUEST_NAV_STATE_ROOT 1
 #define LC_GUEST_NAV_STATE_CAN_GO_BACK 2
 
+/// The Darwin notification whose *state* a LiveProcess guest keeps up to
+/// date with the interface orientation it actually wants (a video player
+/// going landscape full screen, then back to portrait), followed by the
+/// folder name of its container. The guest is the only process that can
+/// see that ask: its hosted scene's settings diffs report the orientation
+/// the host already gave it, so a landscape ask never reached the host
+/// that way and the host never turned. State encoding: the desired
+/// UIInterfaceOrientation in the low byte (0 = unknown / no ask standing),
+/// the supported-orientation mask it was read from above it, for the log.
+#define LC_GUEST_ORIENTATION_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestOrientationState."
+
 const char **_CFGetProgname(void) __attribute__((weak_import));
 const char **_CFGetProcessPath(void) __attribute__((weak_import));
 int _NSGetExecutablePath(char* buf, uint32_t* bufsize);

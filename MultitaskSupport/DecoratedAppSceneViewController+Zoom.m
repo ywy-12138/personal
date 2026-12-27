@@ -1549,7 +1549,7 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         [self lc_cleanupZoomGoesHome:NO];
         [self.appSceneVC lc_pinSceneForeground];
         [vc dismissZoomAnimated:NO completion:nil];
-        [self lc_settleZoomSwapShield:shield host:host attemptsLeft:20 completion:placeAndRelease];
+        [self lc_settleZoomSwapShield:shield host:host deadline:CACurrentMediaTime() + 0.35 completion:placeAndRelease];
         return;
     }
     // Going home, or a down-swap with no window to swap in: the
@@ -1582,24 +1582,36 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 /// foreground again now that its view is really in the window, and the
 /// caller's completion runs — once, here or at the deadline, never
 /// wedged behind a stage that does not return.
-- (void)lc_settleZoomSwapShield:(UIView *)shield host:(UIView *)host attemptsLeft:(NSInteger)attemptsLeft completion:(void (^)(void))completion {
-    if (host.window || attemptsLeft <= 0) {
-        LCNavLogF(@"[LCNav] zoom swap settled hostInWindow=%@ attemptsLeft=%ld",
-              host.window ? @"yes" : @"no", (long)attemptsLeft);
+- (void)lc_settleZoomSwapShield:(UIView *)shield host:(UIView *)host deadline:(NSTimeInterval)deadline completion:(void (^)(void))completion {
+    if (host.window || CACurrentMediaTime() >= deadline) {
+        LCNavLogF(@"[LCNav] zoom swap settled hostInWindow=%@ deadlineIn=%.0fms",
+              host.window ? @"yes" : @"no",
+              MAX(0, (deadline - CACurrentMediaTime()) * 1000));
         [shield removeFromSuperview];
         [self.appSceneVC lc_pinSceneForeground];
         if (completion) completion();
         return;
     }
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.016 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    // Asked again next runloop turn, not 16ms later: the stage
+    // returns when SwiftUI takes the cover down, and a fixed
+    // frame-length sleep after that moment was dead time in
+    // front of the shrink animation -- up to a whole frame of
+    // the window standing still after everything was ready.
+    // Each turn yields the main queue whole, so the dismissal
+    // that returns the stage is never starved by the asking,
+    // and the common case lands a turn after the stage does.
+    // The bound is a deadline, not a turn count: turns can
+    // pass faster than frames, and the wait this replaces
+    // was 20 x 16ms of wall time.
+    dispatch_async(dispatch_get_main_queue(), ^{
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) {
             [shield removeFromSuperview];
             if (completion) completion();
             return;
         }
-        [strongSelf lc_settleZoomSwapShield:shield host:host attemptsLeft:attemptsLeft - 1 completion:completion];
+        [strongSelf lc_settleZoomSwapShield:shield host:host deadline:deadline completion:completion];
     });
 }
 
@@ -1702,7 +1714,7 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     self.view.transform = CGAffineTransformIdentity;
     if (goesHome) {
         self.view.hidden = YES;
-        self.view.layer.cornerRadius = self.isMaximized ? 0 : LCWindowCornerRadius;
+        self.view.layer.cornerRadius = self.isMaximized ? LCMaximizedCornerRadius() : LCWindowCornerRadius;
         [self setTapOutsideScrimVisible:NO];
         [self.view.superview sendSubviewToBack:self.view];
     } else {

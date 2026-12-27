@@ -134,8 +134,8 @@ Objects, logs and the staged app are kept in `build/nc/<name>/`.
   `sha256sum LaunchAppExtension/*.swift > Scripts/nc/gen/LaunchAppExtension/sources.sha256`.
 - `macho.py`: the small Mach-O reader the other scripts share.
 - `art/AppIcon.svg`: the app icon, drawn as a full-bleed square (iOS masks it).
-  `art/render-icon.sh` renders it into the asset catalog's icons (with the dark,
-  tinted and grey variants) and into `art/icon-preview.png`, the icon masked the
+  `art/render-icon.sh` renders it into the asset catalog's icons (with the dark
+  and tinted variants) and into `art/icon-preview.png`, the icon masked the
   way iOS shows it. The build resizes the asset catalog's icon into loose PNGs.
 
 ## Differences from an Xcode build

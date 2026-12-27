@@ -82,7 +82,6 @@ enum SettingsSearch {
                 "nc.settings.appearance.theme.light",
                 "nc.settings.appearance.theme.dark",
                 "nc.settings.appearance.homeButtonInApps",
-                "nc.settings.appIcon",
             ] + (SharedModel.isPhone ? [] : ["nc.settings.appearance.dockRecents"])
         case .wallpaper:
             [

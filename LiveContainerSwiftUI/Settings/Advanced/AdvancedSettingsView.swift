@@ -9,7 +9,8 @@ import UIKit
 /// Settings > Advanced: LiveContainer's power-user settings, with the pages
 /// it already had. Tweaks; the JIT enabler and the 32-bit
 /// emulator; Don't Sign New Apps; whether guest apps switch apps and open
-/// links without asking; the frame on icons made by Add to Home Screen; and
+/// links without asking; the sidebar over an app opened directly; the frame
+/// on icons made by Add to Home Screen; and
 /// the JIT-less diagnosis. Ncontainer's version sits at the bottom, and five
 /// taps on it add the Developer page.
 struct AdvancedSettingsView: View {
@@ -22,6 +23,11 @@ struct AdvancedSettingsView: View {
     @AppStorage("LCSwitchAppWithoutAsking", store: LCUtils.appGroupUserDefault) private var silentSwitchApp = false
     @AppStorage("LCOpenWebPageWithoutAsking", store: LCUtils.appGroupUserDefault) private var silentOpenWebPage = false
     @AppStorage("LCFrameShortcutIcons") private var frameShortcutIcons = false
+    // In Ncontainer's own defaults, not the app group's: only an app opened
+    // directly reads it (TweakLoader's LCHomeButtonController, as
+    // lcUserDefaults), the way LCShowHomeButtonInApps is read. A multitask
+    // window never shows the sidebar, so LiveProcess has no use for it.
+    @AppStorage("LCShowSidebarInApps") private var showsSidebarInApps = false
     @State private var navLogMessage: String?
 
     /// The JIT row's value, read from this page's own @AppStorage so choosing
@@ -116,6 +122,12 @@ struct AdvancedSettingsView: View {
                 Toggle("lc.settings.silentOpenWebPage".loc, isOn: $silentOpenWebPage)
             } footer: {
                 Text("lc.settings.silentOpenWebPageDesc".loc)
+            }
+
+            Section {
+                Toggle("nc.settings.advanced.sidebarInApps".loc, isOn: $showsSidebarInApps)
+            } footer: {
+                Text("nc.settings.advanced.sidebarInAppsFooter".loc)
             }
 
             Section {

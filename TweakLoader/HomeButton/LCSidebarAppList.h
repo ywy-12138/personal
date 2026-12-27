@@ -1,0 +1,51 @@
+@import UIKit;
+
+NS_ASSUME_NONNULL_BEGIN
+
+// One app Ncontainer has installed, as the sidebar over a running app shows
+// it. Read straight from the folders the apps live in, the way the share
+// extension reads them: this process is Ncontainer turned into the running
+// app, so it can still see Ncontainer's own Documents and the app group's
+// Ncontainer folder, and no host process is asked for anything.
+@interface LCSidebarApp : NSObject
+
+// The app bundle's folder name ("Foo.app"), which is what a launch names:
+// LCBootstrap and LCSharedUtils' launchToGuestAppWithURL: take it as the
+// bundle-name, not the bundle identifier.
+@property (nonatomic, readonly) NSString *relativeBundlePath;
+// The name under the icon, as LCAppInfo's displayName reads it.
+@property (nonatomic, readonly) NSString *displayName;
+// The app's default container folder (LCAppInfo.plist's LCDataUUID), or nil
+// when it has none yet. A launch names it so the app opens in the container
+// it always opens in.
+@property (nonatomic, readonly, nullable) NSString *containerFolderName;
+// Whether the app asks for Face ID / the passcode before it opens
+// (LCAppInfo.plist's isLocked). The sidebar asks before switching to it,
+// as handleLiveContainerLaunch does for a launch link.
+@property (nonatomic, readonly) BOOL isLocked;
+// Whether this is the app running now, which the sidebar marks and does
+// not switch to.
+@property (nonatomic, readonly) BOOL isCurrentApp;
+// The icon the host last drew for the app (LCAppIconLight/Dark.png in its
+// bundle), or an icon file from the bundle itself, or nil when neither is
+// there and the sidebar draws the name's first letter instead. Loaded when
+// the list is read, off the main thread.
+@property (nonatomic, readonly, nullable) UIImage *icon;
+
+@end
+
+@interface LCSidebarAppList : NSObject
+
+// Every installed app the sidebar may show, most recently opened first and
+// the rest by name: the private apps in Documents/Applications and the
+// shared ones in the app group's Ncontainer/Applications, a private app
+// winning over a shared one with the same folder name, as findBundleWith-
+// BundleId: looks. Hidden apps are left out entirely: the desktop keeps
+// them behind authentication, and a strip over another app is no place to
+// name them. Reads folders and plists, so call it off the main thread;
+// `completion` runs on the main queue.
++ (void)loadWithCompletion:(void (^)(NSArray<LCSidebarApp *> *apps))completion;
+
+@end
+
+NS_ASSUME_NONNULL_END

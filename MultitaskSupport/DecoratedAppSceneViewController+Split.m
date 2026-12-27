@@ -404,10 +404,9 @@
     [self.view.superview bringSubviewToFront:self.view];
     CGRect frame = [self snapFrameForSlot:slot];
     self.isWindowFrameTransitioning = YES;
-    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+    [UIView animateWithDuration:LCWindowTransitionDuration delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
         self.view.frame = frame;
         self.view.layer.borderWidth = 1;
-        self.view.layer.cornerRadius = LCWindowCornerRadius;
         self.resizeHandle.alpha = 0;
         [self updateWindowCornerMask];
         self.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsZero;
@@ -598,10 +597,9 @@
     // after the constraint rebuild above, so the layout inside
     // the block is the sync that consumes it.
     self.appSceneVC.shouldSkipDebounceOnce = YES;
-    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+    [UIView animateWithDuration:LCWindowTransitionDuration delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
         self.view.frame = frame;
         self.view.layer.borderWidth = 1;
-        self.view.layer.cornerRadius = LCWindowCornerRadius;
         self.resizeHandle.alpha = 1;
         [self updateWindowCornerMask];
         // The same top-strip value updateLightsVisibility writes

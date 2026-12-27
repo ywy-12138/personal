@@ -1,5 +1,8 @@
 #import "LCHomeButtonController.h"
 #import "LCAppDeparture.h"
+#import "LCSidebarAppList.h"
+#import <LocalAuthentication/LocalAuthentication.h>
+#import "Localization.h"
 #import "LCHomeButtonViewController.h"
 #import "LCHomeButtonWindow.h"
 #import "LCSharedUtils.h"
@@ -16,6 +19,10 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
 @property (nonatomic, nullable) LCHomeButtonViewController *buttonController;
 @property (nonatomic) LCAppDeparture *departure;
 @property (nonatomic) BOOL isLeaving;
+// Whether the round button and the sidebar each show, decided once when
+// TweakLoader starts this controller, from their settings.
+@property (nonatomic) BOOL showsHomeButton;
+@property (nonatomic) BOOL showsSidebar;
 @end
 
 @implementation LCHomeButtonController
@@ -38,6 +45,8 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
 }
 
 - (void)start {
+    NSLog(@"[LCSidebar] controller starting: homeButton=%d sidebar=%d",
+          self.showsHomeButton, self.showsSidebar);
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(sceneDidActivate:) name:UISceneDidActivateNotification object:nil];
     [center addObserver:self selector:@selector(windowDidBecomeVisible:) name:UIWindowDidBecomeVisibleNotification object:nil];
@@ -109,9 +118,14 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
         }
 
         LCHomeButtonViewController *buttonController = [[LCHomeButtonViewController alloc] init];
+        buttonController.showsHomeButton = self.showsHomeButton;
+        buttonController.showsSidebar = self.showsSidebar;
         __weak LCHomeButtonController *weakSelf = self;
         buttonController.pressHandler = ^{
             [weakSelf goBackToNcontainer];
+        };
+        buttonController.appHandler = ^(LCSidebarApp *app) {
+            [weakSelf switchToApp:app];
         };
         LCHomeButtonWindow *window = [[LCHomeButtonWindow alloc] initWithWindowScene:scene];
         window.windowLevel = UIWindowLevelAlert + 1;
@@ -125,12 +139,90 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
     }
 }
 
-// Opens Ncontainer again with no app chosen, after covering the app in black
-// and telling it that it is going to the background, as pressing Home would,
-// so it can save. Ncontainer's launch ends this process as soon as iOS has
-// Ncontainer open; if it's still here a few seconds later, opening didn't
-// work, so the app comes back to the foreground.
+// Opens Ncontainer again with no app chosen, which its launch takes as a
+// request for its own screens.
 - (void)goBackToNcontainer {
+    [self leaveWithOpenBlock:^{
+        NSUserDefaults *defaults = NSUserDefaults.lcUserDefaults;
+        [defaults removeObjectForKey:@"selected"];
+        [defaults removeObjectForKey:@"selectedContainer"];
+        [defaults synchronize];
+        [NSClassFromString(@"LCSharedUtils") launchToGuestAppWithClassicMode:0];
+    }];
+}
+
+// Switching to another app from the sidebar is the same leaving as going
+// Home, with a different opening at the end of it: the launch link the
+// desktop and Add to Home Screen use, carried out by LCSharedUtils'
+// launchToGuestAppWithURL:, which restarts this process into the chosen
+// app (through Ncontainer's own screens first when the app needs JIT).
+// Choosing the app in the strip is the asking, so there is no switch
+// confirmation; a locked app still asks for Face ID / the passcode first,
+// as a launch link to it does.
+- (void)switchToApp:(LCSidebarApp *)app {
+    if (self.isLeaving || app.isCurrentApp) {
+        return;
+    }
+    NSLog(@"[LCSidebar] switch requested: %@ locked=%d", app.relativeBundlePath, app.isLocked);
+    if (app.isLocked) {
+        [self authenticateWithCompletion:^(BOOL success) {
+            if (success) {
+                [self leaveToApp:app];
+            } else {
+                NSLog(@"[LCSidebar] authentication refused for %@", app.relativeBundlePath);
+            }
+        }];
+    } else {
+        [self leaveToApp:app];
+    }
+}
+
+- (void)leaveToApp:(LCSidebarApp *)app {
+    NSString *scheme = NSUserDefaults.lcAppUrlScheme;
+    NSURLComponents *components = [[NSURLComponents alloc] init];
+    components.scheme = scheme;
+    components.host = @"ncontainer-launch";
+    NSMutableArray<NSURLQueryItem *> *query = [NSMutableArray arrayWithObject:
+        [NSURLQueryItem queryItemWithName:@"bundle-name" value:app.relativeBundlePath]];
+    if (app.containerFolderName) {
+        [query addObject:[NSURLQueryItem queryItemWithName:@"container-folder-name"
+                                                      value:app.containerFolderName]];
+    }
+    components.queryItems = query;
+    NSURL *url = components.URL;
+    if (!url) {
+        NSLog(@"[LCSidebar] couldn't build a launch link for %@", app.relativeBundlePath);
+        return;
+    }
+    [self leaveWithOpenBlock:^{
+        BOOL launched = [NSClassFromString(@"LCSharedUtils") launchToGuestAppWithURL:url];
+        NSLog(@"[LCSidebar] launchToGuestAppWithURL %@ -> %d", url, launched);
+    }];
+}
+
+- (void)authenticateWithCompletion:(void (^)(BOOL success))completion {
+    LAContext *context = [[LAContext alloc] init];
+    NSError *error = nil;
+    if ([context canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:&error]) {
+        NSString *reason = @"lc.utils.requireAuthentication".loc;
+        [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication
+                localizedReason:reason
+                          reply:^(BOOL success, NSError *evaluationError) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(success);
+            });
+        }];
+    } else {
+        completion(error.code == LAErrorPasscodeNotSet);
+    }
+}
+
+// Covers the app in black, tells it that it is going to the background as
+// pressing Home would so it can save, then runs `open` to open Ncontainer
+// again, with its own screens or turned into another app. The opening ends
+// this process as soon as iOS has it open; if it's still here a few
+// seconds later, opening didn't work, so the app comes back.
+- (void)leaveWithOpenBlock:(void (^)(void))open {
     Class sharedUtils = NSClassFromString(@"LCSharedUtils");
     if (self.isLeaving || ![sharedUtils respondsToSelector:@selector(launchToGuestAppWithClassicMode:)]) {
         return;
@@ -138,29 +230,29 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
     self.isLeaving = YES;
     __weak LCHomeButtonController *weakSelf = self;
     [self.buttonController fadeOutWithCompletion:^{
-        NSUserDefaults *defaults = NSUserDefaults.lcUserDefaults;
-        [defaults removeObjectForKey:@"selected"];
-        [defaults removeObjectForKey:@"selectedContainer"];
-        [defaults synchronize];
         [weakSelf.departure leave];
         // The app's background work runs on the main queue too, so it gets a
         // turn before Ncontainer opens.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LCHomeButtonSaveTime * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf openNcontainerWith:sharedUtils];
+            [weakSelf openWithBlock:open];
         });
     }];
 }
 
-- (void)openNcontainerWith:(Class)sharedUtils {
+- (void)openWithBlock:(void (^)(void))open {
     @try {
-        [sharedUtils launchToGuestAppWithClassicMode:0];
+        open();
     } @catch (NSException *exception) {
         NSLog(@"[LC] Ncontainer couldn't open: %@", exception);
     }
     __weak LCHomeButtonController *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LCHomeButtonLeaveTimeout * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         LCHomeButtonController *controller = weakSelf;
+        if (!controller.isLeaving) {
+            return;
+        }
         controller.isLeaving = NO;
+        NSLog(@"[LCSidebar] still here after opening; bringing the app back");
         [controller.departure comeBack];
         [controller.buttonController fadeBackIn];
     });
@@ -168,21 +260,31 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
 
 @end
 
-// Shows the Home button in apps Ncontainer runs itself, once Settings >
-// Appearance turns it on for apps, which it isn't until then, unless the app's
-// settings turn it off. TweakLoader also loads into Ncontainer's own screens
-// when tweaks are set to load there, which have no app chosen and keep their
-// own Home button.
+// Shows the Home button and/or the sidebar in apps Ncontainer runs itself
+// (direct open, full screen, no multitask window around them). The button
+// is Settings > Appearance's LCShowHomeButtonInApps, off until turned on,
+// and an app's own settings can hide it. The sidebar is Settings >
+// Advanced's LCShowSidebarInApps, also off until turned on, and stands on
+// its own: with the button off, the sidebar's handle and its Home item are
+// the way back, and hiding the button for one app doesn't hide the strip.
+// Both settings are in Ncontainer's own defaults, which this process reads
+// as lcUserDefaults. TweakLoader also loads into Ncontainer's own screens
+// when tweaks are set to load there, which have no app chosen and keep
+// their own Home button, and into multitask windows (LiveProcess), which
+// Ncontainer's windows already frame; neither gets either.
 __attribute__((constructor))
 static void LCHomeButtonInit(void) {
     if (!NSUserDefaults.lcGuestAppId || NSUserDefaults.isLiveProcess) {
         return;
     }
-    if (![NSUserDefaults.lcUserDefaults boolForKey:@"LCShowHomeButtonInApps"]) {
+    BOOL showsSidebar = [NSUserDefaults.lcUserDefaults boolForKey:@"LCShowSidebarInApps"];
+    BOOL showsHomeButton = [NSUserDefaults.lcUserDefaults boolForKey:@"LCShowHomeButtonInApps"] &&
+        ![NSUserDefaults.guestAppInfo[@"hideHomeButton"] boolValue];
+    if (!showsHomeButton && !showsSidebar) {
         return;
     }
-    if ([NSUserDefaults.guestAppInfo[@"hideHomeButton"] boolValue]) {
-        return;
-    }
-    [LCHomeButtonController.sharedController start];
+    LCHomeButtonController *controller = LCHomeButtonController.sharedController;
+    controller.showsHomeButton = showsHomeButton;
+    controller.showsSidebar = showsSidebar;
+    [controller start];
 }

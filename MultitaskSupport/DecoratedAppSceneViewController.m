@@ -881,7 +881,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // is still rendering its first frame, the window shows this
     // instead of a black flash.
     self.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.view.layer.cornerRadius = _isMaximized ? 0 : LCWindowCornerRadius;
+    self.view.layer.cornerRadius = _isMaximized ? LCMaximizedCornerRadius() : LCWindowCornerRadius;
     self.view.layer.cornerCurve = kCACornerCurveContinuous;
     self.view.layer.masksToBounds = YES;
     [self updateWindowCornerMask];
@@ -987,16 +987,26 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 /// Which corners round: all of them on a floating window, only
 /// the ones facing the divider in a half (the outer corners run
-/// off the screen, which rounds them itself), none full screen.
-/// This is also where the guest scene's corners are synced to
-/// the window's: the scene is told the same per-corner radii
-/// (28 where a corner rounds, 0 where it does not) and its
-/// views clip to the same masked corners, so growing the
-/// window does not leave black corners where the guest still
-/// drew square ones. Every state change — snap, restore,
-/// maximize either way, drag out of a half, swap, promote —
-/// passes through here, inside its animation where it has
-/// one, so the layers animate with the window.
+/// off the screen, which rounds them itself), all of them full
+/// screen at the display's own radius. This is also where the
+/// guest scene's corners are synced to the window's: the scene
+/// is told the same per-corner radii (the window's where a
+/// corner rounds, 0 where it does not) and its views clip to
+/// the same masked corners, so growing the window does not
+/// leave black corners where the guest still drew square ones.
+/// Every state change — snap, restore, maximize either way,
+/// drag out of a half, swap, promote — passes through here,
+/// inside its animation where it has one, so the layers
+/// animate with the window. The radius itself is animated
+/// explicitly below while a frame transition stands: a
+/// cornerRadius written inside a UIView animation block is
+/// not interpolated by UIKit (it is not a UIView property),
+/// so the model value landed whole on the first frame and
+/// the corners jumped sharp (or round) ahead of the frame
+/// still travelling -- the switch's pointed corners. One
+/// CABasicAnimation per layer, on the frame's own clock and
+/// curve, from wherever the presentation layer stands, is
+/// the interpolation the block never gave it.
 - (void)updateWindowCornerMask {
     CACornerMask all = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
     CACornerMask maskedCorners;
@@ -1016,21 +1026,67 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                 : (kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner);
         }
     }
-    CGFloat radius = self.isMaximized ? 0 : LCWindowCornerRadius;
+    CGFloat radius = self.isMaximized ? LCMaximizedCornerRadius() : LCWindowCornerRadius;
+    // Where the corners stand on the glass right now, read
+    // before any model value below is written: after the
+    // write the presentation layer reads the target whole
+    // (nothing animates cornerRadius yet), and an explicit
+    // animation from there to there interpolates nothing.
+    NSArray<CALayer *> *cornerLayers = @[self.view.layer,
+                                         self.appSceneVC.view.layer,
+                                         self.appSceneVC.contentView.layer ?: [NSNull null]];
+    NSMutableArray<NSNumber *> *cornerFrom = [NSMutableArray array];
+    for (CALayer *layer in cornerLayers) {
+        [cornerFrom addObject:@([layer isKindOfClass:CALayer.class]
+            ? (layer.presentationLayer ? layer.presentationLayer.cornerRadius
+                                       : layer.cornerRadius)
+            : radius)];
+    }
     self.view.layer.maskedCorners = maskedCorners;
-    // The host's own radius is set by the state changes
-    // themselves, inside their animations; it is not reset
-    // here, so an entrance animation growing the window
-    // out of an icon keeps the radius it is animating.
+    // Mid-transition this method owns the host's radius too
+    // (the state changes no longer write it inside their
+    // animation blocks, where it landed whole on frame
+    // one); outside one it is not reset here, so an
+    // entrance animation growing the window out of an icon
+    // keeps the radius it is animating.
     // Masks-to-bounds is re-asserted: the exit path turns
     // it off, and no window may come back without it.
+    if (self.isWindowFrameTransitioning) {
+        self.view.layer.cornerRadius = radius;
+    }
     self.view.layer.masksToBounds = YES;
+    // Growing to full screen, the guest's own radii wait for
+    // the landing: pushed now, the scene would draw display
+    // corners inside a window still small, and the cut-outs
+    // would show the window's background at all four corners
+    // for the whole flight. The layers here clip at the
+    // interpolating radius, which is the shape on the glass;
+    // the completion's re-sync pushes the guest its display
+    // corners once the frame stands there. Shrinking pushes
+    // at once: the guest's smaller corners sit inside the
+    // clip the whole way down, so nothing shows through.
+    BOOL deferGuestRadii = self.isWindowFrameTransitioning && self.isMaximized;
     [self.appSceneVC setSceneCornerRadiiTopLeft:(maskedCorners & kCALayerMinXMinYCorner) ? radius : 0
                                      bottomLeft:(maskedCorners & kCALayerMinXMaxYCorner) ? radius : 0
                                     bottomRight:(maskedCorners & kCALayerMaxXMaxYCorner) ? radius : 0
                                        topRight:(maskedCorners & kCALayerMaxXMinYCorner) ? radius : 0
                                   maskedCorners:maskedCorners
-                            layerCornerRadius:radius];
+                            layerCornerRadius:radius
+                                   pushToScene:!deferGuestRadii];
+    if (self.isWindowFrameTransitioning) {
+        for (NSUInteger i = 0; i < cornerLayers.count; i++) {
+            CALayer *layer = cornerLayers[i];
+            if (![layer isKindOfClass:CALayer.class]) continue;
+            CGFloat from = cornerFrom[i].doubleValue;
+            if (fabs(from - radius) < 0.01) continue;
+            CABasicAnimation *corner = [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
+            corner.fromValue = @(from);
+            corner.toValue = @(radius);
+            corner.duration = LCWindowTransitionDuration;
+            corner.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+            [layer addAnimation:corner forKey:@"lcWindowCornerRadius"];
+        }
+    }
 }
 
 // Stolen from UIKitester

@@ -327,7 +327,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
         mirror.onEdgeTouchBegan = { [weak self] in self?.edgeTouchBegan() }
         mirror.onEdgeTouchAbandoned = { [weak self] in self?.edgeTouchAbandoned() }
-        mirror.onEdgeInteractionHeld = { [weak self] scale in self?.edgeInteractionHeld(driverScale: scale) ?? false }
+        mirror.onEdgeInteractionHeld = { [weak self] scale, edge in self?.edgeInteractionHeld(driverScale: scale, edge: edge) ?? false }
         mirror.onEdgeHoldArmedMoved = { [weak self] _, rect in self?.noteHeldRect(rect) }
         mirror.onEdgeCrossPageClose = { [weak self] rect in self?.crossPageClose(from: rect) ?? false }
     }
@@ -400,7 +400,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         if let rect, rect.width > 8, rect.height > 8 { lastHeldRect = rect }
     }
 
-    private func edgeInteractionHeld(driverScale: CGFloat) -> Bool {
+    private func edgeInteractionHeld(driverScale: CGFloat, edge: LCEdgeSide?) -> Bool {
         // Not `interactionUnsettled` besides: the driver's armed
         // flag is the pause's own record, and a settle that landed
         // between the pause and the lift (an appearance report, a
@@ -475,7 +475,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         // this gesture while the switcher is rising.
         switcherTeardownPending = true
         guard HomeAppSwitcher.show(front: decorated, picture: cardPicture,
-                                   sourceRect: sourceRect) else {
+                                   sourceRect: sourceRect, edge: edge) else {
             switcherTeardownPending = false
             LCNavLog("[LCNav] guest hold refused: switcher would not show")
             return false

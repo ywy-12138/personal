@@ -262,6 +262,174 @@ static void LCRefreshGuestNavStateOnTouch(void) {
     LCScheduleGuestNavStateUpdate();
 }
 
+// MARK: - Guest desired orientation (full-screen video under portrait lock)
+//
+// A player going landscape asks inside this process: a geometry request
+// on its window scene, a landscape-only supportedInterfaceOrientations
+// on the presented controller, or the old forced device orientation.
+// None of that reaches the host on its own -- the hosted scene's
+// settings diffs only echo the orientation the host already gave this
+// guest, so under a portrait lock they said portrait however hard the
+// player asked, and full-screen video stayed portrait with black bars.
+// So the guest publishes the ask itself, as the *state* of a Darwin
+// notification named for its container (the guestNavState pattern):
+// the host hears the post, and can still read an ask that is standing
+// when its window is maximized or reopened. Only a landscape-only or
+// portrait-only mask is an ask; a mask allowing both says nothing by
+// itself, and must not cancel an explicit landscape request made by
+// the controller still on screen (players commonly allow both and
+// request landscape explicitly).
+
+static const char *LCGuestOrientationStateName(void) {
+    static char name[256];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *uuid = getenv("LC_DATA_UUID");
+        const char *home = getenv("HOME");
+        NSString *folder = (uuid && uuid[0]) ? @(uuid)
+            : (home ? @(home).lastPathComponent : @"");
+        snprintf(name, sizeof(name), "%s%s",
+                 LC_GUEST_ORIENTATION_STATE_NOTIFICATION_PREFIX, folder.UTF8String);
+    });
+    return name;
+}
+
+static UIInterfaceOrientation LCLastPublishedOrientation = UIInterfaceOrientationUnknown;
+/// The controller whose landscape ask is standing, while it (or
+/// anything it presents) is still on screen: a mixed mask over it
+/// is not the player closing.
+static __weak UIViewController *LCStandingLandscapeController = nil;
+
+static void LCPublishGuestOrientation(UIInterfaceOrientation orientation,
+                                      UIInterfaceOrientationMask mask,
+                                      NSString *source, BOOL force) {
+    if (orientation == UIInterfaceOrientationUnknown) return;
+    static int token = 0;
+    static BOOL registered = NO;
+    if (!registered) {
+        registered = notify_register_check(LCGuestOrientationStateName(), &token) == NOTIFY_STATUS_OK;
+        if (!registered) return;
+    }
+    if (!force && orientation == LCLastPublishedOrientation) return;
+    LCLastPublishedOrientation = orientation;
+    uint64_t state = (uint64_t)orientation | ((uint64_t)mask << 8);
+    notify_set_state(token, state);
+    notify_post(LCGuestOrientationStateName());
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] guest publish orientation=%ld mask=%lu source=%@ name=%s",
+        (long)orientation, (unsigned long)mask, source,
+        LCGuestOrientationStateName()]);
+}
+
+static UIInterfaceOrientation LCLandscapeSideForMask(UIInterfaceOrientationMask mask) {
+    BOOL left = (mask & UIInterfaceOrientationMaskLandscapeLeft) != 0;
+    BOOL right = (mask & UIInterfaceOrientationMaskLandscapeRight) != 0;
+    if (left && !right) return UIInterfaceOrientationLandscapeLeft;
+    if (right && !left) return UIInterfaceOrientationLandscapeRight;
+    // Both sides allowed: follow the device if it is already
+    // turned, else the side players conventionally pick.
+    UIDeviceOrientation device = UIDevice.currentDevice.orientation;
+    if (device == UIDeviceOrientationLandscapeLeft) return UIInterfaceOrientationLandscapeRight;
+    if (device == UIDeviceOrientationLandscapeRight) return UIInterfaceOrientationLandscapeLeft;
+    return UIInterfaceOrientationLandscapeRight;
+}
+
+/// An explicit ask (geometry request, forced device orientation):
+/// publish it standing, anchored at the controller on screen, and
+/// post even when unchanged so a host that refused or missed the
+/// first turn hears the ask again.
+static void LCNoteExplicitOrientationMask(UIInterfaceOrientationMask mask, NSString *source);
+
+static UIViewController *LCTopViewController(void) {
+    UIViewController *vc = LCNavMainWindow().rootViewController;
+    for (NSInteger depth = 0; vc && depth < 32; depth++) {
+        if (vc.presentedViewController) {
+            vc = vc.presentedViewController;
+        } else if ([vc isKindOfClass:UINavigationController.class]
+                   && ((UINavigationController *)vc).visibleViewController) {
+            vc = ((UINavigationController *)vc).visibleViewController;
+        } else if ([vc isKindOfClass:UITabBarController.class]
+                   && ((UITabBarController *)vc).selectedViewController) {
+            vc = ((UITabBarController *)vc).selectedViewController;
+        } else {
+            break;
+        }
+    }
+    return vc;
+}
+
+static void LCNoteExplicitOrientationMask(UIInterfaceOrientationMask mask, NSString *source) {
+    BOOL landscape = (mask & UIInterfaceOrientationMaskLandscape) != 0;
+    BOOL portrait = (mask & (UIInterfaceOrientationMaskPortrait
+                             | UIInterfaceOrientationMaskPortraitUpsideDown)) != 0;
+    if (landscape && !portrait) {
+        LCStandingLandscapeController = LCTopViewController();
+        LCPublishGuestOrientation(LCLandscapeSideForMask(mask), mask, source, YES);
+    } else if (portrait && !landscape) {
+        LCStandingLandscapeController = nil;
+        LCPublishGuestOrientation(UIInterfaceOrientationPortrait, mask, source, YES);
+    } else {
+        // Allowing everything is permission, not an ask.
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest orientation ask ignored mask=%lu source=%@ (allows both)",
+            (unsigned long)mask, source]);
+    }
+}
+
+/// Read the ask off the controller actually on screen. Runs on
+/// appear/disappear, on setNeedsUpdateOfSupportedInterfaceOrientations
+/// and on becoming active, coalesced to once per runloop pass.
+static void LCEvaluateGuestOrientation(NSString *source) {
+    UIViewController *top = LCTopViewController();
+    if (!top) return;
+    UIInterfaceOrientationMask mask = top.supportedInterfaceOrientations;
+    id<UIApplicationDelegate> delegate = UIApplication.sharedApplication.delegate;
+    if ([delegate respondsToSelector:@selector(application:supportedInterfaceOrientationsForWindow:)]) {
+        UIInterfaceOrientationMask appMask =
+            [delegate application:UIApplication.sharedApplication
+                supportedInterfaceOrientationsForWindow:LCNavMainWindow()];
+        if (appMask != 0) mask &= appMask;
+    }
+    BOOL landscape = (mask & UIInterfaceOrientationMaskLandscape) != 0;
+    BOOL portrait = (mask & (UIInterfaceOrientationMaskPortrait
+                             | UIInterfaceOrientationMaskPortraitUpsideDown)) != 0;
+    if (landscape && !portrait) {
+        LCStandingLandscapeController = top;
+        LCPublishGuestOrientation(LCLandscapeSideForMask(mask), mask, source, NO);
+        return;
+    }
+    if (portrait && !landscape) {
+        LCStandingLandscapeController = nil;
+        LCPublishGuestOrientation(UIInterfaceOrientationPortrait, mask, source, NO);
+        return;
+    }
+    // Both allowed. A presented controller that prefers landscape
+    // for its presentation is asking, mask notwithstanding.
+    UIInterfaceOrientation preferred = top.preferredInterfaceOrientationForPresentation;
+    if (top.presentingViewController && UIInterfaceOrientationIsLandscape(preferred)) {
+        LCStandingLandscapeController = top;
+        LCPublishGuestOrientation(preferred, mask, source, NO);
+        return;
+    }
+    // The standing landscape controller, or anything it presents,
+    // is still on screen: this mixed mask is not it closing.
+    for (UIViewController *vc = top; vc; vc = vc.presentingViewController) {
+        if (vc == LCStandingLandscapeController) return;
+    }
+    LCStandingLandscapeController = nil;
+    LCPublishGuestOrientation(UIInterfaceOrientationPortrait, mask, source, NO);
+}
+
+static void LCScheduleGuestOrientationEvaluation(NSString *source) {
+    static BOOL scheduled = NO;
+    if (scheduled) return;
+    scheduled = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        scheduled = NO;
+        LCEvaluateGuestOrientation(source);
+    });
+}
+
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
@@ -287,6 +455,7 @@ static void UIKitGuestHooksInit() {
         void (^republish)(NSNotification *) = ^(NSNotification *note) {
             (void)note;
             LCPublishGuestNavState(YES);
+            LCScheduleGuestOrientationEvaluation(@"become-active");
         };
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
                                                         object:nil
@@ -298,6 +467,29 @@ static void UIKitGuestHooksInit() {
                                                     usingBlock:republish];
         swizzle(UIViewController.class, @selector(viewDidAppear:), @selector(hook_viewDidAppear:));
         swizzle(UIViewController.class, @selector(viewDidDisappear:), @selector(hook_viewDidDisappear:));
+        // The guest's desired orientation, for the host to turn to
+        // full screen (see LCEvaluateGuestOrientation). Reset first,
+        // like the nav state: a landscape a previous run left
+        // standing must not turn the host before this run asks.
+        int orientationToken = 0;
+        if (notify_register_check(LCGuestOrientationStateName(), &orientationToken) == NOTIFY_STATUS_OK) {
+            notify_set_state(orientationToken, 0);
+            notify_post(LCGuestOrientationStateName());
+        }
+        swizzle(UIWindowScene.class, @selector(requestGeometryUpdateWithPreferences:errorHandler:),
+                @selector(hook_requestGeometryUpdateWithPreferences:errorHandler:));
+        if ([UIViewController instancesRespondToSelector:@selector(setNeedsUpdateOfSupportedInterfaceOrientations)]) {
+            swizzle(UIViewController.class, @selector(setNeedsUpdateOfSupportedInterfaceOrientations),
+                    @selector(hook_setNeedsUpdateOfSupportedInterfaceOrientations));
+        }
+        swizzleClassMethod(UIViewController.class, @selector(attemptRotationToDeviceOrientation),
+                           @selector(hook_attemptRotationToDeviceOrientation));
+        // The pre-iOS-16 forced rotation players still use, often
+        // through KVC, which lands in this setter. Only where it
+        // exists; the swizzle helper leaves it alone otherwise.
+        if ([UIDevice instancesRespondToSelector:@selector(setOrientation:)]) {
+            swizzle(UIDevice.class, @selector(setOrientation:), @selector(hook_setOrientation:));
+        }
     }
     NSInteger LCOrientationLockDirection = [NSUserDefaults.guestAppInfo[@"LCOrientationLock"] integerValue];
     if(LCOrientationLockDirection != 0 && [UIDevice.currentDevice userInterfaceIdiom] == UIUserInterfaceIdiomPhone) {
@@ -1051,11 +1243,27 @@ static void LCInstallFBSSceneParametersOrientationHook(void) {
 - (void)hook_viewDidAppear:(BOOL)animated {
     [self hook_viewDidAppear:animated];
     LCScheduleGuestNavStateUpdate();
+    LCScheduleGuestOrientationEvaluation(@"viewDidAppear");
 }
 
 - (void)hook_viewDidDisappear:(BOOL)animated {
     [self hook_viewDidDisappear:animated];
     LCScheduleGuestNavStateUpdate();
+    LCScheduleGuestOrientationEvaluation(@"viewDidDisappear");
+}
+
+- (void)hook_setNeedsUpdateOfSupportedInterfaceOrientations {
+    [self hook_setNeedsUpdateOfSupportedInterfaceOrientations];
+    // The mask just changed under the controller on screen -- a
+    // player entering or leaving landscape full screen. Read it
+    // once the hierarchy settles; an explicit geometry request
+    // that follows still outranks a mixed mask.
+    LCScheduleGuestOrientationEvaluation(@"setNeedsUpdateOfSupportedInterfaceOrientations");
+}
+
++ (void)hook_attemptRotationToDeviceOrientation {
+    [self hook_attemptRotationToDeviceOrientation];
+    LCScheduleGuestOrientationEvaluation(@"attemptRotationToDeviceOrientation");
 }
 
 - (UIInterfaceOrientationMask)hook___supportedInterfaceOrientations {
@@ -1102,4 +1310,56 @@ static void LCInstallFBSSceneParametersOrientationHook(void) {
         }
     }
 }
+@end
+
+@implementation UIWindowScene(LiveContainerHook)
+
+/// The player's own geometry request, heard where it is made: in
+/// this process it can only reach the hosted scene, whose host
+/// stands portrait under a portrait lock, so the ask is published
+/// for the host to make on its own scene. The original still runs;
+/// whatever it does here, the host's turn is what shows.
+- (void)hook_requestGeometryUpdateWithPreferences:(UIWindowSceneGeometryPreferences *)preferences
+                                     errorHandler:(void (^)(NSError *error))errorHandler {
+    if ([preferences respondsToSelector:@selector(interfaceOrientations)]) {
+        UIInterfaceOrientationMask mask =
+            [(UIWindowSceneGeometryPreferencesIOS *)preferences interfaceOrientations];
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest geometry request mask=%lu", (unsigned long)mask]);
+        LCNoteExplicitOrientationMask(mask, @"requestGeometryUpdate");
+    }
+    [self hook_requestGeometryUpdateWithPreferences:preferences errorHandler:errorHandler];
+}
+
+@end
+
+@implementation UIDevice(LiveContainerHook)
+
+/// Forced rotation, the old way: publish the ask, then let the
+/// original do whatever it still does in a hosted scene.
+- (void)hook_setOrientation:(NSInteger)orientation {
+    UIInterfaceOrientationMask mask = 0;
+    switch ((UIDeviceOrientation)orientation) {
+        case UIDeviceOrientationLandscapeLeft:
+            mask = UIInterfaceOrientationMaskLandscapeRight;
+            break;
+        case UIDeviceOrientationLandscapeRight:
+            mask = UIInterfaceOrientationMaskLandscapeLeft;
+            break;
+        case UIDeviceOrientationPortrait:
+        case UIDeviceOrientationPortraitUpsideDown:
+            mask = UIInterfaceOrientationMaskPortrait;
+            break;
+        default:
+            break;
+    }
+    if (mask != 0) {
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest forced device orientation=%ld mask=%lu",
+            (long)orientation, (unsigned long)mask]);
+        LCNoteExplicitOrientationMask(mask, @"setOrientation");
+    }
+    [self hook_setOrientation:orientation];
+}
+
 @end

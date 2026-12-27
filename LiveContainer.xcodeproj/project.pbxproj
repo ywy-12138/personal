@@ -157,8 +157,6 @@
 		172CA8BD2D9D74B700CF6989 /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
-				"AppIconGrey60x60@2x.png",
-				"AppIconGrey76x76@2x~ipad.png",
 				Assets.xcassets,
 				DefaultIcon.png,
 				Localizable.xcstrings,
@@ -178,6 +176,8 @@
 				HomeButton/LCHomeButtonView.m,
 				HomeButton/LCHomeButtonViewController.m,
 				HomeButton/LCHomeButtonWindow.m,
+				HomeButton/LCSidebarAppList.m,
+				HomeButton/LCSidebarView.m,
 				Notification.m,
 				TweakLoader.m,
 				"UIKit+GuestHooks.m",
@@ -809,7 +809,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# Type a script or drag a script file from your workspace to insert its path.\nINFO_PLIST=\"${TARGET_BUILD_DIR}\"/\"${INFOPLIST_PATH}\"\n\n# Get current Git branch and commit hash\nCONFIG_BRANCH=$(git rev-parse --abbrev-ref HEAD)\nCONFIG_COMMIT=$(git log -1 --format=%h)\n\n# Combine values into a version info string\nLCVersionInfo=\"$CONFIGURATION ($CONFIG_BRANCH/$CONFIG_COMMIT)\"\n\n/usr/libexec/PlistBuddy -c \"Add :LCVersionInfo string $LCVersionInfo\" \"${INFO_PLIST}\"\ncp -n -r \"$SRCROOT\"/Resources/*.lproj \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\"\n\n# License texts the About page shows (LCLicense.swift), as Scripts/nc/assemble.py copies them\nLICENSES=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Licenses\"\nmkdir -p \"$LICENSES\"\ncp \"$SRCROOT\"/LICENSE \"$LICENSES\"/Ncontainer.txt\ncp \"$SRCROOT\"/Resources/Frameworks/CydiaSubstrate.framework/LICENSE \"$LICENSES\"/ElleKit.txt\ncp \"$SRCROOT\"/litehook/LICENSE \"$LICENSES\"/litehook.txt\ncp \"$SRCROOT\"/Resources/Licenses/*.txt \"$LICENSES\"\n\n# The icons Settings > Appearance offers instead of Ncontainer's own, as Scripts/nc/assemble.py adds them\npython3 \"$SRCROOT\"/Scripts/nc/alternate_icons.py \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\" \"${INFO_PLIST}\"\necho 1\n";
+			shellScript = "# Type a script or drag a script file from your workspace to insert its path.\nINFO_PLIST=\"${TARGET_BUILD_DIR}\"/\"${INFOPLIST_PATH}\"\n\n# Get current Git branch and commit hash\nCONFIG_BRANCH=$(git rev-parse --abbrev-ref HEAD)\nCONFIG_COMMIT=$(git log -1 --format=%h)\n\n# Combine values into a version info string\nLCVersionInfo=\"$CONFIGURATION ($CONFIG_BRANCH/$CONFIG_COMMIT)\"\n\n/usr/libexec/PlistBuddy -c \"Add :LCVersionInfo string $LCVersionInfo\" \"${INFO_PLIST}\"\ncp -n -r \"$SRCROOT\"/Resources/*.lproj \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\"\n\n# License texts the About page shows (LCLicense.swift), as Scripts/nc/assemble.py copies them\nLICENSES=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Licenses\"\nmkdir -p \"$LICENSES\"\ncp \"$SRCROOT\"/LICENSE \"$LICENSES\"/Ncontainer.txt\ncp \"$SRCROOT\"/Resources/Frameworks/CydiaSubstrate.framework/LICENSE \"$LICENSES\"/ElleKit.txt\ncp \"$SRCROOT\"/litehook/LICENSE \"$LICENSES\"/litehook.txt\ncp \"$SRCROOT\"/Resources/Licenses/*.txt \"$LICENSES\"\necho 1\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -1297,7 +1297,6 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGN_ENTITLEMENTS = entitlements.xml;
 				CODE_SIGN_IDENTITY = "$(inherited)";
@@ -1343,7 +1342,6 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGN_ENTITLEMENTS = entitlements.xml;
 				CODE_SIGN_IDENTITY = "$(inherited)";

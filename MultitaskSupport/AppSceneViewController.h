@@ -51,14 +51,20 @@ API_AVAILABLE(ios(16.0))
 - (void)lc_pinSceneForeground;
 /// The window's corners as the guest scene must draw them:
 /// the per-corner radii for its cornerRadiusConfiguration
-/// (all 28 floating, none full screen, only the divider-side
-/// pair in a split half), plus the uniform radius and masked
-/// corners for this controller's view and content view, so
-/// the scene's own layers clip to the same shape the window
-/// does instead of leaving black corners while it grows.
-/// Stored here and re-applied on every settings update, and
-/// pushed to the scene at once when they change.
-- (void)setSceneCornerRadiiTopLeft:(CGFloat)topLeft bottomLeft:(CGFloat)bottomLeft bottomRight:(CGFloat)bottomRight topRight:(CGFloat)topRight maskedCorners:(CACornerMask)maskedCorners layerCornerRadius:(CGFloat)layerCornerRadius;
+/// (28 floating, the display's radius full screen, only the
+/// divider-side pair in a split half), plus the uniform
+/// radius and masked corners for this controller's view and
+/// content view, so the scene's own layers clip to the same
+/// shape the window does instead of leaving black corners
+/// while it grows. Stored here and re-applied on every
+/// settings update, and pushed to the scene at once when
+/// they change -- unless `pushToScene` is NO, the growing
+/// window's flight, where the layers take the target radius
+/// (and interpolate to it) while the guest keeps drawing
+/// the radii it was last pushed until the landing re-syncs
+/// with a push. Settings updates meanwhile carry the pushed
+/// radii, never the deferred target.
+- (void)setSceneCornerRadiiTopLeft:(CGFloat)topLeft bottomLeft:(CGFloat)bottomLeft bottomRight:(CGFloat)bottomRight topRight:(CGFloat)topRight maskedCorners:(CACornerMask)maskedCorners layerCornerRadius:(CGFloat)layerCornerRadius pushToScene:(BOOL)pushToScene;
 - (void)updateFrameWithSettingsBlock:(void (^)(UIMutableApplicationSceneSettings *settings))block;
 - (void)updateSettingsWithBlock:(void(^)(UIMutableApplicationSceneSettings *settings))block;
 - (void)appTerminationCleanUp;

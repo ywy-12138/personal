@@ -28155,6 +28155,60 @@
         }
       }
     },
+    "nc.guestTweak.sidebar": {
+      "comment": "Sidebar over a running app: VoiceOver name of the strip and its edge handle.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Sidebar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App 侧边栏"
+          }
+        }
+      }
+    },
+    "nc.guestTweak.sidebarCurrentApp": {
+      "comment": "Sidebar over a running app: VoiceOver hint on the app running now.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app is running now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前正在运行此 App。"
+          }
+        }
+      }
+    },
+    "nc.guestTweak.sidebarHandleHint": {
+      "comment": "Sidebar over a running app: VoiceOver hint on its edge handle.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slides out the list of installed apps."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "滑出已安装 App 列表。"
+          }
+        }
+      }
+    },
     "nc.guestTweak.restartToImportCertificate": {
       "comment": "Shown inside an app running in Ncontainer when a certificate link opens, which only Ncontainer’s own screens take.",
       "extractionState": "manual",
@@ -29445,6 +29499,42 @@
         }
       }
     },
+    "nc.settings.advanced.sidebarInApps": {
+      "comment": "Settings > Advanced: switch that shows the app sidebar over an app opened directly.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sidebar in Apps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App 内侧边栏"
+          }
+        }
+      }
+    },
+    "nc.settings.advanced.sidebarInAppsFooter": {
+      "comment": "Settings > Advanced: footer under the Sidebar in Apps switch.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When an app opens directly, outside multitask mode, a handle rests on the screen edge. Swipe it inward, or long-press the Home button, to slide out your installed apps and switch to one. The Home item at the top returns to the container desktop."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非多任务模式直接打开 App 时，屏幕边缘会停一个把手。向内滑动它，或长按主屏幕按钮，即可滑出已安装的 App 并切换。顶部的“主屏幕”返回容器桌面。"
+          }
+        }
+      }
+    },
     "nc.settings.app.detail": {
       "comment": "Settings > Apps > an app: what the app's page is for, under the app's name in the card at the top, as the Settings app's page for each app says. %@ is the app's name.",
       "extractionState": "manual",
@@ -29463,26 +29553,8 @@
         }
       }
     },
-    "nc.settings.appIcon": {
-      "comment": "Settings > Appearance: title of the choice of Ncontainer’s own icon on the iPhone’s Home Screen.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ncontainer Icon"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ncontainer 图标"
-          }
-        }
-      }
-    },
     "nc.settings.appearance": {
-      "comment": "Settings: row and page title for how Ncontainer looks: the Home button over apps, the app icons, and Ncontainer’s own icon.",
+      "comment": "Settings: row and page title for how Ncontainer looks: the Home button over apps and the app icons.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32272,276 +32344,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "来自此设备"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.default": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Default"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "默认"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.footer": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap an icon to use it on the Home Screen."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "点选图标即可用在主屏幕上。"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.failed": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could Not Change Icon"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法更换图标"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.unsupported": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alternate icons are not supported on this device."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此设备不支持备选图标。"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.blue": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Blue"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "蓝色"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.gold": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gold"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "金色"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.green": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Green"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "绿色"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.appicongrey": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Grey"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "灰色"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.light": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Light"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "浅色"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.mono": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mono"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "黑白"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.og": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OG"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "经典"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.orange": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Orange"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "橙色"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.purple": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Purple"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "紫色"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.red": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Red"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "红色"
-          }
-        }
-      }
-    },
-    "nc.settings.appIcon.teal": {
-      "comment": "Settings > Appearance > Ncontainer Icon picker.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Teal"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "青色"
           }
         }
       }

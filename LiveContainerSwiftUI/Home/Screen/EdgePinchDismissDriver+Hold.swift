@@ -304,7 +304,7 @@ extension EdgePinchDismissDriver {
         // spring-back cannot run ahead of them; the owner hides
         // the cover in the same transaction the cards appear in,
         // so it cannot show behind them either.
-        guard onHold?(armedScale) == true else {
+        guard onHold?(armedScale, startEdge) == true else {
             holdConsumed = false
             HomeWallpaperLayer.restoreDesktopBlurForCover()
             HomeAppSwitcher.cancelPrewarmedWindow()

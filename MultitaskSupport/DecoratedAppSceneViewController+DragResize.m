@@ -8,6 +8,10 @@
     // A guest that dies landscape must not leave the desktop
     // landscape under a portrait lock.
     [self lc_restoreHostOrientationIfForced:@"guest exited"];
+    // The ask died with the guest: a relaunch in this window starts
+    // from unknown, not from the dead run's landscape.
+    self.lc_guestDesiredOrientation = UIInterfaceOrientationUnknown;
+    self.hasGuestOrientationState = NO;
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
     if (self.zoomSnapshotVC) {
@@ -126,15 +130,15 @@
     }
 }
 
-- (void)lc_noteGuestDesiredOrientation:(UIInterfaceOrientation)orientation {
+- (void)lc_noteGuestDesiredOrientation:(UIInterfaceOrientation)orientation source:(NSString *)source {
     if (orientation == UIInterfaceOrientationUnknown) return;
     BOOL changed = orientation != self.lc_guestDesiredOrientation;
     self.lc_guestDesiredOrientation = orientation;
     if (changed) {
-        LCNavLogF(@"[LCNav] guest desired orientation=%ld maximized=%@ host=%ld bundleId=%@",
+        LCNavLogF(@"[LCNav] guest desired orientation=%ld maximized=%@ host=%ld source=%@ bundleId=%@",
                   (long)orientation, self.isMaximized ? @"YES" : @"NO",
                   (long)self.view.window.windowScene.interfaceOrientation,
-                  self.appSceneVC.bundleId);
+                  source, self.appSceneVC.bundleId);
     }
     if (!self.isMaximized || self.view.hidden) return;
     UIInterfaceOrientation host = self.view.window.windowScene.interfaceOrientation;
@@ -156,13 +160,17 @@
 }
 
 - (void)lc_reapplyGuestOrientationIfNeeded {
+    // Read the guest's standing ask first: it may have gone
+    // landscape while this window was home or small, with no
+    // fresh post left to hear.
+    [self lc_listenForGuestOrientation];
     if (!self.isMaximized || self.view.hidden) return;
     if (UIInterfaceOrientationIsLandscape(self.lc_guestDesiredOrientation)) {
         // The standing ask, re-issued: a reopen earns no fresh
         // diff naming it, and the restore on the way home turned
         // the host back under the guest still wanting landscape.
         self.lc_lastOrientationRequestTime = 0;
-        [self lc_noteGuestDesiredOrientation:self.lc_guestDesiredOrientation];
+        [self lc_noteGuestDesiredOrientation:self.lc_guestDesiredOrientation source:@"reapply"];
     }
 }
 
@@ -172,6 +180,64 @@
     self.lc_lastOrientationRequestTime = 0;
     if (!UIInterfaceOrientationIsLandscape(self.view.window.windowScene.interfaceOrientation)) return;
     [self lc_requestHostOrientationMask:UIInterfaceOrientationMaskPortrait reason:reason];
+}
+
+/// The guest's own desired-orientation channel: the player asks
+/// inside its process (a geometry request, a landscape-only
+/// supported mask), the guest hooks publish the ask as this
+/// notification's state, and the post lands here. The state, not
+/// the post, is the record -- an ask made while this window was
+/// small or home is still standing to be read on maximize/reopen.
+/// This is the signal the settings diff never carried: the diff
+/// echoes the orientation the host already gave the guest, so
+/// under a portrait lock it said portrait for ever.
+- (void)lc_listenForGuestOrientation {
+    if (!self.dataUUID.length) return;
+    if (!self.hasGuestOrientationNotifyToken) {
+        NSString *name = [NSString stringWithFormat:@"%s%@",
+                          LC_GUEST_ORIENTATION_STATE_NOTIFICATION_PREFIX, self.dataUUID];
+        __weak typeof(self) weakSelf = self;
+        int token = 0;
+        uint32_t status = notify_register_dispatch(name.UTF8String, &token,
+                                                   dispatch_get_main_queue(), ^(int receivedToken) {
+            [weakSelf lc_readGuestOrientationState];
+        });
+        if (status != NOTIFY_STATUS_OK) {
+            LCNavLogF(@"[LCNav] guest orientation listen failed status=%u uuid=%@",
+                      status, self.dataUUID);
+            return;
+        }
+        self.guestOrientationNotifyToken = token;
+        self.hasGuestOrientationNotifyToken = YES;
+        LCNavLogF(@"[LCNav] guest orientation listening uuid=%@ bundleId=%@",
+                  self.dataUUID, self.appSceneVC.bundleId);
+    }
+    [self lc_readGuestOrientationState];
+}
+
+- (void)lc_readGuestOrientationState {
+    if (!self.hasGuestOrientationNotifyToken) return;
+    uint64_t state = 0;
+    if (notify_get_state(self.guestOrientationNotifyToken, &state) != NOTIFY_STATUS_OK) return;
+    UIInterfaceOrientation orientation = (UIInterfaceOrientation)(state & 0xff);
+    if (orientation == UIInterfaceOrientationUnknown) return;
+    BOOL first = !self.hasGuestOrientationState;
+    self.hasGuestOrientationState = YES;
+    if (first) {
+        LCNavLogF(@"[LCNav] guest orientation channel live mask=%llu uuid=%@",
+                  state >> 8, self.dataUUID);
+    }
+    // Read on every diff, noted on a change -- plus the one retry
+    // that matters: landscape standing, full screen, host still
+    // portrait and no turn of ours in flight (a refused request
+    // cleared the flag), where noting it again re-asks, throttled
+    // inside. Everything else standing is already acted on.
+    BOOL retry = UIInterfaceOrientationIsLandscape(orientation)
+        && self.isMaximized && !self.lc_forcedHostLandscape
+        && !UIInterfaceOrientationIsLandscape(self.view.window.windowScene.interfaceOrientation);
+    if (orientation != self.lc_guestDesiredOrientation || retry) {
+        [self lc_noteGuestDesiredOrientation:orientation source:@"guest-darwin"];
+    }
 }
 
 - (void)appSceneVCWillActivateScene:(AppSceneViewController *)vc {
@@ -191,11 +257,19 @@
     // stage changes. A reopen clears the hold before it shows the
     // window, and the frame syncs then.
     if (LCSceneIsBackgroundHeld(vc.presenter.scene)) return;
-    // The guest naming its orientation is the one signal a
-    // landscape-only player gives the host. Full screen, the
-    // host turns to match even under portrait lock; windowed,
-    // the ask is only remembered for a later maximize.
-    [self lc_noteGuestDesiredOrientation:baseSettings.interfaceOrientation];
+    // Hear the guest's own orientation ask from the first diff
+    // on, so a player going landscape in a small window is
+    // remembered for the maximize. Once that channel has spoken
+    // it outranks this diff, which only echoes the orientation
+    // the host already gave the guest (portrait, under a portrait
+    // lock, however hard the player asks) -- letting the diff
+    // overwrite the guest's ask is what kept full-screen video
+    // portrait. The diff stays as the fallback for a guest whose
+    // hooks never publish.
+    [self lc_listenForGuestOrientation];
+    if (!self.hasGuestOrientationState) {
+        [self lc_noteGuestDesiredOrientation:baseSettings.interfaceOrientation source:@"settings-diff"];
+    }
     // Every diff is answered, maximize in flight included,
     // as the reference window answers them: refusing them
     // let the size and safe-area changes pile up and land

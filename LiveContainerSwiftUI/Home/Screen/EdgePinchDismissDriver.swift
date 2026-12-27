@@ -12,6 +12,26 @@ import Darwin
 /// velocity 为负、中心点就是手指真实位置。它把系统的 `handlePinch:` 当作
 /// 自己的 target，所以缩放、跟手、松手回图标全部由系统原生 zoom 关闭交互完成。
 final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
+    /// How far inboard a finger must plainly travel before this
+    /// driver begins the system's dismissal at all, on an ordinary
+    /// page. It was 3 points, inside a tap's own wander: a row or
+    /// a card tapped within the 34-point rim (a Settings row's
+    /// icon or chevron, a Sources card's trailing side) drifts a
+    /// few points toward the middle over a normal tap's lifetime,
+    /// past the 45ms pinch gate, so the dismissal began under the
+    /// tap -- the whole cover shrank and shifted a few points,
+    /// then sprang back on release, over the very push the tap
+    /// asked for: the screen swaying left-right once on the way
+    /// into a second-level page, in Settings and Sources alike
+    /// because both ride this one driver. 12 points is past tap
+    /// wander and about where the system's own pans begin; a
+    /// deliberate edge swipe crosses it in its first frames, and
+    /// everything past it -- scale, translation, the hold's
+    /// arming line, the commit lines -- is untouched. The Apps
+    /// section index keeps its proven 3 (see `touchesMoved`):
+    /// its arbitration, not tap wander, is what that rim fights.
+    static let beginTravel: CGFloat = 12
+
     /// Guest only: this window driver takes a touch only when a sensor
     /// strip claimed it (`touch.view` is one of the two strips, which is
     /// also what names the edge). Every other host touch — traffic lights,
@@ -52,7 +72,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// The swipe held still well in (see the mirror's
     /// `onEdgeInteractionHeld`): true when the switcher took the
     /// screen, and this driver is cancelled under it.
-    var onHold: ((CGFloat) -> Bool)?
+    var onHold: ((CGFloat, LCEdgeSide?) -> Bool)?
     var onHoldArmedMoved: ((CGFloat, CGRect?) -> Void)?
     /// The release committed home, offered to the owner first
     /// with the held geometry (see the mirror's
@@ -733,8 +753,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // and the audit that found the veto and the failure
             // requirement (see `AppsSectionIndexEdge`) left it
             // with nothing to protect — a letter tapped moves
-            // less than the ordinary 3, exactly as a row tapped
-            // at any other rim does. What stays is the arc's
+            // less than this page's 3. What stays is the arc's
             // rescue: 28 points plainly inboard at better than
             // 0.55 of the vertical is a hand coming across however
             // it started -- a scrub that drifted 28 inboard has
@@ -753,10 +772,10 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 isHorizontal = (dx < -3 && abs(dx) > abs(dy) * 0.8)
                     || (dx < -28 && abs(dx) > abs(dy) * 0.55)
             } else {
-                isHorizontal = dx < -3 && abs(dx) > abs(dy) * 0.8
+                isHorizontal = dx < -Self.beginTravel && abs(dx) > abs(dy) * 0.8
             }
         case .left:
-            isHorizontal = dx > 3 && abs(dx) > abs(dy) * 0.8
+            isHorizontal = dx > Self.beginTravel && abs(dx) > abs(dy) * 0.8
         }
         if !isHorizontal, !hasBegun {
             currentTranslation = CGPoint(x: dx * zoomTuning.followRatio,

@@ -81,12 +81,38 @@
 
 /// The long press begins wherever the capsule stands -- it
 /// is the press's one recognition now -- but never under a
-/// menu already up, or one still dismissing with its anchor
-/// standing, which would lift a capsule still settling.
+/// menu already up. A standing anchor button is NOT a
+/// reason to refuse: an anchor whose presentation the
+/// system declined reports neither menu callback, so it
+/// stands forever, and gating on it here meant the handler
+/// that takes a stale anchor back (lightsCapsuleLongPressed:)
+/// could never run again -- one declined menu, in full
+/// screen above all where the anchor rides inside the zoom
+/// cover, and every later long press did nothing at all.
+/// The handler sorts a stale anchor from a live one by
+/// lightsMenuUp, which is the state that actually says a
+/// menu stands.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if (gestureRecognizer != self.lightsMenuLongPress) return YES;
-    return !self.lightsMenuUp && !self.lightsMenuButton
-        && self.lightsView.window != nil;
+    return !self.lightsMenuUp && self.lightsView.window != nil;
+}
+
+/// A finger landing on the capsule stops its shrink timer
+/// where it stands. The timer was only cancelled when the
+/// menu handler ran, 0.4s in; a timer firing inside that
+/// window shrank the capsule under the resting finger --
+/// full screen the frame travels some 15 points between
+/// expanded and closed, past the press's 12-point
+/// allowable movement -- and the long press failed whole,
+/// sometimes, on the timer's schedule rather than the
+/// hand's. Cancelling at touch-down costs a tap nothing:
+/// expanding by hand already cancels the same timer, and
+/// an outside touch re-arms the shrink as it always did.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    if (gestureRecognizer == self.lightsMenuLongPress) {
+        [self cancelLightsAutoDismiss];
+    }
+    return YES;
 }
 
 /// And nothing beside it may keep it from beginning: the
@@ -369,6 +395,34 @@
 /// stand its capsule past the edge); the system keeps the
 /// menu itself on screen from there.
 - (void)lightsCapsuleLongPressed:(UILongPressGestureRecognizer *)sender {
+    if (sender.state == UIGestureRecognizerStateEnded
+        || sender.state == UIGestureRecognizerStateCancelled
+        || sender.state == UIGestureRecognizerStateFailed) {
+        // The finger left. If no menu ever stood for this
+        // press -- the presentation was declined and neither
+        // callback will ever come -- take the anchor and the
+        // lift back a beat later, so nothing stands stranded
+        // over the capsule. The beat is the presentation's:
+        // a menu the system held until the touch ended gets
+        // its chance to stand first, and lightsMenuUp then
+        // keeps this from touching it.
+        LCLightsMenuButton *anchor = self.lightsMenuButton;
+        if (anchor && !self.lightsMenuUp) {
+            __weak typeof(self) weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                typeof(self) strongSelf = weakSelf;
+                if (!strongSelf || strongSelf.lightsMenuButton != anchor
+                    || strongSelf.lightsMenuUp) return;
+                LCNavLogF(@"[LCNav] lights menu: anchor taken back, no menu stood maximized=%@",
+                          strongSelf.isMaximized ? @"yes" : @"no");
+                [strongSelf lowerLightsCapsuleFromMenuWithAnimator:nil];
+                [anchor removeFromSuperview];
+                strongSelf.lightsMenuButton = nil;
+            });
+        }
+        return;
+    }
     if (sender.state != UIGestureRecognizerStateBegan) return;
     UIWindow *window = self.lightsView.window;
     if (self.lightsMenuUp || !window) return;
@@ -427,11 +481,19 @@
     [self liftLightsCapsuleForMenu];
     LCLightsMenuButton *button = [LCLightsMenuButton buttonWithType:UIButtonTypeCustom];
     button.frame = anchorInOwnView ? anchorInView : anchor;
-    // Clear and touchless, but neither hidden nor faded: it is
-    // only the rect the menu hangs off, and a source the system
-    // considers off screen is a menu it may decline to present.
+    // Clear, but neither hidden nor faded, and interaction
+    // left ON: it is only the rect the menu hangs off, and a
+    // source the system considers off screen -- or one that
+    // cannot take touches, whose context-menu interaction
+    // therefore never begins -- is a menu it may decline to
+    // present, or hold until the pressing finger lifts,
+    // which is how the small window's menu waited for the
+    // release instead of standing at the long press. The
+    // strip is 4 points of clear ground beside the capsule
+    // and the menu is modal over it; nothing under it is
+    // reachable while it stands, and it goes with the menu.
     button.backgroundColor = UIColor.clearColor;
-    button.userInteractionEnabled = NO;
+    button.userInteractionEnabled = YES;
     button.isAccessibilityElement = NO;
     button.contextMenuInteractionEnabled = YES;
     button.showsMenuAsPrimaryAction = YES;
@@ -498,11 +560,33 @@
     self.lightsMenuButton = button;
     [(anchorInOwnView ? self.view : (UIView *)window) addSubview:button];
     // The one public way to ask a control for its menu: its
-    // primary action is the menu, set above.
-    [button performPrimaryAction];
+    // primary action is the menu, set above. Asked on the
+    // next turn of the run loop, not inside the recognizer's
+    // began: in that same turn the pressing touch is still
+    // being cancelled out of the button under the finger,
+    // and a menu asked for mid-cancellation is a menu the
+    // system queues behind the touch -- standing only when
+    // the finger lifts, a beat the hand reads as the menu
+    // answering the release, not the long press. One turn
+    // later the cancellation has landed, the finger is
+    // still down, and the menu stands at the press, as a
+    // plain context-menu interaction's does. The anchor is
+    // re-read then, so a press superseded meanwhile asks
+    // for nothing.
+    LCNavLogF(@"[LCNav] lights menu: long press began maximized=%@ expanded=%@ anchorInOwnView=%@",
+              self.isMaximized ? @"yes" : @"no",
+              self.lightsExpanded ? @"yes" : @"no",
+              anchorInOwnView ? @"yes" : @"no");
+    __weak typeof(self) weakAnchorSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        typeof(self) strongSelf = weakAnchorSelf;
+        if (!strongSelf || strongSelf.lightsMenuButton != button
+            || strongSelf.lightsMenuUp) return;
+        [button performPrimaryAction];
+    });
     // A presentation the system declined reports neither
-    // callback; the clear anchor is taken back at the next
-    // long press (above), no delayed look.
+    // callback; the clear anchor is taken back when this
+    // press ends (above) or at the next long press.
 }
 
 

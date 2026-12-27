@@ -1,6 +1,8 @@
 #import "LCHomeButtonViewController.h"
 #import "LCHomeButtonPlacement.h"
 #import "LCHomeButtonView.h"
+#import "LCSidebarView.h"
+#import "../../LiveContainer/utils.h"
 #import <objc/message.h>
 
 // The space between the button and the edges of the screen's safe area.
@@ -11,6 +13,18 @@ static const NSTimeInterval LCHomeButtonDimDelay = 3;
 static const CGFloat LCHomeButtonDimmedAlpha = 0.4;
 // How far a flung button carries on, in seconds of its speed when let go.
 static const CGFloat LCHomeButtonFlingCarry = 0.12;
+// The sidebar handle's touch frame: this wide against its edge, this tall.
+// Narrow enough that the app's own edge gestures keep the rest of the edge,
+// wide enough to hit without looking.
+static const CGFloat LCSidebarHandleWidth = 24;
+static const CGFloat LCSidebarHandleHeight = 132;
+// How far inward a swipe on the handle must travel before the strip slides
+// out, so a touch that only brushes the handle, or drags it up and down,
+// doesn't open it.
+static const CGFloat LCSidebarOpenSwipeDistance = 28;
+// Where the handle's place along its edge is saved, in Ncontainer's own
+// defaults, beside the button's place.
+static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
 
 @interface LCHomeButtonViewController ()
 @property (nonatomic) LCHomeButtonView *button;
@@ -24,6 +38,18 @@ static const CGFloat LCHomeButtonFlingCarry = 0.12;
 @property (nonatomic) CGPoint dragOffset;
 // Counts touches, so a dimming planned before the last touch doesn't happen.
 @property (nonatomic) NSUInteger dimmingGeneration;
+// The sidebar's handle, strip and the dimmed cover behind the strip, when
+// the sidebar is on.
+@property (nonatomic, nullable) LCSidebarHandleView *sidebarHandle;
+@property (nonatomic, nullable) LCSidebarView *sidebar;
+@property (nonatomic, nullable) UIView *sidebarScrim;
+@property (nonatomic) BOOL sidebarIsOpen;
+// How far down its edge the handle rests, 0 to 1, saved as it's dragged.
+@property (nonatomic) CGFloat sidebarHandleFraction;
+// Set when a long press on the button opened the sidebar, so lifting the
+// finger off the button doesn't also press it and go Home.
+@property (nonatomic) BOOL suppressNextPress;
+@property (nonatomic, nullable) UISwipeGestureRecognizer *sidebarCloseSwipe;
 @end
 
 @implementation LCHomeButtonViewController
@@ -43,8 +69,265 @@ static const CGFloat LCHomeButtonFlingCarry = 0.12;
     [button addTarget:self action:@selector(buttonPressed) forControlEvents:UIControlEventTouchUpInside];
     [button addTarget:self action:@selector(buttonLetGo) forControlEvents:UIControlEventTouchUpOutside | UIControlEventTouchCancel];
     [button addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(buttonDragged:)]];
+    button.hidden = !self.showsHomeButton;
     [self.view addSubview:button];
     self.button = button;
+
+    if (self.showsSidebar) {
+        [self setUpSidebar];
+        // A long press on the button opens the strip too, for whoever
+        // reaches for the button first. A tap still goes Home and a drag
+        // still moves the button: the press only counts while the finger
+        // stays put, and lifting it afterwards is not a press.
+        UILongPressGestureRecognizer *longPress = [[UILongPressGestureRecognizer alloc]
+            initWithTarget:self action:@selector(buttonLongPressed:)];
+        longPress.minimumPressDuration = 0.35;
+        [button addGestureRecognizer:longPress];
+    }
+}
+
+- (void)setUpSidebar {
+    NSNumber *saved = [NSUserDefaults.lcUserDefaults objectForKey:LCSidebarHandleFractionKey];
+    self.sidebarHandleFraction = [saved isKindOfClass:NSNumber.class]
+        ? MIN(MAX(saved.doubleValue, 0), 1) : 0.5;
+
+    UIView *scrim = [[UIView alloc] initWithFrame:self.view.bounds];
+    scrim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    scrim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.25];
+    scrim.alpha = 0;
+    scrim.hidden = YES;
+    [scrim addGestureRecognizer:[[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(sidebarScrimTapped)]];
+    [self.view addSubview:scrim];
+    self.sidebarScrim = scrim;
+
+    LCSidebarView *sidebar = [[LCSidebarView alloc] initWithFrame:CGRectZero];
+    __weak LCHomeButtonViewController *weakSelf = self;
+    sidebar.homeHandler = ^{
+        [weakSelf closeSidebarAnimated:NO];
+        if (weakSelf.pressHandler) {
+            weakSelf.pressHandler();
+        }
+    };
+    sidebar.appHandler = ^(LCSidebarApp *app) {
+        if (app.isCurrentApp) {
+            [weakSelf closeSidebarAnimated:YES];
+            return;
+        }
+        [weakSelf closeSidebarAnimated:NO];
+        if (weakSelf.appHandler) {
+            weakSelf.appHandler(app);
+        }
+    };
+    // A flick back toward its edge puts the strip away. A swipe, not a pan,
+    // so the strip's own vertical scrolling is never fought over.
+    UISwipeGestureRecognizer *closeSwipe = [[UISwipeGestureRecognizer alloc]
+        initWithTarget:self action:@selector(sidebarCloseSwiped:)];
+    closeSwipe.direction = self.sidebarEdge == LCHomeButtonEdgeLeft
+        ? UISwipeGestureRecognizerDirectionLeft : UISwipeGestureRecognizerDirectionRight;
+    [sidebar addGestureRecognizer:closeSwipe];
+    self.sidebarCloseSwipe = closeSwipe;
+    sidebar.hidden = YES;
+    [self.view addSubview:sidebar];
+    self.sidebar = sidebar;
+
+    LCSidebarHandleView *handle = [[LCSidebarHandleView alloc] initWithFrame:
+        CGRectMake(0, 0, LCSidebarHandleWidth, LCSidebarHandleHeight)];
+    [handle addTarget:self action:@selector(sidebarHandleTapped)
+     forControlEvents:UIControlEventTouchUpInside];
+    [handle addGestureRecognizer:[[UIPanGestureRecognizer alloc]
+        initWithTarget:self action:@selector(sidebarHandleDragged:)]];
+    [self.view addSubview:handle];
+    self.sidebarHandle = handle;
+}
+
+// The edge the strip slides out from: the side the button rests on, so the
+// two live together, or the right side when the button rests at the top or
+// bottom or doesn't show.
+- (LCHomeButtonEdge)sidebarEdge {
+    if (self.showsHomeButton) {
+        LCHomeButtonEdge edge = self.currentPlacement.edge;
+        if (edge == LCHomeButtonEdgeLeft || edge == LCHomeButtonEdgeRight) {
+            return edge;
+        }
+    }
+    return LCHomeButtonEdgeRight;
+}
+
+- (CGRect)sidebarFrameOpen:(BOOL)open {
+    CGRect safeArea = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
+    CGFloat width = LCSidebarView.stripWidth;
+    CGFloat height = MIN(CGRectGetHeight(safeArea) - 16, 640);
+    height = MAX(height, MIN(CGRectGetHeight(safeArea), 240));
+    CGFloat y = CGRectGetMidY(safeArea) - height / 2;
+    CGFloat x;
+    if (self.sidebarEdge == LCHomeButtonEdgeLeft) {
+        x = open ? CGRectGetMinX(safeArea) + 8 : -width - 24;
+    } else {
+        x = open ? CGRectGetMaxX(safeArea) - 8 - width : CGRectGetWidth(self.view.bounds) + 24;
+    }
+    return CGRectMake(x, y, width, height);
+}
+
+- (void)layoutSidebar {
+    if (!self.sidebarHandle) {
+        return;
+    }
+    CGRect bounds = self.view.bounds;
+    CGRect safeArea = UIEdgeInsetsInsetRect(bounds, self.view.safeAreaInsets);
+    CGFloat centerY = CGRectGetMinY(safeArea) +
+        CGRectGetHeight(safeArea) * self.sidebarHandleFraction;
+    CGFloat half = LCSidebarHandleHeight / 2;
+    centerY = MIN(MAX(centerY, CGRectGetMinY(safeArea) + half),
+                  CGRectGetMaxY(safeArea) - half);
+    CGFloat x = self.sidebarEdge == LCHomeButtonEdgeLeft
+        ? 0 : CGRectGetWidth(bounds) - LCSidebarHandleWidth;
+    self.sidebarHandle.frame = CGRectMake(x, centerY - half,
+                                          LCSidebarHandleWidth, LCSidebarHandleHeight);
+    self.sidebarHandle.hidden = self.sidebarIsOpen;
+    if (!self.sidebarIsOpen) {
+        self.sidebar.frame = [self sidebarFrameOpen:NO];
+    }
+}
+
+- (void)openSidebar {
+    if (!self.sidebar || self.sidebarIsOpen) {
+        return;
+    }
+    self.sidebarIsOpen = YES;
+    self.sidebarHandle.userInteractionEnabled = NO;
+    // The button may have been dragged to the other side since the strip
+    // was set up; the flick that puts it away points at its edge now.
+    self.sidebarCloseSwipe.direction = self.sidebarEdge == LCHomeButtonEdgeLeft
+        ? UISwipeGestureRecognizerDirectionLeft : UISwipeGestureRecognizerDirectionRight;
+    [self brighten];
+    NSLog(@"[LCSidebar] opening from the %@ edge",
+          self.sidebarEdge == LCHomeButtonEdgeLeft ? @"left" : @"right");
+    // Read the apps fresh each time: one installed or opened since the
+    // strip last showed belongs in it, in its new place. The strip slides
+    // out at once and fills in when the read lands.
+    __weak LCHomeButtonViewController *weakSelf = self;
+    [LCSidebarAppList loadWithCompletion:^(NSArray<LCSidebarApp *> *apps) {
+        [weakSelf.sidebar setApps:apps];
+    }];
+    self.sidebar.hidden = NO;
+    self.sidebarScrim.hidden = NO;
+    self.sidebar.frame = [self sidebarFrameOpen:NO];
+    [self.view bringSubviewToFront:self.sidebarScrim];
+    [self.view bringSubviewToFront:self.sidebar];
+    if (self.cover) {
+        [self.view bringSubviewToFront:self.cover];
+    }
+    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    [UIView animateWithDuration:reduceMotion ? 0.15 : 0.45
+                          delay:0
+         usingSpringWithDamping:0.85
+          initialSpringVelocity:0
+                        options:UIViewAnimationOptionBeginFromCurrentState |
+                                UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        self.sidebar.frame = [self sidebarFrameOpen:YES];
+        self.sidebarScrim.alpha = 1;
+        self.sidebarHandle.alpha = 0;
+    } completion:^(BOOL finished) {
+        self.sidebarHandle.hidden = self.sidebarIsOpen;
+    }];
+}
+
+- (void)closeSidebarAnimated:(BOOL)animated {
+    if (!self.sidebar || !self.sidebarIsOpen) {
+        return;
+    }
+    self.sidebarIsOpen = NO;
+    self.sidebarHandle.userInteractionEnabled = YES;
+    NSLog(@"[LCSidebar] closing");
+    void (^changes)(void) = ^{
+        self.sidebar.frame = [self sidebarFrameOpen:NO];
+        self.sidebarScrim.alpha = 0;
+        self.sidebarHandle.alpha = 1;
+    };
+    void (^done)(BOOL) = ^(BOOL finished) {
+        if (!self.sidebarIsOpen) {
+            self.sidebar.hidden = YES;
+            self.sidebarScrim.hidden = YES;
+            [self layoutSidebar];
+        }
+    };
+    if (animated) {
+        [UIView animateWithDuration:0.3
+                              delay:0
+             usingSpringWithDamping:0.9
+              initialSpringVelocity:0
+                            options:UIViewAnimationOptionBeginFromCurrentState |
+                                    UIViewAnimationOptionAllowUserInteraction
+                         animations:changes completion:done];
+    } else {
+        changes();
+        done(YES);
+    }
+    [self dimSoon];
+}
+
+- (void)sidebarScrimTapped {
+    [self closeSidebarAnimated:YES];
+}
+
+- (void)sidebarCloseSwiped:(UISwipeGestureRecognizer *)swipe {
+    [self closeSidebarAnimated:YES];
+}
+
+- (void)sidebarHandleTapped {
+    [self openSidebar];
+}
+
+// Dragging the handle up or down moves it along its edge, as the button
+// moves; dragging it inward past a short distance slides the strip out
+// instead. The pan's own touches are the handle's alone: a swipe that
+// starts anywhere else on the edge is the app's, untouched.
+- (void)sidebarHandleDragged:(UIPanGestureRecognizer *)pan {
+    CGPoint translation = [pan translationInView:self.view];
+    BOOL inward = self.sidebarEdge == LCHomeButtonEdgeLeft
+        ? translation.x > LCSidebarOpenSwipeDistance
+        : translation.x < -LCSidebarOpenSwipeDistance;
+    switch (pan.state) {
+        case UIGestureRecognizerStateBegan:
+            [self brighten];
+            break;
+        case UIGestureRecognizerStateChanged:
+            if (inward) {
+                [self openSidebar];
+                pan.enabled = NO;
+                pan.enabled = YES;
+            } else if (fabs(translation.y) > fabs(translation.x)) {
+                CGRect safeArea = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
+                CGFloat centerY = [pan locationInView:self.view].y;
+                if (CGRectGetHeight(safeArea) > 0) {
+                    self.sidebarHandleFraction = MIN(MAX(
+                        (centerY - CGRectGetMinY(safeArea)) / CGRectGetHeight(safeArea), 0), 1);
+                }
+                [self layoutSidebar];
+            }
+            break;
+        case UIGestureRecognizerStateEnded:
+        case UIGestureRecognizerStateCancelled:
+        case UIGestureRecognizerStateFailed:
+            [NSUserDefaults.lcUserDefaults setObject:@(self.sidebarHandleFraction)
+                                              forKey:LCSidebarHandleFractionKey];
+            if (!self.sidebarIsOpen) {
+                [self dimSoon];
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+- (void)buttonLongPressed:(UILongPressGestureRecognizer *)longPress {
+    if (longPress.state == UIGestureRecognizerStateBegan) {
+        self.suppressNextPress = YES;
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+        [self openSidebar];
+    }
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -56,6 +339,10 @@ static const CGFloat LCHomeButtonFlingCarry = 0.12;
     [super viewDidLayoutSubviews];
     if (!self.isDragging) {
         self.button.center = [self.currentPlacement centerInArea:self.restingArea];
+    }
+    [self layoutSidebar];
+    if (self.sidebarIsOpen) {
+        self.sidebar.frame = [self sidebarFrameOpen:YES];
     }
 }
 
@@ -108,10 +395,19 @@ static const CGFloat LCHomeButtonFlingCarry = 0.12;
 }
 
 - (void)buttonLetGo {
+    // Lifted off the button after a long press opened the sidebar: the
+    // press it would have suppressed never comes.
+    self.suppressNextPress = NO;
     [self dimSoon];
 }
 
 - (void)buttonPressed {
+    if (self.suppressNextPress) {
+        // The finger that long-pressed the button to open the sidebar is
+        // lifting off it. That isn't a press.
+        self.suppressNextPress = NO;
+        return;
+    }
     [self dimSoon];
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     if (self.pressHandler) {
@@ -174,6 +470,9 @@ static const CGFloat LCHomeButtonFlingCarry = 0.12;
                         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                      animations:^{
         self.button.alpha = 1;
+        if (!self.sidebarIsOpen) {
+            self.sidebarHandle.alpha = 1;
+        }
     } completion:nil];
 }
 
@@ -182,7 +481,7 @@ static const CGFloat LCHomeButtonFlingCarry = 0.12;
     __weak LCHomeButtonViewController *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LCHomeButtonDimDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         LCHomeButtonViewController *controller = weakSelf;
-        if (!controller || controller.dimmingGeneration != generation || controller.isDragging || controller.button.isTracking) {
+        if (!controller || controller.dimmingGeneration != generation || controller.isDragging || controller.button.isTracking || controller.sidebarIsOpen) {
             return;
         }
         [UIView animateWithDuration:0.5
@@ -190,6 +489,7 @@ static const CGFloat LCHomeButtonFlingCarry = 0.12;
                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                          animations:^{
             controller.button.alpha = LCHomeButtonDimmedAlpha;
+            controller.sidebarHandle.alpha = LCHomeButtonDimmedAlpha;
         } completion:nil];
     });
 }
@@ -197,6 +497,7 @@ static const CGFloat LCHomeButtonFlingCarry = 0.12;
 #pragma mark Going back to Ncontainer
 
 - (void)fadeOutWithCompletion:(void (^)(void))completion {
+    [self closeSidebarAnimated:NO];
     [self.cover removeFromSuperview];
     UIView *cover = [[UIView alloc] initWithFrame:self.view.bounds];
     cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

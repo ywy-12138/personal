@@ -501,7 +501,7 @@ enum HomeAppSwitcher {
     /// dock), or when there is no scene to put a window in: the
     /// driver then unlocks and the swipe goes on as a swipe.
     static func show(front: DecoratedAppSceneViewController, picture: UIView?,
-                     sourceRect: CGRect? = nil) -> Bool {
+                     sourceRect: CGRect? = nil, edge: LCEdgeSide? = nil) -> Bool {
         guard window == nil else {
             LCNavLog("[LCNav] switcher refused: already up")
             return false
@@ -518,11 +518,27 @@ enum HomeAppSwitcher {
         // it and whether that door stamped it: the desktop's
         // cards then stand it in front, as these do.
         noteCardOpened(guestUUID: entry.guestUUID, builtInID: nil)
+        // Where the stack rests follows the hand that brought
+        // it: a left-edge pause held the picture pinned to the
+        // right, and the entrance carrying its card on to the
+        // right (one card on, the previous app centred) is the
+        // same direction the finger travelled. A right-edge
+        // pause held the picture pinned to the LEFT; the same
+        // fixed rest place then sprang the card across the
+        // whole screen to the opposite side as it shrank --
+        // the offset shrink seen on device, and only from that
+        // edge, which is why it came and went. From the right
+        // the front card rests centred instead: the entrance
+        // continues from where the hand held it, shrinking
+        // into the middle, and the stack's own drag still
+        // reaches every card from there.
+        let centred = edge == .right ? 0 : 1
         let shown = present(entries: entries,
                             coverStanding: true, sourceRect: sourceRect,
-                            centredIndex: 1)
-        LCNavLog("[LCNav] switcher hold show: cards=%d centred=%d shown=%@ coverStanding=yes",
-                 entries.count, min(1, entries.count - 1), shown ? "yes" : "no")
+                            centredIndex: centred)
+        LCNavLog("[LCNav] switcher hold show: cards=%d centred=%d edge=%@ shown=%@ coverStanding=yes",
+                 entries.count, min(centred, entries.count - 1),
+                 edge == .right ? "right" : "left", shown ? "yes" : "no")
         return shown
     }
 
@@ -540,7 +556,7 @@ enum HomeAppSwitcher {
     /// it is the one card. False, nothing put up, when the
     /// cards are already up or the id has no card.
     static func show(frontBuiltInID id: String,
-                     sourceRect: CGRect?) -> Bool {
+                     sourceRect: CGRect?, edge: LCEdgeSide? = nil) -> Bool {
         guard window == nil else { return false }
         var entries = runningEntries()
         guard let index = entries.firstIndex(where: { $0.builtInID == id }) else {
@@ -550,11 +566,14 @@ enum HomeAppSwitcher {
         let entry = entries.remove(at: index)
         entries.append(entry)
         noteCardOpened(guestUUID: nil, builtInID: id)
+        // The guest door's rule, edge and all (see show(front:)).
+        let centred = edge == .right ? 0 : 1
         let shown = present(entries: entries,
                             coverStanding: true, sourceRect: sourceRect,
-                            centredIndex: 1)
-        LCNavLog("[LCNav] switcher built-in hold show: cards=%d centred=%d shown=%@ coverStanding=yes",
-                 entries.count, min(1, entries.count - 1), shown ? "yes" : "no")
+                            centredIndex: centred)
+        LCNavLog("[LCNav] switcher built-in hold show: cards=%d centred=%d edge=%@ shown=%@ coverStanding=yes",
+                 entries.count, min(centred, entries.count - 1),
+                 edge == .right ? "right" : "left", shown ? "yes" : "no")
         return shown
     }
 

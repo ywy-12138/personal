@@ -133,9 +133,9 @@ struct HomePresentedScreenView: View {
 
     /// The edge pause, when this screen has a card; nil is what
     /// leaves the driver never dwelling.
-    private var holdHandler: ((CGFloat) -> Bool)? {
+    private var holdHandler: ((CGFloat, LCEdgeSide?) -> Bool)? {
         guard let cardSession else { return nil }
-        return { scale in cardSession.hold(driverScale: scale) }
+        return { scale, edge in cardSession.hold(driverScale: scale, edge: edge) }
     }
 
     private var holdMovedHandler: ((CGFloat, CGRect?) -> Void)? {
@@ -399,7 +399,7 @@ final class HomeBuiltInCardSession {
         if let rect, rect.width > 8, rect.height > 8 { lastHeldRect = rect }
     }
 
-    func hold(driverScale: CGFloat) -> Bool {
+    func hold(driverScale: CGFloat, edge: LCEdgeSide?) -> Bool {
         // Not `isSettled` besides: its bounded poll can run out
         // (a coordinator that never clears, a controller named
         // late), and then every pause this screen ever offered
@@ -442,7 +442,7 @@ final class HomeBuiltInCardSession {
                  shownRect.height, driverScale, rectOrigin)
         switcherPending = true
         guard HomeAppSwitcher.show(frontBuiltInID: id,
-                                   sourceRect: sourceRect) else {
+                                   sourceRect: sourceRect, edge: edge) else {
             switcherPending = false
             LCNavLog("[LCNav] built-in hold refused id=%@: switcher would not show", id)
             return false
