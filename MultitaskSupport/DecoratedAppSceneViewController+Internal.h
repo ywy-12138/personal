@@ -397,6 +397,39 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// paths a single touch can take (host hit test, guest touch
 /// notification) do not undo the transition it just caused.
 @property(nonatomic) NSTimeInterval lastLightsTransitionTime;
+/// Restored declarations the fixed14 merge dropped (the #246
+/// errors were the first three the compiler reached): every
+/// property below is written by a category file and synthesized
+/// in the main implementation, as before the merge.
+@property(nonatomic) BOOL zoomInteractionInFlight;
+@property(nonatomic) NSArray<UIView *> *zoomHiddenSiblings;
+@property(nonatomic, weak) UIViewController *zoomStageParent;
+@property(nonatomic) NSUInteger zoomForegroundHoldGeneration;
+@property(nonatomic) NSUInteger zoomPauseHoldGeneration;
+@property(nonatomic) BOOL zoomPauseHoldIsBackground;
+@property(nonatomic) BOOL zoomFinishPending;
+@property(nonatomic) UIGestureRecognizer *topStripGesture;
+@property(nonatomic) NSInteger dragOriginSlot;
+@property(nonatomic) int guestTouchNotifyToken;
+@property(nonatomic) BOOL isListeningForGuestTouches;
+@property(nonatomic) BOOL lightsMenuUp;
+@property(nonatomic) UILongPressGestureRecognizer *lightsMenuLongPress;
+@property(nonatomic) LCLightsMenuButton *lightsMenuButton;
+@property(nonatomic) BOOL lightsMenuLifted;
+@property(nonatomic, copy) NSString *splitLinkagePartnerUUID;
+@property(nonatomic) BOOL suppressSplitLinkage;
+@property(nonatomic) BOOL isOpeningIntoSplitSlot;
+@property(nonatomic) BOOL isDraggingFloatingWindow;
+@property(nonatomic) CGPoint dragLastFingerLocation;
+@property(nonatomic) CGPoint dragTranslation;
+@property(nonatomic) NSTimeInterval dragLastMoveTime;
+@property(nonatomic) CGPoint dragVelocity;
+@property(nonatomic) CGAffineTransform dragBaseTransform;
+@property(nonatomic) NSInteger dragSnapSlot;
+@property(nonatomic) BOOL lastLightsLayoutExpanded;
+@property(nonatomic) BOOL hasLaidOutLights;
+@property(nonatomic) BOOL isWindowFrameTransitioning;
+@property(nonatomic) CGPoint lastResizeLocation;
 
 // Split-screen snap: 0 = floating small window, 1 = first half
 // (top in portrait, left in landscape), 2 = second half.
@@ -611,6 +644,7 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc;
 - (void)appSceneVCWillActivateScene:(AppSceneViewController *)vc;
 - (void)lightsMenuWillDisplay;
+- (void)restoreSmallWindow;
 - (void)applyLightsMenuLift;
 - (void)liftLightsCapsuleForMenu;
 - (void)lowerLightsCapsuleFromMenuWithAnimator:(id<UIContextMenuInteractionAnimating>)animator;

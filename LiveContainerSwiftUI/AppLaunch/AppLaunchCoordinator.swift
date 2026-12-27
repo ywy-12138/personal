@@ -611,6 +611,8 @@ final class AppLaunchCoordinator {
             isOldAppReplaced = true
             cancelJobsReplacedByInstall(bundleID: newAppModel.bundleIdentifier,
                                         excluding: reservingJobID)
+            LCNotificationManager.shared.notifyInstallFinished(
+                appName: newAppModel.displayName, isUpdate: true)
             return .replaced(newAppModel)
         }
 
@@ -643,6 +645,8 @@ final class AppLaunchCoordinator {
         }
         cancelJobsReplacedByInstall(bundleID: newAppModel.bundleIdentifier,
                                     excluding: reservingJobID)
+        LCNotificationManager.shared.notifyInstallFinished(
+            appName: newAppModel.displayName, isUpdate: false)
         return .added(newAppModel)
     }
 

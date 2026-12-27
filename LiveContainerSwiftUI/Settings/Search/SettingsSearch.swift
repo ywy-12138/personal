@@ -36,7 +36,7 @@ enum SettingsSearch {
     /// Everything search can find.
     @MainActor
     private static func items(apps: [LCAppModel]) -> [SettingsSearchItem] {
-        var pages: [SettingsPage] = [.certificate, .general, .appearance, .wallpaper, .multitasking, .apps, .advanced]
+        var pages: [SettingsPage] = [.certificate, .general, .appearance, .wallpaper, .notifications, .multitasking, .apps, .advanced]
         // Source management is a primary-container page.
         if DataManager.shared.model.multiLCStatus != 2 {
             pages.insert(.sourceManagement, at: pages.count - 1)
@@ -88,6 +88,13 @@ enum SettingsSearch {
                 "nc.settings.wallpaper.choose",
                 "nc.settings.wallpaper.dim",
                 "nc.settings.wallpaper.useDefault",
+            ]
+        case .notifications:
+            [
+                "nc.notifications.certificate.toggle",
+                "nc.notifications.install.toggle",
+                "nc.notifications.keepAlive.toggle",
+                "nc.notifications.source.toggle",
             ]
         case .multitasking:
             [

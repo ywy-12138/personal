@@ -17,6 +17,8 @@ extension SettingsPage {
             "nc.settings.appearance".loc
         case .wallpaper:
             "nc.settings.wallpaper".loc
+        case .notifications:
+            "nc.notifications.title".loc
         case .multitasking:
             "lc.appBanner.multitask".loc
         case .apps, .app:
@@ -44,6 +46,11 @@ extension SettingsPage {
             ("sun.max.fill", .blue, "com.apple.graphic-icon.display")
         case .wallpaper:
             ("camera.macro", .cyan, "com.apple.graphic-icon.wallpaper")
+        case .notifications:
+            // The Settings app's Notifications row: a white bell
+            // on red, asked of IconServices as its graphic icon
+            // and drawn as that tile where the system has none.
+            ("bell.fill", .red, "com.apple.graphic-icon.notifications")
         case .multitasking:
             // The iPad Settings app's Multitasking & Gestures row,
             // drawn by SettingsIcon itself: the iPad-only graphic

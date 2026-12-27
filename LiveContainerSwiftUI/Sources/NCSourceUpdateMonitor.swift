@@ -154,6 +154,9 @@ final class NCSourceUpdateMonitor {
         // about what the list shows.
         if !Self.sameUpdates(updates, result) {
             updates = result
+            LCNotificationManager.shared.notifySourceUpdates(result.map {
+                (bundleID: $0.id, appName: $0.app.name, version: $0.latestVersion)
+            })
         }
     }
 

@@ -41,6 +41,14 @@ struct SettingsRootSections: View {
             }
         }
 
+        // Notifications, its own section above Multitasking, as
+        // the Settings app keeps it near the top.
+        Section {
+            SettingsPageLink(page: .notifications) {
+                SettingsRow(page: .notifications)
+            }
+        }
+
         // Its own section, between Wallpaper and Apps, as asked:
         // multitasking is a top-level page now, not a row of
         // Advanced.

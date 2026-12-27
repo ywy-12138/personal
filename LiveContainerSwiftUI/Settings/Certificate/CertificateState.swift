@@ -101,6 +101,7 @@ final class CertificateState {
         if !hasCertificate {
             teamID = nil
             expiresAt = nil
+            LCNotificationManager.shared.noteCertificateExpiry(nil)
         }
     }
 
@@ -125,6 +126,7 @@ final class CertificateState {
         }
         if let date = answer.expiresAt {
             expiresAt = date
+            LCNotificationManager.shared.noteCertificateExpiry(date)
         }
         if let team = answer.teamID, !team.isEmpty {
             teamID = team

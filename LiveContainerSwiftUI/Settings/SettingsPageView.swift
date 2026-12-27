@@ -38,6 +38,9 @@ struct SettingsPageView: View {
         case .wallpaper:
             WallpaperSettingsView()
                 .settingsPageMargins()
+        case .notifications:
+            NotificationsSettingsView()
+                .settingsPageMargins()
         case .multitasking:
             LCMultitaskSettingView()
                 .settingsPageMargins()

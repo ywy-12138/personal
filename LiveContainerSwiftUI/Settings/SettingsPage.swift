@@ -24,6 +24,8 @@ enum SettingsPage: Hashable {
     /// Settings > Multitasking, its own section between Wallpaper and
     /// Apps, as the iPad's Settings app keeps Multitasking & Gestures
     /// at the top level (it used to sit under Advanced).
+    /// Settings > Notifications, its own section above Multitasking.
+    case notifications
     case multitasking
     /// Settings > Apps, which holds each app's settings.
     case apps

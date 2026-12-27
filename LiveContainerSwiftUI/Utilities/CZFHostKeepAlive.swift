@@ -324,6 +324,8 @@ final class CZFHostKeepAlive {
             self.limitTimer = nil
             CZFKeepAliveLog.event("宿主", "keep-alive-limit", ["limitSeconds": "\(Int(limit))"])
             self.limitReached = true
+            LCNotificationManager.shared.notifyKeepAliveStatus(
+                body: "nc.notifications.keepAlive.limitBody".loc)
             self.stop(reason: "limit")
         }
     }
