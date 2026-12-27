@@ -254,10 +254,12 @@ final class HomeBuiltInCardSession {
     }
 
     func screenDidAppear() {
-        // The spring-back landed under the cards: this appearance
-        // is the system signal (nc's onDismiss counterpart for a
-        // cancelled dismissal), so the cover comes down now.
-        if switcherPending { tearDownCoverUnderCards(); return }
+        // No teardown from an appearance report: appearing is
+        // not proof a cancelled dismissal landed, and tearing
+        // down here would arm the desktop shrink while the
+        // system still holds its geometry. The settle poll is
+        // the only road under the cards; the reset below is
+        // #97's, for a session kept across presentations.
         isGone = false
         // A session SwiftUI kept across presentations must not
         // carry a finished teardown into the next one: a stuck
@@ -270,12 +272,13 @@ final class HomeBuiltInCardSession {
     }
 
     func screenDidDisappear() {
-        // The cover is gone: cards take touches from here.
-        if switcherPending { HomeAppSwitcher.enableInteraction() }
+        // Cards take touches only once the cover-gone poll
+        // proves this cover out of its window (or its deadline
+        // lands), never on this report alone.
         // The card stays noted — that is the point of it — and a
         // teardown under the cards keeps its own strong hold on
         // this session through its polls, so nothing here takes
-        // the frozen screen or the shield down early.
+        // the still-and-blur ground down early.
         isGone = true
         HomeAppSwitcher.builtInOnScreen.remove(id)
     }
@@ -444,9 +447,9 @@ final class HomeBuiltInCardSession {
         }
         // Hidden in the cards' own transaction, as the guest's
         // cover: the spring-back runs on a hidden view.
-        HomeAppSwitcher.hideCoverUnderCards(controller.viewIfLoaded)
-        LCNavLog("[LCNav] built-in hold id=%@: cards up, cover hidden; waiting for the spring-back", id)
-        awaitCoverTeardown()
+        HomeAppSwitcher.quarantineCover(controller.viewIfLoaded)
+        LCNavLog("[LCNav] built-in hold id=%@: cards up, cover quarantined; waiting for the spring-back", id)
+        pollForSettle(deadline: Date().addingTimeInterval(0.9))
         return true
     }
 
@@ -475,40 +478,54 @@ final class HomeBuiltInCardSession {
         HomeCrossPageClose.animate(picture: picture, from: rect, in: window,
                                    hidingCover: controller.viewIfLoaded)
         LCNavLog("[LCNav] built-in cross-page close id=%@: picture shrinking to the middle, cover hidden", id)
-        awaitCoverTeardown()
+        pollForSettle(deadline: Date().addingTimeInterval(0.9))
         return true
     }
 
-    /// The cancelled dismissal settling under the cards, by the
-    /// system's own signals as the guest's: the transition
-    /// coordinator's completion, or this screen appearing again
-    /// (`screenDidAppear`). No polling, no deadline.
-    private func awaitCoverTeardown() {
-        DispatchQueue.main.async { [self] in
-            guard switcherPending else { return }
-            guard let coordinator = controller?.transitionCoordinator else {
-                // No transition standing on the next turn: the
-                // cancelled dismissal already settled, or never
-                // took the swipe. That is the signal itself.
-                tearDownCoverUnderCards()
-                return
-            }
-            coordinator.animate(alongsideTransition: nil) { [self] _ in
-                tearDownCoverUnderCards()
+    /// The cancelled dismissal settling under the cards, the
+    /// guest's poll in this cover's terms: no coordinator and
+    /// nothing being dismissed is the spring-back landed, or no
+    /// system interaction ever took the swipe. The deadline is the
+    /// deadline either way — the shield must not stand over cards
+    /// nobody can reach. This session held whole for the poll's
+    /// life: its screen goes away under the cards, and a weak self
+    /// gone with it would leave the shield up for good.
+    private func pollForSettle(deadline: Date) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            guard self.switcherPending else { return }
+            let settled = self.controller == nil
+                || (self.controller?.transitionCoordinator == nil
+                    && self.controller?.isBeingDismissed != true)
+            if settled || Date() >= deadline {
+                LCNavLog("[LCNav] built-in hold settle id=%@ settled=%@ deadline=%@",
+                         self.id, settled ? "yes" : "no",
+                         Date() >= deadline ? "hit" : "no")
+                HomeAppSwitcher.coverTeardownStarting()
+                self.closeCover?()
+                self.pollForCoverGone(deadline: Date().addingTimeInterval(0.6))
+            } else {
+                self.pollForSettle(deadline: deadline)
             }
         }
     }
 
-    private func tearDownCoverUnderCards() {
-        guard switcherPending else { return }
-        LCNavLog("[LCNav] built-in hold teardown id=%@; cover down under cards", id)
-        HomeAppSwitcher.coverTeardownStarting()
-        closeCover?()
-        // `screenDidDisappear` enables the cards once SwiftUI
-        // has taken the cover out; a cover already gone does
-        // it here.
-        if controller?.viewIfLoaded?.window == nil {
-            HomeAppSwitcher.enableInteraction()
+    /// The shield comes off only once the cover is really out of
+    /// its window — SwiftUI takes a turn over an unanimated
+    /// dismissal, and a card tapped inside that turn would present
+    /// into a presentation half gone — or at the deadline, when a
+    /// cover still standing is one nobody here can move and the
+    /// cards must answer anyway.
+    private func pollForCoverGone(deadline: Date) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            let gone = self.controller?.viewIfLoaded?.window == nil
+            if gone || Date() >= deadline {
+                LCNavLog("[LCNav] built-in hold teardown id=%@ coverGone=%@; cards live",
+                         self.id, gone ? "yes" : "no")
+                HomeAppSwitcher.enableInteraction()
+            } else {
+                self.pollForCoverGone(deadline: deadline)
+            }
         }
     }
+
 }

@@ -643,16 +643,15 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     }
     self.zoomWindowSize = window.bounds.size;
 
-    // A window already full screen and showing is not
-    // opening, only its cover is (the live swap below):
-    // no picture is scaled, and a close gesture retakes
-    // one then, so capturing here only sat a synchronous
-    // snapshot in the landing turn after a maximize.
     BOOL liveSwap = !animated && !self.view.hidden;
     // What the system scales: the scene this instant when it is on screen, the
     // last picture taken when reopening from home, and nothing but the plain
-    // system background on a cold launch.
-    UIView *snapshot = liveSwap ? nil : [self lc_captureZoomSnapshot];
+    // system background on a cold launch. The live swap captures too: its
+    // cover goes up unanimated over the live window and stands there a
+    // runloop before the finish adopts the window above it, so the cover
+    // must carry a picture of this instant -- with no picture it is the
+    // plain system background flashing over the guest at the landing.
+    UIView *snapshot = [self lc_captureZoomSnapshot];
 
     LCZoomSnapshotViewController *vc = [[LCZoomSnapshotViewController alloc] initWithSnapshotView:snapshot];
     __weak typeof(self) weakSelf = self;

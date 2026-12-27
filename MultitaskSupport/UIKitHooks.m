@@ -4,22 +4,38 @@
 //
 //  Created by Duy Tran on 25/6/26.
 //
-//  One door only: _performUpdateWithoutActivation:, the door
-//  upstream LiveContainer hooks for the safe-area fix. Standing
-//  in that same wrapped block is the foreground hold (below):
-//  while a window swap holds its guest in the foreground, an
-//  update through this door has its foreground/deactivation
-//  forced back to the held values after its own block ran, so
-//  the hosting controller's resize diff cannot pause a playing
-//  guest for the length of the swap. Nothing else of the old
-//  lifecycle group is back -- no other update/activate/deactivate
-//  doors, no background or deactivated hold, no park, no
-//  watchdog, no swallowed activations. On iOS 27.3.1 the host
-//  died inside that group's wrapped updateSettings; this door
-//  has been hooked and verified on device throughout, and any
-//  further door is added one at a time, each verified, never
-//  as a group. Backgrounding stays one settings write
-//  (foreground off) plus hiding, the way upstream does it.
+//  The named foreground-hold doors, and nothing else of the old
+//  lifecycle group. _performUpdateWithoutActivation: is the door
+//  upstream LiveContainer hooks for the safe-area fix; standing
+//  in that same wrapped block is the foreground hold (below).
+//  One door proved not to be the one the hosting controller's
+//  maximize resize diff arrives through (the guest still paused
+//  and flashed for the swap), so the remaining named update
+//  doors the hold guarded are back beside it --
+//  updateSettingsWithBlock:, updateSettings:withTransitionContext:
+//  with and without completion, updateSettingsWithTransitionBlock:
+//  and performUpdate: -- each applying the hold at the same place
+//  it always did: after the update's own block, or before the
+//  original when the settings arrive already filled. While a
+//  window swap holds its guest in the foreground, an update
+//  through any of them has its foreground/deactivation forced
+//  back to the held values inside the same update, so the
+//  hosting controller's resize diff cannot pause a playing
+//  guest for the length of the swap. Still not back: the
+//  background or deactivated hold, the park, the watchdog, the
+//  suppressed activations, the generic door machinery that
+//  hooked whatever update/activate name the class carried, and
+//  the door-exit reassert (that one answered an activating
+//  update flipping a background-held scene back to foreground
+//  after its block; under a foreground hold the activation half
+//  agrees with the hold, and the in-block apply is the whole
+//  mechanism). On iOS 27.3.1 the host died inside the old
+//  group's wrapped updateSettings, so every door here is
+//  verified before it is exchanged: it must exist on this
+//  system and its type encoding must be the void-and-objects
+//  shape the hook is written for, or it is logged and left
+//  alone. Backgrounding stays one settings write (foreground
+//  off) plus hiding, the way upstream does it.
 //
 
 @import ObjectiveC;
@@ -76,7 +92,7 @@ static void LCInstallFluidSliderInteractionFix(void) {
 }
 
 
-#pragma mark - Foreground hold (one door)
+#pragma mark - Foreground hold (the named doors)
 
 /// See the declaration in UIKitPrivate+MultitaskSupport.h. One of
 /// these rides each FBScene as an associated object: the standing
@@ -245,12 +261,23 @@ BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation) {
 
 @interface FBScene(hooks)
 - (void)hook__performUpdateWithoutActivation:(void (^)(UIMutableApplicationSceneSettings *settings, FBSSceneTransitionContext *context))updateBlock;
+- (void)hook_updateSettingsWithBlock:(void(^)(UIMutableApplicationSceneSettings *settings))block;
+- (void)hook_updateSettings:(UIMutableApplicationSceneSettings *)settings withTransitionContext:(id)context completion:(id)completion;
+- (void)hook_updateSettings:(UIMutableApplicationSceneSettings *)settings withTransitionContext:(id)context;
+- (void)hook_updateSettingsWithTransitionBlock:(UIApplicationSceneTransitionContext *(^)(id settings))transitionBlock;
+/// The activating update, same block shape as the without-activation
+/// one beside it in the class (mutable settings, transition context).
+/// Declared here, not in the private header: only the hold names it,
+/// and it is swizzled only if it exists with that encoding.
+- (void)performUpdate:(void (^)(UIMutableApplicationSceneSettings *settings, FBSSceneTransitionContext *context))updateBlock;
+- (void)hook_performUpdate:(void (^)(UIMutableApplicationSceneSettings *settings, FBSSceneTransitionContext *context))updateBlock;
 @end
 
 /// Hook to fix safe area scaling and orientation. We use superview's safeAreaInsets because self one tends to bug out with certain scaling, and also allows us to customize safe area while in PiP mode later on.
 /// This hook applies across 18.0-27.0. 17.4+ is uncertain.
-/// The one door upstream hooks; the foreground hold stands in
-/// the same wrapped block, and no other door is hooked.
+/// The door upstream hooks; the foreground hold stands in the
+/// same wrapped block. The other named doors below carry the
+/// hold alone.
 API_AVAILABLE(ios(17.0))
 void hook_FBScene_performUpdateWithoutActivation(FBScene* self, SEL _cmd, void (^updateBlock)(UIMutableApplicationSceneSettings *, FBSSceneTransitionContext *)) {
     // We don't wanna mess up system extensions on iOS 26+
@@ -302,38 +329,176 @@ void hook_FBScene_performUpdateWithoutActivation(FBScene* self, SEL _cmd, void (
     }];
 }
 
+/// The other doors into the same scene, hooked for the hold
+/// alone: which of them the hosting controller uses for a given
+/// diff is its own business, and a hold that guards only one of
+/// them is the one-shot write again with extra steps. Applying
+/// the hold is idempotent, so an update that passes through two
+/// doors is forced once and then already agrees. No door-exit
+/// reassert behind any of them: that answered an activating
+/// update flipping a background-held scene after its block, and
+/// there is no background hold for it to serve.
+void hook_FBScene_updateSettingsWithBlock(FBScene* self, SEL _cmd, void (^updateBlock)(UIMutableApplicationSceneSettings *)) {
+    if(!updateBlock) {
+        [self hook_updateSettingsWithBlock:updateBlock];
+        return;
+    }
+    __weak FBScene *weakScene = self;
+    [self hook_updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+        updateBlock(settings);
+        LCSceneApplyHold(weakScene, settings, @"updateSettingsWithBlock");
+    }];
+}
+
+void hook_FBScene_updateSettingsWithTransitionContext(FBScene* self, SEL _cmd, UIMutableApplicationSceneSettings *settings, id context, id completion) {
+    // Settings arrive already filled here, so the hold lands before
+    // the original ever sees them.
+    LCSceneApplyHold(self, settings, @"updateSettings:withTransitionContext:");
+    [self hook_updateSettings:settings withTransitionContext:context completion:completion];
+}
+
+/// The two remaining doors, same hold and nothing else. The
+/// no-completion update and the transition block (the one our own
+/// URL/status-bar actions use, and the hosting controller may too)
+/// were unguarded: a foreground diff through either stood until
+/// some other update happened to pass a hooked door. Either
+/// missing on a given system -- or carrying an encoding this
+/// hook is not written for -- is logged by the swizzle and
+/// simply left unguarded.
+void hook_FBScene_updateSettingsWithTransitionContextNoCompletion(FBScene* self, SEL _cmd, UIMutableApplicationSceneSettings *settings, id context) {
+    LCSceneApplyHold(self, settings, @"updateSettings:withTransitionContext: (no completion)");
+    [self hook_updateSettings:settings withTransitionContext:context];
+}
+
+void hook_FBScene_updateSettingsWithTransitionBlock(FBScene* self, SEL _cmd, UIApplicationSceneTransitionContext *(^transitionBlock)(id settings)) {
+    if(!transitionBlock) {
+        [self hook_updateSettingsWithTransitionBlock:transitionBlock];
+        return;
+    }
+    __weak FBScene *weakScene = self;
+    [self hook_updateSettingsWithTransitionBlock:^UIApplicationSceneTransitionContext *(id settings) {
+        UIApplicationSceneTransitionContext *context = transitionBlock(settings);
+        LCSceneApplyHold(weakScene, settings, @"updateSettingsWithTransitionBlock");
+        return context;
+    }];
+}
+
+/// The activating update. Everything above governs updates that
+/// leave activation alone; a hosting controller hung back on the
+/// host activates its scene a beat later, on its own, and that
+/// activation is an update through this door. The hold lands
+/// inside its own block, like every other door. Activation
+/// itself is never swallowed: there is no background hold here
+/// for an activation to offend.
+void hook_FBScene_performUpdate(FBScene* self, SEL _cmd, void (^updateBlock)(UIMutableApplicationSceneSettings *, FBSSceneTransitionContext *)) {
+    if(!updateBlock) {
+        [self hook_performUpdate:updateBlock];
+        return;
+    }
+    __weak FBScene *weakScene = self;
+    [self hook_performUpdate:^(UIMutableApplicationSceneSettings *settings, FBSSceneTransitionContext *context) {
+        updateBlock(settings, context);
+        LCSceneApplyHold(weakScene, settings, @"performUpdate");
+    }];
+}
+
+/// Swizzles only what this system really has, in the shape the
+/// hook is written for: a private entry point renamed, dropped,
+/// or carrying a different type encoding is logged and left
+/// alone, never exchanged against a nil method or called
+/// through a signature it does not have. Every door here is
+/// void-returning with object/block arguments only -- the count
+/// is the door's own -- and the hook takes the original's own
+/// type encoding. A hook already in place is never swapped
+/// twice.
+static void LCSwizzleSceneMethod(Class sceneClass, SEL original, SEL hook, IMP implementation, NSUInteger argumentCount) {
+    Method method = class_getInstanceMethod(sceneClass, original);
+    if(!method) {
+        LCNavLogF(@"[LCNav] FBScene has no %@ on this system; scene hold guards the remaining entry points",
+                  NSStringFromSelector(original));
+        return;
+    }
+    if(class_getInstanceMethod(sceneClass, hook)) return;
+    const char *encoding = method_getTypeEncoding(method);
+    BOOL shapeMatches = NO;
+    @try {
+        NSMethodSignature *signature = encoding
+            ? [NSMethodSignature signatureWithObjCTypes:encoding] : nil;
+        if(signature && signature.methodReturnType[0] == 'v'
+           && signature.numberOfArguments == argumentCount + 2) {
+            shapeMatches = YES;
+            for(NSUInteger i = 2; i < signature.numberOfArguments; i++) {
+                // Objects and blocks alike encode as @ (a block
+                // as @?); anything else is a door this hook was
+                // not written for.
+                if([signature getArgumentTypeAtIndex:i][0] != '@') {
+                    shapeMatches = NO;
+                    break;
+                }
+            }
+        }
+    } @catch(NSException *exception) {
+        shapeMatches = NO;
+    }
+    if(!shapeMatches) {
+        LCNavLogF(@"[LCNav] FBScene %@ encoding %s is not the void-and-%lu-objects shape the scene hold hook is written for; left unguarded",
+                  NSStringFromSelector(original), encoding ?: "(null)",
+                  (unsigned long)argumentCount);
+        return;
+    }
+    // An inherited entry point is first copied onto this class, so
+    // the exchange below can never rewrite a superclass every other
+    // scene class shares.
+    if(!lc_class_has_own_method(sceneClass, original)) {
+        if(!class_addMethod(sceneClass, original,
+                            method_getImplementation(method),
+                            method_getTypeEncoding(method))) {
+            LCNavLogF(@"[LCNav] scene hold hook FAILED to copy %@ onto %@",
+                      NSStringFromSelector(original), NSStringFromClass(sceneClass));
+            return;
+        }
+        method = class_getInstanceMethod(sceneClass, original);
+        if(!method) return;
+    }
+    if(!class_addMethod(sceneClass, hook, implementation, method_getTypeEncoding(method))) {
+        LCNavLogF(@"[LCNav] scene hold hook FAILED to add %@ on %@",
+                  NSStringFromSelector(original), NSStringFromClass(sceneClass));
+        return;
+    }
+    Method hookMethod = class_getInstanceMethod(sceneClass, hook);
+    if(!hookMethod) return;
+    method_exchangeImplementations(method, hookMethod);
+    LCNavLogF(@"[LCNav] scene hold hook installed %@ on %@",
+              NSStringFromSelector(original), NSStringFromClass(sceneClass));
+}
+
 void UIKitFixesInit(void) {
     if (@available(iOS 17.0, *)) {
         LCInstallFluidSliderInteractionFix();
         Class FBSceneClass = PrivClass(FBScene);
         if(!FBSceneClass) return;
         LCHasRemoteSheetProviderSelector = [FBSceneClass instancesRespondToSelector:@selector(ui_viewServiceComponent)];
-        SEL original = @selector(_performUpdateWithoutActivation:);
-        SEL hook = @selector(hook__performUpdateWithoutActivation:);
-        Method originalMethod = class_getInstanceMethod(FBSceneClass, original);
-        if(!originalMethod) return;
-        if(class_getInstanceMethod(FBSceneClass, hook)) return;
-        // An inherited entry point is first copied onto this
-        // class, so the exchange can never rewrite a superclass
-        // every other scene class shares.
-        unsigned int count = 0;
-        Method *own = class_copyMethodList(FBSceneClass, &count);
-        BOOL isOwn = NO;
-        for(unsigned int i = 0; i < count; i++) {
-            if(method_getName(own[i]) == original) { isOwn = YES; break; }
-        }
-        free(own);
-        if(!isOwn) {
-            class_addMethod(FBSceneClass, original,
-                            method_getImplementation(originalMethod),
-                            method_getTypeEncoding(originalMethod));
-            originalMethod = class_getInstanceMethod(FBSceneClass, original);
-        }
-        class_addMethod(FBSceneClass, hook,
-                        (IMP)hook_FBScene_performUpdateWithoutActivation,
-                        method_getTypeEncoding(originalMethod));
-        Method hookMethod = class_getInstanceMethod(FBSceneClass, hook);
-        if(hookMethod) method_exchangeImplementations(originalMethod, hookMethod);
-        LCNavLogF(@"[LCNav] scene safe-area + foreground-hold hook installed (one door)");
+        // The named foreground-hold doors, each verified on its
+        // own: one missing or differently shaped on this system
+        // is logged and skipped, the rest still stand. Nothing
+        // beyond these names is hooked -- no generic door hunt.
+        LCSwizzleSceneMethod(FBSceneClass, @selector(_performUpdateWithoutActivation:),
+                             @selector(hook__performUpdateWithoutActivation:),
+                             (IMP)hook_FBScene_performUpdateWithoutActivation, 1);
+        LCSwizzleSceneMethod(FBSceneClass, @selector(updateSettingsWithBlock:),
+                             @selector(hook_updateSettingsWithBlock:),
+                             (IMP)hook_FBScene_updateSettingsWithBlock, 1);
+        LCSwizzleSceneMethod(FBSceneClass, @selector(updateSettings:withTransitionContext:completion:),
+                             @selector(hook_updateSettings:withTransitionContext:completion:),
+                             (IMP)hook_FBScene_updateSettingsWithTransitionContext, 3);
+        LCSwizzleSceneMethod(FBSceneClass, @selector(updateSettings:withTransitionContext:),
+                             @selector(hook_updateSettings:withTransitionContext:),
+                             (IMP)hook_FBScene_updateSettingsWithTransitionContextNoCompletion, 2);
+        LCSwizzleSceneMethod(FBSceneClass, @selector(updateSettingsWithTransitionBlock:),
+                             @selector(hook_updateSettingsWithTransitionBlock:),
+                             (IMP)hook_FBScene_updateSettingsWithTransitionBlock, 1);
+        LCSwizzleSceneMethod(FBSceneClass, @selector(performUpdate:),
+                             @selector(hook_performUpdate:),
+                             (IMP)hook_FBScene_performUpdate, 1);
     }
 }

@@ -625,22 +625,24 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
 final class HomeDesktopReturn: NSObject {
     static var active: HomeDesktopReturn?
     weak var root: UIView?
+    let still: UIView?
+    weak var stillRoot: UIView?
     let from: CGAffineTransform
     let duration: TimeInterval
     let began = CACurrentMediaTime()
     var link: CADisplayLink?
     let done: () -> Void
-    init(root: UIView?,
+    init(root: UIView?, still: UIView?, stillRoot: UIView?,
                  from: CGAffineTransform, duration: TimeInterval,
                  done: @escaping () -> Void) {
-        self.root = root
+        self.root = root; self.still = still; self.stillRoot = stillRoot
         self.from = from; self.duration = duration; self.done = done
     }
-    static func run(root: UIView?,
+    static func run(root: UIView?, still: UIView?, stillRoot: UIView?,
                     from: CGAffineTransform, duration: TimeInterval,
                     done: @escaping () -> Void) {
         active?.finish()
-        let made = HomeDesktopReturn(root: root,
+        let made = HomeDesktopReturn(root: root, still: still, stillRoot: stillRoot,
                                      from: from, duration: duration, done: done)
         active = made
         let link = CADisplayLink(target: made, selector: #selector(tick))
@@ -659,10 +661,13 @@ final class HomeDesktopReturn: NSObject {
             d: from.d + (1 - from.d) * p,
             tx: from.tx * (1 - p), ty: from.ty * (1 - p))
         root?.transform = m
+        stillRoot?.transform = m
     }
     func finish() {
         link?.invalidate(); link = nil
         root?.transform = .identity
+        stillRoot?.transform = .identity
+        still?.removeFromSuperview()
         if Self.active === self { Self.active = nil }
         done()
     }

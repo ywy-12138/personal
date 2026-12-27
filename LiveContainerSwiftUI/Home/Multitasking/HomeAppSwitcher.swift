@@ -610,17 +610,17 @@ enum HomeAppSwitcher {
     /// desktop and our blur -- the cover, its zoom clone or
     /// snapshot, the dimming view -- is hidden in this same
     /// transaction and kept hidden until the teardown is done
-    /// (see the controller's cover hiding). Hiding the cover's
+    /// (see the controller's quarantine). Hiding the cover's
     /// own view alone left the system's copy springing back
     /// under the pinned blur: the pale ring spreading round
     /// the front card, a second copy of the app, frame-proven
     /// 2026-12-20 (a light shell round the card from the
     /// release until the teardown frame, when it and the
     /// dimming left together and the ground jumped).
-    static func hideCoverUnderCards(_ coverView: UIView?) {
+    static func quarantineCover(_ coverView: UIView?) {
         guard let coverView else { return }
         if let controller {
-            controller.hideCoverUnderCards(coverView)
+            controller.quarantine(coverView)
         } else {
             coverView.isHidden = true
         }
@@ -633,8 +633,18 @@ enum HomeAppSwitcher {
     static func enableInteraction() {
         // The cover gone and the root given back wherever the
         // system put it: the same blur layer back over it.
-        controller?.endCoverHiding()
+        controller?.endQuarantine()
         HomeWallpaperLayer.reassertDesktopBlur()
+        // The blur just came to the front of the window, and the
+        // teardown may have given the root back ABOVE the still
+        // (order: still, root, blur) -- the visible desktop was
+        // then the live root, a view UIKit owns and re-frames,
+        // not the still the exit was walking. That is one whole
+        // way the one-progress exit (5876346) could be running
+        // correctly and still show the background enlarging at
+        // once. The still goes back directly under the blur in
+        // this same breath, above the root, every time.
+        controller?.restandStillUnderBlur()
         controller?.noteStageReady()
     }
 

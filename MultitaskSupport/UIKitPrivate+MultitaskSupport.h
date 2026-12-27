@@ -334,15 +334,20 @@ void UIKitFixesInit(void);
 /// window resizing, changing parents or hiding with its own
 /// foreground/deactivation diff, after (or before) ours, and
 /// whoever writes last decides whether a video pauses across a
-/// swap. While a hold stands, an update through the one hooked
-/// door (_performUpdateWithoutActivation:) is forced back to the
-/// held foreground/deactivation values after its own block ran.
-/// Geometry, orientation, safe area and everything else pass
-/// through untouched, so a resize under a hold still resizes.
-/// No other door is hooked and there is no background or
-/// deactivated hold: a trip home is still one background write
-/// plus hiding, and the hold's release timer lifts the hold
-/// generation-checked, so a stale timer can never lift a newer
-/// hold. Returns a generation token (0 for no scene).
+/// swap. While a hold stands, an update through any of the
+/// hooked named doors (_performUpdateWithoutActivation:,
+/// updateSettingsWithBlock:, updateSettings:withTransitionContext:
+/// with and without completion, updateSettingsWithTransitionBlock:,
+/// performUpdate:) is forced back to the held
+/// foreground/deactivation values inside the same update --
+/// after its own block ran, or before the original when the
+/// settings arrive already filled. Geometry, orientation, safe
+/// area and everything else pass through untouched, so a resize
+/// under a hold still resizes. No door beyond those names is
+/// hooked and there is no background or deactivated hold: a
+/// trip home is still one background write plus hiding, and the
+/// hold's release timer lifts the hold generation-checked, so a
+/// stale timer can never lift a newer hold. Returns a
+/// generation token (0 for no scene).
 NSUInteger LCSceneHoldForeground(FBScene *scene);
 BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);
