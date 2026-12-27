@@ -538,18 +538,21 @@
     }
     if (updateSettingsBlock) updateSettingsBlock(tempSettings);
     [self applyCornerRadiusConfigurationToSettings:tempSettings];
-    CGRect frame = tempSettings.frame;
-    if(UIInterfaceOrientationIsLandscape(tempSettings.interfaceOrientation)) {
-        frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
-    }
-    
+
     if (self.contentView) {
-        BOOL isiOS26 = NO;
-        if(@available(iOS 19.0, *)) { if(@available(iOS 27.0, *)) {} else isiOS26 = YES; }
-        // Discard position
-        frame.origin = CGPointZero;
-        self.contentView.frame = frame;
+        // The scene view fills this view and autoresizes with
+        // it, so it takes this view's bounds, never the frame
+        // in the settings: that frame is the size the guest
+        // was last told, and writing it back here pinned the
+        // content at the old small-window size while the
+        // window grew around it, then jumped it to full
+        // screen at the landing.
+        self.contentView.frame = self.view.bounds;
     } else {
+        CGRect frame = tempSettings.frame;
+        if(UIInterfaceOrientationIsLandscape(tempSettings.interfaceOrientation)) {
+            frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
+        }
         // This method can be called while contentView is nil to set up initial frame
         self.view.frame = frame;
     }

@@ -142,21 +142,13 @@ private struct HomeWidgetHandleGlass: View {
     @ViewBuilder
     private var glass: some View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-            // The arc itself in clear glass, drawn in
-            // the tile's own tree: it tilts as one with the
-            // folder or widget as it jiggles, like the minus
-            // badge. SwiftUI's glass is drawn as the upright
-            // box around a tilted shape, so the handle grew,
-            // shrank and stood square against the tile's
-            // wobble instead of following it; a masked UIKit
-            // glass view left its backdrop square and unlit.
-            // The system clear glass in the arc's own shape,
-            // in the tile's tree so it follows the jiggle.
-            Color.clear
-                .glassEffect(.clear, in: shape)
-                .overlay {
-                    shape.stroke(.white.opacity(0.55), lineWidth: 1)
-                }
+            // UIKit's clear glass, masked to the arc, in the
+            // tile's own tree: a real view tilts as one with
+            // the folder or widget as it jiggles, like the
+            // minus badge. SwiftUI's glassEffect is drawn in
+            // screen space and stays upright against the
+            // tile's wobble, so the handle jiggled on its own.
+            HomeWidgetHandleGlassView(edge: shape.edge, isHighlighted: isHighlighted)
                 .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
         } else {
             shape
@@ -187,5 +179,62 @@ struct HomeWidgetHandleShape: Shape {
             clockwise: false
         )
         return arc.strokedPath(StrokeStyle(lineWidth: HomeWidgetDesign.resizeHandleLineWidth, lineCap: .round))
+    }
+}
+
+/// The handle's arc in UIKit's clear Liquid Glass: a visual
+/// effect view masked to the arc's stroked outline, with the
+/// same white edge the SwiftUI drawing had. As a real view in
+/// the tile's tree it takes the tile's jiggle transform whole,
+/// so it follows the folder or widget instead of standing
+/// upright against it.
+@available(iOS 26.0, *)
+private struct HomeWidgetHandleGlassView: UIViewRepresentable {
+    let edge: Double
+    let isHighlighted: Bool
+
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let effect = UIGlassEffect(style: .clear)
+        effect.isInteractive = true
+        let view = UIVisualEffectView(effect: effect)
+        view.isUserInteractionEnabled = false
+        let mask = CAShapeLayer()
+        mask.fillColor = UIColor.clear.cgColor
+        mask.strokeColor = UIColor.black.cgColor
+        mask.lineWidth = HomeWidgetDesign.resizeHandleLineWidth
+        mask.lineCap = .round
+        view.layer.mask = mask
+        let edgeLayer = CAShapeLayer()
+        edgeLayer.fillColor = UIColor.clear.cgColor
+        edgeLayer.strokeColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        edgeLayer.lineWidth = 1
+        edgeLayer.lineCap = .round
+        view.layer.addSublayer(edgeLayer)
+        context.coordinator.mask = mask
+        context.coordinator.edgeLayer = edgeLayer
+        return view
+    }
+
+    func updateUIView(_ view: UIVisualEffectView, context: Context) {
+        let inset = HomeWidgetDesign.resizeHandleArcRadius + HomeWidgetDesign.resizeHandleInset
+        let center = CGPoint(x: view.bounds.maxX - edge - inset,
+                             y: view.bounds.maxY - edge - inset)
+        let arc = UIBezierPath(arcCenter: center,
+                               radius: HomeWidgetDesign.resizeHandleArcRadius,
+                               startAngle: 0,
+                               endAngle: .pi / 2,
+                               clockwise: true)
+        context.coordinator.mask?.path = arc.cgPath
+        context.coordinator.edgeLayer?.path = arc.cgPath
+        if let effect = view.effect as? UIGlassEffect {
+            effect.tintColor = isHighlighted ? UIColor.white.withAlphaComponent(0.25) : nil
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var mask: CAShapeLayer?
+        var edgeLayer: CAShapeLayer?
     }
 }
