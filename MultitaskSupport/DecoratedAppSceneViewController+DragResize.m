@@ -104,10 +104,7 @@
     // or split windows carry no background hold, so nothing on
     // stage changes. A reopen clears the hold before it shows the
     // window, and the frame syncs then.
-    if ([baseSettings respondsToSelector:@selector(deactivationReasons)]) {
-        [vc lc_noteDeactivationReasons:baseSettings.deactivationReasons];
-    }
-    if (vc.lc_sceneSentHome) return;
+    if (LCSceneIsBackgroundHeld(vc.presenter.scene)) return;
     // Every diff is answered, maximize in flight included,
     // as the reference window answers them: refusing them
     // let the size and safe-area changes pile up and land

@@ -329,25 +329,46 @@ API_AVAILABLE(ios(17.4)) // 17.0
 UIEdgeInsets LCUIEdgeInsetsRotateToOrientation(UIEdgeInsets insets, UIInterfaceOrientation orientation);
 void UIKitFixesInit(void);
 
-/// Per-scene foreground hold (UIKitHooks.m). A one-shot settings
-/// write cannot win against the hosting controller: it answers a
-/// window resizing, changing parents or hiding with its own
-/// foreground/deactivation diff, after (or before) ours, and
-/// whoever writes last decides whether a video pauses across a
-/// swap. While a hold stands, an update through any of the
-/// hooked named doors (_performUpdateWithoutActivation:,
-/// updateSettingsWithBlock:, updateSettings:withTransitionContext:
-/// with and without completion, updateSettingsWithTransitionBlock:,
-/// performUpdate:) is forced back to the held
-/// foreground/deactivation values inside the same update --
-/// after its own block ran, or before the original when the
-/// settings arrive already filled. Geometry, orientation, safe
-/// area and everything else pass through untouched, so a resize
-/// under a hold still resizes. No door beyond those names is
-/// hooked and there is no background or deactivated hold: a
-/// trip home is still one background write plus hiding, and the
-/// hold's release timer lifts the hold generation-checked, so a
-/// stale timer can never lift a newer hold. Returns a
-/// generation token (0 for no scene).
+/// Per-scene lifecycle hold (UIKitHooks.m). A one-shot settings write
+/// cannot win against the hosting controller: it answers a window
+/// changing parents, hiding or leaving the window with its own
+/// foreground/deactivation diff, after (or before) ours, and whoever
+/// writes last decides whether a video pauses or keeps playing at
+/// home. While a hold stands, every settings update that reaches the
+/// scene — the hosting controller's included, through the named doors and
+/// the generic doors found on the class at runtime — is forced back to the held
+/// foreground/deactivation values after its own block ran. Geometry,
+/// orientation, safe area and everything else pass through untouched,
+/// so a resize under a hold still resizes.
+///
+/// Foreground hold returns a generation token (0 for no scene); a
+/// release only lands if that generation is still the standing
+/// foreground hold, so a stale timer can never lift a newer hold or
+/// the background hold that replaced it. The background hold stays
+/// until cleared by a reopen; clearing takes off a background
+/// hold only (a foreground one is a switch still in flight, on
+/// its own timer) and returns whether one stood. The doors a hold
+/// guards are found on the class at runtime, not listed: the
+/// header list never had activate:, pb_activate:, pb_update:,
+/// updateUISettingsWithBlock: or updateSettings:, which are the
+/// ones the hosting controller writes through.
 NSUInteger LCSceneHoldForeground(FBScene *scene);
+/// Foreground but deactivated (inactive) — what iOS itself does to an
+/// app while the home gesture is in the air: video and games pause on
+/// resigning active, and resume on becoming active again, which a
+/// full backgrounding does not promise (many players stay paused).
+/// Only a deactivation value the system was really seen writing is
+/// ever forced, never an invented bit; returns the generation (the
+/// foreground release lifts it, generation-checked), or 0 when no
+/// nonzero reasons were ever observed and the caller must fall back.
+NSUInteger LCSceneHoldDeactivated(FBScene *scene);
+void LCSceneHoldBackground(FBScene *scene);
+/// Whether a background hold stands on this scene right now.
+BOOL LCSceneIsBackgroundHeld(FBScene *scene);
 BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);
+BOOL LCSceneClearHold(FBScene *scene);
+/// One background write with no hold behind it, for a foreground hold
+/// released while LiveContainer itself is in the background: the
+/// diff the hold swallowed is answered, but the system's own
+/// foreground diff on return must still be free to land.
+void LCSceneWriteBackgroundOnce(FBScene *scene);

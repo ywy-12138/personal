@@ -173,11 +173,9 @@
     // the dock keeps playing exactly as it always has, and a reopen
     // clears the hold (restoreFromDock, the open path).
     if (self.isMaximized) {
-        [self lc_bumpSceneGeneration];
-        [self.appSceneVC lc_sendSceneHome];
+        LCSceneHoldBackground(self.appSceneVC.presenter.scene);
     }
     [self hideInDock];
-    if (self.isMaximized) [self.appSceneVC lc_writeSceneBackgroundOnce];
     if (!flyer) return;
     self.dockFlyer = flyer;
 
@@ -852,12 +850,18 @@
             }
             [self updateLightsVisibility];
             [self refreshSplitDivider];
-            [[MultitaskDockManager shared] updateStatusBarFix];
             // Full screen however it was reached: the presentation
             // and its edge swipes go up under the settled window,
             // unanimated, in this landing -- the first edge swipe
             // is the return itself.
             [self lc_syncZoomPresentationForFullScreen];
+            // One status-bar update for the landing: a cover on
+            // its way up reports presented into the finish, which
+            // updates it there; only a landing no cover follows
+            // (refused, no source icon) updates it here.
+            if (!self.zoomPresenting) {
+                [[MultitaskDockManager shared] updateStatusBarFix];
+            }
             // A cover that went up opened its own generation and
             // releases that; this timer then finds nothing of its
             // own. No cover and this is the release.

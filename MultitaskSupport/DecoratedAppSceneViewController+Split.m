@@ -393,10 +393,14 @@
     if (self.snapSlot == 0 && !self.isMaximized) {
         self.frameBeforeSnap = self.view.frame;
     }
+    BOOL wasMaximized = self.isMaximized;
     self.snapSlot = slot;
     self.isMaximized = NO;
     self.view.hidden = NO;
     self.view.alpha = 1;
+    if (wasMaximized) {
+        [self updateVerticalConstraints];
+    }
     [self.view.superview bringSubviewToFront:self.view];
     CGRect frame = [self snapFrameForSlot:slot];
     self.isWindowFrameTransitioning = YES;
@@ -412,14 +416,10 @@
         [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
         self.isWindowFrameTransitioning = NO;
-        if (self.snapSlot != 0 && !self.isMaximized) {
-            CGRect settledFrame = [self snapFrameForSlot:self.snapSlot];
-            if (!CGRectEqualToRect(settledFrame, self.view.frame)) {
-                self.view.frame = settledFrame;
-                self.appSceneVC.shouldSkipDebounceOnce = YES;
-                [self.view layoutIfNeeded];
-            }
-        }
+        // No second frame write: the animation's model frame is
+        // the landed frame, and a host that changed size under
+        // it is answered by viewDidLayoutSubviews pinning a
+        // snapped window back to its half on the next layout.
         [self updateLightsVisibility];
         // Now the frame is final, the safe area it covers is
         // known; tell the guest.
@@ -550,6 +550,7 @@
     // The menu's small window is the green dot's shrink by another
     // name, and stands under the same hold from before the cover
     // comes down or the frame moves (see maximizeWindow).
+    NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
     if (self.zoomSnapshotVC) {
         __weak typeof(self) weakSelf = self;
         [self lc_dismissZoomAnimated:NO goesHome:NO completion:^{
@@ -569,8 +570,12 @@
     // screen (unless this window is only floating to make room
     // for another window snapping into its half).
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
+    BOOL wasMaximized = self.isMaximized;
     self.snapSlot = 0;
     self.isMaximized = NO;
+    if (wasMaximized) {
+        [self updateVerticalConstraints];
+    }
     CGRect frame = self.frameBeforeSnap;
     if (CGRectIsEmpty(frame)) {
         BOOL isLandscape = UIInterfaceOrientationIsLandscape(UIApp.statusBarOrientation);
@@ -589,37 +594,36 @@
     [self refreshSplitDivider];
     self.isWindowFrameTransitioning = YES;
     // The resize sync inside the animation, not debounced into it
-    // (see maximizeWindow).
+    // (see maximizeWindow). The skip stands before the animation,
+    // after the constraint rebuild above, so the layout inside
+    // the block is the sync that consumes it.
+    self.appSceneVC.shouldSkipDebounceOnce = YES;
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.frame = frame;
         self.view.layer.borderWidth = 1;
         self.view.layer.cornerRadius = LCWindowCornerRadius;
         self.resizeHandle.alpha = 1;
         [self updateWindowCornerMask];
+        // The same top-strip value updateLightsVisibility writes
+        // at the landing, written here so the guest's safe area
+        // moves with the frame instead of a beat after it.
         self.appSceneVC.additionalSafeAreaInsets =
             UIEdgeInsetsMake(LCWindowTopStripHeight, 0, 0, 0);
-        // The guest told its new size inside the animation:
-        // without this the layout sync debounced 50ms into
-        // it and the guest jumped mid-shrink.
-        self.appSceneVC.shouldSkipDebounceOnce = YES;
         [self.view layoutIfNeeded];
         [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
         // Unconditional: however the animation ended, the
         // transition is over and the final frame stands.
         self.isWindowFrameTransitioning = NO;
-        CGRect settledFrame = [self lc_clampedFloatingFrame:frame];
-        if (!CGRectEqualToRect(settledFrame, self.view.frame)) {
-            self.view.frame = settledFrame;
-            self.appSceneVC.shouldSkipDebounceOnce = YES;
-            [self.view layoutIfNeeded];
-        }
+        // No second frame write: the target was clamped before
+        // the animation and the model frame is the landed one.
         [self updateLightsVisibility];
         [self updateOriginalFrame];
         __weak typeof(self) weakSelf = self;
         [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
+        [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
     }];
 }
 

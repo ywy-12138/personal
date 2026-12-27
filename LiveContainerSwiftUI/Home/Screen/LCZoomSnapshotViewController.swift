@@ -288,11 +288,6 @@ final class LCZoomSnapshotViewController: UIViewController {
     @objc var leftEdgeShouldClaim: (() -> Bool)?
     /// The SwiftUI cover's entrance finished: show the live window.
     @objc var onPresented: (() -> Void)?
-    /// Live swap only: this cover arrives unanimated over a
-    /// live window, so reaching a window is the entrance
-    /// landing and the probe reports it a runloop on. An
-    /// animated entrance never sets this.
-    @objc var finishWhenInWindow = false
 
     /// `initWithSnapshotView:` from Objective-C. No source view and no
     /// UIKit transition: SwiftUI's zoom, named by the real icon's item id
@@ -498,6 +493,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         // this returns): the pause becomes the background hold,
         // so the spring-back's activation cannot replay the
         // guest under the forming card.
+        decorated.lc_holdGuestBackgroundForSwitcher()
         HomeAppSwitcher.quarantineCover(coverAncestor.viewIfLoaded)
         LCNavLog("[LCNav] guest hold: cards up, picture=%@ cover quarantined; waiting for the spring-back to settle",
                  cardPicture != nil ? "copied" : "MISSING")
@@ -541,6 +537,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         // in the guard above and the cover hides in this same
         // turn, so nothing visible moves; the spring-back and
         // the teardown are then appearances of an empty shell.
+        decorated.lc_holdGuestBackgroundForSwitcher()
         coverAncestor.viewIfLoaded?.isHidden = true
         HomeCrossPageClose.animate(picture: picture, from: rect, in: window,
                                    hidingCover: coverAncestor.viewIfLoaded)
@@ -671,17 +668,13 @@ final class LCZoomSnapshotViewController: UIViewController {
         probe.isUserInteractionEnabled = false
         probe.onWindow = { [weak self] window in
             guard let self else { return }
+            // The probe installs the mirror only. The finish
+            // waits for the presented report (appearance or
+            // coordinator completion): reaching a window is not
+            // the entrance landing, and adopting the live window
+            // a runloop later put the reparenting cascade inside
+            // a presentation transition still standing up.
             self.installMirror(in: window, from: "didMoveToWindow")
-            // A live swap's landing, a runloop on from
-            // reaching the window -- no appearance report
-            // waited on, no timer insuring it.
-            if self.finishWhenInWindow {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.finishWhenInWindow,
-                          self.viewIfLoaded?.window != nil else { return }
-                    self.reportPresented()
-                }
-            }
         }
         view.addSubview(probe)
     }
@@ -727,7 +720,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     }
 
     /// A fresh capture put in place *before* it is needed — at
-    /// touch-down, and once at the prewarm after opening — hidden at
+    /// touch-down, and once at the prewarm after opening — at
     /// the back under the live window, laid out now. The close
     /// gesture's began then only unhides it: no view is inserted or
     /// removed in the event the system anchors its dismissal on, and
@@ -746,11 +739,12 @@ final class LCZoomSnapshotViewController: UIViewController {
         } else if isViewLoaded, picture.superview == nil {
             install(picture)
         }
-        // Resident and visible, under the live window whose opaque
-        // background covers it whole: a hidden picture had to be
-        // unhidden in the swap, one more render-tree change around
-        // the gesture; a standing one is simply revealed when the
-        // scene steps aside, as Settings' content always stands.
+        // Shown again here, at touch-down or the prewarm, under
+        // the live window: the restore hid it at the landing so
+        // no stale frame could show through the live window's
+        // transparent regions, and unhiding it in this beat --
+        // not inside the gesture's began -- keeps the hierarchy
+        // the system anchors on unchanged.
         picture.isHidden = false
         if isViewLoaded { view.layoutIfNeeded() }
     }
@@ -758,6 +752,17 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// The mirror's half of the post-opening prewarm (see there).
     @objc func prewarmInteraction() {
         if let window = viewIfLoaded?.window { mirror.prewarm(in: window) }
+    }
+
+    /// The live window is back above the picture: the picture
+    /// leaves the render tree instead of standing full-screen
+    /// under a running guest, where a transparent region or a
+    /// rounded corner of the live window lets the stale frame
+    /// show through as a flash at the landing. `prepareSnapshot`
+    /// (touch-down, prewarm) and `updateSnapshot` (a close
+    /// beginning) show it again before it is ever seen.
+    @objc func setSnapshotHidden(_ hidden: Bool) {
+        snapshot?.isHidden = hidden
     }
 
     /// The strips' tint off while the system scales this cover, back on
@@ -773,9 +778,9 @@ final class LCZoomSnapshotViewController: UIViewController {
     }
 
     /// The entrance landed, said once by whichever signal
-    /// lands first: `viewDidAppear`, the coordinator's
-    /// completion, or (live swap) the probe in a window.
-    /// The window defers its finish under a gesture itself.
+    /// lands first: `viewDidAppear` or the coordinator's
+    /// completion. The window defers its finish under a
+    /// gesture itself.
     private func reportPresented() {
         guard !didPresent else { return }
         didPresent = true

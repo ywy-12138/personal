@@ -737,7 +737,11 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         && !self.view.layer.animationKeys.count) {
         [self layoutTrafficLightsAnimated:NO];
     }
-    if (self.snapSlot != 0 && !self.view.hidden) {
+    // Not mid frame-transition: the divider's place is the
+    // landed frame's, and refreshing it on every layout pass of
+    // a snap/restore animation scanned the host's subviews per
+    // frame. The transition's own completion refreshes it.
+    if (self.snapSlot != 0 && !self.view.hidden && !self.isWindowFrameTransitioning) {
         [self refreshSplitDivider];
     }
     [self lc_layoutZoomEdgeStrips];

@@ -480,7 +480,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// swap, so its release timer can only
 /// ever lift its own hold — never a newer swap's, and never the
 /// background hold a trip home put in its place.
-@property(nonatomic) NSUInteger sceneGeneration;
 @property(nonatomic) NSUInteger zoomForegroundHoldGeneration;
 /// The pause standing over a close gesture: a deactivated hold's
 /// generation, or the background fallback when no real deactivation
@@ -606,6 +605,7 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 + (NSArray<DecoratedAppSceneViewController *> *)lc_allWindows;
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion;
 - (void)lc_cleanupZoomGoesHome:(BOOL)goesHome;
+- (void)lc_settleZoomSwapShield:(UIView *)shield host:(UIView *)host attemptsLeft:(NSInteger)attemptsLeft completion:(void (^)(void))completion;
 - (void)lc_syncZoomPresentationForFullScreen;
 - (void)lc_layoutZoomEdgeStrips;
 - (BOOL)lc_guestLeftEdgeShouldGoHome;
@@ -629,6 +629,8 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_clearSceneHoldForReopen;
 - (void)lc_pauseGuestForZoomInteraction;
 - (void)lc_resumeGuestAfterZoomInteraction;
+- (void)lc_parkSceneVC;
+- (void)lc_unparkSceneVC;
 - (void)showSplitPickerForOtherHalf;
 - (void)dismissSplitPicker;
 - (NSArray<UIMenuElement *> *)windowMenuElements;
@@ -705,5 +707,4 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lightsCapsuleLongPressed:(UILongPressGestureRecognizer *)sender;
 - (void)fadeTrafficLightPressAtIndex:(NSInteger)index;
 - (void)lc_restoreLivePartsKeepingSceneHidden:(BOOL)keepingSceneHidden;
-- (NSUInteger)lc_bumpSceneGeneration;
 @end
