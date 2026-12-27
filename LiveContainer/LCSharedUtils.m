@@ -66,6 +66,39 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     return ans;
 }
 
+// The app groups in our own entitlements, as the installer signed them.
+// Entries that aren't strings are left out; empty when the entitlement is
+// missing or can't be read.
++ (NSArray<NSString *> *)entitledAppGroups {
+    NSMutableArray<NSString *> *groups = [NSMutableArray array];
+#if !TARGET_OS_SIMULATOR
+    void* taskSelf = SecTaskCreateFromSelf ? SecTaskCreateFromSelf(NULL) : NULL;
+    if(!taskSelf) {
+        return groups;
+    }
+    CFErrorRef error = NULL;
+    CFTypeRef value = SecTaskCopyValueForEntitlement ? SecTaskCopyValueForEntitlement(taskSelf, CFSTR("com.apple.security.application-groups"), &error) : NULL;
+    CFRelease(taskSelf);
+    if(error) {
+        CFRelease(error);
+    }
+    if(!value) {
+        return groups;
+    }
+    if(CFGetTypeID(value) != CFArrayGetTypeID()) {
+        CFRelease(value);
+        return groups;
+    }
+    NSArray *entries = (__bridge_transfer NSArray *)value;
+    for(id entry in entries) {
+        if([entry isKindOfClass:NSString.class] && [entry length] > 0) {
+            [groups addObject:entry];
+        }
+    }
+#endif
+    return groups;
+}
+
 + (NSString *)appGroupID {
     static dispatch_once_t once;
     // Without an app group, the shared defaults are the suite of this name, kept
@@ -74,7 +107,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     static NSString *appGroupID = @"Unknown";
     dispatch_once(&once, ^{
         // The store groups come first. This build replaces the old LiveContainer
-        // (com.kdt.ncontainer), whose Apps folder lives in one of them, and
+        // whose Apps folder lives in one of them, and
         // picking any other group would hide everything already installed.
         NSString *team = self.teamIdentifier;
         NSMutableArray<NSString *> *storeGroups = [NSMutableArray array];
@@ -103,8 +136,40 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
                 return;
             }
         }
-        // Only the AltStore/SideStore groups count. With neither, the
-        // "Unknown" suite above stands, as upstream LiveContainer has it.
+        // The installer may sign us with a group of its own instead of a
+        // store group. Whatever group the entitlements carry is the shared
+        // container the extensions can reach too, so take it over the
+        // "Unknown" suite, which only this process can read: a guest in the
+        // LiveProcess extension would find no certificate there. A group
+        // holding "Apps" wins, then the group remembered when a certificate
+        // was imported, then any entitled group the system gives us.
+        NSArray<NSString *> *entitled = [self entitledAppGroups];
+        for(NSString *group in entitled) {
+            NSURL *path = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:group];
+            if(path && [NSFileManager.defaultManager fileExistsAtPath:[path URLByAppendingPathComponent:@"Apps"].path]) {
+                appGroupID = group;
+                return;
+            }
+        }
+        NSMutableOrderedSet<NSString *> *candidates = [NSMutableOrderedSet orderedSet];
+        id cached = [lcUserDefaults objectForKey:@"LCAppGroupID"];
+        if([cached isKindOfClass:NSString.class] && [cached length] > 0) {
+            [candidates addObject:cached];
+        }
+        for(NSString *group in entitled) {
+            [candidates addObject:group];
+        }
+        for(NSString *candidate in candidates) {
+            if([candidate isEqualToString:@"Unknown"] || ![entitled containsObject:candidate]) {
+                continue;
+            }
+            if([NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:candidate]) {
+                appGroupID = candidate;
+                return;
+            }
+        }
+        // With no entitled group at all, the "Unknown" suite above stands,
+        // as upstream LiveContainer has it.
     });
     return appGroupID;
 }
