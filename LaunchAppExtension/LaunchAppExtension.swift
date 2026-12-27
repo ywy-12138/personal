@@ -17,7 +17,7 @@ private struct LaunchAppExtensionError: LocalizedError {
 struct LaunchAppIntent: AppIntent {
     static let persistentIdentifier: String = "LaunchAppExtension"
     static var title: LocalizedStringResource { "Launch App" }
-    static var description: IntentDescription { "This action directly launches an app in normal mode in LiveContainer. To get the launch URL, open LiveContainer, hold the app, tap \"Add to Home Screen\" -> \"Copy Launch URL\"" }
+    static var description: IntentDescription { "This action directly launches an app in normal mode in Ncontainer. To get the launch URL, open Ncontainer, hold the app, tap \"Add to Home Screen\" -> \"Copy Launch URL\"" }
     @Parameter(title: "Launch URL")
     var launchURL: URL
     
@@ -70,7 +70,7 @@ struct LaunchAppIntent: AppIntent {
                 Self.ext = ext
             } catch {
                 NSLog("Failed to start extension \(error)")
-                throw LaunchAppExtensionError("Failed to start extension \(error). To use the Launch App shortcut, reinstall LiveContainer with LaunchAppExtension and ShareExtension installed. If you use Impactor, choose \"Only Register Main Bundle\". For other sideloaders, select keep all extensions, i.e. DO NOT Remove any extension.")
+                throw LaunchAppExtensionError("Failed to start extension \(error). To use the Launch App shortcut, reinstall Ncontainer with LaunchAppExtension and ShareExtension installed. If you use Impactor, choose \"Only Register Main Bundle\". For other sideloaders, select keep all extensions, i.e. DO NOT Remove any extension.")
             }
             
         }
@@ -83,26 +83,26 @@ struct LaunchAppIntent: AppIntent {
         // sanitize url
         let normalizedLaunchScheme = launchURL.scheme?.lowercased()
         let ownScheme = LCSharedUtils.hostAppUrlScheme().lowercased()
-        var isLiveContainerURL = normalizedLaunchScheme == ownScheme
-        let preferredScheme = isLiveContainerURL ? nil : (normalizedLaunchScheme == "\(ownScheme)1" ? ownScheme : normalizedLaunchScheme)
+        var isNcontainerURL = normalizedLaunchScheme == ownScheme
+        let preferredScheme = isNcontainerURL ? nil : (normalizedLaunchScheme == "\(ownScheme)1" ? ownScheme : normalizedLaunchScheme)
         
         if let preferredScheme, let schemes = LCSharedUtils.lcUnorderedUrlSchemes() {
-            isLiveContainerURL = schemes.contains(preferredScheme)
+            isNcontainerURL = schemes.contains(preferredScheme)
         }
         
-        if !isLiveContainerURL {
-            throw LaunchAppExtensionError("Not a LiveContainer URL!")
+        if !isNcontainerURL {
+            throw LaunchAppExtensionError("Not a Ncontainer URL!")
         }
         
         guard
             let appGroupId = LCSharedUtils.appGroupID(),
             let lcSharedDefaults = UserDefaults(suiteName: appGroupId)
         else {
-            throw LaunchAppExtensionError("lcSharedDefaults failed to initialize, because no app group was found. Did you sign LiveContainer correctly?")
+            throw LaunchAppExtensionError("lcSharedDefaults failed to initialize, because no app group was found. Did you sign Ncontainer correctly?")
         }
         
-        if launchURL.host != "livecontainer-launch" {
-            throw LaunchAppExtensionError("Not a LiveContainer launch URL!")
+        if launchURL.host != "ncontainer-launch" {
+            throw LaunchAppExtensionError("Not a Ncontainer launch URL!")
         }
 
         var bundleId: String? = nil

@@ -11,7 +11,7 @@ import Foundation
 enum AppLink: Equatable {
     /// Installs the IPA at this address, a web address or a file URL.
     /// Install links look like
-    /// `livecontainer://install?url=<percent-encoded URL>`, the form the
+    /// `ncontainer://install?url=<percent-encoded URL>`, the form the
     /// share sheet uses for an IPA shared to the app. Opening an .ipa
     /// file with the app makes one too. A link may only name a web
     /// address, the file the share extension bookmarked, or a file in
@@ -20,7 +20,7 @@ enum AppLink: Equatable {
     case install(String)
 
     /// Launches the app installed in the folder `bundleName`, from
-    /// `ncontainer://livecontainer-launch?bundle-name=<folder>`. The link may
+    /// `ncontainer://ncontainer-launch?bundle-name=<folder>`. The link may
     /// also name the container to use (`container-folder-name`), a URL for the
     /// app to open (`open-url`, Base64) and whether to wait for JIT (`jit`).
     case launch(bundleName: String, containerFolderName: String?, url: String?, forceJIT: Bool?)
@@ -32,7 +32,7 @@ enum AppLink: Equatable {
 
     /// Reads the link from a URL Ncontainer was opened with. Returns nil for
     /// links that aren't app links, for app links that ask for nothing, such
-    /// as `livecontainer-launch?bundle-name=ui`, which only brings up
+    /// as `ncontainer-launch?bundle-name=ui`, which only brings up
     /// Ncontainer, and for install links naming an address
     /// `InstallLinkPolicy` turns away.
     init?(url: URL) {
@@ -48,7 +48,7 @@ enum AppLink: Equatable {
                 return nil
             }
             self = .openURL(target)
-        case "livecontainer-launch":
+        case "ncontainer-launch":
             var bundleName: String?
             var containerFolderName: String?
             var target: String?

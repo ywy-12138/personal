@@ -2,7 +2,7 @@
 //  LCMultiLCManagementView.swift
 //  LiveContainerSwiftUI
 //
-//  Install another LiveContainer (LC2/LC3) and choose the launch priority
+//  Install another Ncontainer (Ncontainer2/Ncontainer3) and choose the launch priority
 //  between the ones installed. This is the share-to-SideStore path: the app
 //  bundle is repacked under the new name and handed to the system share
 //  sheet, where SideStore/AltStore signs and installs it. The one-tap
@@ -14,7 +14,7 @@
 import SwiftUI
 import UIKit
 
-/// One installed LiveContainer scheme in the launch-priority list.
+/// One installed Ncontainer scheme in the launch-priority list.
 private struct LaunchPriorityLC: Identifiable, Hashable {
     let scheme: String
     let displayName: String
@@ -24,10 +24,10 @@ private struct LaunchPriorityLC: Identifiable, Hashable {
 
 private let multiLCLaunchPriorityKey = "LCMultiLaunchPriority"
 
-private let knownLiveContainers = [
-    LaunchPriorityLC(scheme: "livecontainer", displayName: "LiveContainer"),
-    LaunchPriorityLC(scheme: "livecontainer2", displayName: "LiveContainer2"),
-    LaunchPriorityLC(scheme: "livecontainer3", displayName: "LiveContainer3"),
+private let knownNcontainers = [
+    LaunchPriorityLC(scheme: "ncontainer", displayName: "Ncontainer"),
+    LaunchPriorityLC(scheme: "ncontainer2", displayName: "Ncontainer2"),
+    LaunchPriorityLC(scheme: "ncontainer3", displayName: "Ncontainer3"),
 ]
 
 struct LCMultiLCManagementView: View {
@@ -56,8 +56,8 @@ struct LCMultiLCManagementView: View {
     var body: some View {
         List {
             Section {
-                installRow("LiveContainer2")
-                installRow("LiveContainer3")
+                installRow("Ncontainer2")
+                installRow("Ncontainer3")
             } header: {
                 Text("lc.settings.multiLCInstall".loc)
             } footer: {
@@ -193,13 +193,13 @@ struct LCMultiLCManagementView: View {
     // MARK: Launch priority
 
     private func isInstalled(scheme: String) -> Bool {
-        if scheme == "livecontainer" { return true }
+        if scheme == LCSharedUtils.hostAppUrlScheme().lowercased() { return true }
         guard let url = URL(string: "\(scheme)://") else { return false }
         return UIApplication.shared.canOpenURL(url)
     }
 
     private func reloadPriority() {
-        let installed = knownLiveContainers.filter { isInstalled(scheme: $0.scheme) }
+        let installed = knownNcontainers.filter { isInstalled(scheme: $0.scheme) }
         let byScheme = Dictionary(uniqueKeysWithValues: installed.map { ($0.scheme, $0) })
         let installedSchemes = Set(installed.map(\.scheme))
         let saved = LCUtils.appGroupUserDefault.array(forKey: multiLCLaunchPriorityKey) as? [String] ?? []

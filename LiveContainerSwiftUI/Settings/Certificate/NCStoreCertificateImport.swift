@@ -9,7 +9,7 @@
 //
 //  SideStore keeps its active certificate in the shared keychain service, so
 //  that is read directly; otherwise (and for AltStore) the store's certificate
-//  export URL is opened, which calls back into livecontainer://certificate.
+//  export URL is opened, which calls back into ncontainer://certificate.
 //  Pushing a certificate in from outside (Baristore and friends) is that same
 //  callback route and is left untouched.
 //
@@ -55,7 +55,7 @@ enum NCStoreCertificateImport {
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrAccount as String: account,
-                kSecAttrService as String: "com.kdt.livecontainer",
+                kSecAttrService as String: Bundle.main.bundleIdentifier ?? "com.kdt.ncontainer",
                 kSecReturnData as String: true,
                 kSecMatchLimit as String: kSecMatchLimitOne,
                 kSecAttrSynchronizable as String: kSecAttrSynchronizableAny
@@ -81,11 +81,11 @@ enum NCStoreCertificateImport {
         LCCertificateImport.store(data, password: password)
     }
 
-    /// Opens the store's certificate export, which calls back into the
-    /// livecontainer certificate URL handled by HomeRouter.
+    /// Opens the store's certificate export, which calls back into this
+    /// copy's own certificate URL handled by HomeRouter.
     @discardableResult
     static func openStoreExport(_ store: NCExternalCertStore) -> Bool {
-        let callback = "livecontainer%3A%2F%2Fcertificate%3Fcert%3D%24%28BASE64_CERT%29%26password%3D%24%28PASSWORD%29"
+        let callback = "\(LCSharedUtils.hostAppUrlScheme())%3A%2F%2Fcertificate%3Fcert%3D%24%28BASE64_CERT%29%26password%3D%24%28PASSWORD%29"
         let urlString = "\(store.certificateCallbackScheme)://certificate?callback_template=\(callback)"
         guard let url = URL(string: urlString) else { return false }
         UIApplication.shared.open(url)

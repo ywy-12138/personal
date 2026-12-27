@@ -18,9 +18,8 @@ resource steps Xcode would:
   Script copies them.
 - NC_URL_SCHEME as the main app's first URL scheme, and NC_DISPLAY_NAME as the
   name of the app (CFBundleDisplayName and CFBundleName) and of its share
-  extension, which the share sheet shows. The Xcode project itself now says
-  LiveContainer again; this build is the Ncontainer variant, so the name is
-  applied here rather than read from the project.
+  extension, which the share sheet shows. The Xcode project says Ncontainer
+  too; the name is applied here so a variant build can take another.
 - LaunchAppExtension's Metadata.appintents, which Xcode extracts from the
   extension's App Intents code and no Linux tool can; it is kept by hand in
   gen/LaunchAppExtension (build.sh stops when that code changes).
@@ -51,7 +50,7 @@ RECORDED_SDK = ENV['NC_RECORDED_SDK']
 GEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gen')
 PROJECT = pbxproj.Project(REPO)
 # The app's bundle ID comes from this xcconfig variable; extensions append to it.
-OVERRIDES = {'LIVECONTAINER_BUNDLE_IDENTIFIER': ENV['NC_BUNDLE_ID']}
+OVERRIDES = {'NCONTAINER_BUNDLE_IDENTIFIER': ENV['NC_BUNDLE_ID']}
 URL_SCHEME = ENV.get('NC_URL_SCHEME') or 'ncontainer'
 # The license texts the About page shows (LCLicense.swift), named as the app's
 # Licenses folder holds them, from each project's own LICENSE file. The Xcode

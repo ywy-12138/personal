@@ -32,8 +32,9 @@ What it checks:
 - Ncontainer's identity: the build's URL scheme (NC_URL_SCHEME, ncontainer by
   default) comes first and no livecontainer scheme is declared or queried, the
   name is Ncontainer (the share extension's too, which the share sheet shows),
-  the keychain groups are <team>.com.kdt.livecontainer.shared and .1 to .127 and
-  the app groups are the AltStore/SideStore ones (installers add the team),
+  the keychain groups are <team>.com.kdt.ncontainer.shared and .1 to .127 and
+  the app groups are Ncontainer's own group.com.kdt.ncontainer.shared plus
+  the AltStore/SideStore ones (installers add the team),
   and no user-facing string (string tables, InfoPlist.strings,
   Info.plist values, the Shortcuts action) says LiveContainer, except the About
   page's credits (lc.about.*) and links to LiveContainer's own pages.
@@ -90,15 +91,19 @@ STORES = re.compile(r'(?i)side-?store|alt-?store')
 LICENSE_LIST = 'LiveContainerSwiftUI/Views/Settings/About/LCLicense.swift'
 LICENSE_FILE = re.compile(r'fileName:\s*"([^"]+)"')
 # Ncontainer's identity. The keychain groups don't follow the bundle ID: they
-# are the same for every build, as LiveContainer's are, so a test build under
-# another App ID still finds them. The app groups are the AltStore/SideStore
+# are the same for every build, so a test build under another App ID still
+# finds them. The app groups are Ncontainer's own plus the AltStore/SideStore
 # ones; the entitlements ask for the base names and the installer adds the
 # team. The URL scheme is NC_URL_SCHEME (--url-scheme).
-OTHER_QUERIED_SCHEMES = []
+# LSApplicationQueriesSchemes in Info.plist order; '{scheme}' is the build's
+# own scheme (NC_URL_SCHEME), which assemble.py substitutes in place. The
+# store schemes stay so the app can ask about SideStore/AltStore, and
+# ncontainer2/3 are the numbered copies multi-Ncontainer installs.
+QUERIED_SCHEMES = ['sidestore', 'altstore', 'altstore-classic', '{scheme}', 'ncontainer2', 'ncontainer3']
 NAME = 'Ncontainer'
-KEYCHAIN_GROUP = 'com.kdt.livecontainer.shared'
+KEYCHAIN_GROUP = 'com.kdt.ncontainer.shared'
 KEYCHAIN_GROUP_COUNT = 128
-APP_GROUPS = ['group.com.SideStore.SideStore', 'group.com.rileytestut.AltStore']
+APP_GROUPS = ['group.com.kdt.ncontainer.shared', 'group.com.SideStore.SideStore', 'group.com.rileytestut.AltStore']
 # The old name, outside URLs and links to LiveContainer's own pages, which may
 # keep it (a link to LiveContainer's FAQ is still called that).
 OLD_NAME = re.compile(r'(?i)live\s?container')
@@ -409,7 +414,7 @@ class Checker:
         self.expect(schemes[:1] == [scheme], f'first URL scheme {scheme}://', ', '.join(schemes))
         old = [s for s in schemes + queried if OLD_NAME.search(s)]
         self.expect(not old, 'no livecontainer URL scheme declared or queried', ', '.join(old))
-        wanted = [scheme] + OTHER_QUERIED_SCHEMES
+        wanted = [scheme if s == '{scheme}' else s for s in QUERIED_SCHEMES]
         self.expect(queried == wanted, f'queried schemes {", ".join(wanted)}', ', '.join(queried))
         self.expect(info.get('CFBundleName') == NAME, f'CFBundleName "{NAME}"', str(info.get('CFBundleName')))
         wanted_groups = [KEYCHAIN_GROUP] + [f'{KEYCHAIN_GROUP}.{i}' for i in range(1, KEYCHAIN_GROUP_COUNT)]

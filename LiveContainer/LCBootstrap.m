@@ -357,7 +357,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
             usleep(1000*100);
         }
         if (!checkJITEnabled()) {
-            appError = @"JIT was not enabled. If you want to use LiveContainer without JIT, setup JITLess mode in settings.";
+            appError = @"JIT was not enabled. If you want to use Ncontainer without JIT, setup JITLess mode in settings.";
             return appError;
         }
     }
@@ -374,7 +374,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // not found locally, let's look for the app in shared folder
     if(!guestAppInfo) {
         NSURL *appGroupPath = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[LCSharedUtils appGroupID]];
-        appGroupFolder = [appGroupPath URLByAppendingPathComponent:@"LiveContainer"];
+        appGroupFolder = [appGroupPath URLByAppendingPathComponent:@"Ncontainer"];
         bundlePath = [NSString stringWithFormat:@"%@/Applications/%@", appGroupFolder.path, selectedApp];
         guestAppInfo = [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithFormat:@"%@/LCAppInfo.plist", bundlePath]];
         isSharedBundle = true;
@@ -660,7 +660,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         }
         NSBundle *selected32bitLayerBundle = [NSBundle bundleWithPath:[NSString stringWithFormat:@"%@/Applications/%@", docPath, selected32BitLayer]];
         if(!selected32bitLayerBundle && LCSharedUtils.appGroupPath) {
-            selected32bitLayerBundle = [NSBundle bundleWithPath:[NSString stringWithFormat:@"%@/LiveContainer/Applications/%@", LCSharedUtils.appGroupPath.path, selected32BitLayer]];
+            selected32bitLayerBundle = [NSBundle bundleWithPath:[NSString stringWithFormat:@"%@/Ncontainer/Applications/%@", LCSharedUtils.appGroupPath.path, selected32BitLayer]];
         }
         if(!selected32bitLayerBundle) {
             appError = @"The specified 32-bit emulator app is not found";
@@ -816,7 +816,7 @@ int LiveContainerMain(int argc, char *argv[]) {
         NSString* lastLaunchType = [lcUserDefaults objectForKey:@"lastLaunchType"];
         NSString* preferencesTo;
         if([lastLaunchType isEqualToString:@"Shared"]) {
-            preferencesTo = [LCSharedUtils.appGroupPath.path stringByAppendingPathComponent:[NSString stringWithFormat:@"LiveContainer/Data/Application/%@/Library/Preferences", lastLaunchDataUUID]];
+            preferencesTo = [LCSharedUtils.appGroupPath.path stringByAppendingPathComponent:[NSString stringWithFormat:@"Ncontainer/Data/Application/%@/Library/Preferences", lastLaunchDataUUID]];
         } else {
             NSString *docPath = [NSString stringWithFormat:@"%s/Documents", getenv("LC_HOME_PATH")];
             preferencesTo = [docPath stringByAppendingPathComponent:[NSString stringWithFormat:@"Data/Application/%@/Library/Preferences", lastLaunchDataUUID]];
@@ -865,9 +865,9 @@ int LiveContainerMain(int argc, char *argv[]) {
             // Base64 encode the data
             NSString* urlStr;
             if(selectedContainer) {
-                urlStr = [NSString stringWithFormat:@"%@://livecontainer-launch?bundle-name=%@&container-folder-name=%@", runningLC, selectedAppBackUp, selectedContainer];
+                urlStr = [NSString stringWithFormat:@"%@://ncontainer-launch?bundle-name=%@&container-folder-name=%@", runningLC, selectedAppBackUp, selectedContainer];
             } else {
-                urlStr = [NSString stringWithFormat:@"%@://livecontainer-launch?bundle-name=%@", runningLC, selectedAppBackUp];
+                urlStr = [NSString stringWithFormat:@"%@://ncontainer-launch?bundle-name=%@", runningLC, selectedAppBackUp];
             }
             
             NSURL* url = [NSURL URLWithString:urlStr];
@@ -961,7 +961,7 @@ int LiveContainerMain(int argc, char *argv[]) {
         NSString *tweakFolder = nil;
         if (isSharedBundle) {
             NSURL *appGroupPath = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[LCSharedUtils appGroupID]];
-            tweakFolder = [appGroupPath.path stringByAppendingPathComponent:@"LiveContainer/Tweaks"];
+            tweakFolder = [appGroupPath.path stringByAppendingPathComponent:@"Ncontainer/Tweaks"];
         } else {
             NSString *docPath = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject.path;
             tweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];

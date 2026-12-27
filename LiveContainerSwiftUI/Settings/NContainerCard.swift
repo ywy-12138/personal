@@ -30,7 +30,7 @@ struct NContainerCard: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 
             VStack(alignment: .leading, spacing: SettingsDesign.subtitleSpacing) {
-                Text("NContainer")
+                Text("Ncontainer")
                     .font(.title2)
                     .bold()
                     .foregroundStyle(.primary)

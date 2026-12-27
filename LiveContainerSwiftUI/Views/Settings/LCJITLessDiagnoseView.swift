@@ -81,7 +81,7 @@ struct LCEntitlementView : View {
                         .font(.system(.subheadline, design: .monospaced))
                 }
             }
-            .navigationTitle(isLiveProcess ? "LiveProcess Entitlements" : "NContainer Entitlements")
+            .navigationTitle(isLiveProcess ? "LiveProcess Entitlements" : "Ncontainer Entitlements")
             .navigationBarTitleDisplayMode(.inline)
         } else {
             Text("lc.common.loading".loc)
@@ -127,16 +127,17 @@ struct LCEntitlementView : View {
         teamId = entitlementTeamId
         if let entitlementTeamId {
             if let appGroups = entitlementDict["com.apple.security.application-groups"] as? Array<String> {
-                if appGroups.count > 0 {
-                    appGroup = true
-                }
+                // Correct means the group the code actually selected is
+                // entitled: Ncontainer's own group, a store group, or the
+                // installer's own group.
+                appGroup = appGroups.contains(LCSharedUtils.appGroupID())
             }
             if let keyChainAccessGroups = entitlementDict["keychain-access-groups"] as? Array<String> {
                 var notFound = true
-                if keyChainAccessGroups.contains("\(entitlementTeamId).com.kdt.livecontainer.shared") {
+                if keyChainAccessGroups.contains("\(entitlementTeamId).com.kdt.ncontainer.shared") {
                     notFound = false
                     for i in 1..<SharedModel.keychainAccessGroupCount {
-                        if !keyChainAccessGroups.contains("\(entitlementTeamId).com.kdt.livecontainer.shared.\(i)") {
+                        if !keyChainAccessGroups.contains("\(entitlementTeamId).com.kdt.ncontainer.shared.\(i)") {
                             notFound = true
                             continue
                         }
@@ -208,7 +209,7 @@ struct LCJITLessDiagnoseView : View {
                     NavigationLink {
                         LCEntitlementView(isLiveProcess: false)
                     } label: {
-                        Text("NContainer Entitlements")
+                        Text("Ncontainer Entitlements")
                     }
                     if sharedModel.multiLCStatus == 0 {
                         NavigationLink {

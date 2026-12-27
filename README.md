@@ -1,4 +1,4 @@
-# personal
+# Ncontainer
 
 A personal project based on [LiveContainer](https://github.com/LiveContainer/LiveContainer). All credit for LiveContainer goes to its authors and contributors.
 

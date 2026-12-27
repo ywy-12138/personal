@@ -21,7 +21,7 @@ final class ShareExtensionViewModel: ObservableObject {
 
     init() {
         sharedDefaults = UserDefaults(suiteName: LCSharedUtils.appGroupID())
-        appGroupRootURL = LCSharedUtils.appGroupPath()?.appendingPathComponent("LiveContainer")
+        appGroupRootURL = LCSharedUtils.appGroupPath()?.appendingPathComponent("Ncontainer")
         privateDocURL = Self.resolvePrivateDocURL(sharedDefaults: sharedDefaults)
         privateDocAccessing = privateDocURL != nil
         reloadApps()
@@ -468,7 +468,7 @@ final class ShareExtensionViewModel: ObservableObject {
 
         var components = URLComponents()
         components.scheme = schemeToLaunch
-        components.host = "livecontainer-launch"
+        components.host = "ncontainer-launch"
         var queryItems = [
             URLQueryItem(name: "bundle-name", value: item.app.relativeBundlePath),
             URLQueryItem(name: "container-folder-name", value: item.container.folderName)

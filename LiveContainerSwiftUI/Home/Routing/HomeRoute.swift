@@ -10,7 +10,7 @@ import Foundation
 /// by showing the screen it concerns.
 enum HomeRoute: Equatable {
     /// Brings up the app's own screens and nothing else, as
-    /// `livecontainer-launch?bundle-name=ui` asks, or an app link that names
+    /// `ncontainer-launch?bundle-name=ui` asks, or an app link that names
     /// nothing to do.
     case home
 
@@ -41,7 +41,7 @@ enum HomeRoute: Equatable {
             return
         }
         switch url.host?.lowercased() {
-        case "livecontainer-launch", "install", "open-web-page", "open-url":
+        case "ncontainer-launch", "install", "open-web-page", "open-url":
             self = .home
         case "certificate":
             guard let link = CertificateLink(url: url) else {

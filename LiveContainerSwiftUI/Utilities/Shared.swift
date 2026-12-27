@@ -24,7 +24,7 @@ struct LCPath {
     public static let lcGroupDocPath = {
         // Without an app group, shared apps live with the private ones.
         if let appGroupPathUrl = LCSharedUtils.appGroupPath() {
-            return appGroupPathUrl.appendingPathComponent("LiveContainer")
+            return appGroupPathUrl.appendingPathComponent("Ncontainer")
         } else {
             return docPath
         }
@@ -93,19 +93,18 @@ class SharedModel: ObservableObject {
     public static let keychainAccessGroupCount = 128
     
     /// Whether this is a second copy of the app. A copy is the same app under a
-    /// numbered name — bundle id `com.kdt.LiveContainer2` and scheme
-    /// `livecontainer2` — so comparing its scheme with the host's tells nothing:
-    /// the host is the copy itself, as the old LiveContainer compared it with
-    /// the first copy's name. The number in the name is what differs, and both
-    /// the bundle id and the scheme carry it, while a Debug build's team suffix
-    /// only ends the bundle id.
+    /// numbered name — bundle id `com.kdt.Ncontainer2` and scheme
+    /// `ncontainer2` — so comparing its scheme with the host's tells nothing:
+    /// the host is the copy itself. The number in the name is what differs, and
+    /// both the bundle id and the scheme carry it; a team suffix may follow the
+    /// number in the bundle id, so it is matched as its own component rather
+    /// than by the bundle id's last characters.
     func updateMultiLCStatus() {
         let scheme = LCUtils.appUrlScheme()?.lowercased() ?? ""
         let bundleIdentifier = Bundle.main.bundleIdentifier?.lowercased() ?? ""
-        let isNumbered = { (text: String) in
-            text.range(of: "[0-9]+$", options: .regularExpression) != nil
-        }
-        multiLCStatus = isNumbered(scheme) && isNumbered(bundleIdentifier) ? 2 : 0
+        let numberedScheme = scheme.range(of: "^ncontainer[0-9]+$", options: .regularExpression) != nil
+        let numberedBundle = bundleIdentifier.range(of: "^com\\.kdt\\.ncontainer[0-9]+(\\.|$)", options: .regularExpression) != nil
+        multiLCStatus = numberedScheme && numberedBundle ? 2 : 0
     }
     
     init() {

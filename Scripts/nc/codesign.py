@@ -7,8 +7,8 @@ official CI ships (no signing identity, "Sign to Run Locally"):
   requirement set and an empty CMS blob;
 - the app and extension executables carry the entitlements from their target's
   CODE_SIGN_ENTITLEMENTS file, filled in with the Release settings (team
-  AAAAA11111, the AltStore/SideStore app groups, the keychain groups), as
-  XML and DER;
+  AAAAA11111, Ncontainer's own and the SideStore/AltStore app groups, the
+  keychain groups), as XML and DER;
 - each bundle's _CodeSignature/CodeResources seals its other files with Apple's
   iOS rules, and its executable's signature seals Info.plist and CodeResources;
 - bundles are signed innermost first, and what Xcode embeds without "Code Sign
@@ -339,7 +339,7 @@ class Signer:
         self.project = pbxproj.Project(repo)
         self.repo = repo
         # AppIdentifierPrefix is what Xcode puts before keychain groups: the team and a dot.
-        self.overrides = {'LIVECONTAINER_BUNDLE_IDENTIFIER': bundle_id,
+        self.overrides = {'NCONTAINER_BUNDLE_IDENTIFIER': bundle_id,
                           'AppIdentifierPrefix': '$(DEVELOPMENT_TEAM).', 'TeamIdentifierPrefix': '$(DEVELOPMENT_TEAM).'}
         self.targets = {t['name'] for t in self.project.targets()}
         self.unsigned = unsigned_copies(self.project)

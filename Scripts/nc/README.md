@@ -32,7 +32,7 @@ entitlements and Info.plist settings, so the Xcode project stays the reference.
 bash Scripts/nc/build.sh
 ```
 
-builds `build/nc/LiveContainer.ipa` with every extension. Settings come from the
+builds `build/nc/Ncontainer.ipa` with every extension. Settings come from the
 environment (all of them are listed in `env.sh`):
 
 | Variable | Default | Meaning |
@@ -55,23 +55,27 @@ NC_IPA_NAME=LiveContainer-Test.ipa bash Scripts/nc/build.sh
 ```
 
 `NC_BUNDLE_ID` sets the app's bundle ID and its extensions' (`<ID>.LiveProcess`
-and so on). The app groups are the AltStore/SideStore ones
-(`group.com.rileytestut.AltStore`, `group.com.SideStore.SideStore`) for every
-build; installers append the team. LiveContainer picks between them in
-`LCSharedUtils.appGroupID`. The 128 keychain groups
-(`<team>.com.kdt.livecontainer.shared` and `.1` to `.127`) stay the same for every
-build too, as LiveContainer's do. So does the URL scheme, `livecontainer`, unless
-`NC_URL_SCHEME` names another: the app reads its scheme from its own Info.plist
+and so on). The app groups are Ncontainer's own
+(`group.com.kdt.ncontainer.shared`) plus the SideStore/AltStore ones
+(`group.com.SideStore.SideStore`, `group.com.rileytestut.AltStore`), in that
+order, for every build; installers append the team.
+`LCSharedUtils.appGroupID` prefers Ncontainer's own group and falls back to
+the store groups. The 128 keychain groups
+(`<team>.com.kdt.ncontainer.shared` and `.1` to `.127`) stay the same for every
+build too. The URL scheme is `ncontainer`, as the Xcode
+project declares, unless `NC_URL_SCHEME` names another: the app reads its scheme
+from its own Info.plist
 (`LCSharedUtils.hostAppUrlScheme`) for every link it makes or takes as its own.
 
-Don't install a test build and LiveContainer on one iPhone together. Both answer to
-`livecontainer://`, so iOS may hand either one install links, web clips, the Launch
+Don't install a test build and Ncontainer on one iPhone together. Both answer to
+`ncontainer://`, so iOS may hand either one install links, web clips, the Launch
 App shortcut, or the links LiveProcess sends back to its app. A scheme of its own,
-for example `NC_URL_SCHEME=livecontainer-test`, stops the two from taking each
+for example `NC_URL_SCHEME=ncontainer-test`, stops the two from taking each
 other's links. It keeps nothing private: any app can declare a scheme, which is
 why install links carry nothing secret. Installed by one team, both builds also
-share the store app group, so they see the same shared apps and settings. A build under another App ID never borrows LiveContainer's
-LiveProcess extension (only LiveContainer's own copies look for it), so a test build
+share the same app groups (Ncontainer's own first), so they see the same
+shared apps and settings. A build under another App ID never borrows Ncontainer's
+LiveProcess extension (only Ncontainer's own copies look for it), so a test build
 without extensions has no multitasking.
 
 Like the official IPA, the build is ad-hoc signed the way Xcode signs an archive
@@ -113,7 +117,7 @@ Objects, logs and the staged app are kept in `build/nc/<name>/`.
   the string tables, that nothing of SideStore or AltStore is left in the bundle,
   the license texts the About page names, and LiveContainer's identity: the build's
   scheme (`NC_URL_SCHEME`) first and no `livecontainer` scheme, the name (the
-  share extension's too), the keychain groups and app group, and no user-facing string
+  share extension's too), the keychain groups and app groups, and no user-facing string
   that still says LiveContainer (the About page's credits, `lc.about.*`, and links
   to LiveContainer's own pages aside). `build.sh` runs it on every build.
 - `verify_sig.py`: checks every code signature and CodeResources seal against the

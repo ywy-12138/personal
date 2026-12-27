@@ -31,8 +31,8 @@ extension HomeRouter {
             if sharedModel.multiLCStatus != 2 {
                 return
             }
-            guard let primaryLCTeamId = Bundle.main.infoDictionary?["PrimaryLiveContainerTeamId"] as? String else {
-                print("Unable to find PrimaryLiveContainerTeamId")
+            guard let primaryLCTeamId = Bundle.main.infoDictionary?["PrimaryNcontainerTeamId"] as? String else {
+                print("Unable to find PrimaryNcontainerTeamId")
                 return
             }
             if certificateTeamId != primaryLCTeamId {
@@ -47,8 +47,8 @@ extension HomeRouter {
         }
 
         if sharedModel.multiLCStatus == 2 {
-            guard let primaryLCTeamId = Bundle.main.infoDictionary?["PrimaryLiveContainerTeamId"] as? String else {
-                print("Unable to find PrimaryLiveContainerTeamId")
+            guard let primaryLCTeamId = Bundle.main.infoDictionary?["PrimaryNcontainerTeamId"] as? String else {
+                print("Unable to find PrimaryNcontainerTeamId")
                 return
             }
             if currentTeamId != primaryLCTeamId {

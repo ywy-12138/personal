@@ -11,7 +11,7 @@
 # Variant of the app to build.
 : "${NC_BUNDLE_ID:=com.kdt.ncontainer}"    # main app; extension IDs are derived from it
 : "${NC_EXTENSIONS:=1}"                       # 0 leaves out every .appex
-: "${NC_DISPLAY_NAME:=Ncontainer}"             # this build's name; the Xcode project says LiveContainer
+: "${NC_DISPLAY_NAME:=Ncontainer}"             # Home Screen name, as the Xcode project says
 # URL scheme the app declares first and builds its own links with. Only a
 # build that must sit next to Ncontainer on one iPhone takes another (for
 # example ncontainer-test).

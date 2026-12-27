@@ -369,7 +369,7 @@ public class LCAppModel: NSObject, ObservableObject {
                     LCUtils.appGroupUserDefault.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
                     var launchURLComp = URLComponents()
                     launchURLComp.scheme = freeScheme
-                    launchURLComp.host = "livecontainer-launch"
+                    launchURLComp.host = "ncontainer-launch"
                     var queryItems: [URLQueryItem] = []
                     if let bundlePath = self.appInfo.relativeBundlePath {
                         queryItems.append(URLQueryItem(name: "bundle-name", value: bundlePath))

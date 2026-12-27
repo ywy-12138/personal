@@ -6,7 +6,7 @@
 import Foundation
 
 /// A signing certificate sent to the app: as a link,
-/// `livecontainer://certificate?cert=<Base64 .p12>&password=<password>`, or
+/// `ncontainer://certificate?cert=<Base64 .p12>&password=<password>`, or
 /// as a .p12 opened with the app once its password is typed.
 struct CertificateLink: Equatable {
     /// The certificate and its private key, as a .p12.

@@ -98,13 +98,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The license of NContainer and LiveContainer"
+            "value": "The license of Ncontainer and LiveContainer"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 与 LiveContainer 的许可协议"
+            "value": "Ncontainer 与 LiveContainer 的许可协议"
           }
         }
       }
@@ -134,13 +134,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copyright © LiveContainer contributors. Changes for NContainer copyright © 2026 the NContainer authors.\n\nNContainer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, version 3. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the license for details. The complete source code of this version, build scripts included, is at the link above."
+            "value": "Copyright © LiveContainer contributors. Changes for Ncontainer copyright © 2026 the Ncontainer authors.\n\nNcontainer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, version 3. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the license for details. The complete source code of this version, build scripts included, is at the link above."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "版权 © LiveContainer 贡献者。NContainer 的修改部分版权 © 2026 NContainer 作者。\n\nNContainer 是自由软件：你可以依据自由软件基金会发布的 GNU Affero 通用公共许可证第 3 版重新发布和/或修改它。分发它是希望它有用，但不提供任何担保，也不保证适用于特定用途。详情请见许可证。本版本（含构建脚本）的完整源代码见上方链接。"
+            "value": "版权 © LiveContainer 贡献者。Ncontainer 的修改部分版权 © 2026 Ncontainer 作者。\n\nNcontainer 是自由软件：你可以依据自由软件基金会发布的 GNU Affero 通用公共许可证第 3 版重新发布和/或修改它。分发它是希望它有用，但不提供任何担保，也不保证适用于特定用途。详情请见许可证。本版本（含构建脚本）的完整源代码见上方链接。"
           }
         }
       }
@@ -170,13 +170,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The open source software inside NContainer"
+            "value": "The open source software inside Ncontainer"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 内含的开源软件"
+            "value": "Ncontainer 内含的开源软件"
           }
         }
       }
@@ -188,13 +188,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer includes this open source software. Its licenses ask for their full text to come with the app."
+            "value": "Ncontainer includes this open source software. Its licenses ask for their full text to come with the app."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 内含以下开源软件，其许可证要求随 App 附上完整文本。"
+            "value": "Ncontainer 内含以下开源软件，其许可证要求随 App 附上完整文本。"
           }
         }
       }
@@ -206,13 +206,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer is a modified version of LiveContainer 3.8.11, changed since October 18, 2026. All credit for LiveContainer goes to its authors."
+            "value": "Ncontainer is a modified version of LiveContainer 3.8.11, changed since October 18, 2026. All credit for LiveContainer goes to its authors."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 是 LiveContainer 3.8.11 的修改版本，自 2026 年 10 月 18 日起做了改动。LiveContainer 的一切功劳归于其作者。"
+            "value": "Ncontainer 是 LiveContainer 3.8.11 的修改版本，自 2026 年 10 月 18 日起做了改动。LiveContainer 的一切功劳归于其作者。"
           }
         }
       }
@@ -224,13 +224,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer Source Code"
+            "value": "Ncontainer Source Code"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 源代码"
+            "value": "Ncontainer 源代码"
           }
         }
       }
@@ -278,13 +278,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "About NContainer"
+            "value": "About Ncontainer"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关于 NContainer"
+            "value": "关于 Ncontainer"
           }
         }
       }
@@ -956,55 +956,55 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الرجاء استخدام طريقتك المفضله لتفعيل JIT لـNContainer الحالي."
+            "value": "الرجاء استخدام طريقتك المفضله لتفعيل JIT لـNcontainer الحالي."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bitte nutzen Sie Ihre bevorzugte Methode, um JIT für den aktuellen NContainer zu aktivieren."
+            "value": "Bitte nutzen Sie Ihre bevorzugte Methode, um JIT für den aktuellen Ncontainer zu aktivieren."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Please use your favorite way to enable JIT for current NContainer."
+            "value": "Please use your favorite way to enable JIT for current Ncontainer."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usa tu método favorito para habilitar JIT para el NContainer actual."
+            "value": "Usa tu método favorito para habilitar JIT para el Ncontainer actual."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Veuillez utiliser votre méthode préférée pour activer JIT pour le NContainer actuel."
+            "value": "Veuillez utiliser votre méthode préférée pour activer JIT pour le Ncontainer actuel."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Puoi usare il tuo modo preferito di attivare JIT per l'attuale NContainer."
+            "value": "Puoi usare il tuo modo preferito di attivare JIT per l'attuale Ncontainer."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "お好きな方法でNContainerのJITを有効化してください。"
+            "value": "お好きな方法でNcontainerのJITを有効化してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "현재 NContainer에 JIT을 활성화해주세요."
+            "value": "현재 Ncontainer에 JIT을 활성화해주세요."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Proszę użyć Twojej preferowanej metody włączenia JIT dla obecnego NContainer."
+            "value": "Proszę użyć Twojej preferowanej metody włączenia JIT dla obecnego Ncontainer."
           }
         },
         "pt-BR": {
@@ -1016,31 +1016,31 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Пожалуйста, используйте ваш любимый способ, чтобы включить jit для текущего NContainer."
+            "value": "Пожалуйста, используйте ваш любимый способ, чтобы включить jit для текущего Ncontainer."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Använd ditt favoritsätt för att aktivera jit för aktuell NContainer."
+            "value": "Använd ditt favoritsätt för att aktivera jit för aktuell Ncontainer."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mevcut NContainer için tercih ettiğiniz jit etkinleştirme yöntemini kullanın."
+            "value": "Mevcut Ncontainer için tercih ettiğiniz jit etkinleştirme yöntemini kullanın."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hãy dùng cách yêu thích của bạn để bật JIT cho NContainer này."
+            "value": "Hãy dùng cách yêu thích của bạn để bật JIT cho Ncontainer này."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请为NContainer启用JIT。"
+            "value": "请为Ncontainer启用JIT。"
           }
         },
         "zh-Hant": {
@@ -2370,55 +2370,55 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أداره التطبيقات في NContainer حصراً"
+            "value": "أداره التطبيقات في Ncontainer حصراً"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Verwalten Sie Apps im primären NContainer"
+            "value": "Verwalten Sie Apps im primären Ncontainer"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Manage apps in the primary NContainer"
+            "value": "Manage apps in the primary Ncontainer"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Administrar apps en el NContainer primario"
+            "value": "Administrar apps en el Ncontainer primario"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gérer les applications dans le NContainer principal"
+            "value": "Gérer les applications dans le Ncontainer principal"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gestisci l'app nell'app principale NContainer"
+            "value": "Gestisci l'app nell'app principale Ncontainer"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "メインのNContainerを管理"
+            "value": "メインのNcontainerを管理"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer에서 앱을 관리하세요."
+            "value": "Ncontainer에서 앱을 관리하세요."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zarządzaj aplikacjami w głównym NContainer"
+            "value": "Zarządzaj aplikacjami w głównym Ncontainer"
           }
         },
         "pt-BR": {
@@ -2430,37 +2430,37 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Управляйте приложениями в основном NContainer"
+            "value": "Управляйте приложениями в основном Ncontainer"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hantera appar i den primära NContainer"
+            "value": "Hantera appar i den primära Ncontainer"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Birincil NContainer'daki uygulamaları yönetin"
+            "value": "Birincil Ncontainer'daki uygulamaları yönetin"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mở NContainer gốc để quản lý ứng dụng"
+            "value": "Mở Ncontainer gốc để quản lý ứng dụng"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请在主NContainer中管理App"
+            "value": "请在主Ncontainer中管理App"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在主NContainer中管理應用程式"
+            "value": "在主Ncontainer中管理應用程式"
           }
         }
       }
@@ -2720,55 +2720,55 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يمكن فتح المخطط '%@' بواسطة أي تطبيق مثبت في NContainer."
+            "value": "لا يمكن فتح المخطط '%@' بواسطة أي تطبيق مثبت في Ncontainer."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Das Schema \"%@\" kann von keiner in NContainer installierten App geöffnet werden."
+            "value": "Das Schema \"%@\" kann von keiner in Ncontainer installierten App geöffnet werden."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scheme \"%@\" cannot be opened by any app installed in NContainer."
+            "value": "Scheme \"%@\" cannot be opened by any app installed in Ncontainer."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El esquema \"%@\" no se puede abrir con ninguna app instalada en NContainer."
+            "value": "El esquema \"%@\" no se puede abrir con ninguna app instalada en Ncontainer."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le schéma \"%@\" ne peut être ouvert par aucune application installée dans NContainer."
+            "value": "Le schéma \"%@\" ne peut être ouvert par aucune application installée dans Ncontainer."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "\"%@\" non può essere aperto da nessuna app installata in NContainer."
+            "value": "\"%@\" non può essere aperto da nessuna app installata in Ncontainer."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "スキーム \"%@\"はNContainerにインストールしているアプリでは開けません。"
+            "value": "スキーム \"%@\"はNcontainerにインストールしているアプリでは開けません。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer로 설치된 앱은 \"%@\" Scheme을 사용할 수 없습니다."
+            "value": "Ncontainer로 설치된 앱은 \"%@\" Scheme을 사용할 수 없습니다."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Schemat \"%@\" nie może być otwarty przez żadną aplikację zainstalowaną w NContainer."
+            "value": "Schemat \"%@\" nie może być otwarty przez żadną aplikację zainstalowaną w Ncontainer."
           }
         },
         "pt-BR": {
@@ -2786,31 +2786,31 @@
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scheme \"%@\" kan inte öppnas av någon app installerad i NContainer."
+            "value": "Scheme \"%@\" kan inte öppnas av någon app installerad i Ncontainer."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%@” şeması, NContainer içinde yüklü olan hiçbir uygulama tarafından açılamaz."
+            "value": "“%@” şeması, Ncontainer içinde yüklü olan hiçbir uygulama tarafından açılamaz."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scheme \"%@\" không thể được mở trong bất kỳ app nào cài trong NContainer."
+            "value": "Scheme \"%@\" không thể được mở trong bất kỳ app nào cài trong Ncontainer."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "协议“%@”无法被NContainer中安装的任何App打开。"
+            "value": "协议“%@”无法被Ncontainer中安装的任何App打开。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "安裝在NContainer中的任何應用程式都無法開啟方案「%@」。"
+            "value": "安裝在Ncontainer中的任何應用程式都無法開啟方案「%@」。"
           }
         }
       }
@@ -2821,43 +2821,43 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تم توقيع التطبيق بنجاح، لكن NContainer لم يستطيع ان يُوقع الملفات التالية. يمكنك ان تستعمل التطبيق، لكن توقف مفاجئ على أي لحظه متوقع."
+            "value": "تم توقيع التطبيق بنجاح، لكن Ncontainer لم يستطيع ان يُوقع الملفات التالية. يمكنك ان تستعمل التطبيق، لكن توقف مفاجئ على أي لحظه متوقع."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die App wurde erfolgreich signiert, aber NContainer konnte die folgenden Dateien nicht signieren. Möglicherweise können Sie die App verwenden, rechnen Sie jedoch mit Abstürzen."
+            "value": "Die App wurde erfolgreich signiert, aber Ncontainer konnte die folgenden Dateien nicht signieren. Möglicherweise können Sie die App verwenden, rechnen Sie jedoch mit Abstürzen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "App was signed successfully, but NContainer was unable to sign the following files. You may be able to use the app, but do expect crash."
+            "value": "App was signed successfully, but Ncontainer was unable to sign the following files. You may be able to use the app, but do expect crash."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La app se firmó correctamente, pero NContainer no pudo firmar los siguientes archivos. Es posible que puedas usar la app, pero espera fallos."
+            "value": "La app se firmó correctamente, pero Ncontainer no pudo firmar los siguientes archivos. Es posible que puedas usar la app, pero espera fallos."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "L'application a été signée avec succès, mais NContainer n'a pas pu signer les fichiers suivants. Vous pouvez utiliser l'application, mais attendez-vous à un crash."
+            "value": "L'application a été signée avec succès, mais Ncontainer n'a pas pu signer les fichiers suivants. Vous pouvez utiliser l'application, mais attendez-vous à un crash."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "L'app è stata registrata con successo, ma NContainer non è stata in grado di registrare i seguenti file. Potresti essere in grado di usare l'app, ma aspettati dei crash."
+            "value": "L'app è stata registrata con successo, ma Ncontainer non è stata in grado di registrare i seguenti file. Potresti essere in grado di usare l'app, ma aspettati dei crash."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "アプリの署名に成功しましたが、NContainerは以下のファイルに署名できませんでした。アプリは使用できますが、クラッシュする可能性があります。"
+            "value": "アプリの署名に成功しましたが、Ncontainerは以下のファイルに署名できませんでした。アプリは使用できますが、クラッシュする可能性があります。"
           }
         },
         "ko": {
@@ -2869,37 +2869,37 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Z powodzeniem, Aplikacja została podpisana. Jednak NContainer nie był w stanie podpisać tych plików. Będziesz mieć możliwość używania aplikacji, ale oczekuj błędów."
+            "value": "Z powodzeniem, Aplikacja została podpisana. Jednak Ncontainer nie był w stanie podpisać tych plików. Będziesz mieć możliwość używania aplikacji, ale oczekuj błędów."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aplicativo foi assinado com sucesso, porém o NContainer foi incapaz de assinar os seguintes arquivos. Você consegue utilizar o aplicativo, mas não possua expectativas de que não irá encerrar involuntariamente até certo ponto."
+            "value": "Aplicativo foi assinado com sucesso, porém o Ncontainer foi incapaz de assinar os seguintes arquivos. Você consegue utilizar o aplicativo, mas não possua expectativas de que não irá encerrar involuntariamente até certo ponto."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Приложение было успешно подписано, но NContainer не смог подписать следующие файлы. Вы сможете воспользоваться приложением, но делайте это на свой страх и риск."
+            "value": "Приложение было успешно подписано, но Ncontainer не смог подписать следующие файлы. Вы сможете воспользоваться приложением, но делайте это на свой страх и риск."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Appen signerades framgångsrikt, men NContainer kunde inte signera följande filer. Du kanske kan använda appen, men förvänta dig krasch."
+            "value": "Appen signerades framgångsrikt, men Ncontainer kunde inte signera följande filer. Du kanske kan använda appen, men förvänta dig krasch."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uygulama başarıyla imzalandı, ancak NContainer aşağıdaki dosyaları imzalayamadı. Uygulamayı kullanabilirsiniz, ancak çökme olasılığı vardır."
+            "value": "Uygulama başarıyla imzalandı, ancak Ncontainer aşağıdaki dosyaları imzalayamadı. Uygulamayı kullanabilirsiniz, ancak çökme olasılığı vardır."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "App đã được ký, nhưng NContainer không ký được các file sau đây. Bạn có thể dùng app, nhưng nó có thể văng."
+            "value": "App đã được ký, nhưng Ncontainer không ký được các file sau đây. Bạn có thể dùng app, nhưng nó có thể văng."
           }
         },
         "zh-Hans": {
@@ -2911,7 +2911,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "應用程式已成功簽名，但NContainer無法簽署以下檔案。 您可能能夠使用該應用程式，但可能會崩潰。"
+            "value": "應用程式已成功簽名，但Ncontainer無法簽署以下檔案。 您可能能夠使用該應用程式，但可能會崩潰。"
           }
         }
       }
@@ -4946,97 +4946,97 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "اخفي NContainer من Dyld Api"
+            "value": "اخفي Ncontainer من Dyld Api"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Verstecke NContainer von Dyld Api"
+            "value": "Verstecke Ncontainer von Dyld Api"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hide NContainer from dyld API"
+            "value": "Hide Ncontainer from dyld API"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ocultar NContainer de la API Dyld "
+            "value": "Ocultar Ncontainer de la API Dyld "
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Masquer NContainer de l'API Dyld"
+            "value": "Masquer Ncontainer de l'API Dyld"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nascondi NContainer da Dyld Api"
+            "value": "Nascondi Ncontainer da Dyld Api"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dyld ApiからNContainerを隠す"
+            "value": "Dyld ApiからNcontainerを隠す"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "dyld API에서 NContainer 숨기기"
+            "value": "dyld API에서 Ncontainer 숨기기"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ukryj NContainer z Api Dyld"
+            "value": "Ukryj Ncontainer z Api Dyld"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esconder o NContainer do Dyld Api"
+            "value": "Esconder o Ncontainer do Dyld Api"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Скрыть NContainer от Dyld"
+            "value": "Скрыть Ncontainer от Dyld"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dölj NContainer från Dyld Api"
+            "value": "Dölj Ncontainer från Dyld Api"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer'ı Dyld Api'den gizle"
+            "value": "Ncontainer'ı Dyld Api'den gizle"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ẩn NContainer khỏi Dyld Api"
+            "value": "Ẩn Ncontainer khỏi Dyld Api"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "从dyld API中隐藏NContainer"
+            "value": "从dyld API中隐藏Ncontainer"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "從Dyld Api隱藏NContainer"
+            "value": "從Dyld Api隱藏Ncontainer"
           }
         }
       }
@@ -5535,43 +5535,43 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "سوف يحاول NContainer بالحصول على JIT قبل ان يُشغل التطبيق."
+            "value": "سوف يحاول Ncontainer بالحصول على JIT قبل ان يُشغل التطبيق."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer wird vor dem Start der App versuchen, die JIT-Berechtigung zu erlangen."
+            "value": "Ncontainer wird vor dem Start der App versuchen, die JIT-Berechtigung zu erlangen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer will try to acquire JIT permission before launching the app."
+            "value": "Ncontainer will try to acquire JIT permission before launching the app."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer intentará obtener permiso JIT antes de lanzar la app."
+            "value": "Ncontainer intentará obtener permiso JIT antes de lanzar la app."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer essaiera d'obtenir l'autorisation de JIT avant de lancer l'application."
+            "value": "Ncontainer essaiera d'obtenir l'autorisation de JIT avant de lancer l'application."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer proverà ad acquisire i permessi JIT prima di lanciare l'app."
+            "value": "Ncontainer proverà ad acquisire i permessi JIT prima di lanciare l'app."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainerはアプリを起動する前にJIT権限の取得を試みます。"
+            "value": "Ncontainerはアプリを起動する前にJIT権限の取得を試みます。"
           }
         },
         "ko": {
@@ -5583,49 +5583,49 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer spróbuje dostać uprawnienia JIT przed uruchomieniem aplikacji."
+            "value": "Ncontainer spróbuje dostać uprawnienia JIT przed uruchomieniem aplikacji."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer tentará adquirir a permissão para obter a compilação 'JIT' antes de iniciar o aplicativo."
+            "value": "Ncontainer tentará adquirir a permissão para obter a compilação 'JIT' antes de iniciar o aplicativo."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer попытается получить разрешение JIT перед запуском приложения."
+            "value": "Ncontainer попытается получить разрешение JIT перед запуском приложения."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer kommer att försöka skaffa JIT-tillstånd innan appen startas."
+            "value": "Ncontainer kommer att försöka skaffa JIT-tillstånd innan appen startas."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer, uygulamayı başlatmadan önce JIT iznini almaya çalışacaktır."
+            "value": "Ncontainer, uygulamayı başlatmadan önce JIT iznini almaya çalışacaktır."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer sẽ thử nhận quyền JIT trước khi mở app."
+            "value": "Ncontainer sẽ thử nhận quyền JIT trước khi mở app."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在启动App前NContainer会尝试获取JIT权限。"
+            "value": "在启动App前Ncontainer会尝试获取JIT权限。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在啟動應用程式之前，NContainer將嘗試獲取JIT許可權。"
+            "value": "在啟動應用程式之前，Ncontainer將嘗試獲取JIT許可權。"
           }
         }
       }
@@ -6453,55 +6453,55 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "بنقل هذا البرنامَج إلى ملفات مستندات خاصة سوف يمنحك هذا صلاحية أضافه التعديلات والتحكم بملفات البرنامَج في برنامَج الملفات، لكن لا يمكن تشغيله من تطبيقات NContainers  الاخرى."
+            "value": "بنقل هذا البرنامَج إلى ملفات مستندات خاصة سوف يمنحك هذا صلاحية أضافه التعديلات والتحكم بملفات البرنامَج في برنامَج الملفات، لكن لا يمكن تشغيله من تطبيقات Ncontainers  الاخرى."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wenn Sie diese App in den privaten Dokumentenordner verschieben, können Sie in der Dateien-App auf ihre Daten und Tweaks zugreifen, aber sie kann nicht von anderen NContainern ausgeführt werden."
+            "value": "Wenn Sie diese App in den privaten Dokumentenordner verschieben, können Sie in der Dateien-App auf ihre Daten und Tweaks zugreifen, aber sie kann nicht von anderen Ncontainern ausgeführt werden."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Moving this app to Private Document Folder allows you to access its data and tweaks in the Files app, but it can not be run by other NContainers."
+            "value": "Moving this app to Private Document Folder allows you to access its data and tweaks in the Files app, but it can not be run by other Ncontainers."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mover esta app a la carpeta de documentos privada te permite acceder a sus datos y tweaks en la app Archivos, pero no podrá ser ejecutada por otros NContainers."
+            "value": "Mover esta app a la carpeta de documentos privada te permite acceder a sus datos y tweaks en la app Archivos, pero no podrá ser ejecutada por otros Ncontainers."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "En déplaçant cette application vers le dossier de documents privés, vous pouvez accéder à ses données et à ses tweaks dans l'application Fichiers, mais elle ne peut pas être lancée par d'autres NContainers."
+            "value": "En déplaçant cette application vers le dossier de documents privés, vous pouvez accéder à ses données et à ses tweaks dans l'application Fichiers, mais elle ne peut pas être lancée par d'autres Ncontainers."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spostando l'app nella Cartella Documenti Privati ti permette di accedere ai suoi dati e tweak nell'Applicazione File, ma non può essere eseguito da altri NContainer."
+            "value": "Spostando l'app nella Cartella Documenti Privati ti permette di accedere ai suoi dati e tweak nell'Applicazione File, ma non può essere eseguito da altri Ncontainer."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このアプリをプライベートドキュメントフォルダに移動すると、ファイルアプリでそのデータや調整にアクセスできますが、他のNContainerでは実行できません。"
+            "value": "このアプリをプライベートドキュメントフォルダに移動すると、ファイルアプリでそのデータや調整にアクセスできますが、他のNcontainerでは実行できません。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "비공개 앱으로 전환 시, 파일 앱에서 데이터 및 트윅 접근이 다시 가능해집니다. 다만, 다른 NContainer에서 실행은 불가능해집니다."
+            "value": "비공개 앱으로 전환 시, 파일 앱에서 데이터 및 트윅 접근이 다시 가능해집니다. 다만, 다른 Ncontainer에서 실행은 불가능해집니다."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Przenoszenie tej aplikacji do Prywatnego Katalogu Dokumentów pozwala na dostęp do danych oraz modyfikacji w aplikacji \"Pliki\", za to tracisz możliwość uruchomienia aplikacji używających innego NContainer."
+            "value": "Przenoszenie tej aplikacji do Prywatnego Katalogu Dokumentów pozwala na dostęp do danych oraz modyfikacji w aplikacji \"Pliki\", za to tracisz możliwość uruchomienia aplikacji używających innego Ncontainer."
           }
         },
         "pt-BR": {
@@ -6513,37 +6513,37 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Перемещение данного приложения в папку личных документов даст доступ к его данным и твикам в приложении \"Файлы\", но вы потеряете возможность запустить это приложение в других NContainer."
+            "value": "Перемещение данного приложения в папку личных документов даст доступ к его данным и твикам в приложении \"Файлы\", но вы потеряете возможность запустить это приложение в других Ncontainer."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Genom att flytta denna app till privat dokumentmapp kan du komma åt dess data och tweaks i appen Filer, men det kan inte köras av andra NContainers."
+            "value": "Genom att flytta denna app till privat dokumentmapp kan du komma åt dess data och tweaks i appen Filer, men det kan inte köras av andra Ncontainers."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu uygulamayı Özel Belge Klasörüne taşıyarak, Dosyalar uygulamasında uygulamanın verilerine ve ayarlarına erişebilirsiniz, ancak diğer NContainer'lar tarafından çalıştırılamaz."
+            "value": "Bu uygulamayı Özel Belge Klasörüne taşıyarak, Dosyalar uygulamasında uygulamanın verilerine ve ayarlarına erişebilirsiniz, ancak diğer Ncontainer'lar tarafından çalıştırılamaz."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Di chuyển app này sang Thư mục Riêng tư cho phép bạn truy cập dữ liệu và tweak trong app Tệp, nhưng nó không thể được mở bởi các NContainer khác."
+            "value": "Di chuyển app này sang Thư mục Riêng tư cho phép bạn truy cập dữ liệu và tweak trong app Tệp, nhưng nó không thể được mở bởi các Ncontainer khác."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将App此转换为私有App允许您在文件App中访问其数据和模块，但它不能由其他NContainers运行。"
+            "value": "将App此转换为私有App允许您在文件App中访问其数据和模块，但它不能由其他Ncontainers运行。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "將此應用程式移動到私人文件資料夾允許您在檔案應用程式中訪問其資料和補訂，但其他NContainers無法執行它。"
+            "value": "將此應用程式移動到私人文件資料夾允許您在檔案應用程式中訪問其資料和補訂，但其他Ncontainers無法執行它。"
           }
         }
       }
@@ -6661,49 +6661,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Das Verschieben dieser App in die App-Gruppe ermöglicht es anderen NContainern, diese App mit allen Daten und Einstellungen auszuführen. Wenn Sie von der Datei-App aus wieder auf die Daten und Einstellungen zugreifen möchten, verschieben Sie sie zurück."
+            "value": "Das Verschieben dieser App in die App-Gruppe ermöglicht es anderen Ncontainern, diese App mit allen Daten und Einstellungen auszuführen. Wenn Sie von der Datei-App aus wieder auf die Daten und Einstellungen zugreifen möchten, verschieben Sie sie zurück."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Moving this app to App Group allows other NContainers to run this app with all its data and tweak preserved. If you want to access its data and tweak again from the file app, move it back."
+            "value": "Moving this app to App Group allows other Ncontainers to run this app with all its data and tweak preserved. If you want to access its data and tweak again from the file app, move it back."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mover esta app al grupo de apps permite que otros NContainers la ejecuten conservando todos sus datos y tweaks. Si quieres volver a acceder a sus datos y tweaks desde la app Archivos, muévela de nuevo."
+            "value": "Mover esta app al grupo de apps permite que otros Ncontainers la ejecuten conservando todos sus datos y tweaks. Si quieres volver a acceder a sus datos y tweaks desde la app Archivos, muévela de nuevo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Déplacer cette application vers un groupe d'apps permet à d'autres NContainers de lancer cette application en conservant toutes ses données et ses tweaks. Si vous voulez accéder à nouveau à ses données et à ses tweaks à partir de l'application Fichiers, déplacez-la à nouveau."
+            "value": "Déplacer cette application vers un groupe d'apps permet à d'autres Ncontainers de lancer cette application en conservant toutes ses données et ses tweaks. Si vous voulez accéder à nouveau à ses données et à ses tweaks à partir de l'application Fichiers, déplacez-la à nouveau."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spostando quest'app nel Gruppo App permette ad altri NContainer di eseguire quest'app con tutti i i suoi dati e tweak preservati. Se vuoi accedere di nuovo ai suoi dati e tweak dai file dell'app, spostali indietro."
+            "value": "Spostando quest'app nel Gruppo App permette ad altri Ncontainer di eseguire quest'app con tutti i i suoi dati e tweak preservati. Se vuoi accedere di nuovo ai suoi dati e tweak dai file dell'app, spostali indietro."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このアプリをアプリグループに移動すると、他のNContainerからもこのアプリをデータや調整を保持したまま実行できるようになります。ファイルアプリから再びデータや調整にアクセスしたい場合は元に戻してください。"
+            "value": "このアプリをアプリグループに移動すると、他のNcontainerからもこのアプリをデータや調整を保持したまま実行できるようになります。ファイルアプリから再びデータや調整にアクセスしたい場合は元に戻してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "공유 앱으로 전환 시, 다른 NContainer에서도 실행이 가능해집니다. 다만, 파일 앱에서 데이터 및 트윅 접근이 제한됩니다."
+            "value": "공유 앱으로 전환 시, 다른 Ncontainer에서도 실행이 가능해집니다. 다만, 파일 앱에서 데이터 및 트윅 접근이 제한됩니다."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Przenoszenie tej aplikacji do Grupy Aplikacji pozwala innym NContainer’om uruchamiać tę aplikację z wszystkimi danymi oraz modyfikacjami. Jeżeli chcesz mieć dostęp do aplikacji oraz modyfikacji z aplikacji \"Pliki\", przenieś ją z powrotem."
+            "value": "Przenoszenie tej aplikacji do Grupy Aplikacji pozwala innym Ncontainer’om uruchamiać tę aplikację z wszystkimi danymi oraz modyfikacjami. Jeżeli chcesz mieć dostęp do aplikacji oraz modyfikacji z aplikacji \"Pliki\", przenieś ją z powrotem."
           }
         },
         "pt-BR": {
@@ -6715,37 +6715,37 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Перемещение данного приложения в App Group позволит другим NContainer запускать это приложение, сохранив все данные и твики. Если вам снова понадобится доступ к данным и твикам приложения, переместите его обратно."
+            "value": "Перемещение данного приложения в App Group позволит другим Ncontainer запускать это приложение, сохранив все данные и твики. Если вам снова понадобится доступ к данным и твикам приложения, переместите его обратно."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Genom att flytta denna app till App Group kan andra NContainers köra denna app med alla dess data och tweaks bevarade. Om du vill komma åt dess data och justera igen från filappen, flytta den tillbaka."
+            "value": "Genom att flytta denna app till App Group kan andra Ncontainers köra denna app med alla dess data och tweaks bevarade. Om du vill komma åt dess data och justera igen från filappen, flytta den tillbaka."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu uygulamayı Uygulama Grubuna taşıyarak, diğer NContainer'ların tüm verileri ve ayarları korunarak bu uygulamayı çalıştırmasını sağlayabilirsiniz. Verilerine ve ayarlarına dosya uygulamasından tekrar erişmek istiyorsanız, uygulamayı geri taşıyın."
+            "value": "Bu uygulamayı Uygulama Grubuna taşıyarak, diğer Ncontainer'ların tüm verileri ve ayarları korunarak bu uygulamayı çalıştırmasını sağlayabilirsiniz. Verilerine ve ayarlarına dosya uygulamasından tekrar erişmek istiyorsanız, uygulamayı geri taşıyın."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Di chuyển app này sang App Group cho phép các NContainer khác mở app này với dữ liệu và tweak như cũ. Nếu bạn muốn truy cập dữ liệu và tweak từ app tệp thì di chuyển nó lại."
+            "value": "Di chuyển app này sang App Group cho phép các Ncontainer khác mở app này với dữ liệu và tweak như cũ. Nếu bạn muốn truy cập dữ liệu và tweak từ app tệp thì di chuyển nó lại."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将此App移动到AppGroup以允许其他NContainers运行此App，并保留其所有数据和模块。如果你想访问它的数据和模块，请将其转换为私有App。"
+            "value": "将此App移动到AppGroup以允许其他Ncontainers运行此App，并保留其所有数据和模块。如果你想访问它的数据和模块，请将其转换为私有App。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "將此應用程式移動到應用程式組允許其他NContainers執行此應用程式，並保留其所有資料和補訂。 如果您想訪問其資料並從檔案應用程式中再次調整，請將其移回。"
+            "value": "將此應用程式移動到應用程式組允許其他Ncontainers執行此應用程式，並保留其所有資料和補訂。 如果您想訪問其資料並從檔案應用程式中再次調整，請將其移回。"
           }
         }
       }
@@ -6857,91 +6857,91 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "استخدام مُعرف مجموعة NContainer"
+            "value": "استخدام مُعرف مجموعة Ncontainer"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Benutze die Bundle-ID des NContainers"
+            "value": "Benutze die Bundle-ID des Ncontainers"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use NContainer's Bundle ID"
+            "value": "Use Ncontainer's Bundle ID"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usar el ID de paquete de NContainer"
+            "value": "Usar el ID de paquete de Ncontainer"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Utiliser l'ID du bundle de NContainer"
+            "value": "Utiliser l'ID du bundle de Ncontainer"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usa il Bundle ID di NContainer"
+            "value": "Usa il Bundle ID di Ncontainer"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainerのバンドル識別子を使用"
+            "value": "Ncontainerのバンドル識別子を使用"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 번들 ID 사용"
+            "value": "Ncontainer 번들 ID 사용"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Użyj identyfikatora pakietu aplikacji NContainer"
+            "value": "Użyj identyfikatora pakietu aplikacji Ncontainer"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usar o ID do Pacote do NContainer"
+            "value": "Usar o ID do Pacote do Ncontainer"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Использовать ИД пакета NContainer"
+            "value": "Использовать ИД пакета Ncontainer"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer'ın Paket Kimliğini kullan"
+            "value": "Ncontainer'ın Paket Kimliğini kullan"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dùng Bundle ID của NContainer"
+            "value": "Dùng Bundle ID của Ncontainer"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用NContainer的包名"
+            "value": "使用Ncontainer的包名"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用NContainer的包名"
+            "value": "使用Ncontainer的包名"
           }
         }
       }
@@ -6952,97 +6952,97 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أصحّح هذه الأخطاء باستخدام معرف الحزمه الخاص ب NContainer ويضعه فوق معرف الحزمة الخاص بالتطبيق."
+            "value": "أصحّح هذه الأخطاء باستخدام معرف الحزمه الخاص ب Ncontainer ويضعه فوق معرف الحزمة الخاص بالتطبيق."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Behebt diese Probleme durch die Verwendung der Bundle-Kennung von NContainer beim Überschreiben des Haupt-Bundles."
+            "value": "Behebt diese Probleme durch die Verwendung der Bundle-Kennung von Ncontainer beim Überschreiben des Haupt-Bundles."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fixes these issues by using NContainer’s bundle identifier when overwriting main bundle."
+            "value": "Fixes these issues by using Ncontainer’s bundle identifier when overwriting main bundle."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Corrige estos problemas usando el identificador de paquete de NContainer al sobrescribir el paquete principal."
+            "value": "Corrige estos problemas usando el identificador de paquete de Ncontainer al sobrescribir el paquete principal."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Corrige ces problèmes en utilisant l'identifiant du bundle de NContainer lors de l'écrasement du bundle principal."
+            "value": "Corrige ces problèmes en utilisant l'identifiant du bundle de Ncontainer lors de l'écrasement du bundle principal."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sistema questi problemi usando il Bundle ID di NContainer quando sovrascrivi il bundle principale."
+            "value": "Sistema questi problemi usando il Bundle ID di Ncontainer quando sovrascrivi il bundle principale."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "メインバンドルを上書きするときにNContainerのバンドル識別子を使用することでこれらの問題を修正します。"
+            "value": "メインバンドルを上書きするときにNcontainerのバンドル識別子を使用することでこれらの問題を修正します。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "메인 번들을 NContainer 번들 식별자로 덮어씌워서 문제를 해결합니다."
+            "value": "메인 번들을 Ncontainer 번들 식별자로 덮어씌워서 문제를 해결합니다."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Naprawia te problemy przy użyciu identyfikatora pakietu NContainer podczas nadpisywania głównego pakietu."
+            "value": "Naprawia te problemy przy użyciu identyfikatora pakietu Ncontainer podczas nadpisywania głównego pakietu."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esta opção corrige estes erros usando o identificador do pacote do NContainer para substituir o pacote principal."
+            "value": "Esta opção corrige estes erros usando o identificador do pacote do Ncontainer para substituir o pacote principal."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Исправляет некоторые проблемы использованием ИД пакета NContainer'а в ходе перезаписи основного пакета."
+            "value": "Исправляет некоторые проблемы использованием ИД пакета Ncontainer'а в ходе перезаписи основного пакета."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fixar dessa problem genom att använda NContainers bunt identifierare när du skriver över huvudbuntet."
+            "value": "Fixar dessa problem genom att använda Ncontainers bunt identifierare när du skriver över huvudbuntet."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ana paketi üzerine yazarken NContainer paket tanımlayıcısını kullanarak bu sorunları giderir"
+            "value": "Ana paketi üzerine yazarken Ncontainer paket tanımlayıcısını kullanarak bu sorunları giderir"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sửa các lỗi này bằng cách dùng định danh NContainer khi ghi đè gói chính."
+            "value": "Sửa các lỗi này bằng cách dùng định danh Ncontainer khi ghi đè gói chính."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "通过使用NContainer的包名解决上述问题。"
+            "value": "通过使用Ncontainer的包名解决上述问题。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在覆蓋主捆綁包時，透過使用NContainer的捆綁包識別符號來修復這些問題。"
+            "value": "在覆蓋主捆綁包時，透過使用Ncontainer的捆綁包識別符號來修復這些問題。"
           }
         }
       }
@@ -10666,7 +10666,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "기본 NContainer입니다."
+            "value": "기본 Ncontainer입니다."
           }
         },
         "pl": {
@@ -11010,43 +11010,43 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "سوف يستعمل NContainer الحاوية الأساسية أذا لم يتم تحديد واحدة."
+            "value": "سوف يستعمل Ncontainer الحاوية الأساسية أذا لم يتم تحديد واحدة."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer wird den Standard-Container verwenden, wenn keiner angegeben ist."
+            "value": "Ncontainer wird den Standard-Container verwenden, wenn keiner angegeben ist."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer will use the default container when none is specified."
+            "value": "Ncontainer will use the default container when none is specified."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer usará el contenedor predeterminado cuando no se especifique ninguno."
+            "value": "Ncontainer usará el contenedor predeterminado cuando no se especifique ninguno."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer utilisera le conteneur par défaut si aucun n'est spécifié."
+            "value": "Ncontainer utilisera le conteneur par défaut si aucun n'est spécifié."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer userà il contenitore predefinito quando non ne viene specificato nessuno."
+            "value": "Ncontainer userà il contenitore predefinito quando non ne viene specificato nessuno."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "指定がない場合、NContainerはデフォルトのコンテナを使用します。"
+            "value": "指定がない場合、Ncontainerはデフォルトのコンテナを使用します。"
           }
         },
         "ko": {
@@ -11058,49 +11058,49 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer będzie używał domyślnego kontenera, kiedy żaden inny nie jest wybrany."
+            "value": "Ncontainer będzie używał domyślnego kontenera, kiedy żaden inny nie jest wybrany."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer usará o contêiner padrão quando nenhum contêiner é especificado."
+            "value": "Ncontainer usará o contêiner padrão quando nenhum contêiner é especificado."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer будет использовать контейнер по умолчанию, когда ничего не указано."
+            "value": "Ncontainer будет использовать контейнер по умолчанию, когда ничего не указано."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer kommer att använda standardbehållaren när inget anges."
+            "value": "Ncontainer kommer att använda standardbehållaren när inget anges."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer hiç bir şey belirtilmediğinde varsayılan konteyneri kullanır."
+            "value": "Ncontainer hiç bir şey belirtilmediğinde varsayılan konteyneri kullanır."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer sẽ dùng thư mục mặc định khi không cái nào được chọn."
+            "value": "Ncontainer sẽ dùng thư mục mặc định khi không cái nào được chọn."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当没有指定容器时，NContainer会使用默认容器。"
+            "value": "当没有指定容器时，Ncontainer会使用默认容器。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "當沒有指定時，NContainer將使用預設容器。"
+            "value": "當沒有指定時，Ncontainer將使用預設容器。"
           }
         }
       }
@@ -13577,97 +13577,97 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الرجاء أعادة تشغيل NContainer لتثبيت التطبيقات."
+            "value": "الرجاء أعادة تشغيل Ncontainer لتثبيت التطبيقات."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bitte starten Sie NContainer neu, um Apps zu installieren."
+            "value": "Bitte starten Sie Ncontainer neu, um Apps zu installieren."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Please restart NContainer to install apps."
+            "value": "Please restart Ncontainer to install apps."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reinicia NContainer para instalar apps."
+            "value": "Reinicia Ncontainer para instalar apps."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Veuillez redémarrer NContainer pour installer les applications."
+            "value": "Veuillez redémarrer Ncontainer pour installer les applications."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Riavvia NContainer per installare le applicazioni."
+            "value": "Riavvia Ncontainer per installare le applicazioni."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "アプリをインストールするにはNContainerを再起動してください。"
+            "value": "アプリをインストールするにはNcontainerを再起動してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "앱을 설치하려면 NContainer를 재실행해주세요."
+            "value": "앱을 설치하려면 Ncontainer를 재실행해주세요."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Proszę Uruchomić Ponownie NContainer, aby zainstalować aplikacje."
+            "value": "Proszę Uruchomić Ponownie Ncontainer, aby zainstalować aplikacje."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Por favor, reinicie o NContainer para instalar aplicativos."
+            "value": "Por favor, reinicie o Ncontainer para instalar aplicativos."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Пожалуйста, перезапустите NContainer, чтобы установить приложение."
+            "value": "Пожалуйста, перезапустите Ncontainer, чтобы установить приложение."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Starta om NContainer för att installera appar."
+            "value": "Starta om Ncontainer för att installera appar."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uygulamaları yüklemek için lütfen NContainer'ı yeniden başlatın."
+            "value": "Uygulamaları yüklemek için lütfen Ncontainer'ı yeniden başlatın."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vui lòng mở lại NContainer để cài app."
+            "value": "Vui lòng mở lại Ncontainer để cài app."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请重启NContainer以安装App。"
+            "value": "请重启Ncontainer以安装App。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "請重新啟動NContainer 來安裝App。"
+            "value": "請重新啟動Ncontainer 來安裝App。"
           }
         }
       }
@@ -15664,19 +15664,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer"
+            "value": "Ncontainer"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer"
+            "value": "Ncontainer"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer"
+            "value": "Ncontainer"
           }
         }
       }
@@ -16364,7 +16364,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 아이콘 표시"
+            "value": "Ncontainer 아이콘 표시"
           }
         },
         "pl": {
@@ -17428,97 +17428,97 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "معرف الحُزْمَة لـ NContainer \"%@\" لا يتوافق مع معرف التطبيق في مستحقاته، يرى تطبيق NContainer إن معرف الحُزْمَة هو \"%@\". بعض وظائف التطبيق قد تكون غير متاحه."
+            "value": "معرف الحُزْمَة لـ Ncontainer \"%@\" لا يتوافق مع معرف التطبيق في مستحقاته، يرى تطبيق Ncontainer إن معرف الحُزْمَة هو \"%@\". بعض وظائف التطبيق قد تكون غير متاحه."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Bundle-ID von NContainer \"%@\" entspricht nicht dem Application-Identifier in den Entitlements, der \"%@\" als Bundle-ID erwartet. Einige Funktionen sind möglicherweise nicht verfügbar."
+            "value": "Die Bundle-ID von Ncontainer \"%@\" entspricht nicht dem Application-Identifier in den Entitlements, der \"%@\" als Bundle-ID erwartet. Einige Funktionen sind möglicherweise nicht verfügbar."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer's bundle ID, \"%@\", does not match application-Identifier in entitlements, which expects the bundle ID to be \"%@\". Some functions may not be available."
+            "value": "Ncontainer's bundle ID, \"%@\", does not match application-Identifier in entitlements, which expects the bundle ID to be \"%@\". Some functions may not be available."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El ID de paquete de NContainer, \"%@\", no coincide con el identificador de la aplicación en los derechos, que espera que el ID de paquete sea \"%@\". Es posible que algunas funciones no estén disponibles."
+            "value": "El ID de paquete de Ncontainer, \"%@\", no coincide con el identificador de la aplicación en los derechos, que espera que el ID de paquete sea \"%@\". Es posible que algunas funciones no estén disponibles."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "L'ID du bundle de NContainer, \"%@\", ne correspond pas à l'identificateur d'application dans les droits qui attendent que l'ID du bundle soit \"%@\". Certaines fonctions peuvent ne pas être disponibles."
+            "value": "L'ID du bundle de Ncontainer, \"%@\", ne correspond pas à l'identificateur d'application dans les droits qui attendent que l'ID du bundle soit \"%@\". Certaines fonctions peuvent ne pas être disponibles."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "L'ID bundle di NContainer, \"%@\", non corrisponde all'application-identifier nei privilegi, che si aspetta l'ID bundle \"%@\". Alcune funzioni potrebbero non essere disponibili."
+            "value": "L'ID bundle di Ncontainer, \"%@\", non corrisponde all'application-identifier nei privilegi, che si aspetta l'ID bundle \"%@\". Alcune funzioni potrebbero non essere disponibili."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainerのバンドルID\"%@\"が、権限設定で指定されているアプリ識別子\"%@\"と一致していません。一部の機能が正しく動作しない可能性があります。"
+            "value": "NcontainerのバンドルID\"%@\"が、権限設定で指定されているアプリ識別子\"%@\"と一致していません。一部の機能が正しく動作しない可能性があります。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 번들 ID \"%@\"(이)가 권한 내 앱 식별자인 번들 ID \"%@\"(과)와 동일하지 않습니다. 일부 기능이 작동하지 않을 수 있습니다."
+            "value": "Ncontainer 번들 ID \"%@\"(이)가 권한 내 앱 식별자인 번들 ID \"%@\"(과)와 동일하지 않습니다. 일부 기능이 작동하지 않을 수 있습니다."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Identyfikator Pakietu NContainer \"%@\", nie jest zgodny z identyfikatorem aplikacji w upoważnieniach, które oczekują, aby."
+            "value": "Identyfikator Pakietu Ncontainer \"%@\", nie jest zgodny z identyfikatorem aplikacji w upoważnieniach, które oczekują, aby."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "ID do pacote do NContainer, \"%@\", não corresponde ao Identificador de aplicações em legitimidade, que espera que o ID do pacote seja \"%@\". Algumas funções podem não estar disponíveis."
+            "value": "ID do pacote do Ncontainer, \"%@\", não corresponde ao Identificador de aplicações em legitimidade, que espera que o ID do pacote seja \"%@\". Algumas funções podem não estar disponíveis."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "ИД пакета NContainer'а, \"%@\", не совпадает с entitlement \"application-Identifier\", который должен был иметь ожидаемое значение \"%@\". Некоторые функции могут быть ограничены."
+            "value": "ИД пакета Ncontainer'а, \"%@\", не совпадает с entitlement \"application-Identifier\", который должен был иметь ожидаемое значение \"%@\". Некоторые функции могут быть ограничены."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainers bundle ID, \"%@\", matchar inte program-Identifierare i entitlements, som förväntar sig att bundle ID ska vara \"%@\". Vissa funktioner kanske inte är tillgängliga."
+            "value": "Ncontainers bundle ID, \"%@\", matchar inte program-Identifierare i entitlements, som förväntar sig att bundle ID ska vara \"%@\". Vissa funktioner kanske inte är tillgängliga."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer'ın paket kimliği, “%@”, yetkilendirmelerde uygulama tanımlayıcısının beklediği “%@” ile eşleşmiyor. Bu nedenle bazı işlevler kullanılamayabilir."
+            "value": "Ncontainer'ın paket kimliği, “%@”, yetkilendirmelerde uygulama tanımlayıcısının beklediği “%@” ile eşleşmiyor. Bu nedenle bazı işlevler kullanılamayabilir."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Định danh gói NContainer, \"%@\", không trùng với application-Identifier trong entitlements, vốn yêu cầu định danh gói là \"%@\". Một số chức năng có thể không có sẵn."
+            "value": "Định danh gói Ncontainer, \"%@\", không trùng với application-Identifier trong entitlements, vốn yêu cầu định danh gói là \"%@\". Một số chức năng có thể không có sẵn."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer的包名，“%@”与权限中application-identifier期望的包名“%@”不符。一些功能可能无法正常使用使用。"
+            "value": "Ncontainer的包名，“%@”与权限中application-identifier期望的包名“%@”不符。一些功能可能无法正常使用使用。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 的套裝識別碼「%@」與權限中的 application-Identifier 不匹配，權限預期的套裝識別碼為「%@」。某些功能可能無法使用。"
+            "value": "Ncontainer 的套裝識別碼「%@」與權限中的 application-Identifier 不匹配，權限預期的套裝識別碼為「%@」。某些功能可能無法使用。"
           }
         }
       }
@@ -18237,97 +18237,97 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "إذا حساب من حسابات التطبيقات لا يعمل مع التطبيقات الاخرى في NContainers، قد يكون ذلك بسبب أنه محفوظ في سلسله مفاتيح NContainer الحالي الخاصة. تنظيف سلسله المفاتيح هذا قد تَحُل المشكله، لكن يمكنها أن تسجل الخروج من بعض حساباتك داخل التطبيق، هل تود المتابعه؟"
+            "value": "إذا حساب من حسابات التطبيقات لا يعمل مع التطبيقات الاخرى في Ncontainers، قد يكون ذلك بسبب أنه محفوظ في سلسله مفاتيح Ncontainer الحالي الخاصة. تنظيف سلسله المفاتيح هذا قد تَحُل المشكله، لكن يمكنها أن تسجل الخروج من بعض حساباتك داخل التطبيق، هل تود المتابعه؟"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wenn ein Account einer App nicht zwischen NContainern synchronisiert werden kann, liegt das möglicherweise daran, dass es noch im privaten Schlüsselbund des aktuellen NContainers gespeichert ist. Das Bereinigen des Schlüsselbundes kann dieses Problem lösen, aber es kann dazu führen, dass Sie sich von einigen Ihrer Accounts abmelden. Fortfahren?"
+            "value": "Wenn ein Account einer App nicht zwischen Ncontainern synchronisiert werden kann, liegt das möglicherweise daran, dass es noch im privaten Schlüsselbund des aktuellen Ncontainers gespeichert ist. Das Bereinigen des Schlüsselbundes kann dieses Problem lösen, aber es kann dazu führen, dass Sie sich von einigen Ihrer Accounts abmelden. Fortfahren?"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "If some app's account can not be synced between NContainers, it may be due to the app account being still stored in current NContainer's private keychain. Deleting the keychain may solve this issue, but it may sign you out of some of your accounts. Continue?"
+            "value": "If some app's account can not be synced between Ncontainers, it may be due to the app account being still stored in current Ncontainer's private keychain. Deleting the keychain may solve this issue, but it may sign you out of some of your accounts. Continue?"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Si la cuenta de alguna app no se puede sincronizar entre NContainers, puede deberse a que la cuenta sigue almacenada en el llavero privado del NContainer actual. Eliminar el llavero puede solucionar este problema, pero puede cerrar la sesión de algunas de tus cuentas. ¿Continuar?"
+            "value": "Si la cuenta de alguna app no se puede sincronizar entre Ncontainers, puede deberse a que la cuenta sigue almacenada en el llavero privado del Ncontainer actual. Eliminar el llavero puede solucionar este problema, pero puede cerrar la sesión de algunas de tus cuentas. ¿Continuar?"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Si le compte d'une application ne peut pas être synchronisé entre les NContainers, c'est peut-être parce qu'il est encore stocké dans le trousseau privé du NContainer actuel. Le nettoyage du trousseau peut résoudre ce problème, mais il se peut que vous soyez déconnecté de certains de vos comptes. Continuer ?"
+            "value": "Si le compte d'une application ne peut pas être synchronisé entre les Ncontainers, c'est peut-être parce qu'il est encore stocké dans le trousseau privé du Ncontainer actuel. Le nettoyage du trousseau peut résoudre ce problème, mais il se peut que vous soyez déconnecté de certains de vos comptes. Continuer ?"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Se l'account di un'app non può essere sincronizzato tra i NContainer, potrebbe essere perché è ancora memorizzato nel portachiavi privato del NContainer attuale. Pulire il portachiavi potrebbe risolvere il problema, ma potrebbe anche disconnetterti da alcuni dei tuoi account. Continuare?"
+            "value": "Se l'account di un'app non può essere sincronizzato tra i Ncontainer, potrebbe essere perché è ancora memorizzato nel portachiavi privato del Ncontainer attuale. Pulire il portachiavi potrebbe risolvere il problema, ma potrebbe anche disconnetterti da alcuni dei tuoi account. Continuare?"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "一部のアプリのアカウントがNContainer間で同期できない場合、現在のNContainerのプライベートキーチェーンにまだ保存されていることが原因かもしれません。キーチェーンを削除するとこの問題が解決する可能性がありますが、一部のアカウントからサインアウトされる場合があります。続けますか？"
+            "value": "一部のアプリのアカウントがNcontainer間で同期できない場合、現在のNcontainerのプライベートキーチェーンにまだ保存されていることが原因かもしれません。キーチェーンを削除するとこの問題が解決する可能性がありますが、一部のアカウントからサインアウトされる場合があります。続けますか？"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "현재 NContainer에 비공개 키체인에 남아있는 경우, 일부 앱 계정이 NContainer 간에 동기화되지 않을 수 있습니다. 이 문제는 키체인을 삭제하면 해결될 수 있습니다. (단, 일부 계정이 로그아웃될 수 있습니다.)"
+            "value": "현재 Ncontainer에 비공개 키체인에 남아있는 경우, 일부 앱 계정이 Ncontainer 간에 동기화되지 않을 수 있습니다. 이 문제는 키체인을 삭제하면 해결될 수 있습니다. (단, 일부 계정이 로그아웃될 수 있습니다.)"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jeżeli konto jakiejś aplikacji nie synchronizuje się pomiędzy NContainer’ami, może to oznaczać, że konto aplikacji nadal jest przechowywane w Prywatnym Pęku Kluczy NContainer’a. Wyczyszczenie Pęku Kluczy może rozwiązać ten problem, ale może wylogować Cię z twoich kont. Czy chcesz kontynuować?"
+            "value": "Jeżeli konto jakiejś aplikacji nie synchronizuje się pomiędzy Ncontainer’ami, może to oznaczać, że konto aplikacji nadal jest przechowywane w Prywatnym Pęku Kluczy Ncontainer’a. Wyczyszczenie Pęku Kluczy może rozwiązać ten problem, ale może wylogować Cię z twoich kont. Czy chcesz kontynuować?"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Se a conta de alguns aplicativos não pode ser sincronizada entre contêineres, talvez seja porque ela ainda está armazenada na corrente-chave privada atual do NContainer. Limpar esta corrente resolverá este erro, mas talvez retire o seu cadastro em algumas de suas contas. Deseja continuar?"
+            "value": "Se a conta de alguns aplicativos não pode ser sincronizada entre contêineres, talvez seja porque ela ainda está armazenada na corrente-chave privada atual do Ncontainer. Limpar esta corrente resolverá este erro, mas talvez retire o seu cadastro em algumas de suas contas. Deseja continuar?"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Если в каком-то приложении вы в системе и не в системе на разных NContainer'ах, то причина может заключаться в использовании данным приложением личной связки ключей текущего NContainer'а. Очистка связки ключей может помочь, но вы можете выйти из некоторых своих аккаунтов. Продолжить?"
+            "value": "Если в каком-то приложении вы в системе и не в системе на разных Ncontainer'ах, то причина может заключаться в использовании данным приложением личной связки ключей текущего Ncontainer'а. Очистка связки ключей может помочь, но вы можете выйти из некоторых своих аккаунтов. Продолжить?"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Om vissa appars konto inte kan synkroniseras mellan NContainers kan det bero på att det fortfarande är lagrat i nuvarande NContainers privata nyckelring. Rensa upp nyckelring kan lösa detta problem, men det kan logga ut dig från några av dina konton. Fortsätt?"
+            "value": "Om vissa appars konto inte kan synkroniseras mellan Ncontainers kan det bero på att det fortfarande är lagrat i nuvarande Ncontainers privata nyckelring. Rensa upp nyckelring kan lösa detta problem, men det kan logga ut dig från några av dina konton. Fortsätt?"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bazı uygulamaların hesapları NContainerlar arasında senkronize edilemiyorsa, bunun nedeni hala mevcut NContainerın özel anahtar zincirinde depolanıyor olması olabilir. Anahtar zincirini temizlemek bu sorunu çözebilir, ancak bazı hesaplarınızdan çıkış yapmanıza neden olabilir. Devam etmek istiyor musunuz?"
+            "value": "Bazı uygulamaların hesapları Ncontainerlar arasında senkronize edilemiyorsa, bunun nedeni hala mevcut Ncontainerın özel anahtar zincirinde depolanıyor olması olabilir. Anahtar zincirini temizlemek bu sorunu çözebilir, ancak bazı hesaplarınızdan çıkış yapmanıza neden olabilir. Devam etmek istiyor musunuz?"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nếu tài khoản của các ứng dụng không thể đồng bộ giữa các NContainer, có thể là do nó vẫn nằm trong chuỗi khoá riêng của NContainer hiện tại. Việc dọn chuỗi khoá có thể khắc phục lỗi này, nhưng bạn sẽ bị đăng xuất khỏi một số tài khoản. Tiếp tục?"
+            "value": "Nếu tài khoản của các ứng dụng không thể đồng bộ giữa các Ncontainer, có thể là do nó vẫn nằm trong chuỗi khoá riêng của Ncontainer hiện tại. Việc dọn chuỗi khoá có thể khắc phục lỗi này, nhưng bạn sẽ bị đăng xuất khỏi một số tài khoản. Tiếp tục?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "某些App的账户不能在NContainer间同步的原因可能是其Keychain还存储在本地。清理Keychain可能能解决此问题，但可能会导致你登出某些账户。要继续吗？"
+            "value": "某些App的账户不能在Ncontainer间同步的原因可能是其Keychain还存储在本地。清理Keychain可能能解决此问题，但可能会导致你登出某些账户。要继续吗？"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "某些 App 的帳號無法在 NContainer 間同步的原因可能是其鑰匙圈還儲存在本地。清理鑰匙圈可能可以解決此問題，但這可能導致你登出某些帳號。要繼續嗎？"
+            "value": "某些 App 的帳號無法在 Ncontainer 間同步的原因可能是其鑰匙圈還儲存在本地。清理鑰匙圈可能可以解決此問題，但這可能導致你登出某些帳號。要繼續嗎？"
           }
         }
       }
@@ -19030,43 +19030,43 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer لا يوقع التطبيقات الجديدة حتى أطفاء هذا الخيار. عند تثبيت التطبيق مع هذه الميزة مفعله سوف يكون التطبيق غير مُوقع."
+            "value": "Ncontainer لا يوقع التطبيقات الجديدة حتى أطفاء هذا الخيار. عند تثبيت التطبيق مع هذه الميزة مفعله سوف يكون التطبيق غير مُوقع."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer wird neue Apps nicht signieren, bis diese Option ausgeschaltet ist. Eine App, die installiert wird, während diese Option aktiviert ist, bleibt unsigniert."
+            "value": "Ncontainer wird neue Apps nicht signieren, bis diese Option ausgeschaltet ist. Eine App, die installiert wird, während diese Option aktiviert ist, bleibt unsigniert."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer will not sign new apps until this option is off. When this option is on the app installed will remain unsigned."
+            "value": "Ncontainer will not sign new apps until this option is off. When this option is on the app installed will remain unsigned."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer no firmará apps nuevas mientras esta opción esté activada. Con esta opción activada, la app instalada permanecerá sin firmar."
+            "value": "Ncontainer no firmará apps nuevas mientras esta opción esté activada. Con esta opción activada, la app instalada permanecerá sin firmar."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer ne signera pas de nouvelles applications tant que cette option est activée. Les applications installées pendant que cette option est activée resteront non signées."
+            "value": "Ncontainer ne signera pas de nouvelles applications tant que cette option est activée. Les applications installées pendant que cette option est activée resteront non signées."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer non firmerà le nuove app fino a quando questa opzione non è attiva. Le app installate durante questa opzione rimarranno non firmate."
+            "value": "Ncontainer non firmerà le nuove app fino a quando questa opzione non è attiva. Le app installate durante questa opzione rimarranno non firmate."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この設定をオンにすると、NContainerは新しくインストールするアプリに署名しません。以前にインストールしたアプリにこの設定の影響はありません。"
+            "value": "この設定をオンにすると、Ncontainerは新しくインストールするアプリに署名しません。以前にインストールしたアプリにこの設定の影響はありません。"
           }
         },
         "ko": {
@@ -19078,49 +19078,49 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer nie będzie podpisywał nowych aplikacji, dopóki ta opcja będzie wyłączona. Gdy ta opcja jest włączona, zainstalowane aplikacje pozostaną niepodpisane."
+            "value": "Ncontainer nie będzie podpisywał nowych aplikacji, dopóki ta opcja będzie wyłączona. Gdy ta opcja jest włączona, zainstalowane aplikacje pozostaną niepodpisane."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O NContainer não assinará novos aplicativos até que esta opção esteja desligada. Quaisquer aplicativos que serão instalados quando esta opção estiver ligada permanecerão sem assinatura."
+            "value": "O Ncontainer não assinará novos aplicativos até que esta opção esteja desligada. Quaisquer aplicativos que serão instalados quando esta opção estiver ligada permanecerão sem assinatura."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Пока эта опция включена, NContainer не будет подписывать новые приложения. Приложения, установленные с этой включенной опцией, останутся неподписанными."
+            "value": "Пока эта опция включена, Ncontainer не будет подписывать новые приложения. Приложения, установленные с этой включенной опцией, останутся неподписанными."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer kommer inte att signera nya appar förrän det här alternativet är avstängt. Appen är installerad medans det här alternativet är på kommer att förbli osignerad."
+            "value": "Ncontainer kommer inte att signera nya appar förrän det här alternativet är avstängt. Appen är installerad medans det här alternativet är på kommer att förbli osignerad."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer, bu seçenek kapalı olana kadar yeni uygulamaları imzalamayacaktır. Bu seçenek açıkken yüklenen uygulamalar imzalanmamış olarak kalacaktır."
+            "value": "Ncontainer, bu seçenek kapalı olana kadar yeni uygulamaları imzalamayacaktır. Bu seçenek açıkken yüklenen uygulamalar imzalanmamış olarak kalacaktır."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer sẽ không ký các app mới đến khi tắt tuỳ chọn này đi. Các app được cài đặt trong khi bật tuỳ chọn này sẽ không được ký."
+            "value": "Ncontainer sẽ không ký các app mới đến khi tắt tuỳ chọn này đi. Các app được cài đặt trong khi bật tuỳ chọn này sẽ không được ký."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此选项启用时NContainer不会签名新App。此选项启用期间安装的App会保持未签名状态。"
+            "value": "此选项启用时Ncontainer不会签名新App。此选项启用期间安装的App会保持未签名状态。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "打開此選項時NContainer不會簽署新App。啟用此選項期間安裝的App會保持未簽署狀態。"
+            "value": "打開此選項時Ncontainer不會簽署新App。啟用此選項期間安裝的App會保持未簽署狀態。"
           }
         }
       }
@@ -19457,55 +19457,55 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "حمل التعديلات ألى NContainer ذات نفسه"
+            "value": "حمل التعديلات ألى Ncontainer ذات نفسه"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tweaks selber in NContainer laden"
+            "value": "Tweaks selber in Ncontainer laden"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Load Tweaks to NContainer Itself"
+            "value": "Load Tweaks to Ncontainer Itself"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Charger les tweaks dans NContainer lui-même"
+            "value": "Charger les tweaks dans Ncontainer lui-même"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Carregar Modificações no próprio NContainer"
+            "value": "Carregar Modificações no próprio Ncontainer"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ladda Tweaks till NContainer själv"
+            "value": "Ladda Tweaks till Ncontainer själv"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tải Tweak vào NContainer"
+            "value": "Tải Tweak vào Ncontainer"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "向NContainer加载模块"
+            "value": "向Ncontainer加载模块"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "向NContainer加載模組"
+            "value": "向Ncontainer加載模組"
           }
         }
       }
@@ -19516,61 +19516,61 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "ضع تعديلاتك على مِلَفّ التعديلات العالمي و NContainer سوف يأخذهم."
+            "value": "ضع تعديلاتك على مِلَفّ التعديلات العالمي و Ncontainer سوف يأخذهم."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Legen Sie Ihre Tweaks in den globalen Tweak-Ordner und NContainer wird sie aufnehmen."
+            "value": "Legen Sie Ihre Tweaks in den globalen Tweak-Ordner und Ncontainer wird sie aufnehmen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Place your tweaks into the global “Tweaks” folder and NContainer will pick them up."
+            "value": "Place your tweaks into the global “Tweaks” folder and Ncontainer will pick them up."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Placez vos tweaks dans le dossier global \"Tweaks\" et NContainer les récupérera."
+            "value": "Placez vos tweaks dans le dossier global \"Tweaks\" et Ncontainer les récupérera."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "有効にすると、NContainer は自動的にグローバルモジュールフォルダー内のモジュールをロードします。"
+            "value": "有効にすると、Ncontainer は自動的にグローバルモジュールフォルダー内のモジュールをロードします。"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Coloque seus ajustes na pasta global com nome de \"Ajustes\" e o NContainer irá identificá-los."
+            "value": "Coloque seus ajustes na pasta global com nome de \"Ajustes\" e o Ncontainer irá identificá-los."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Placera din tweaks i den globala “Tweaks” mappen och NContainer kommer att plocka upp dem."
+            "value": "Placera din tweaks i den globala “Tweaks” mappen och Ncontainer kommer att plocka upp dem."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bỏ các tweak vào thư mục công cộng “Tweaks” và NContainer sẽ dùng chúng."
+            "value": "Bỏ các tweak vào thư mục công cộng “Tweaks” và Ncontainer sẽ dùng chúng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "启用后，NContainer自身会加载全局模块文件夹中的模块。"
+            "value": "启用后，Ncontainer自身会加载全局模块文件夹中的模块。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 會載入放入全域模組資料夾的模組。"
+            "value": "Ncontainer 會載入放入全域模組資料夾的模組。"
           }
         }
       }
@@ -19581,91 +19581,91 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "خطأ في التأكيد من صحة هذه الشهادة. الرجاء التأكد من صحة الرمز السري و أذا الشهادة الذي تم اختيارها هي نفسها الذي استخدمت لتوقيع NContainer."
+            "value": "خطأ في التأكيد من صحة هذه الشهادة. الرجاء التأكد من صحة الرمز السري و أذا الشهادة الذي تم اختيارها هي نفسها الذي استخدمت لتوقيع Ncontainer."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zertifikat konnte nicht validiert werden. Bitte überprüfen Sie das Passwort und ob das ausgewählte Zertifikat zum Signieren von NContainer verwendet wird."
+            "value": "Zertifikat konnte nicht validiert werden. Bitte überprüfen Sie das Passwort und ob das ausgewählte Zertifikat zum Signieren von Ncontainer verwendet wird."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Failed to validate certificate. Please check the password and verify the selected certificate is used to sign NContainer."
+            "value": "Failed to validate certificate. Please check the password and verify the selected certificate is used to sign Ncontainer."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Error al validar el certificado. Comprueba la contraseña y verifica que el certificado seleccionado se usa para firmar NContainer."
+            "value": "Error al validar el certificado. Comprueba la contraseña y verifica que el certificado seleccionado se usa para firmar Ncontainer."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Échec de la validation du certificat. Veuillez vérifier le mot de passe et si le certificat sélectionné est utilisé pour signer NContainer."
+            "value": "Échec de la validation du certificat. Veuillez vérifier le mot de passe et si le certificat sélectionné est utilisé pour signer Ncontainer."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile convalidare il certificato. Controlla la password e se il certificato selezionato è utilizzato per firmare NContainer."
+            "value": "Impossibile convalidare il certificato. Controlla la password e se il certificato selezionato è utilizzato per firmare Ncontainer."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "証明書の検証に失敗しました。パスワードを確認して、選択した証明書がNContainerの署名に使用されているか確認してください。"
+            "value": "証明書の検証に失敗しました。パスワードを確認して、選択した証明書がNcontainerの署名に使用されているか確認してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "인증서을 확인할 수 없습니다. NContainer를 서명하는데 사용한 인증서와 동일한지, 인증서 비밀번호가 올바른지 확인해주세요."
+            "value": "인증서을 확인할 수 없습니다. Ncontainer를 서명하는데 사용한 인증서와 동일한지, 인증서 비밀번호가 올바른지 확인해주세요."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie udało się uprawomocnić certyfikatu. Proszę, sprawdź, czy hasło jest zgodne z certyfikatem użytym do podpisania NContainer."
+            "value": "Nie udało się uprawomocnić certyfikatu. Proszę, sprawdź, czy hasło jest zgodne z certyfikatem użytym do podpisania Ncontainer."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Falha ao validar certificado. Por favor, verifique a senha e se o devido certificado está sendo usando para assinar o NContainer."
+            "value": "Falha ao validar certificado. Por favor, verifique a senha e se o devido certificado está sendo usando para assinar o Ncontainer."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось подтвердить сертификат. Пожалуйста, проверьте его пароль и убедитесь, что именно он был использован при подписи NContainer'а."
+            "value": "Не удалось подтвердить сертификат. Пожалуйста, проверьте его пароль и убедитесь, что именно он был использован при подписи Ncontainer'а."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Det gick inte att validera certifikatet. Kontrollera lösenordet och om det valda certifikatet används för att signera NContainer."
+            "value": "Det gick inte att validera certifikatet. Kontrollera lösenordet och om det valda certifikatet används för att signera Ncontainer."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sertifika doğrulanamadı. Lütfen şifreyi kontrol edin ve seçilen sertifikanın NContainer'ı imzalamak için kullanılıp kullanılmadığını kontrol edin."
+            "value": "Sertifika doğrulanamadı. Lütfen şifreyi kontrol edin ve seçilen sertifikanın Ncontainer'ı imzalamak için kullanılıp kullanılmadığını kontrol edin."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể xác thực chứng chỉ. Vui lòng kiểm tra mật khẩu và có phải là chứng chỉ này được dùng để ký NContainer không."
+            "value": "Không thể xác thực chứng chỉ. Vui lòng kiểm tra mật khẩu và có phải là chứng chỉ này được dùng để ký Ncontainer không."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "验证证书失败，请检查密码并确认该证书是签名NContainer所使用的证书"
+            "value": "验证证书失败，请检查密码并确认该证书是签名Ncontainer所使用的证书"
           }
         },
         "zh-Hant": {
@@ -20906,55 +20906,55 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "عده NContainers"
+            "value": "عده Ncontainers"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mehrere NContainer"
+            "value": "Mehrere Ncontainer"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Multiple NContainers"
+            "value": "Multiple Ncontainers"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Múltiples NContainers"
+            "value": "Múltiples Ncontainers"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Plusieurs NContainers"
+            "value": "Plusieurs Ncontainers"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainers Multipli"
+            "value": "Ncontainers Multipli"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "複数のNContainer"
+            "value": "複数のNcontainer"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "멀티 NContainer"
+            "value": "멀티 Ncontainer"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wiele NContainer’ów"
+            "value": "Wiele Ncontainer’ów"
           }
         },
         "pt-BR": {
@@ -20966,37 +20966,37 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Несколько NContainer'ов"
+            "value": "Несколько Ncontainer'ов"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Flera NContainers"
+            "value": "Flera Ncontainers"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Birden fazla NContainer"
+            "value": "Birden fazla Ncontainer"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nhiều NContainer"
+            "value": "Nhiều Ncontainer"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "多NContainer"
+            "value": "多Ncontainer"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "多個NContainer"
+            "value": "多個Ncontainer"
           }
         }
       }
@@ -21024,55 +21024,55 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer2 مُوقع بشهادة أخرى عن NContainer, لذلك لن يعمل. الرجاء تثبيت NContainer2 بِنفس الحساب الذي استخدمته لتثبيت NContainer"
+            "value": "Ncontainer2 مُوقع بشهادة أخرى عن Ncontainer, لذلك لن يعمل. الرجاء تثبيت Ncontainer2 بِنفس الحساب الذي استخدمته لتثبيت Ncontainer"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer2 ist mit einem anderen Zertifikat signiert als NContainer, daher wird es nicht funktionieren. Bitte installieren Sie NContainer2 mit demselben Account, den Sie für die Installation von NContainer verwendet haben."
+            "value": "Ncontainer2 ist mit einem anderen Zertifikat signiert als Ncontainer, daher wird es nicht funktionieren. Bitte installieren Sie Ncontainer2 mit demselben Account, den Sie für die Installation von Ncontainer verwendet haben."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer2 is signed with a different certificate from NContainer, so it will not work. Please install NContainer2 with the same account you used to install NContainer."
+            "value": "Ncontainer2 is signed with a different certificate from Ncontainer, so it will not work. Please install Ncontainer2 with the same account you used to install Ncontainer."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer2 está firmado con un certificado distinto al de NContainer, por lo que no funcionará. Instala NContainer2 con la misma cuenta que usaste para instalar NContainer."
+            "value": "Ncontainer2 está firmado con un certificado distinto al de Ncontainer, por lo que no funcionará. Instala Ncontainer2 con la misma cuenta que usaste para instalar Ncontainer."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer2 est signé avec un certificat différent de NContainer, donc il ne fonctionnera pas. Veuillez installer NContainer2 avec le même compte que celui utilisé pour installer NContainer."
+            "value": "Ncontainer2 est signé avec un certificat différent de Ncontainer, donc il ne fonctionnera pas. Veuillez installer Ncontainer2 avec le même compte que celui utilisé pour installer Ncontainer."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer2 è firmato con un certificato diverso da NContainer, quindi non funzionerà. Si prega di installare NContainer2 con lo stesso account usato per installare NContainer."
+            "value": "Ncontainer2 è firmato con un certificato diverso da Ncontainer, quindi non funzionerà. Si prega di installare Ncontainer2 con lo stesso account usato per installare Ncontainer."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 2はNContainerと異なる証明書で署名されているため、動作しません。NContainerをインストールしたのと同じアカウントでNContainer 2をインストールしてください。"
+            "value": "Ncontainer 2はNcontainerと異なる証明書で署名されているため、動作しません。Ncontainerをインストールしたのと同じアカウントでNcontainer 2をインストールしてください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "인증서가 일치하지 않습니다. NContainer 설치할 때 사용한 동일한 계정으로 NContainer2를 설치해주세요."
+            "value": "인증서가 일치하지 않습니다. Ncontainer 설치할 때 사용한 동일한 계정으로 Ncontainer2를 설치해주세요."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer2 jest podpisany innym certyfikatem niż NContainer, więc nie będzie działać. Proszę, zainstalować NContainer2 używając tego samego konta, którego użyto przy instalacji NContainer."
+            "value": "Ncontainer2 jest podpisany innym certyfikatem niż Ncontainer, więc nie będzie działać. Proszę, zainstalować Ncontainer2 używając tego samego konta, którego użyto przy instalacji Ncontainer."
           }
         },
         "pt-BR": {
@@ -21084,37 +21084,37 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Второй NContainer подписан сертификатом, отличным от использованного с основным NContainer; он не будет работать. Переустановите второй NContainer с тем же аккаунтом, который вы использовали для подписи первого."
+            "value": "Второй Ncontainer подписан сертификатом, отличным от использованного с основным Ncontainer; он не будет работать. Переустановите второй Ncontainer с тем же аккаунтом, который вы использовали для подписи первого."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer2 är signerad med ett annat certifikat än NContainer, så det fungerar inte. Installera NContainer2 med samma konto du använde för att installera NContainer."
+            "value": "Ncontainer2 är signerad med ett annat certifikat än Ncontainer, så det fungerar inte. Installera Ncontainer2 med samma konto du använde för att installera Ncontainer."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer2, NContainer'dan farklı bir sertifika ile imzalanmıştır, bu nedenle çalışmayacaktır. Lütfen NContainer2'yi NContainer'ı yüklemek için kullandığınız aynı hesapla yükleyin."
+            "value": "Ncontainer2, Ncontainer'dan farklı bir sertifika ile imzalanmıştır, bu nedenle çalışmayacaktır. Lütfen Ncontainer2'yi Ncontainer'ı yüklemek için kullandığınız aynı hesapla yükleyin."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer2 đã được cài với chứng chỉ khác so với NContainer, nên sẽ không dùng được. Vui lòng cài NContainer2 với cùng tài khoản bạn đã dùng để cài NContainer."
+            "value": "Ncontainer2 đã được cài với chứng chỉ khác so với Ncontainer, nên sẽ không dùng được. Vui lòng cài Ncontainer2 với cùng tài khoản bạn đã dùng để cài Ncontainer."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "签名NContainer2和NContainer所使用的证书不一致，NContainer2无法正常工作。请使用签名NContainer的账户安装NContainer2。"
+            "value": "签名Ncontainer2和Ncontainer所使用的证书不一致，Ncontainer2无法正常工作。请使用签名Ncontainer的账户安装Ncontainer2。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer2使用與NContainer不同的證書簽名，因此它將無法工作。 請使用您用於安裝NContainer的同一帳戶安裝NContainer2。"
+            "value": "Ncontainer2使用與Ncontainer不同的證書簽名，因此它將無法工作。 請使用您用於安裝Ncontainer的同一帳戶安裝Ncontainer2。"
           }
         }
       }
@@ -21125,55 +21125,55 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "بتثبيت عده NContainers، وتحويل عده تطبيقات الى تطبيقات مُشارَكه، يمكنك فتح تطبيق واحد بين جميع NContainers مع جميع ملفاتها وبياناتها وأعداداتها."
+            "value": "بتثبيت عده Ncontainers، وتحويل عده تطبيقات الى تطبيقات مُشارَكه، يمكنك فتح تطبيق واحد بين جميع Ncontainers مع جميع ملفاتها وبياناتها وأعداداتها."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Durch die Installation mehrerer NContainer und die Konvertierung von Apps in geteilte Apps können Sie eine App in allen NContainern mit den meisten ihrer Daten und Einstellungen öffnen."
+            "value": "Durch die Installation mehrerer Ncontainer und die Konvertierung von Apps in geteilte Apps können Sie eine App in allen Ncontainern mit den meisten ihrer Daten und Einstellungen öffnen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "By installing multiple NContainers, and converting apps to Shared Apps, you can open one app between all NContainers with most of its data and settings."
+            "value": "By installing multiple Ncontainers, and converting apps to Shared Apps, you can open one app between all Ncontainers with most of its data and settings."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Instalando múltiples NContainers y convirtiendo las apps en Apps Compartidas, puedes abrir una app entre todos los NContainers conservando la mayoría de sus datos y ajustes."
+            "value": "Instalando múltiples Ncontainers y convirtiendo las apps en Apps Compartidas, puedes abrir una app entre todos los Ncontainers conservando la mayoría de sus datos y ajustes."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "En installant plusieurs NContainers et en convertissant les applications en apps partagées, vous pouvez ouvrir une application entre tous les NContainers avec la plupart de ses données et paramètres."
+            "value": "En installant plusieurs Ncontainers et en convertissant les applications en apps partagées, vous pouvez ouvrir une application entre tous les Ncontainers avec la plupart de ses données et paramètres."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Installando più NContainer e convertendo app in applicazioni condivise, è possibile aprire un'app tra tutti i NContainers con la maggior parte dei suoi dati e impostazioni."
+            "value": "Installando più Ncontainer e convertendo app in applicazioni condivise, è possibile aprire un'app tra tutti i Ncontainers con la maggior parte dei suoi dati e impostazioni."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "複数のNContainerをインストールし、アプリを共有アプリに変換することで、ほとんどのデータや設定を保持したまま、すべてのNContainer間で1つのアプリを開くことができます。"
+            "value": "複数のNcontainerをインストールし、アプリを共有アプリに変換することで、ほとんどのデータや設定を保持したまま、すべてのNcontainer間で1つのアプリを開くことができます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer를 여러 개 설치할 경우, 앱 여러 개를 동시에 실행할 수 있습니다. (설치한 앱은 공유된 앱으로 변환해야 합니다.)"
+            "value": "Ncontainer를 여러 개 설치할 경우, 앱 여러 개를 동시에 실행할 수 있습니다. (설치한 앱은 공유된 앱으로 변환해야 합니다.)"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Instalując wiele NContainer’ów i zmieniając aplikacje w Aplikacje Współdzielonych, możesz otworzyć jedną aplikację między wszystkimi NContainer’ami, nie tracąc żadnych ustawień czy danych."
+            "value": "Instalując wiele Ncontainer’ów i zmieniając aplikacje w Aplikacje Współdzielonych, możesz otworzyć jedną aplikację między wszystkimi Ncontainer’ami, nie tracąc żadnych ustawień czy danych."
           }
         },
         "pt-BR": {
@@ -21185,37 +21185,37 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Установив несколько NContainer'ов, вы сможете открывать приложения, преобразованные в общие, на всех NContainer'ах с сохранением большинства данных и настроек."
+            "value": "Установив несколько Ncontainer'ов, вы сможете открывать приложения, преобразованные в общие, на всех Ncontainer'ах с сохранением большинства данных и настроек."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Genom att installera flera NContainers och konvertera appar till delade appar kan du öppna en app mellan alla NContainers med de flesta av dess data och inställningar."
+            "value": "Genom att installera flera Ncontainers och konvertera appar till delade appar kan du öppna en app mellan alla Ncontainers med de flesta av dess data och inställningar."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Birden fazla NContainer kurup uygulamaları Paylaşılan Uygulamalar’a dönüştürerek; paylaştığınız uygulamaları tüm NContainer’larda, uygulama ayarları ve verileriyle birlikte kullanabilirsiniz."
+            "value": "Birden fazla Ncontainer kurup uygulamaları Paylaşılan Uygulamalar’a dönüştürerek; paylaştığınız uygulamaları tüm Ncontainer’larda, uygulama ayarları ve verileriyle birlikte kullanabilirsiniz."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bằng cách cài đặt nhiều NContainer và chuyển đổi app thành App được Chia sẻ, bạn có thể mở app giữa tất cả các NContainer với hầu hết dữ liệu và cài đặt của app."
+            "value": "Bằng cách cài đặt nhiều Ncontainer và chuyển đổi app thành App được Chia sẻ, bạn có thể mở app giữa tất cả các Ncontainer với hầu hết dữ liệu và cài đặt của app."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "通过安装多个NContainer，并将App变为共享App，你可以在这些NContainer间共享安装的App及其数据，并同时运行多个App。"
+            "value": "通过安装多个Ncontainer，并将App变为共享App，你可以在这些Ncontainer间共享安装的App及其数据，并同时运行多个App。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "透過安裝多個NContainer，並將App變成共享App，你可以在這些NContainer間共享安裝的App和其數據，並同時執行多個App。"
+            "value": "透過安裝多個Ncontainer，並將App變成共享App，你可以在這些Ncontainer間共享安裝的App和其數據，並同時執行多個App。"
           }
         }
       }
@@ -21226,55 +21226,55 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "ثبت NContainer أخر"
+            "value": "ثبت Ncontainer أخر"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Einen weiteren NContainer installieren"
+            "value": "Einen weiteren Ncontainer installieren"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Install Another NContainer"
+            "value": "Install Another Ncontainer"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Instalar otro NContainer"
+            "value": "Instalar otro Ncontainer"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Installer un autre NContainer"
+            "value": "Installer un autre Ncontainer"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Installa Un Altro NContainer"
+            "value": "Installa Un Altro Ncontainer"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "別のNContainerをインストール"
+            "value": "別のNcontainerをインストール"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "서브 NContainer 설치"
+            "value": "서브 Ncontainer 설치"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zainstaluj Inny NContainer"
+            "value": "Zainstaluj Inny Ncontainer"
           }
         },
         "pt-BR": {
@@ -21286,37 +21286,37 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Установить ещё один NContainer"
+            "value": "Установить ещё один Ncontainer"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Installera ytterligare en NContainer"
+            "value": "Installera ytterligare en Ncontainer"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Başka bir NContainer yükle"
+            "value": "Başka bir Ncontainer yükle"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cài thêm NContainer"
+            "value": "Cài thêm Ncontainer"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "安装另一个NContainer"
+            "value": "安装另一个Ncontainer"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "下載另一個NContainer"
+            "value": "下載另一個Ncontainer"
           }
         }
       }
@@ -21517,55 +21517,55 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "سوف يقوم LiveContainer بتوليد ملف الـipa لـLiveContainer أخر. الرجاء مشاركته إلى %@ للتثبيت، هل تود المتابعه؟"
+            "value": "سوف يقوم Ncontainer بتوليد ملف الـipa لـNcontainer أخر. الرجاء مشاركته إلى %@ للتثبيت، هل تود المتابعه؟"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer wird eine IPA für einen weiteren LiveContainer generieren. Bitte teilen Sie diese mit %@, um sie zu installieren. Fortfahren?"
+            "value": "Ncontainer wird eine IPA für einen weiteren Ncontainer generieren. Bitte teilen Sie diese mit %@, um sie zu installieren. Fortfahren?"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer will generate the ipa for another LiveContainer. Please share it to %@ to install it, Continue?"
+            "value": "Ncontainer will generate the ipa for another Ncontainer. Please share it to %@ to install it, Continue?"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer generará el ipa para otro LiveContainer. Compártelo con %@ para instalarlo. ¿Continuar?"
+            "value": "Ncontainer generará el ipa para otro Ncontainer. Compártelo con %@ para instalarlo. ¿Continuar?"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer va générer l'IPA pour un autre LiveContainer. Veuillez le partager à %@ pour l'installer. Continuer ?"
+            "value": "Ncontainer va générer l'IPA pour un autre Ncontainer. Veuillez le partager à %@ pour l'installer. Continuer ?"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer genererà l'ipa per un altro LiveContainer. Condividilo su %@ per installarlo, Vuoi Continuare?"
+            "value": "Ncontainer genererà l'ipa per un altro Ncontainer. Condividilo su %@ per installarlo, Vuoi Continuare?"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainerは別のLiveContainer用のIPAを生成します。インストールするには%@に共有してください。続けますか？"
+            "value": "Ncontainerは別のNcontainer用のIPAを生成します。インストールするには%@に共有してください。続けますか？"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer2 다운로드가 완료되면, %@(으)로 설치해주세요."
+            "value": "Ncontainer2 다운로드가 완료되면, %@(으)로 설치해주세요."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer wygeneruje plik ipa dla innego LiveContainer. Proszę udostępnić go do %@ aby go zainstalować. Czy chcesz kontynuować?"
+            "value": "Ncontainer wygeneruje plik ipa dla innego Ncontainer. Proszę udostępnić go do %@ aby go zainstalować. Czy chcesz kontynuować?"
           }
         },
         "pt-BR": {
@@ -21577,37 +21577,37 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer создаст файл IPA для другого LiveContainer'а. Поделитесь им с %@, чтобы завершить установку. Хотите продолжить?"
+            "value": "Ncontainer создаст файл IPA для другого Ncontainer'а. Поделитесь им с %@, чтобы завершить установку. Хотите продолжить?"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer kommer att generera ipa för en annan LiveContainer. Vänligen dela den till %@ för att installera den, Fortsätt?"
+            "value": "Ncontainer kommer att generera ipa för en annan Ncontainer. Vänligen dela den till %@ för att installera den, Fortsätt?"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer, başka bir LiveContainer için ipa dosyası oluşturacaktır. Yüklemek için lütfen %@ ile paylaşın, devam etmek ister misiniz?"
+            "value": "Ncontainer, başka bir Ncontainer için ipa dosyası oluşturacaktır. Yüklemek için lütfen %@ ile paylaşın, devam etmek ister misiniz?"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer sẽ tạo file ipa cho LiveContainer khác. Hãy chia sẻ nó qua %@ để cài nó. Tiếp tục?"
+            "value": "Ncontainer sẽ tạo file ipa cho Ncontainer khác. Hãy chia sẻ nó qua %@ để cài nó. Tiếp tục?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer将会生成另一个LiveContainer的IPA，请将其分享至%@以安装。要继续吗？"
+            "value": "Ncontainer将会生成另一个Ncontainer的IPA，请将其分享至%@以安装。要继续吗？"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer會產生IPA來安裝另一個LiveContainer。如要安裝請分享至%@。"
+            "value": "Ncontainer會產生IPA來安裝另一個Ncontainer。如要安裝請分享至%@。"
           }
         }
       }
@@ -21618,55 +21618,55 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "هذا هو الـNContainer الثاني"
+            "value": "هذا هو الـNcontainer الثاني"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dies ist der zweite NContainer"
+            "value": "Dies ist der zweite Ncontainer"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This is the second NContainer"
+            "value": "This is the second Ncontainer"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Este es el segundo NContainer"
+            "value": "Este es el segundo Ncontainer"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il s'agit du deuxième NContainer"
+            "value": "Il s'agit du deuxième Ncontainer"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Questo è il secondo NContainer"
+            "value": "Questo è il secondo Ncontainer"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "これは2つめのNContainerです"
+            "value": "これは2つめのNcontainerです"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "서브 NContainer 사용 중입니다."
+            "value": "서브 Ncontainer 사용 중입니다."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "To jest drugi NContainer"
+            "value": "To jest drugi Ncontainer"
           }
         },
         "pt-BR": {
@@ -21678,37 +21678,37 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Это второй NContainer"
+            "value": "Это второй Ncontainer"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Detta är den andra NContainer"
+            "value": "Detta är den andra Ncontainer"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu, ikinci NContainer'dır"
+            "value": "Bu, ikinci Ncontainer'dır"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Đây là NContainer thứ hai"
+            "value": "Đây là Ncontainer thứ hai"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这是第二个NContainer"
+            "value": "这是第二个Ncontainer"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "這是第二個NContainer"
+            "value": "這是第二個Ncontainer"
           }
         }
       }
@@ -21780,67 +21780,67 @@
       }
     },
     "lc.settings.multiLCLaunchPriorityDesc": {
-      "comment": "Drag LiveContainers to choose which one is tried first when launching shared apps.",
+      "comment": "Drag Ncontainers to choose which one is tried first when launching shared apps.",
       "extractionState": "stale",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "اسحب NContainers لاختيار أي واحد يتم تجربته أولا عند تشغيل التطبيقات المشتركة."
+            "value": "اسحب Ncontainers لاختيار أي واحد يتم تجربته أولا عند تشغيل التطبيقات المشتركة."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ziehen Sie die NContainer, um festzulegen, welche App zuerst gestartet wird."
+            "value": "Ziehen Sie die Ncontainer, um festzulegen, welche App zuerst gestartet wird."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drag NContainers to choose which one is tried first when launching shared apps."
+            "value": "Drag Ncontainers to choose which one is tried first when launching shared apps."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arrastra los NContainers para elegir cuál se intenta primero al lanzar apps compartidas."
+            "value": "Arrastra los Ncontainers para elegir cuál se intenta primero al lanzar apps compartidas."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Faites glisser les NContainers pour choisir lequel est essayé en premier lors du lancement d'applications partagées."
+            "value": "Faites glisser les Ncontainers pour choisir lequel est essayé en premier lors du lancement d'applications partagées."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Przeciągnij NContainers, aby wybrać, który z nich zostanie wypróbowany jako pierwszy podczas uruchamiania udostępnionych aplikacji."
+            "value": "Przeciągnij Ncontainers, aby wybrać, który z nich zostanie wypróbowany jako pierwszy podczas uruchamiania udostępnionych aplikacji."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Перетаскивайте NContainer'ы, чтобы выбрать, какой из них будет использован при запуске общих приложений."
+            "value": "Перетаскивайте Ncontainer'ы, чтобы выбрать, какой из них будет использован при запуске общих приложений."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paylaşılan uygulamalar başlatılırken önce hangisinin deneneceğini belirlemek için NContainer’ları sürükleyin."
+            "value": "Paylaşılan uygulamalar başlatılırken önce hangisinin deneneceğini belirlemek için Ncontainer’ları sürükleyin."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kéo các NContainer để chọn cái nào được thử trước khi chạy app được chia sẻ."
+            "value": "Kéo các Ncontainer để chọn cái nào được thử trước khi chạy app được chia sẻ."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "拖动 NContainer 来设置启动共享 App 时的尝试顺序。"
+            "value": "拖动 Ncontainer 来设置启动共享 App 时的尝试顺序。"
           }
         }
       }
@@ -22386,91 +22386,91 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer غير موقع بشهادة مطورين لذاNContainer لا يعمل على الإطلاق. الرجاء توقيع NContainer بشهادة التطويير"
+            "value": "Ncontainer غير موقع بشهادة مطورين لذاNcontainer لا يعمل على الإطلاق. الرجاء توقيع Ncontainer بشهادة التطويير"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer ist nicht mit einem Entwicklungszertifikat signiert, daher wird NContainer nicht funktionieren. Bitte signiert Sie NContainer mit einem Entwicklungszertifikat."
+            "value": "Ncontainer ist nicht mit einem Entwicklungszertifikat signiert, daher wird Ncontainer nicht funktionieren. Bitte signiert Sie Ncontainer mit einem Entwicklungszertifikat."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer is not signed with a development certificate so NContainer won't work at all. Please sign NContainer with a development certificate."
+            "value": "Ncontainer is not signed with a development certificate so Ncontainer won't work at all. Please sign Ncontainer with a development certificate."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer no está firmado con un certificado de desarrollo, por lo que no funcionará en absoluto. Firma NContainer con un certificado de desarrollo."
+            "value": "Ncontainer no está firmado con un certificado de desarrollo, por lo que no funcionará en absoluto. Firma Ncontainer con un certificado de desarrollo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer n'est pas signé avec un certificat de développement, donc NContainer ne fonctionnera pas du tout. Veuillez signer NContainer avec un certificat de développement."
+            "value": "Ncontainer n'est pas signé avec un certificat de développement, donc Ncontainer ne fonctionnera pas du tout. Veuillez signer Ncontainer avec un certificat de développement."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer non è firmato con un certificato development quindi NContainer non funzionerà. Firma NContainer con un certificato development."
+            "value": "Ncontainer non è firmato con un certificato development quindi Ncontainer non funzionerà. Firma Ncontainer con un certificato development."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainerは開発用の証明書で署名されていないため、動作しません。有効な開発用証明書で署名してください。"
+            "value": "Ncontainerは開発用の証明書で署名されていないため、動作しません。有効な開発用証明書で署名してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer를 사용할 수 없습니다. 개발용 인증서로 설치해주세요."
+            "value": "Ncontainer를 사용할 수 없습니다. 개발용 인증서로 설치해주세요."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer nie jest podpisany certyfikatem deweloperskim, więc w ogóle nie będzie działać. Proszę podpisać certyfikatem deweloperskim."
+            "value": "Ncontainer nie jest podpisany certyfikatem deweloperskim, więc w ogóle nie będzie działać. Proszę podpisać certyfikatem deweloperskim."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O NContainer não está assinado com um certificado de desenvolvimento, então o NContainer não irá funcionar. Por favor, assine o NContainer com um certificado de desenvolvimento."
+            "value": "O Ncontainer não está assinado com um certificado de desenvolvimento, então o Ncontainer não irá funcionar. Por favor, assine o Ncontainer com um certificado de desenvolvimento."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer не был подписан с сертификатом разработчика; NContainer не сможет работать. Пожалуйста, переподпишите его с действительным сертификатом."
+            "value": "Ncontainer не был подписан с сертификатом разработчика; Ncontainer не сможет работать. Пожалуйста, переподпишите его с действительным сертификатом."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer, geliştirme sertifikası ile imzalanmadığından çalışmayacaktır. Lütfen NContainer'ı geliştirme sertifikası ile imzalayın."
+            "value": "Ncontainer, geliştirme sertifikası ile imzalanmadığından çalışmayacaktır. Lütfen Ncontainer'ı geliştirme sertifikası ile imzalayın."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer không được ký với chứng chỉ phát triển nên NContainer không thể hoạt động. Vui lòng ký lại NContainer với chứng chỉ phát triển."
+            "value": "Ncontainer không được ký với chứng chỉ phát triển nên Ncontainer không thể hoạt động. Vui lòng ký lại Ncontainer với chứng chỉ phát triển."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer未被使用开发证书签名，因此无法正常工作。请使用开发证书签名NContainer。"
+            "value": "Ncontainer未被使用开发证书签名，因此无法正常工作。请使用开发证书签名Ncontainer。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer未使用開發證書簽名，因此無法正常運作。請使用開發證書簽名NContainer。"
+            "value": "Ncontainer未使用開發證書簽名，因此無法正常運作。請使用開發證書簽名Ncontainer。"
           }
         }
       }
@@ -22564,79 +22564,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "إعادة توجيه مخططات عنوان URL إلى Host NContainer"
+            "value": "إعادة توجيه مخططات عنوان URL إلى Host Ncontainer"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "URL-Schema an Host NContainer weiterleiten"
+            "value": "URL-Schema an Host Ncontainer weiterleiten"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Redirect URL Schemes to Host NContainer"
+            "value": "Redirect URL Schemes to Host Ncontainer"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Redirigir esquemas de URL al NContainer anfitrión"
+            "value": "Redirigir esquemas de URL al Ncontainer anfitrión"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rediriger les schémas d'URL vers l'hôte NContainer"
+            "value": "Rediriger les schémas d'URL vers l'hôte Ncontainer"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "URLスキームをNContainerのホストにリダイレクトする"
+            "value": "URLスキームをNcontainerのホストにリダイレクトする"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 전용 URL Scheme"
+            "value": "Ncontainer 전용 URL Scheme"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Schematy przekierowań URL do hosta NContainer"
+            "value": "Schematy przekierowań URL do hosta Ncontainer"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Перенаправлять схемы URL в NContainer"
+            "value": "Перенаправлять схемы URL в Ncontainer"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "URL Şemalarını NContainer'a Yönlendir"
+            "value": "URL Şemalarını Ncontainer'a Yönlendir"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Đổi hướng URL Scheme sang NContainer Chủ"
+            "value": "Đổi hướng URL Scheme sang Ncontainer Chủ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重定向URL到NContainer"
+            "value": "重定向URL到Ncontainer"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "重導向網址到NContainer"
+            "value": "重導向網址到Ncontainer"
           }
         }
       }
@@ -22955,43 +22955,43 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "بالأساس، NContainer يسألك كيف تفتح رابط. تفعيل هذا الخِيار سوف يفتح NContainer الروابط تِلْقائيًا في التطبيق الحالي."
+            "value": "بالأساس، Ncontainer يسألك كيف تفتح رابط. تفعيل هذا الخِيار سوف يفتح Ncontainer الروابط تِلْقائيًا في التطبيق الحالي."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Standardmäßig fragt NContainer, wie eine URL geöffnet werden soll. Aktivieren Sie diese Option, um URLs automatisch in der aktuellen App zu öffnen."
+            "value": "Standardmäßig fragt Ncontainer, wie eine URL geöffnet werden soll. Aktivieren Sie diese Option, um URLs automatisch in der aktuellen App zu öffnen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "By default, NContainer asks you how to open a URL. Enable this to automatically open URL in current app."
+            "value": "By default, Ncontainer asks you how to open a URL. Enable this to automatically open URL in current app."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Por defecto, NContainer te pregunta cómo abrir una URL. Activa esto para abrir la URL automáticamente en la app actual."
+            "value": "Por defecto, Ncontainer te pregunta cómo abrir una URL. Activa esto para abrir la URL automáticamente en la app actual."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Par défaut, NContainer vous demande comment ouvrir une URL. Activez cette option pour ouvrir automatiquement l'URL dans l'application en cours."
+            "value": "Par défaut, Ncontainer vous demande comment ouvrir une URL. Activez cette option pour ouvrir automatiquement l'URL dans l'application en cours."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Di default, NContainer ti chiede come vuoi aprire un URL. Abilita ciò per aprire automaticamente l'URL nell'app corrente."
+            "value": "Di default, Ncontainer ti chiede come vuoi aprire un URL. Abilita ciò per aprire automaticamente l'URL nell'app corrente."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "デフォルトでは、NContainerはURLを開く方法を尋ねます。オンにすると、自動的に現在のアプリでURLを開きます。"
+            "value": "デフォルトでは、NcontainerはURLを開く方法を尋ねます。オンにすると、自動的に現在のアプリでURLを開きます。"
           }
         },
         "ko": {
@@ -23003,13 +23003,13 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Domyślnie, NContainer pyta się Ciebie, w jaki sposób otworzyć łącze URL. Włącz tę opcję, aby automatycznie otwierać URL w aktualnie używanej aplikacji."
+            "value": "Domyślnie, Ncontainer pyta się Ciebie, w jaki sposób otworzyć łącze URL. Włącz tę opcję, aby automatycznie otwierać URL w aktualnie używanej aplikacji."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Por padrão, NContainer perguntará como você deseja abrir uma URL. Habilite esta configuração para automaticamente abrir uma URL no aplicativo atual."
+            "value": "Por padrão, Ncontainer perguntará como você deseja abrir uma URL. Habilite esta configuração para automaticamente abrir uma URL no aplicativo atual."
           }
         },
         "ru": {
@@ -23021,31 +23021,31 @@
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Som standard frågar NContainer dig hur du öppnar en URL. Aktivera detta för att automatiskt öppna URL i aktuell app."
+            "value": "Som standard frågar Ncontainer dig hur du öppnar en URL. Aktivera detta för att automatiskt öppna URL i aktuell app."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Varsayılan olarak, NContainer bir URL'yi nasıl açacağınızı sorar. Bunu etkinleştirerek URL'yi mevcut uygulamada otomatik olarak açabilirsiniz."
+            "value": "Varsayılan olarak, Ncontainer bir URL'yi nasıl açacağınızı sorar. Bunu etkinleştirerek URL'yi mevcut uygulamada otomatik olarak açabilirsiniz."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mặc định, NContainer sẽ hỏi bạn cách mở URL. Bật tùy chọn này để tự động mở URL trong ứng dụng hiện tại."
+            "value": "Mặc định, Ncontainer sẽ hỏi bạn cách mở URL. Bật tùy chọn này để tự động mở URL trong ứng dụng hiện tại."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer在打开链接时会询问你如何打开。启用此选项来自动在当前App中打开。"
+            "value": "Ncontainer在打开链接时会询问你如何打开。启用此选项来自动在当前App中打开。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 默認詢問如何打開連結。開啟後會自動在當前app開啟連結。"
+            "value": "Ncontainer 默認詢問如何打開連結。開啟後會自動在當前app開啟連結。"
           }
         }
       }
@@ -23157,43 +23157,43 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "بالأساس، NContainer سوف يسألك قبل تغيير البرنامَج. فعل هذا الخيار لتحويل البرنامَج مباشره دون سؤال."
+            "value": "بالأساس، Ncontainer سوف يسألك قبل تغيير البرنامَج. فعل هذا الخيار لتحويل البرنامَج مباشره دون سؤال."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Standardmäßig fragt NContainer Sie, bevor Sie die App wechseln. Aktivieren Sie dies, um die App sofort zu wechseln. Alle ungespeicherten Daten gehen dabei verloren."
+            "value": "Standardmäßig fragt Ncontainer Sie, bevor Sie die App wechseln. Aktivieren Sie dies, um die App sofort zu wechseln. Alle ungespeicherten Daten gehen dabei verloren."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "By default, NContainer asks you before switching app. Enable this to switch app immediately. Any unsaved data will be lost."
+            "value": "By default, Ncontainer asks you before switching app. Enable this to switch app immediately. Any unsaved data will be lost."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Por defecto, NContainer te pregunta antes de cambiar de app. Activa esto para cambiar de app inmediatamente. Se perderán los datos no guardados."
+            "value": "Por defecto, Ncontainer te pregunta antes de cambiar de app. Activa esto para cambiar de app inmediatamente. Se perderán los datos no guardados."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Par défaut, NContainer vous demande votre avis avant de changer d'application. Activez cette option pour changer d'application immédiatement. Toutes les données non sauvegardées seront perdues."
+            "value": "Par défaut, Ncontainer vous demande votre avis avant de changer d'application. Activez cette option pour changer d'application immédiatement. Toutes les données non sauvegardées seront perdues."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Di default, NContainer ti chiede prima di cambiare app. Abilita questa opzione per cambiare app immediatamente. Tutti i dati non salvati andranno persi."
+            "value": "Di default, Ncontainer ti chiede prima di cambiare app. Abilita questa opzione per cambiare app immediatamente. Tutti i dati non salvati andranno persi."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "デフォルトでは、NContainerはアプリを切り替える前に尋ねます。これをオンにすると、アプリをすぐに切り替えることができます。保存していないデータは失われます。"
+            "value": "デフォルトでは、Ncontainerはアプリを切り替える前に尋ねます。これをオンにすると、アプリをすぐに切り替えることができます。保存していないデータは失われます。"
           }
         },
         "ko": {
@@ -23205,49 +23205,49 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Domyślnie, NContainer pyta Cię o zgodę przed zmienieniem aplikacji. Włącz tę opcję, aby zmieniać aplikacje natychmiast. Stracisz dane, które nie zostały zapisane."
+            "value": "Domyślnie, Ncontainer pyta Cię o zgodę przed zmienieniem aplikacji. Włącz tę opcję, aby zmieniać aplikacje natychmiast. Stracisz dane, które nie zostały zapisane."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Normalmente, o NContainer irá perguntar se você quer mesmo trocar de aplicativo. Ative esta opção para trocar de aplicativo imediatamente. Qualquer dado não salvo será perdido."
+            "value": "Normalmente, o Ncontainer irá perguntar se você quer mesmo trocar de aplicativo. Ative esta opção para trocar de aplicativo imediatamente. Qualquer dado não salvo será perdido."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "По умолчанию NContainer будет спрашивать вас перед переключением приложений. Включите эту опцию, чтобы переключать приложения немедленно. Все несохраненные данных могут быть потеряны."
+            "value": "По умолчанию Ncontainer будет спрашивать вас перед переключением приложений. Включите эту опцию, чтобы переключать приложения немедленно. Все несохраненные данных могут быть потеряны."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Som standard frågar NContainer dig innan du byter app. Aktivera detta för att byta app direkt. Alla osparade data kommer att gå förlorade."
+            "value": "Som standard frågar Ncontainer dig innan du byter app. Aktivera detta för att byta app direkt. Alla osparade data kommer att gå förlorade."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Varsayılan olarak, NContainer uygulama değiştirmeden önce size sorar. Uygulamayı hemen değiştirmek için bunu etkinleştirin. Kaydedilmemiş veriler kaybolacaktır."
+            "value": "Varsayılan olarak, Ncontainer uygulama değiştirmeden önce size sorar. Uygulamayı hemen değiştirmek için bunu etkinleştirin. Kaydedilmemiş veriler kaybolacaktır."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mặc định NContainer sẽ hỏi bạn trước khi chuyển sang app khác. Bật tuỳ chọn này để chuyển app luôn. Dữ liệu chưa lưu sẽ bị mất."
+            "value": "Mặc định Ncontainer sẽ hỏi bạn trước khi chuyển sang app khác. Bật tuỳ chọn này để chuyển app luôn. Dữ liệu chưa lưu sẽ bị mất."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer在切换App时默认会向你确认。启用此选项来静默切换，所有未保存的数据将会丢失。"
+            "value": "Ncontainer在切换App时默认会向你确认。启用此选项来静默切换，所有未保存的数据将会丢失。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer在切換App時預設會向你確認。啟用此選項來直接切換，所有未儲存的資料將會遺失。"
+            "value": "Ncontainer在切換App時預設會向你確認。啟用此選項來直接切換，所有未儲存的資料將會遺失。"
           }
         }
       }
@@ -23732,97 +23732,97 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الرجاء عدم استعمال NContainer للقرصنة."
+            "value": "الرجاء عدم استعمال Ncontainer للقرصنة."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bitte benutzen Sie NContainer nicht für Raubkopien."
+            "value": "Bitte benutzen Sie Ncontainer nicht für Raubkopien."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Please don't use NContainer for piracy."
+            "value": "Please don't use Ncontainer for piracy."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Por favor, no uses NContainer para piratería."
+            "value": "Por favor, no uses Ncontainer para piratería."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "N'utilisez pas NContainer pour le piratage."
+            "value": "N'utilisez pas Ncontainer pour le piratage."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Per favore, non usare NContainer per la pirateria."
+            "value": "Per favore, non usare Ncontainer per la pirateria."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainerを海賊版目的で使用しないでください。"
+            "value": "Ncontainerを海賊版目的で使用しないでください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer를 불법 복제 콘텐츠 공유 또는 사용 목적으로 이용하지 마십시오."
+            "value": "Ncontainer를 불법 복제 콘텐츠 공유 또는 사용 목적으로 이용하지 마십시오."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prosimy nie używać NContainer do piractwa."
+            "value": "Prosimy nie używać Ncontainer do piractwa."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Por favor, não use o NContainer para pirataria."
+            "value": "Por favor, não use o Ncontainer para pirataria."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не пользуйтесь NContainer'ом для пиратства."
+            "value": "Не пользуйтесь Ncontainer'ом для пиратства."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vänligen använd inte NContainer för piratkopiering."
+            "value": "Vänligen använd inte Ncontainer för piratkopiering."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lütfen NContainer'ı korsanlık amacıyla kullanmayın."
+            "value": "Lütfen Ncontainer'ı korsanlık amacıyla kullanmayın."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Đừng sử dụng NContainer cho mục đích tải lậu."
+            "value": "Đừng sử dụng Ncontainer cho mục đích tải lậu."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请勿将NContainer用于盗版。"
+            "value": "请勿将Ncontainer用于盗版。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "請勿將NContainer用於盜版。"
+            "value": "請勿將Ncontainer用於盜版。"
           }
         }
       }
@@ -23886,97 +23886,97 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يبدو أن NContainer وقف عن العمل عند توقيع آخر تطبيق، وقد يكون التطبيق تالفًا. الرجاء اعتبار اعادة تنزيل التطبيق أو التغيير ألى موقع أخر خيارًا."
+            "value": "يبدو أن Ncontainer وقف عن العمل عند توقيع آخر تطبيق، وقد يكون التطبيق تالفًا. الرجاء اعتبار اعادة تنزيل التطبيق أو التغيير ألى موقع أخر خيارًا."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer scheint während der letzten App-Signierung abgestürzt zu sein, und die App könnte beschädigt sein. Bitte erwägen Sie, die App neu zu installieren oder zu einem anderen Signierer zu wechseln."
+            "value": "Ncontainer scheint während der letzten App-Signierung abgestürzt zu sein, und die App könnte beschädigt sein. Bitte erwägen Sie, die App neu zu installieren oder zu einem anderen Signierer zu wechseln."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer seems to crash during last app signing, and the app might be corrupted. Please consider reinstalling the app or switching to another signer."
+            "value": "Ncontainer seems to crash during last app signing, and the app might be corrupted. Please consider reinstalling the app or switching to another signer."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Parece que NContainer falló durante la última firma de la app, y esta podría estar dañada. Considera reinstalar la app o cambiar a otro firmante."
+            "value": "Parece que Ncontainer falló durante la última firma de la app, y esta podría estar dañada. Considera reinstalar la app o cambiar a otro firmante."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer semble avoir planté lors de la dernière signature de l'application, et l'application pourrait être corrompue. Veuillez envisager de réinstaller l'application ou de changer de signataire."
+            "value": "Ncontainer semble avoir planté lors de la dernière signature de l'application, et l'application pourrait être corrompue. Veuillez envisager de réinstaller l'application ou de changer de signataire."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer sembra essere crashato durante l'ultima firma dell'app, e l'app potrebbe essersi corrotta. Considera reinstallare l'app o cambiare signer."
+            "value": "Ncontainer sembra essere crashato durante l'ultima firma dell'app, e l'app potrebbe essersi corrotta. Considera reinstallare l'app o cambiare signer."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainerが最後のアプリの署名中にクラッシュしました。アプリが破損している可能性があります。アプリを再インストールするか、別の署名者に変更してください。"
+            "value": "Ncontainerが最後のアプリの署名中にクラッシュしました。アプリが破損している可能性があります。アプリを再インストールするか、別の署名者に変更してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "앱 서명 과정 중 NContainer가 충돌하면서 앱이 손상됐을 수 있습니다. 앱을 재설치하거나 다른 사이드로딩 방식을 이용해주세요."
+            "value": "앱 서명 과정 중 Ncontainer가 충돌하면서 앱이 손상됐을 수 있습니다. 앱을 재설치하거나 다른 사이드로딩 방식을 이용해주세요."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wygląda na to, że NContainer napotkał problem przy ostatnim podpisywaniu aplikacji, może to oznaczać, że aplikacja jest uszkodzona. Spróbuj ponownie zainstalować aplikację lub użyj innego programu do podpisywania aplikacji."
+            "value": "Wygląda na to, że Ncontainer napotkał problem przy ostatnim podpisywaniu aplikacji, może to oznaczać, że aplikacja jest uszkodzona. Spróbuj ponownie zainstalować aplikację lub użyj innego programu do podpisywania aplikacji."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O NContainer falhou durante a última vez em que houve o processo de assinar um aplicativo, e o aplicativo pode estar corrompido. Por favor, considere reinstalar o aplicativo ou trocar para outro assinador."
+            "value": "O Ncontainer falhou durante a última vez em que houve o processo de assinar um aplicativo, e o aplicativo pode estar corrompido. Por favor, considere reinstalar o aplicativo ou trocar para outro assinador."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Кажется, что NContainer неожиданно завершил работу во время подписи приложения. Пожалуйста, переустановите то приложение или выберите другой метод подписи."
+            "value": "Кажется, что Ncontainer неожиданно завершил работу во время подписи приложения. Пожалуйста, переустановите то приложение или выберите другой метод подписи."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer verkar krascha under senaste app-signering, och appen kan vara skadad. Vänligen överväg att installera om appen eller byta till en annan signer."
+            "value": "Ncontainer verkar krascha under senaste app-signering, och appen kan vara skadad. Vänligen överväg att installera om appen eller byta till en annan signer."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer son uygulama imzalama esnasında çökmüş gibi görünüyor ve uygulama bozulmuş olabilir. Lütfen uygulamayı yeniden yüklemeyi veya başka bir imzalayıcıya geçmeyi düşünün."
+            "value": "Ncontainer son uygulama imzalama esnasında çökmüş gibi görünüyor ve uygulama bozulmuş olabilir. Lütfen uygulamayı yeniden yüklemeyi veya başka bir imzalayıcıya geçmeyi düşünün."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer dường như đã dừng đột ngột khi đang ký app, và app có thể đã hỏng. Vui lòng cài lại app hoặc chuyển sang phương pháp ký khác."
+            "value": "Ncontainer dường như đã dừng đột ngột khi đang ký app, và app có thể đã hỏng. Vui lòng cài lại app hoặc chuyển sang phương pháp ký khác."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer似乎在上次App签名时崩溃了，App可能已经损坏，请考虑重新安装或者切换到另一个签名工具。"
+            "value": "Ncontainer似乎在上次App签名时崩溃了，App可能已经损坏，请考虑重新安装或者切换到另一个签名工具。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer似乎在上次的App簽署時崩潰了，App可能已經損壞，請考慮重新安裝或切換到另一個簽名工具。"
+            "value": "Ncontainer似乎在上次的App簽署時崩潰了，App可能已經損壞，請考慮重新安裝或切換到另一個簽名工具。"
           }
         }
       }
@@ -27549,13 +27549,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The certificate NContainer uses to sign its apps."
+            "value": "The certificate Ncontainer uses to sign its apps."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 为安装的 App 签名所用的证书。"
+            "value": "Ncontainer 为安装的 App 签名所用的证书。"
           }
         }
       }
@@ -27675,17 +27675,17 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer"
+            "value": "Ncontainer"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer"
+            "value": "Ncontainer"
           }
         }
       },
-      "comment": "Name of the NContainer page behind the card at the top of Settings."
+      "comment": "Name of the Ncontainer page behind the card at the top of Settings."
     },
     "nc.sources.addFirst": {
       "extractionState": "manual",
@@ -27964,13 +27964,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer will sign the apps inside it with this certificate, from team %@."
+            "value": "Ncontainer will sign the apps inside it with this certificate, from team %@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 将用此证书（属于团队 %@）为其内部的 App 签名。"
+            "value": "Ncontainer 将用此证书（属于团队 %@）为其内部的 App 签名。"
           }
         }
       }
@@ -27982,13 +27982,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This certificate belongs to team %1$@, but team %2$@ signed NContainer, so the apps it signs wouldn’t open. Use a certificate of team %2$@."
+            "value": "This certificate belongs to team %1$@, but team %2$@ signed Ncontainer, so the apps it signs wouldn’t open. Use a certificate of team %2$@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此证书属于团队 %1$@，但 NContainer 由团队 %2$@ 签名，它签名的 App 将无法打开。请改用团队 %2$@ 的证书。"
+            "value": "此证书属于团队 %1$@，但 Ncontainer 由团队 %2$@ 签名，它签名的 App 将无法打开。请改用团队 %2$@ 的证书。"
           }
         }
       }
@@ -28000,13 +28000,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer signs the apps inside it with the certificate of team %@ now."
+            "value": "Ncontainer signs the apps inside it with the certificate of team %@ now."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 现在用团队 %@ 的证书为其内部的 App 签名。"
+            "value": "Ncontainer 现在用团队 %@ 的证书为其内部的 App 签名。"
           }
         }
       }
@@ -28036,13 +28036,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer will sign the apps inside it with this certificate, from team %@, in place of the one it uses now."
+            "value": "Ncontainer will sign the apps inside it with this certificate, from team %@, in place of the one it uses now."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 将改用团队 %@ 的此证书来替代当前证书，为其内部的 App 签名。"
+            "value": "Ncontainer 将改用团队 %@ 的此证书来替代当前证书，为其内部的 App 签名。"
           }
         }
       }
@@ -28054,13 +28054,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This NContainer signs apps with the first NContainer’s certificate. Import the certificate in the first NContainer."
+            "value": "This Ncontainer signs apps with the first Ncontainer’s certificate. Import the certificate in the first Ncontainer."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此 NContainer 使用第一个 NContainer 的证书签名 App。请在第一个 NContainer 中导入证书。"
+            "value": "此 Ncontainer 使用第一个 Ncontainer 的证书签名 App。请在第一个 Ncontainer 中导入证书。"
           }
         }
       }
@@ -28090,13 +28090,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer couldn’t read this certificate file."
+            "value": "Ncontainer couldn’t read this certificate file."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 无法读取此证书文件。"
+            "value": "Ncontainer 无法读取此证书文件。"
           }
         }
       }
@@ -28144,13 +28144,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Goes back to NContainer."
+            "value": "Goes back to Ncontainer."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "返回 NContainer。"
+            "value": "返回 Ncontainer。"
           }
         }
       }
@@ -28162,13 +28162,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Go back to NContainer’s Home Screen, then open the certificate link again."
+            "value": "Go back to Ncontainer’s Home Screen, then open the certificate link again."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "返回 NContainer 的主屏幕，然后再次打开该证书链接。"
+            "value": "返回 Ncontainer 的主屏幕，然后再次打开该证书链接。"
           }
         }
       }
@@ -29236,13 +29236,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer is installing another app. Try again once it’s done."
+            "value": "Ncontainer is installing another app. Try again once it’s done."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 正在安装另一个 App，完成后请重试。"
+            "value": "Ncontainer 正在安装另一个 App，完成后请重试。"
           }
         }
       }
@@ -29398,13 +29398,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apps put on the iPhone’s Home Screen with Add to Home Screen get a NContainer frame around their icons."
+            "value": "Apps put on the iPhone’s Home Screen with Add to Home Screen get a Ncontainer frame around their icons."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "通过“添加到主屏幕”放到 iPhone 主屏幕的 App，图标外会带一个 NContainer 边框。"
+            "value": "通过“添加到主屏幕”放到 iPhone 主屏幕的 App，图标外会带一个 Ncontainer 边框。"
           }
         }
       }
@@ -29416,13 +29416,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apps put on the iPad’s Home Screen with Add to Home Screen get a NContainer frame around their icons."
+            "value": "Apps put on the iPad’s Home Screen with Add to Home Screen get a Ncontainer frame around their icons."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "通过“添加到主屏幕”放到 iPad 主屏幕的 App，图标外会带一个 NContainer 边框。"
+            "value": "通过“添加到主屏幕”放到 iPad 主屏幕的 App，图标外会带一个 Ncontainer 边框。"
           }
         }
       }
@@ -29452,13 +29452,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Manage how %@ runs in NContainer, such as its data, tweaks, and more."
+            "value": "Manage how %@ runs in Ncontainer, such as its data, tweaks, and more."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "管理 %@ 在 NContainer 中的运行方式，例如它的数据、插件等。"
+            "value": "管理 %@ 在 Ncontainer 中的运行方式，例如它的数据、插件等。"
           }
         }
       }
@@ -29470,13 +29470,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer Icon"
+            "value": "Ncontainer Icon"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 图标"
+            "value": "Ncontainer 图标"
           }
         }
       }
@@ -29884,13 +29884,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apps you add to NContainer show up here, each with its settings."
+            "value": "Apps you add to Ncontainer show up here, each with its settings."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你添加到 NContainer 的 App 会显示在这里，每个都带自己的设置。"
+            "value": "你添加到 Ncontainer 的 App 会显示在这里，每个都带自己的设置。"
           }
         }
       }
@@ -29938,13 +29938,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shows a round button over the app that takes you back to NContainer. You can drag it to any edge of the screen."
+            "value": "Shows a round button over the app that takes you back to Ncontainer. You can drag it to any edge of the screen."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 App 上方显示一个圆形按钮，用于返回 NContainer。你可以把它拖到屏幕的任意边缘。"
+            "value": "在 App 上方显示一个圆形按钮，用于返回 Ncontainer。你可以把它拖到屏幕的任意边缘。"
           }
         }
       }
@@ -30010,13 +30010,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Links, shortcuts and other apps can’t open hidden apps, and the share sheet doesn’t offer them, until you unlock hidden apps in NContainer."
+            "value": "Links, shortcuts and other apps can’t open hidden apps, and the share sheet doesn’t offer them, until you unlock hidden apps in Ncontainer."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 NContainer 中解锁隐藏 App 之前，链接、快捷指令和其他 App 都无法打开隐藏的 App，分享面板也不会提供它们。"
+            "value": "在 Ncontainer 中解锁隐藏 App 之前，链接、快捷指令和其他 App 都无法打开隐藏的 App，分享面板也不会提供它们。"
           }
         }
       }
@@ -30046,13 +30046,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finish Setting Up NContainer"
+            "value": "Finish Setting Up Ncontainer"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "完成 NContainer 的设置"
+            "value": "完成 Ncontainer 的设置"
           }
         }
       }
@@ -30154,13 +30154,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Exports go to NContainer’s Documents folder, which Files shows."
+            "value": "Exports go to Ncontainer’s Documents folder, which Files shows."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导出的内容会存到 NContainer 的“文稿”文件夹，可在“文件”中查看。"
+            "value": "导出的内容会存到 Ncontainer 的“文稿”文件夹，可在“文件”中查看。"
           }
         }
       }
@@ -30172,13 +30172,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saved %@ to NContainer’s Documents folder."
+            "value": "Saved %@ to Ncontainer’s Documents folder."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已将 %@ 存到 NContainer 的“文稿”文件夹。"
+            "value": "已将 %@ 存到 Ncontainer 的“文稿”文件夹。"
           }
         }
       }
@@ -30352,13 +30352,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Manage your overall setup and preferences for NContainer, such as storage, app data, and more."
+            "value": "Manage your overall setup and preferences for Ncontainer, such as storage, app data, and more."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "管理 NContainer 的整体设置与偏好，例如存储、App 数据等。"
+            "value": "管理 Ncontainer 的整体设置与偏好，例如存储、App 数据等。"
           }
         }
       }
@@ -30442,13 +30442,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Removes the notifications the apps inside NContainer sent, and the badge on NContainer’s icon."
+            "value": "Removes the notifications the apps inside Ncontainer sent, and the badge on Ncontainer’s icon."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "清除 NContainer 内的 App 发出的通知，以及 NContainer 图标上的角标。"
+            "value": "清除 Ncontainer 内的 App 发出的通知，以及 Ncontainer 图标上的角标。"
           }
         }
       }
@@ -30496,13 +30496,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer Storage"
+            "value": "Ncontainer Storage"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer 存储"
+            "value": "Ncontainer 存储"
           }
         }
       }
@@ -30640,13 +30640,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Or import the .p12 that signed NContainer, with its password."
+            "value": "Or import the .p12 that signed Ncontainer, with its password."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "或导入给 NContainer 签名的 .p12 及其密码。"
+            "value": "或导入给 Ncontainer 签名的 .p12 及其密码。"
           }
         }
       }
@@ -30729,13 +30729,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Imported by you. It must come from the team that signs NContainer."
+            "value": "Imported by you. It must come from the team that signs Ncontainer."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "由你导入。它必须来自给 NContainer 签名的团队。"
+            "value": "由你导入。它必须来自给 Ncontainer 签名的团队。"
           }
         }
       }
@@ -30855,13 +30855,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "NContainer can’t sign new apps until it has a certificate again."
+            "value": "Ncontainer can’t sign new apps until it has a certificate again."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在重新获得证书之前，NContainer 无法为新 App 签名。"
+            "value": "在重新获得证书之前，Ncontainer 无法为新 App 签名。"
           }
         }
       }
@@ -31071,13 +31071,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opens %@ in NContainer"
+            "value": "Opens %@ in Ncontainer"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 NContainer 中打开 %@"
+            "value": "在 Ncontainer 中打开 %@"
           }
         }
       }
@@ -31089,13 +31089,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opens %@ in NContainer."
+            "value": "Opens %@ in Ncontainer."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 NContainer 中打开 %@。"
+            "value": "在 Ncontainer 中打开 %@。"
           }
         }
       }
@@ -31107,13 +31107,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opens %@ in NContainer with JIT."
+            "value": "Opens %@ in Ncontainer with JIT."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 NContainer 中以 JIT 打开 %@。"
+            "value": "在 Ncontainer 中以 JIT 打开 %@。"
           }
         }
       }
@@ -31197,13 +31197,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ is older than the version in NContainer. %2$@ keeps its data, but some apps can’t read data from a newer version."
+            "value": "%1$@ is older than the version in Ncontainer. %2$@ keeps its data, but some apps can’t read data from a newer version."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 比 NContainer 中的版本更旧。%2$@ 会保留其数据，但某些 App 无法读取较新版本的数据。"
+            "value": "%1$@ 比 Ncontainer 中的版本更旧。%2$@ 会保留其数据，但某些 App 无法读取较新版本的数据。"
           }
         }
       }
@@ -32277,7 +32277,7 @@
       }
     },
     "nc.settings.appIcon.default": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32295,7 +32295,7 @@
       }
     },
     "nc.settings.appIcon.footer": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32313,7 +32313,7 @@
       }
     },
     "nc.settings.appIcon.failed": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32331,7 +32331,7 @@
       }
     },
     "nc.settings.appIcon.unsupported": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32349,7 +32349,7 @@
       }
     },
     "nc.settings.appIcon.blue": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32367,7 +32367,7 @@
       }
     },
     "nc.settings.appIcon.gold": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32385,7 +32385,7 @@
       }
     },
     "nc.settings.appIcon.green": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32403,7 +32403,7 @@
       }
     },
     "nc.settings.appIcon.appicongrey": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32421,7 +32421,7 @@
       }
     },
     "nc.settings.appIcon.light": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32439,7 +32439,7 @@
       }
     },
     "nc.settings.appIcon.mono": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32457,7 +32457,7 @@
       }
     },
     "nc.settings.appIcon.og": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32475,7 +32475,7 @@
       }
     },
     "nc.settings.appIcon.orange": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32493,7 +32493,7 @@
       }
     },
     "nc.settings.appIcon.purple": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32511,7 +32511,7 @@
       }
     },
     "nc.settings.appIcon.red": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32529,7 +32529,7 @@
       }
     },
     "nc.settings.appIcon.teal": {
-      "comment": "Settings > Appearance > NContainer Icon picker.",
+      "comment": "Settings > Appearance > Ncontainer Icon picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {

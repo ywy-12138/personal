@@ -106,14 +106,31 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 + (NSString *)appGroupID {
     static dispatch_once_t once;
     // Without an app group, the shared defaults are the suite of this name, kept
-    // in the app's own preferences. LiveContainer has always used it, so an
+    // in the app's own preferences. Ncontainer has always used it, so an
     // install updated in place keeps its settings and certificate.
     static NSString *appGroupID = @"Unknown";
     dispatch_once(&once, ^{
-        // The store groups come first. This build replaces the old LiveContainer
-        // whose Apps folder lives in one of them, and
-        // picking any other group would hide everything already installed.
         NSString *team = self.teamIdentifier;
+        // Ncontainer's own group comes first when the entitlements carry it,
+        // so Ncontainer and official LiveContainer never share a container
+        // even when both are installed by the same store. The installer may
+        // have added the team as a suffix, as it does for the store groups.
+        NSArray<NSString *> *entitledGroups = [self entitledAppGroups];
+        NSMutableArray<NSString *> *ownGroups = [NSMutableArray arrayWithObject:@"group.com.kdt.ncontainer.shared"];
+        if(team.length > 0) {
+            [ownGroups addObject:[@"group.com.kdt.ncontainer.shared" stringByAppendingPathExtension:team]];
+        }
+        for(NSString *group in ownGroups) {
+            if([entitledGroups containsObject:group] &&
+               [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:group]) {
+                appGroupID = group;
+                return;
+            }
+        }
+        // Without its own group, the store groups come next: they are what
+        // the installer hands this copy, and Ncontainer's folder inside one
+        // (Ncontainer/, not LiveContainer/) still keeps it apart from the
+        // official app sharing the same store group.
         NSMutableArray<NSString *> *storeGroups = [NSMutableArray array];
         if(team.length > 0) {
             [storeGroups addObject:[@"group.com.SideStore.SideStore" stringByAppendingPathExtension:team]];
@@ -147,7 +164,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
         // LiveProcess extension would find no certificate there. A group
         // holding "Apps" wins, then the group remembered when a certificate
         // was imported, then any entitled group the system gives us.
-        NSArray<NSString *> *entitled = [self entitledAppGroups];
+        NSArray<NSString *> *entitled = entitledGroups;
         for(NSString *group in entitled) {
             NSURL *path = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:group];
             if(path && [NSFileManager.defaultManager fileExistsAtPath:[path URLByAppendingPathComponent:@"Apps"].path]) {
@@ -207,13 +224,13 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 
 // Apps inside kept their app groups in Documents/Data/AppGroup while the
 // app had none of its own; with one, NSFileManager+GuestHooks looks for them in the
-// group's LiveContainer/Data/AppGroup. Each moves over once, unless the group
+// group's Ncontainer/Data/AppGroup. Each moves over once, unless the group
 // already holds one of that name.
 + (void)moveGuestAppGroupsIntoAppGroup {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *documents = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
     NSString *from = [documents.path stringByAppendingPathComponent:@"Data/AppGroup"];
-    NSString *to = [self.appGroupPath.path stringByAppendingPathComponent:@"LiveContainer/Data/AppGroup"];
+    NSString *to = [self.appGroupPath.path stringByAppendingPathComponent:@"Ncontainer/Data/AppGroup"];
     NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:from error:nil];
     if(names.count == 0 || ![fm createDirectoryAtPath:to withIntermediateDirectories:YES attributes:nil error:nil]) {
         return;
@@ -343,7 +360,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 
 + (BOOL)launchToGuestAppWithURL:(NSURL *)url {
     NSURLComponents* components = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
-    if(![components.host isEqualToString:@"livecontainer-launch"]) return NO;
+    if(![components.host isEqualToString:@"ncontainer-launch"]) return NO;
 
     NSString* launchBundleId = nil;
     NSString* openUrl = nil;
@@ -422,7 +439,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     static NSURL *infoPath;
     
     dispatch_once(&once, ^{
-        infoPath = [[LCSharedUtils appGroupPath] URLByAppendingPathComponent:@"LiveContainer/containerLock.plist"];
+        infoPath = [[LCSharedUtils appGroupPath] URLByAppendingPathComponent:@"Ncontainer/containerLock.plist"];
     });
     return infoPath;
 }
@@ -470,7 +487,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     return errno==ESRCH ? nil : appUsageInfo[@"runningLC"];
 }
 
-// lc can be something like livecontainer or livecontainer2.liveprocess, such that one LC can jump to another LC hosting the multitask app when user presses run while it's running
+// lc can be something like ncontainer or ncontainer2.liveprocess, such that one Ncontainer can jump to another hosting the multitask app when user presses run while it's running
 + (void)setContainerUsingByLC:(NSString*)lc folderName:(NSString*)folderName auditToken:(uint64_t)val57 {
     NSURL* infoPath = [self containerLockPath];
     
@@ -507,7 +524,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
         .lastObject;
     NSURL *docPathUrl = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask]
         .lastObject;
-    NSURL *appGroupFolder = [[LCSharedUtils appGroupPath] URLByAppendingPathComponent:@"LiveContainer"];
+    NSURL *appGroupFolder = [[LCSharedUtils appGroupPath] URLByAppendingPathComponent:@"Ncontainer"];
     
     NSError *error;
     NSString *sharedAppDataFolderPath = [libraryPathUrl.path stringByAppendingPathComponent:@"SharedDocuments"];
@@ -519,7 +536,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     
     // something went wrong with app group
     if(!appGroupFolder && sharedDataFoldersToMove.count > 0) {
-        [lcUserDefaults setObject:@"LiveContainer was unable to move the data of shared app back because LiveContainer cannot access app group. Please check JITLess diagnose page in LiveContainer settings for more information." forKey:@"error"];
+        [lcUserDefaults setObject:@"Ncontainer was unable to move the data of shared app back because Ncontainer cannot access app group. Please check JITLess diagnose page in Ncontainer settings for more information." forKey:@"error"];
         return;
     }
     
@@ -556,7 +573,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 
     // not found locally, let's look for the app in shared folder
     if (!appBundle) {
-        appGroupFolder = [[LCSharedUtils appGroupPath] URLByAppendingPathComponent:@"LiveContainer"];
+        appGroupFolder = [[LCSharedUtils appGroupPath] URLByAppendingPathComponent:@"Ncontainer"];
         
         bundlePath = [NSString stringWithFormat:@"%@/Applications/%@", appGroupFolder.path, bundleId];
         if([NSFileManager.defaultManager fileExistsAtPath:bundlePath]) {
@@ -597,7 +614,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 
 + (NSString*)findDefaultContainerWithBundleId:(NSString*)bundleId {
     // find app's default container
-    NSURL* appGroupFolder = [[LCSharedUtils appGroupPath] URLByAppendingPathComponent:@"LiveContainer"];
+    NSURL* appGroupFolder = [[LCSharedUtils appGroupPath] URLByAppendingPathComponent:@"Ncontainer"];
     
     NSString* bundleInfoPath = [NSString stringWithFormat:@"%@/Applications/%@/LCAppInfo.plist", appGroupFolder.path, bundleId];
     NSDictionary* infoDict = [NSDictionary dictionaryWithContentsOfFile:bundleInfoPath];
@@ -629,15 +646,25 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
             }
         }
         if(scheme.length == 0) {
-            scheme = @"livecontainer";
+            scheme = @"ncontainer";
         }
     });
     return scheme;
 }
 
 + (NSArray<NSString*>*)lcUnorderedUrlSchemes {
-    NSArray<NSString *> *defaultSchemes = @[self.hostAppUrlScheme];
-    return defaultSchemes;
+    // The copies that can run a shared app for each other: the primary
+    // Ncontainer and the numbered copies multi-Ncontainer installs. A build
+    // under another scheme (a test build) stands alone, so it neither takes
+    // the primary copy's launches nor hands its own to it. The old
+    // livecontainer schemes are not listed: they belong to official
+    // LiveContainer and must never be treated as a free Ncontainer.
+    NSString *own = self.hostAppUrlScheme.lowercaseString;
+    NSRegularExpression *numbered = [NSRegularExpression regularExpressionWithPattern:@"^ncontainer[0-9]*$" options:0 error:nil];
+    if(own && [numbered numberOfMatchesInString:own options:0 range:NSMakeRange(0, own.length)] > 0) {
+        return @[@"ncontainer", @"ncontainer2", @"ncontainer3"];
+    }
+    return @[self.hostAppUrlScheme];
 }
 
 + (NSArray<NSString*>*)lcUrlSchemes {

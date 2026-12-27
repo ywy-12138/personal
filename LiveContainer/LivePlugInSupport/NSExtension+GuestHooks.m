@@ -34,7 +34,7 @@ NSDictionary* prepareGuestPlugInConfig(NSBundle* guestBundle, NSError** errorOut
     if ([NSUserDefaults.guestContainerInfo[@"isolateAppGroup"] boolValue]) {
         appGroupPath = [guestExtensionsContainerURL.path stringByAppendingPathComponent:@"LCAppGroup"];
     } else if (NSUserDefaults.lcAppGroupPath.length) {
-        appGroupPath = [NSUserDefaults.lcAppGroupPath stringByAppendingPathComponent:@"LiveContainer/Data/AppGroup"];
+        appGroupPath = [NSUserDefaults.lcAppGroupPath stringByAppendingPathComponent:@"Ncontainer/Data/AppGroup"];
     } else {
         appGroupPath = [@(getenv("LC_HOME_PATH")) stringByAppendingPathComponent:@"Documents/Data/AppGroup"];
     }
@@ -103,7 +103,7 @@ void hook_discoverPlugInsForAttributes(id self, SEL _cmd, NSDictionary* attribut
     }
     if (!liveProcessBundleId) {
         // can't find liveprocess, we might be in LC2, or liveprocess is not installed, attempt to guess LC1's LiveProcess extension
-        liveProcessBundleId = [[@"com.kdt.livecontainer" stringByAppendingPathExtension:LCSharedUtils.teamIdentifier]
+        liveProcessBundleId = [[@"com.kdt.ncontainer" stringByAppendingPathExtension:LCSharedUtils.teamIdentifier]
                               stringByAppendingPathExtension:@"LiveProcess"];
     }
     NSDictionary* newAttributes = @{@"NSExtensionIdentifier":liveProcessBundleId};

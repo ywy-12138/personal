@@ -69,8 +69,12 @@
     // in LC2, attempt to guess LC1's LiveProcess extension. Only Ncontainer's own
     // copies guess, so a build under another App ID (the test build) never runs its
     // apps in Ncontainer's extension.
-    NSString *ownBundleID = NSBundle.mainBundle.bundleIdentifier;
-    if(![ownBundleID isEqualToString:@"com.kdt.livecontainer"] && ![ownBundleID hasPrefix:@"com.kdt.livecontainer."]) {
+    NSString *ownBundleID = NSBundle.mainBundle.bundleIdentifier.lowercaseString;
+    // The primary copy (com.kdt.ncontainer, optionally team-suffixed) and
+    // its numbered copies (com.kdt.ncontainer2, ...) only: a test build
+    // under another App ID suffix never guesses Ncontainer's extension.
+    NSRegularExpression *ownIDPattern = [NSRegularExpression regularExpressionWithPattern:@"^com\\.kdt\\.ncontainer[0-9]*(\\.|$)" options:0 error:nil];
+    if(!ownBundleID || [ownIDPattern numberOfMatchesInString:ownBundleID options:0 range:NSMakeRange(0, ownBundleID.length)] == 0) {
         return nil;
     }
     // Without a team identifier there is no LC1 extension name to guess:
@@ -79,7 +83,7 @@
     if(teamIdentifier.length == 0) {
         return nil;
     }
-    NSString *bundleID = [[@"com.kdt.livecontainer" stringByAppendingPathExtension:teamIdentifier]
+    NSString *bundleID = [[@"com.kdt.ncontainer" stringByAppendingPathExtension:teamIdentifier]
                           stringByAppendingPathExtension:@"LiveProcess"];
     if([NSExtension extensionWithIdentifier:bundleID error:nil]) {
         return bundleID;
@@ -103,7 +107,7 @@
     [lcUserDefaults removeObjectForKey:@"selectedContainer"];
 
     if(!self.liveProcessBundleIdentifier) {
-        NSError *error = [NSError errorWithDomain:displayName code:2 userInfo:@{NSLocalizedDescriptionKey: @"LiveProcess extension not found. Please reinstall LiveContainer and select Keep Extensions"}];
+        NSError *error = [NSError errorWithDomain:displayName code:2 userInfo:@{NSLocalizedDescriptionKey: @"LiveProcess extension not found. Please reinstall Ncontainer and select Keep Extensions"}];
         if (completionHandler) completionHandler(nil, error);
         return;
     }
@@ -288,7 +292,7 @@
 
     NSURL *tmpPath = manager.temporaryDirectory;
 
-    NSURL *tmpPayloadPath = [tmpPath URLByAppendingPathComponent:@"LiveContainer2/Payload"];
+    NSURL *tmpPayloadPath = [tmpPath URLByAppendingPathComponent:[NSString stringWithFormat:@"%@/Payload", newBundleName]];
     [manager removeItemAtURL:tmpPayloadPath error:nil];
     [manager createDirectoryAtURL:tmpPayloadPath withIntermediateDirectories:YES attributes:nil error:error];
     if (*error) return nil;
@@ -348,8 +352,9 @@
         *error = [NSError errorWithDomain:@"archiveIPAWithBundleName" code:-1 userInfo:@{NSLocalizedDescriptionKey:@"com.apple.developer.team-identifier is not a string!"}];
         return nil;
     }
-    infoDict[@"PrimaryLiveContainerTeamId"] = teamId;
+    infoDict[@"PrimaryNcontainerTeamId"] = teamId;
     NSArray* appGroupsToFind = @[
+        @"group.com.kdt.ncontainer.shared",
         @"group.com.SideStore.SideStore",
         @"group.com.rileytestut.AltStore",
     ];

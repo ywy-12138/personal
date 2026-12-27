@@ -46,7 +46,7 @@ enum AppShortcuts {
         }
         var components = URLComponents()
         components.scheme = LCSharedUtils.hostAppUrlScheme()
-        components.host = "livecontainer-launch"
+        components.host = "ncontainer-launch"
         components.queryItems = items
         guard let link = components.url else {
             throw CocoaError(.propertyListWriteInvalid)
@@ -83,7 +83,9 @@ enum AppShortcuts {
         // Each way of opening an app gets a profile of its own, so adding an
         // app again the same way replaces its icon, while an icon that opens
         // it another way, such as with JIT, goes beside it.
-        let identifier = [app.appInfo.bundleIdentifier() ?? "app", options.containerFolderName, opensWithJIT(app, options: options) ? "jit" : nil]
+        // Namespaced under Ncontainer's own identifier, so a profile for
+        // the same app from official LiveContainer is not replaced.
+        let identifier = (["com.kdt.ncontainer", app.appInfo.bundleIdentifier() ?? "app", options.containerFolderName, opensWithJIT(app, options: options) ? "jit" : nil] as [String?])
             .compactMap { $0 }
             .joined(separator: ".")
         let webClip: [String: Any] = [
@@ -106,7 +108,7 @@ enum AppShortcuts {
             "PayloadDescription": summary,
             "PayloadDisplayName": name,
             "PayloadIdentifier": identifier,
-            "PayloadOrganization": "LiveContainer",
+            "PayloadOrganization": "Ncontainer",
             "PayloadRemovalDisallowed": false,
             "PayloadType": "Configuration",
             "PayloadUUID": UUID().uuidString,
