@@ -1,7 +1,7 @@
-# Toolchain and build settings for the Linux build. build.sh and sign-adhoc.sh
-# source this file; it is not meant to be run on its own.
+# Toolchain and build settings for the Linux build. build.sh sources this
+# file; it is not meant to be run on its own. (sign-adhoc.sh does not.)
 #
-# Needs: clang, clang++ and swiftc on PATH (LLVM clang and the swift.org Linux
+# Needs: clang and swiftc on PATH (LLVM clang and the swift.org Linux
 # toolchain), python3, zip, ImageMagick (magick or convert), and the Darwin SDK
 # bundle that xtool installs (`xtool setup`), which provides the iPhoneOS SDK,
 # Apple's Swift resources, ld64.lld and the macro plugins.
@@ -11,7 +11,7 @@
 # Variant of the app to build.
 : "${NC_BUNDLE_ID:=com.kdt.ncontainer}"    # main app; extension IDs are derived from it
 : "${NC_EXTENSIONS:=1}"                       # 0 leaves out every .appex
-: "${NC_DISPLAY_NAME:=}"                      # empty keeps CFBundleDisplayName from Info.plist
+: "${NC_DISPLAY_NAME:=Ncontainer}"             # this build's name; the Xcode project says LiveContainer
 # URL scheme the app declares first and builds its own links with. Only a
 # build that must sit next to Ncontainer on one iPhone takes another (for
 # example ncontainer-test).
@@ -59,9 +59,14 @@ NC_MACROS="$NC_SDK_BUNDLE/OpenAppleMacrosServer"
 # bundle has only Apple's macOS builds of them, and OpenAppleMacrosServer only
 # stands in for SwiftUI's and App Intents'.
 : "${NC_SWIFT_PLUGINS:=$(dirname "$(readlink -f "$(command -v "$SWIFTC")")")/../lib/swift/host/plugins}"
-NC_OPENSSL="$NC_REPO/OpenSSL/Frameworks/iphoneos"
+# SwiftASN1, the one SPM dependency (LiveContainerSwiftUI/codesign imports it
+# for PKCS12 parsing). The version must match the exactVersion requirement in
+# project.pbxproj; pbxproj.py check stops the build when that changes.
+: "${NC_SWIFT_ASN1_VERSION:=1.6.0}"
+: "${NC_SWIFT_ASN1_SRC:=$NC_BUILD_DIR/swift-asn1}"  # a checkout of apple/swift-asn1 at that version
 
-for tool in "$CLANG" "$CLANGXX" "$SWIFTC" "$PYTHON" zip llvm-strip; do
+# No C++ product is left (ZSign was the only one), so clang++ is not required.
+for tool in "$CLANG" "$SWIFTC" "$PYTHON" zip llvm-strip; do
     command -v "$tool" >/dev/null || nc_die "$tool is not on PATH"
 done
 command -v magick >/dev/null || command -v convert >/dev/null || nc_die "ImageMagick (magick or convert) is not on PATH"
@@ -71,8 +76,8 @@ command -v magick >/dev/null || command -v convert >/dev/null || nc_die "ImageMa
 [[ -x "$NC_MACROS" ]] || nc_die "missing macro plugin server $NC_MACROS"
 [[ -f "$NC_SWIFT_PLUGINS/libObservationMacros.so" ]] ||
     nc_die "missing libObservationMacros.so in $NC_SWIFT_PLUGINS (set NC_SWIFT_PLUGINS to the toolchain's lib/swift/host/plugins)"
-[[ -f "$NC_OPENSSL/OpenSSL.framework/OpenSSL" ]] ||
-    nc_die "OpenSSL submodule is not checked out (git submodule update --init --recursive)"
+[[ -d "$NC_SWIFT_ASN1_SRC/Sources/SwiftASN1" ]] ||
+    nc_die "no SwiftASN1 checkout at $NC_SWIFT_ASN1_SRC; clone it with: git clone --depth 1 --branch $NC_SWIFT_ASN1_VERSION https://github.com/apple/swift-asn1 \"$NC_SWIFT_ASN1_SRC\" (or set NC_SWIFT_ASN1_SRC to an existing checkout, e.g. Xcode's .build/checkouts/swift-asn1)"
 [[ -f "$NC_REPO/litehook/src/litehook.c" ]] ||
     nc_die "litehook submodule is not checked out (git submodule update --init --recursive)"
 [[ "$NC_EXTENSIONS" == 0 || "$NC_EXTENSIONS" == 1 ]] || nc_die "NC_EXTENSIONS must be 0 or 1"
@@ -87,4 +92,4 @@ command -v magick >/dev/null || command -v convert >/dev/null || nc_die "ImageMa
     nc_die "NC_IPA_NAME '$NC_IPA_NAME' must be a plain file name ending in .ipa"
 
 export NC_BUNDLE_ID NC_EXTENSIONS NC_DISPLAY_NAME NC_URL_SCHEME NC_IPA_NAME NC_MIN_IOS NC_RECORDED_SDK NC_ADHOC_SIGN \
-    NC_REPO NC_BUILD_DIR NC_SDK NC_SDK_VERSION NC_OPENSSL
+    NC_REPO NC_BUILD_DIR NC_SDK NC_SDK_VERSION NC_SWIFT_ASN1_VERSION NC_SWIFT_ASN1_SRC

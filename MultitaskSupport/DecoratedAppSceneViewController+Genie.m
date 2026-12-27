@@ -475,6 +475,11 @@
 /// others, so the dock brings it back in front.
 - (void)hideInDock {
     self.isMinimizing = NO;
+    // Into the dock is leaving the stage, full screen with no
+    // cover up included: a host turned landscape for this
+    // guest turns back, or the desktop stands landscape under
+    // a portrait lock.
+    [self lc_restoreHostOrientationIfForced:@"window hidden into the dock"];
     self.view.hidden = YES;
     // Into the dock is an ending: an open waiting on this window
     // (a grown card mid-handoff above all) is told standing NO

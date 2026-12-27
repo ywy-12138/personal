@@ -531,7 +531,14 @@
     if (updateSettingsBlock) updateSettingsBlock(tempSettings);
     [self applyCornerRadiusConfigurationToSettings:tempSettings];
     CGRect frame = tempSettings.frame;
-    if(UIInterfaceOrientationIsLandscape(tempSettings.interfaceOrientation)) {
+    // The scene frame is in unrotated display coordinates; the
+    // content view is in the host's. They differ by a swap
+    // exactly when the host stands landscape -- not when the
+    // guest merely asks landscape while the host still stands
+    // portrait (a full-screen player's geometry request in
+    // flight), where swapping by the guest's orientation put a
+    // landscape-sized content view in a portrait window.
+    if(UIInterfaceOrientationIsLandscape(self.view.window.windowScene.interfaceOrientation)) {
         frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
     }
     

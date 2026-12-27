@@ -7,7 +7,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Imports a certificate of the person's own: picks a .p12 in Files, asks for
-/// its password, and stores it once ZSign opens it with that password. The
+/// its password, and stores it once it has been opened with that password. The
 /// certificate has to belong to the team that signed this app for the apps
 /// it signs to open.
 struct ImportCertificateButton: View {

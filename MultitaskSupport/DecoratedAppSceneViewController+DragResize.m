@@ -5,6 +5,9 @@
 #pragma mark - App scene delegate
 
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
+    // A guest that dies landscape must not leave the desktop
+    // landscape under a portrait lock.
+    [self lc_restoreHostOrientationIfForced:@"guest exited"];
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
     if (self.zoomSnapshotVC) {
@@ -95,6 +98,82 @@
     });
 }
 
+#pragma mark - Guest orientation (full screen, portrait lock)
+
+/// One host geometry request, logged either way: the error
+/// handler is the only word on a refusal (a windowing mode that
+/// will not rotate, a top controller whose supported mask does
+/// not include the ask), and a refused landscape must not leave
+/// lc_forcedHostLandscape standing to be "restored" later.
+- (void)lc_requestHostOrientationMask:(UIInterfaceOrientationMask)mask reason:(NSString *)reason {
+    UIWindowScene *scene = self.view.window.windowScene;
+    if (!scene || UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) return;
+    if (@available(iOS 16.0, *)) {
+        LCNavLogF(@"[LCNav] orientation request mask=%lu host=%ld reason=%@ bundleId=%@",
+                  (unsigned long)mask, (long)scene.interfaceOrientation, reason, self.appSceneVC.bundleId);
+        UIWindowSceneGeometryPreferencesIOS *preferences =
+            [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask];
+        __weak typeof(self) weakSelf = self;
+        [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
+            LCNavLogF(@"[LCNav] orientation request refused mask=%lu reason=%@ error=%@",
+                      (unsigned long)mask, reason, error);
+            // A refused landscape was never forced; a refused
+            // portrait still stands forced, so the next way out
+            // (or the guest's next portrait diff) asks again
+            // instead of leaving the desktop landscape for good.
+            weakSelf.lc_forcedHostLandscape = mask != UIInterfaceOrientationMaskLandscape;
+        }];
+    }
+}
+
+- (void)lc_noteGuestDesiredOrientation:(UIInterfaceOrientation)orientation {
+    if (orientation == UIInterfaceOrientationUnknown) return;
+    BOOL changed = orientation != self.lc_guestDesiredOrientation;
+    self.lc_guestDesiredOrientation = orientation;
+    if (changed) {
+        LCNavLogF(@"[LCNav] guest desired orientation=%ld maximized=%@ host=%ld bundleId=%@",
+                  (long)orientation, self.isMaximized ? @"YES" : @"NO",
+                  (long)self.view.window.windowScene.interfaceOrientation,
+                  self.appSceneVC.bundleId);
+    }
+    if (!self.isMaximized || self.view.hidden) return;
+    UIInterfaceOrientation host = self.view.window.windowScene.interfaceOrientation;
+    if (UIInterfaceOrientationIsLandscape(orientation)) {
+        if (UIInterfaceOrientationIsLandscape(host)) return;
+        // Diffs arrive in bursts while a rotation is in flight;
+        // one ask per turn of the screen is enough.
+        NSTimeInterval now = CACurrentMediaTime();
+        if (now - self.lc_lastOrientationRequestTime < 1.0) return;
+        self.lc_lastOrientationRequestTime = now;
+        self.lc_forcedHostLandscape = YES;
+        [self lc_requestHostOrientationMask:UIInterfaceOrientationMaskLandscape
+                                     reason:@"guest asked landscape full screen"];
+    } else if (self.lc_forcedHostLandscape) {
+        // The guest is done with landscape (player closed): undo
+        // only the turn this window asked for.
+        [self lc_restoreHostOrientationIfForced:@"guest back to portrait"];
+    }
+}
+
+- (void)lc_reapplyGuestOrientationIfNeeded {
+    if (!self.isMaximized || self.view.hidden) return;
+    if (UIInterfaceOrientationIsLandscape(self.lc_guestDesiredOrientation)) {
+        // The standing ask, re-issued: a reopen earns no fresh
+        // diff naming it, and the restore on the way home turned
+        // the host back under the guest still wanting landscape.
+        self.lc_lastOrientationRequestTime = 0;
+        [self lc_noteGuestDesiredOrientation:self.lc_guestDesiredOrientation];
+    }
+}
+
+- (void)lc_restoreHostOrientationIfForced:(NSString *)reason {
+    if (!self.lc_forcedHostLandscape) return;
+    self.lc_forcedHostLandscape = NO;
+    self.lc_lastOrientationRequestTime = 0;
+    if (!UIInterfaceOrientationIsLandscape(self.view.window.windowScene.interfaceOrientation)) return;
+    [self lc_requestHostOrientationMask:UIInterfaceOrientationMaskPortrait reason:reason];
+}
+
 - (void)appSceneVCWillActivateScene:(AppSceneViewController *)vc {
     // Set up initial settings such as frame, safe area, etc
     [self appSceneVC:vc didUpdateFromSettings:vc.presenter.scene.settings.mutableCopy transitionContext:nil lifecycleActionType:0];
@@ -112,6 +191,11 @@
     // stage changes. A reopen clears the hold before it shows the
     // window, and the frame syncs then.
     if (LCSceneIsBackgroundHeld(vc.presenter.scene)) return;
+    // The guest naming its orientation is the one signal a
+    // landscape-only player gives the host. Full screen, the
+    // host turns to match even under portrait lock; windowed,
+    // the ask is only remembered for a later maximize.
+    [self lc_noteGuestDesiredOrientation:baseSettings.interfaceOrientation];
     // Every diff is answered, maximize in flight included,
     // as the reference window answers them: refusing them
     // let the size and safe-area changes pile up and land
@@ -129,7 +213,15 @@
         }
         CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height);
 
-        if (UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
+        // Swap only when the guest's orientation and the host's
+        // agree landscape: the scene frame is in unrotated
+        // display coordinates, so a guest asking landscape
+        // while the host still stands portrait (the geometry
+        // request above in flight) keeps the portrait frame --
+        // swapping here handed it a landscape-sized scene in a
+        // portrait window until the host landed.
+        if (UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)
+            && UIInterfaceOrientationIsLandscape(self.view.window.windowScene.interfaceOrientation)) {
             settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
         } else {
             settings.frame = CGRectMake(0, 0, newFrame.size.width, newFrame.size.height);

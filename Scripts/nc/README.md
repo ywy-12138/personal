@@ -7,7 +7,7 @@ entitlements and Info.plist settings, so the Xcode project stays the reference.
 
 ## Requirements
 
-- `clang`/`clang++` (LLVM) and `swiftc` (the swift.org Linux toolchain) on `PATH`,
+- `clang` (LLVM) and `swiftc` (the swift.org Linux toolchain) on `PATH`,
   plus `python3`, `zip`, `llvm-strip` and ImageMagick.
 - The Darwin SDK bundle installed by [xtool](https://github.com/xtool-org/xtool)
   (`xtool setup`), by default at `~/.swiftpm/swift-sdks/darwin.artifactbundle`. It
@@ -15,7 +15,16 @@ entitlements and Info.plist settings, so the Xcode project stays the reference.
   App Intents macro plugins. `@Observable` expands with the Linux toolchain's own
   `libObservationMacros.so`, found next to `swiftc` (`NC_SWIFT_PLUGINS` names
   another folder).
-- The submodules: `git submodule update --init --recursive`.
+- The submodules: `git submodule update --init --recursive` (litehook).
+- A checkout of [apple/swift-asn1](https://github.com/apple/swift-asn1) at the
+  version `project.pbxproj` pins (the SPM dependency `LiveContainerSwiftUI/codesign`
+  imports for PKCS12 parsing). `env.sh` looks in `build/nc/swift-asn1` by default
+  (`NC_SWIFT_ASN1_SRC` names another checkout, e.g. Xcode's
+  `.build/checkouts/swift-asn1`) and prints the clone command when it is missing.
+  It is compiled as the `SwiftASN1` module and linked into
+  `LiveContainerSwiftUI.framework`, as Xcode links the SPM product; signing
+  itself is the in-app Security.framework signer, so there is no ZSign or
+  OpenSSL in the bundle any more.
 
 ## Building
 
@@ -30,9 +39,9 @@ environment (all of them are listed in `env.sh`):
 | --- | --- | --- |
 | `NC_BUNDLE_ID` | `com.kdt.ncontainer` | Main app bundle ID; the extension IDs are derived from it |
 | `NC_EXTENSIONS` | `1` | `0` leaves out every `.appex` |
-| `NC_DISPLAY_NAME` | (from Info.plist) | Home Screen name, and the share extension's (the name the share sheet shows) |
-| `NC_URL_SCHEME` | `livecontainer` | URL scheme the app declares first and makes its own links with |
-| `NC_IPA_NAME` | `LiveContainer.ipa` | Output file in `build/nc/` |
+| `NC_DISPLAY_NAME` | `Ncontainer` | Home Screen name, and the share extension's (the name the share sheet shows) |
+| `NC_URL_SCHEME` | `ncontainer` | URL scheme the app declares first and makes its own links with |
+| `NC_IPA_NAME` | `Ncontainer.ipa` | Output file in `build/nc/` |
 | `NC_MIN_IOS` | `17.0` | Deployment target of every binary |
 | `NC_RECORDED_SDK` | `26.2` | SDK version the binaries and Info.plists record (see below) |
 | `NC_ADHOC_SIGN` | `1` | `0` leaves the IPA unsigned |
@@ -82,10 +91,10 @@ Objects, logs and the staged app are kept in `build/nc/<name>/`.
   strips like an Xcode archive, then calls the scripts below and zips the IPA.
 - `assemble.py`: Info.plists, resources, the string catalog (`.strings` and
   `.stringsdict` per language, English filling gaps), loose icon PNGs, the
-  prebuilt OpenSSL and CydiaSubstrate frameworks, and the license texts the About
+  prebuilt CydiaSubstrate framework, and the license texts the About
   page shows (`Licenses/`, copied as the Xcode target's Run Script copies them:
-  from each project's `LICENSE` file, and from `Resources/Licenses` for zsign,
-  Feather and CFastFind, whose licenses the source doesn't otherwise hold).
+  from each project's `LICENSE` file, and from `Resources/Licenses` for the
+  licenses the source doesn't otherwise hold).
 - `pbxproj.py`: reads the Xcode project. `pbxproj.py check` compares it with
   `pbxproj-snapshot.txt`; `build.sh` stops when they differ, since a project change
   this build doesn't copy would only show up as a crash on a device. After looking

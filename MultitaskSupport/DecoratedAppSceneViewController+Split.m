@@ -643,6 +643,15 @@
 - (void)setIsMaximized:(BOOL)isMaximized {
     if (_isMaximized == isMaximized) return;
     _isMaximized = isMaximized;
+    // Leaving full screen by any door that flips this flag
+    // (green dot, split half, a partner restored): a host this
+    // window turned landscape for its guest turns back, or the
+    // small window and the desktop stand landscape under a
+    // portrait lock. The guest's standing ask is remembered,
+    // so maximizing again re-issues it.
+    if (!isMaximized) {
+        [self lc_restoreHostOrientationIfForced:@"window left full screen"];
+    }
     [[MultitaskDockManager shared] refreshWindowVisibility];
 }
 

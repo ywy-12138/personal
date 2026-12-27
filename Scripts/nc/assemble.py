@@ -17,7 +17,10 @@ resource steps Xcode would:
 - The license texts the About page shows, in Licenses/, as the Xcode target's Run
   Script copies them.
 - NC_URL_SCHEME as the main app's first URL scheme, and NC_DISPLAY_NAME as the
-  name of the app and of its share extension, which the share sheet shows.
+  name of the app (CFBundleDisplayName and CFBundleName) and of its share
+  extension, which the share sheet shows. The Xcode project itself now says
+  LiveContainer again; this build is the Ncontainer variant, so the name is
+  applied here rather than read from the project.
 - LaunchAppExtension's Metadata.appintents, which Xcode extracts from the
   extension's App Intents code and no Linux tool can; it is kept by hand in
   gen/LaunchAppExtension (build.sh stops when that code changes).
@@ -200,6 +203,7 @@ def main_app_plist(app):
     info['LCVersionInfo'] = ENV.get('NC_VERSION_INFO') or 'Release (unknown/unknown)'
     if ENV.get('NC_DISPLAY_NAME'):
         info['CFBundleDisplayName'] = ENV['NC_DISPLAY_NAME']
+        info['CFBundleName'] = ENV['NC_DISPLAY_NAME']
     set_url_scheme(info)
     write_plist(os.path.join(app, 'Info.plist'), info)
     with open(os.path.join(app, 'PkgInfo'), 'w') as f:

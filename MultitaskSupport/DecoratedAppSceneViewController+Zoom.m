@@ -1090,6 +1090,11 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     [self lc_restoreSiblingsAfterZoom];
     [self lc_restoreLiveParts];
     self.view.hidden = NO;
+    // Standing full screen and live again: a guest still wanting
+    // landscape (a player left open across a trip home) gets its
+    // host turn re-issued -- the cleanup on the way home undid
+    // the last one, and no fresh diff names the ask again.
+    [self lc_reapplyGuestOrientationIfNeeded];
     [self lc_layoutZoomEdgeStrips];
     [self lc_applyLeftEdgeStripVisibility];
     // The entrance is over by whichever report landed here, so the edge
@@ -1622,6 +1627,13 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         LCNavLogF(@"[LCNav] zoom cleanup skipped: a newer cover owns the window");
         return;
     }
+    // The cover is down, whichever way the window lands (home, a
+    // small window, a half, picture in picture): a host turned
+    // landscape for this guest turns back now, before the
+    // desktop or the small window is read in landscape. A
+    // reopen re-issues the guest's standing ask.
+    [self lc_restoreHostOrientationIfForced:goesHome ? @"zoom cover down, going home"
+                                                      : @"zoom cover down, staying"];
     if (goesHome) {
         // Background before the stage, and held there. Cleanup puts
         // the window back in the host visible, restores its live
@@ -1717,6 +1729,10 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 /// it, unanimated, once its frame has settled.
 - (void)lc_syncZoomPresentationForFullScreen {
     if (!self.isMaximized || self.view.hidden || self.zoomSnapshotVC || self.zoomPresenting) return;
+    // Full screen again by a door that earns no fresh guest
+    // diff (maximize landing, back from picture in picture):
+    // the guest's standing landscape ask goes out again.
+    [self lc_reapplyGuestOrientationIfNeeded];
     [self lc_openFullScreenWithZoomAnimated:NO];
 }
 

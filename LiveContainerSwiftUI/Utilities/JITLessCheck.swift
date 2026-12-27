@@ -46,7 +46,7 @@ enum JITLessCheck {
     /// The last check started, which the next one waits for.
     @MainActor private static var runningCheck: Task<(Bool, Error?), Never>?
 
-    /// LCUtils.validateJITLessSetup waits for ZSign on the calling thread, so
+    /// LCUtils.validateJITLessSetup waits for the signer on the calling thread, so
     /// it runs off the main thread here; it reports back on the main queue.
     private static func signTestLibrary() async -> (Bool, Error?) {
         await withCheckedContinuation { continuation in

@@ -219,8 +219,6 @@ def main():
     encoded = json.dumps(layout, separators=(",", ":")).encode().hex()
     simctl("spawn", DEVICE, "defaults", "write", os.path.join(preferences, "Unknown"),
            "ZCHomeScreenLayout", "-data", encoded)
-    simctl("spawn", DEVICE, "defaults", "write", os.path.join(preferences, BUNDLE_ID),
-           "ZCHasCompletedOnboarding", "-bool", "YES")
     print(f"{len(keys) - 1} placeholder apps, {len(FOLDERS)} folders and {len(widgets)} widgets in {applications}")
 
 

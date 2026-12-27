@@ -10,12 +10,12 @@ What it checks:
   (and none of the extensions when NC_EXTENSIONS=0), no headers left in it, and
   nothing of SideStore or AltStore in it (file names, Info.plists, entitlements);
 - every Mach-O we build is arm64 iOS with minos NC_MIN_IOS and sdk
-  NC_RECORDED_SDK (the prebuilt OpenSSL and CydiaSubstrate are listed but not
+  NC_RECORDED_SDK (the prebuilt CydiaSubstrate is listed but not
   judged);
 - every @rpath dependency is embedded, the main executable loads only libSystem,
   LiveContainerShared and LiveProcess don't load UIKit, every extension starts in
   NSExtensionMain, and the symbols looked up by name at run time are exported
-  (LiveContainerMain, the SwiftUI app's main, ZSigner);
+  (LiveContainerMain, the SwiftUI app's main);
 - signing (--signing, from NC_ADHOC_SIGN): "adhoc", the build's own signatures:
   everything Xcode signs is signed, TestJITLess.dylib isn't, and the app and its
   extensions carry their targets' entitlements; "none", an unsigned build;
@@ -57,7 +57,7 @@ import codesign  # noqa: E402
 import macho  # noqa: E402
 import pbxproj  # noqa: E402
 
-PREBUILT = ('Frameworks/OpenSSL.framework/', 'Frameworks/CydiaSubstrate.framework/')
+PREBUILT = ('Frameworks/CydiaSubstrate.framework/',)
 ALWAYS = [
     'LiveContainer', 'Info.plist', 'PkgInfo', 'Settings.bundle/Root.plist', 'universal.js',
     'AppIcon.png', 'AppIcon60x60@2x.png', 'AppIcon60x60@3x.png', 'AppIcon76x76@2x~ipad.png',
@@ -65,8 +65,8 @@ ALWAYS = [
     'en.lproj/Localizable.strings', 'en.lproj/Localizable.stringsdict', 'en.lproj/InfoPlist.strings',
     'Frameworks/LiveContainerShared.framework/LiveContainerShared',
     'Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI',
-    'Frameworks/OpenSSL.framework/OpenSSL', 'Frameworks/CydiaSubstrate.framework/CydiaSubstrate',
-    'Frameworks/TweakLoader.dylib', 'Frameworks/TestJITLess.dylib', 'Frameworks/ZSign.dylib',
+    'Frameworks/CydiaSubstrate.framework/CydiaSubstrate',
+    'Frameworks/TweakLoader.dylib', 'Frameworks/TestJITLess.dylib',
 ]
 EXTENSIONS = [
     'PlugIns/LiveProcess.appex/LiveProcess',
@@ -83,7 +83,6 @@ NO_UIKIT = ['Frameworks/LiveContainerShared.framework/LiveContainerShared', 'Plu
 EXPORTS = {
     'Frameworks/LiveContainerShared.framework/LiveContainerShared': ['_LiveContainerMain'],
     'Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI': ['_main'],
-    'Frameworks/ZSign.dylib': ['_OBJC_CLASS_$_ZSigner'],
 }
 STORES = re.compile(r'(?i)side-?store|alt-?store')
 # The About page's license texts: LCLicense.swift names each file, which the

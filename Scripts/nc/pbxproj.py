@@ -308,9 +308,17 @@ class Project:
         for k in sorted(pconf):
             if not k.startswith(('CLANG_WARN', 'GCC_WARN', 'CLANG_ANALYZER')):
                 lines.append(f'project {k} = {_fmt(pconf[k])}')
+        # SPM dependencies: the Linux build compiles SwiftASN1 from a checkout
+        # pinned in env.sh, so a package or version change must stop it here.
+        for ref in self.root.get('packageReferences', []):
+            p = self.obj(ref)
+            req = p.get('requirement', {})
+            lines.append(f'package {p.get("repositoryURL")} {req.get("kind")} {req.get("version", "")}'.rstrip())
         for t in self.targets():
             name = t['name']
             lines.append(f'target {name} type={t.get("productType")}')
+            for ref in t.get('packageProductDependencies', []):
+                lines.append(f'  package product {self.obj(ref).get("productName")}')
             for dep in t.get('dependencies', []):
                 d = self.obj(dep)
                 if 'target' in d:

@@ -135,12 +135,12 @@ final class CertificateState {
         case 1:
             validity = .revoked
         default:
-            validity = .unavailable(answer.error?.loc ?? "lc.common.unknown".loc)
+            validity = .unavailable(answer.error?.localizedDescription ?? "lc.common.unknown".loc)
         }
     }
 
     /// Stores a .p12 of the person's own in place of the current
-    /// certificate, once ZSign opens it with the password, as long as it
+    /// certificate, once it opens with the password, as long as it
     /// belongs to the team that signed this app (or that team can't be
     /// told), the way a certificate link is checked. Throws the error to
     /// show when it doesn't open or belongs to another team.
@@ -179,7 +179,7 @@ final class CertificateState {
     }
 
     /// Reads which team the stored certificate belongs to, which takes
-    /// ZSign opening it, away from the main thread.
+    /// opening the .p12, away from the main thread.
     private func readCertificateTeam() {
         guard let data = LCUtils.certificateData(),
               let password = LCSharedUtils.certificatePassword() else {
@@ -198,12 +198,12 @@ final class CertificateState {
         }
     }
 
-    /// Asks Apple about the stored certificate over OCSP, through ZSign.
-    /// Status 0 means good and 1 revoked; anything else comes with the
-    /// error.
-    private static func askApple() async -> (status: Int32, expiresAt: Date?, teamID: String?, error: String?) {
+    /// Asks Apple about the stored certificate, through
+    /// `LCUtils.validateCertificate` (Security.framework). Status 0 means
+    /// good and 1 revoked; anything else comes with the error.
+    private static func askApple() async -> (status: Int32, expiresAt: Date?, teamID: String?, error: (any Error)?) {
         await withCheckedContinuation { continuation in
-            _ = LCUtils.validateCertificate { status, expiresAt, teamID, error in
+            LCUtils.validateCertificate { status, expiresAt, teamID, error in
                 continuation.resume(returning: (status, expiresAt, teamID, error))
             }
         }

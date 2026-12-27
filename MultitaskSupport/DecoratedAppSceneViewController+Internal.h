@@ -462,6 +462,20 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// change and not on every hit test.
 @property(nonatomic) uint64_t lastGuestNavState;
 @property(nonatomic) BOOL hasLastGuestNavState;
+/// The interface orientation the guest last asked for through its
+/// scene settings diff (a video player going landscape, then back
+/// to portrait), and whether this window is the one that turned
+/// the host landscape for it. Portrait lock stops the host
+/// rotating on its own, so a full-screen guest's landscape ask
+/// has to be turned into a host geometry request by hand -- and
+/// turned back by the same hand on every way out of full screen,
+/// or the desktop stands landscape under a portrait lock with no
+/// way back. Only a landscape this window asked for is ever
+/// undone: a host already landscape because the phone was turned
+/// with the lock off is the user's, and stays.
+@property(nonatomic) UIInterfaceOrientation lc_guestDesiredOrientation;
+@property(nonatomic) BOOL lc_forcedHostLandscape;
+@property(nonatomic) NSTimeInterval lc_lastOrientationRequestTime;
 /// A close gesture has begun and not yet settled: the strip carrying it
 /// must not be hidden or shown under the finger, whatever the guest
 /// publishes meanwhile.
@@ -608,6 +622,17 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_cleanupZoomGoesHome:(BOOL)goesHome;
 - (void)lc_settleZoomSwapShield:(UIView *)shield host:(UIView *)host attemptsLeft:(NSInteger)attemptsLeft completion:(void (^)(void))completion;
 - (void)lc_syncZoomPresentationForFullScreen;
+/// A guest settings diff named the orientation it wants: full
+/// screen on a phone, turn the host to match (see
+/// lc_guestDesiredOrientation). Small and split windows never
+/// turn the host; their guest keeps the host's orientation.
+- (void)lc_noteGuestDesiredOrientation:(UIInterfaceOrientation)orientation;
+/// Full screen again (reopen, maximize landing, back from PiP):
+/// re-ask for the guest's standing landscape, if it has one.
+- (void)lc_reapplyGuestOrientationIfNeeded;
+/// Leaving full screen by any door: if this window turned the
+/// host landscape, ask for portrait back.
+- (void)lc_restoreHostOrientationIfForced:(NSString *)reason;
 - (void)lc_layoutZoomEdgeStrips;
 - (BOOL)lc_guestLeftEdgeShouldGoHome;
 - (UIView *)lc_captureZoomSnapshot;

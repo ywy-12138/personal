@@ -11,7 +11,6 @@ typedef NS_ENUM(NSInteger, NCInstalledStore){
     NCInstalledStoreAltStore = 1
 };
 
-void refreshFile(NSString* execPath);
 int dyld_get_program_sdk_version(void);
 uint32_t dyld_get_sdk_version(const struct mach_header* mh);
 

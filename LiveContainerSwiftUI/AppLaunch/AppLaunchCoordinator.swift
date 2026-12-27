@@ -754,9 +754,9 @@ final class AppLaunchCoordinator {
     }
 
     /// Patches a new app and signs it when it needs it, off the main actor:
-    /// patching and listing the bundle for ZSign read every file in it. ZSign
-    /// then signs on its own queue, and its progress fills the last 20 units of
-    /// `progress`. Returns whether it worked and what went wrong, if anything.
+    /// patching and listing the bundle for the signer read every file in it.
+    /// The signer then signs on its own queue, and its progress fills the
+    /// last 20 units of `progress`. Returns whether it worked and what went wrong, if anything.
     @concurrent
     private nonisolated static func patchAndSign(_ app: LCAppInfo, progress: Progress) async -> (Bool, String?) {
         await withCheckedContinuation { continuation in

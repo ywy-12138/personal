@@ -14,7 +14,7 @@ import SwiftUI
 /// CertificateImportPresentation shows the questions; what goes wrong
 /// shows through `launchProblem`.
 extension HomeRouter {
-    /// Asks whether to use the certificate a link sent, once ZSign opens it.
+    /// Asks whether to use the certificate a link sent, once it has been opened with its password.
     func review(_ certificate: CertificateLink) async {
         guard acceptsCertificates() else {
             return
@@ -98,7 +98,7 @@ extension HomeRouter {
         return true
     }
 
-    /// Asks whether to use a certificate ZSign opened, when it belongs to
+    /// Asks whether to use an opened certificate, when it belongs to
     /// the team that signed this app, or to a team that can't be told. A
     /// question still open about another certificate is answered as
     /// declined, since only one shows at a time.

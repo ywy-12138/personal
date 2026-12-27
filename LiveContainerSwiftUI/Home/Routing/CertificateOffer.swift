@@ -5,7 +5,7 @@
 
 import Foundation
 
-/// A certificate sent to Ncontainer that ZSign opened with its password and
+/// A certificate sent to Ncontainer that was opened with its password and
 /// that belongs to Ncontainer's own team, while the person is asked whether
 /// Ncontainer should sign apps with it.
 struct CertificateOffer: Equatable {

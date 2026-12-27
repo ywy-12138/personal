@@ -16,12 +16,10 @@ struct LCAcknowledgement: Identifiable {
     var id: String { name }
 
     static let all: [LCAcknowledgement] = [
-        LCAcknowledgement(name: "OpenSSL", detail: "Apache License 2.0",
-                          url: URL(string: "https://www.openssl.org")!),
         LCAcknowledgement(name: "ElleKit", detail: "Évelyne Bélanger, BSD License",
                           url: URL(string: "https://github.com/evelyneee/ellekit")!),
-        LCAcknowledgement(name: "zsign", detail: "zhlynn, BSD License, with Feather's changes by khcrysalis, GPL 3.0",
-                          url: URL(string: "https://github.com/zhlynn/zsign")!),
+        LCAcknowledgement(name: "SwiftASN1", detail: "Apple, Apache License 2.0",
+                          url: URL(string: "https://github.com/apple/swift-asn1")!),
         LCAcknowledgement(name: "litehook", detail: "Lars Fröder (opa334), MIT License",
                           url: URL(string: "https://github.com/opa334/litehook")!),
         LCAcknowledgement(name: "CFastFind", detail: "Linus Henze, MIT License",

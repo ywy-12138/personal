@@ -59,17 +59,16 @@ declare -A FOLDERS=(
     [LiveContainerSwiftUI]="LiveContainerSwiftUI MultitaskSupport"
     [TweakLoader]="TweakLoader"
     [TestJITLess]="TestJITLess"
-    [ZSign]="ZSign"
     [LiveProcess]="LiveProcess"
     [ShareExtension]="ShareExtension"
     [LaunchAppExtension]="LaunchAppExtension"
 )
 declare -A KINDS=(
     [LiveContainerShared]="m c" [LiveContainerSwiftUI]="swift m" [TweakLoader]="m" [TestJITLess]="m"
-    [ZSign]="cpp mm" [LiveProcess]="m" [ShareExtension]="swift m"
+    [LiveProcess]="m" [ShareExtension]="swift m"
     [LaunchAppExtension]="swift m"
 )
-PRODUCTS=(LiveContainerShared LiveContainerSwiftUI TweakLoader TestJITLess ZSign)
+PRODUCTS=(LiveContainerShared LiveContainerSwiftUI TweakLoader TestJITLess)
 if [[ "$NC_EXTENSIONS" == 1 ]]; then
     PRODUCTS+=(LiveProcess ShareExtension LaunchAppExtension)
 fi
@@ -95,14 +94,14 @@ for product in "${!FOLDERS[@]}"; do
 done
 
 # Xcode's header maps let any project header be included by name; list every
-# folder that holds headers instead. gen/ gets the generated *-Swift.h headers and
-# include/openssl points at OpenSSL's headers (Linux paths are case-sensitive).
+# folder that holds headers instead. gen/ gets the generated *-Swift.h headers.
+# (LiveContainerSwiftUI/codesign's headers are picked up the same way, and its
+# CodeSigner.m finds LCMachOUtils.h in LiveContainer/.)
 INCLUDES=(-I "$WORK/gen" -I "$WORK/include")
 while IFS= read -r dir; do
     INCLUDES+=(-I "$NC_REPO/$dir")
-done < <(find LiveContainer LiveContainerSwiftUI MultitaskSupport TweakLoader TestJITLess ZSign \
+done < <(find LiveContainer LiveContainerSwiftUI MultitaskSupport TweakLoader TestJITLess \
     LiveProcess ShareExtension LaunchAppExtension litehook/src litehook/external -name '*.h' -printf '%h\n' | LC_ALL=C sort -u)
-ln -sfn "$NC_OPENSSL/OpenSSL.framework/Headers" "$WORK/include/openssl"
 XCC=()
 for flag in "${INCLUDES[@]}"; do XCC+=(-Xcc "$flag"); done
 
@@ -114,11 +113,6 @@ SHARED_CFLAGS=("${CFLAGS[@]}" -fcommon)                  # OTHER_CFLAGS of LiveC
 VERSION_DEFINES=(-DCONFIG_TYPE='"Release"' -DCONFIG_BRANCH="\"$GIT_BRANCH\"" -DCONFIG_COMMIT="\"$GIT_COMMIT\"")
 UI_CFLAGS=("${CFLAGS[@]}" "${VERSION_DEFINES[@]}")       # OTHER_CFLAGS of LiveContainerSwiftUI
 EXT_CFLAGS=("${CFLAGS[@]}" -fapplication-extension)
-# ZSign's C++ and Objective-C++ build without modules: with them, clang hides
-# Foundation's methods from gnu++20 Objective-C++. compile() adds ARC for .mm.
-CXXFLAGS=(-target "arm64-apple-ios$NC_MIN_IOS" -isysroot "$NC_SDK" -Os -g0 -std=gnu++20 -stdlib=libc++
-    -DNS_BLOCK_ASSERTIONS=1 -F "$NC_OPENSSL" "${INCLUDES[@]}")
-
 SWIFTFLAGS=(-target "arm64-apple-ios$NC_MIN_IOS" -sdk "$NC_SDK" -resource-dir "$NC_SWIFT_RESOURCES"
     -module-cache-path "$CACHE/swift-modules" -swift-version 5 -O -wmo
     -parse-as-library  # LCBootstrap looks up the SwiftUI app's `main` by name
@@ -143,7 +137,6 @@ BASE_LINKFLAGS=(-target "arm64-apple-ios$NC_MIN_IOS" -isysroot "$NC_SDK" "--ld-p
     "${PLATFORM[@]}")
 LINKFLAGS=("${BASE_LINKFLAGS[@]}" -fobjc-arc -fobjc-link-runtime)
 CLINK=("$CLANG" "${LINKFLAGS[@]}")
-CXXLINK=("$CLANGXX" "${LINKFLAGS[@]}" -stdlib=libc++)
 SLINK=("$SWIFTC" -target "arm64-apple-ios$NC_MIN_IOS" -sdk "$NC_SDK" -resource-dir "$NC_SWIFT_RESOURCES"
     "-ld-path=$NC_LD" -Xclang-linker -mlinker-version=1200 "${PLATFORM[@]}" -Xlinker "$NC_CLANG_RT")
 FRAMEWORK_RPATHS=(-Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -rpath -Xlinker @loader_path/Frameworks)
@@ -188,7 +181,7 @@ compile() {
     done
 }
 
-# swift_module <product> <bridging header> <extra swiftc flags...> -- <files...>
+# swift_module <product> <bridging header or ""> <extra swiftc flags...> -- <files...>
 # One whole-module job; its code generation runs on NC_JOBS threads, one object
 # per source file, as Xcode does for whole-module builds.
 swift_module() {
@@ -205,8 +198,10 @@ json.dump({f: {'object': os.path.join(out, name(f) + '.o')} for f in files}, sys
 PY
     # The module itself isn't needed, but emitting the ObjC header writes one, so
     # give it a path inside the build folder (otherwise it lands in the repo root).
+    local import_header=()
+    [[ -z "$header" ]] || import_header=(-import-objc-header "$header")
     job "$product-swift" "$SWIFTC" "${SWIFTFLAGS[@]}" "${extra[@]}" -module-name "$product" \
-        -import-objc-header "$header" -emit-objc-header-path "$WORK/gen/$product-Swift.h" \
+        "${import_header[@]}" -emit-objc-header-path "$WORK/gen/$product-Swift.h" \
         -emit-module-path "$WORK/modules/$product.swiftmodule" \
         -num-threads "$NC_JOBS" -output-file-map "$WORK/obj/$product.swift-outputs.json" -c "$@"
 }
@@ -215,15 +210,24 @@ PY
 objects() { local -n list=$1; list=("$WORK/obj/$2"/*.o); }
 has() { [[ " ${PRODUCTS[*]} " == *" $1 "* ]]; }
 
-# 1. Everything that doesn't need a generated Swift header, with the Swift modules.
+# 1. SwiftASN1 first: LiveContainerSwiftUI/codesign imports it (PKCS12 parsing),
+# and the UI module needs its .swiftmodule on the search path. It is compiled
+# from the checkout env.sh names and linked into LiveContainerSwiftUI below,
+# as the Xcode project links the SPM product into that target.
+mapfile -t asn1_swift < <(find "$NC_SWIFT_ASN1_SRC/Sources/SwiftASN1" -name '*.swift' | LC_ALL=C sort)
+[[ ${#asn1_swift[@]} -gt 0 ]] || nc_die "no Swift sources under $NC_SWIFT_ASN1_SRC/Sources/SwiftASN1"
+swift_module SwiftASN1 "" -- "${asn1_swift[@]}"
+finish "compiled SwiftASN1"
+
+# 2. Everything that doesn't need a generated Swift header, with the Swift modules.
 mapfile -t ui_swift < <(sources LiveContainerSwiftUI swift)
-swift_module LiveContainerSwiftUI LiveContainerSwiftUI/LiveContainerSwiftUI-Bridging-Header.h -- "${ui_swift[@]}"
+swift_module LiveContainerSwiftUI LiveContainerSwiftUI/LiveContainerSwiftUI-Bridging-Header.h \
+    -I "$WORK/modules" -- "${ui_swift[@]}"
 mapfile -t files < <(sources LiveContainerShared m; sources LiveContainerShared c)
 compile LiveContainerShared SHARED_CFLAGS "${files[@]}" litehook/src/litehook.c
 compile LiveContainer CFLAGS LiveContainer/main.c
 mapfile -t files < <(sources TweakLoader m); compile TweakLoader CFLAGS "${files[@]}"
 mapfile -t files < <(sources TestJITLess m); compile TestJITLess CFLAGS "${files[@]}"
-mapfile -t files < <(sources ZSign cpp; sources ZSign mm); compile ZSign CXXFLAGS "${files[@]}"
 if has LiveProcess; then
     mapfile -t files < <(sources LiveProcess m); compile LiveProcess EXT_CFLAGS "${files[@]}"
 fi
@@ -235,11 +239,11 @@ for ext in ShareExtension LaunchAppExtension; do
 done
 finish "compiled"
 
-# 2. LiveContainerSwiftUI's Objective-C, which imports LiveContainerSwiftUI-Swift.h.
+# 3. LiveContainerSwiftUI's Objective-C, which imports LiveContainerSwiftUI-Swift.h.
 mapfile -t files < <(sources LiveContainerSwiftUI m); compile LiveContainerSwiftUI UI_CFLAGS "${files[@]}"
 finish "compiled LiveContainerSwiftUI's Objective-C"
 
-# 3. Link. LiveContainerShared first, since the others link against it.
+# 4. Link. LiveContainerShared first, since the others link against it.
 # Only link what the code uses, as Xcode's build does: UIKit must not load before
 # LCBootstrap has set up the guest app (SDK spoofing, then the guest's own
 # libraries), and LiveProcess keeps it from loading at all (LiveProcess/main.m).
@@ -262,10 +266,14 @@ job link-LiveContainer "$CLANG" "${BASE_LINKFLAGS[@]}" -Xlinker -e -Xlinker _Liv
     -Xlinker -exported_symbol -Xlinker __mh_execute_header \
     -Xlinker -rpath -Xlinker @executable_path/Frameworks "${o[@]}" "$NC_CLANG_RT" -o "$APP/LiveContainer"
 objects o LiveContainerSwiftUI
+objects asn1o SwiftASN1
+# -framework Security: codesign/CodeSigner.m calls the SecCodeSigner/SecStaticCode
+# SPI directly (the Security.framework signer that replaced ZSign/OpenSSL).
 job link-LiveContainerSwiftUI "${SLINK[@]}" -emit-library -module-name LiveContainerSwiftUI "${DYLIB_VERSIONS[@]}" \
     "${FRAMEWORK_RPATHS[@]}" -Xlinker -install_name -Xlinker @rpath/LiveContainerSwiftUI.framework/LiveContainerSwiftUI \
-    -Xlinker -U -Xlinker '_OBJC_CLASS_$_RBSTarget' -F "$F" -framework LiveContainerShared -framework IOKit -larchive \
-    "${o[@]}" -o "$F/LiveContainerSwiftUI.framework/LiveContainerSwiftUI"
+    -Xlinker -U -Xlinker '_OBJC_CLASS_$_RBSTarget' -F "$F" -framework LiveContainerShared -framework IOKit \
+    -framework Security -larchive \
+    "${o[@]}" "${asn1o[@]}" -o "$F/LiveContainerSwiftUI.framework/LiveContainerSwiftUI"
 objects o TweakLoader
 job link-TweakLoader "${CLINK[@]}" -dynamiclib "${DYLIB_VERSIONS[@]}" -install_name @rpath/TweakLoader.dylib \
     -Xlinker -U -Xlinker '_OBJC_CLASS_$_FBSSceneParameters' -Xlinker -U -Xlinker '_OBJC_CLASS_$_LSApplicationWorkspace' \
@@ -274,10 +282,6 @@ job link-TweakLoader "${CLINK[@]}" -dynamiclib "${DYLIB_VERSIONS[@]}" -install_n
 objects o TestJITLess
 job link-TestJITLess "${CLINK[@]}" -dynamiclib "${DYLIB_VERSIONS[@]}" -install_name @rpath/TestJITLess.dylib \
     -framework Foundation "${o[@]}" "$NC_CLANG_RT" -o "$F/TestJITLess.dylib"
-objects o ZSign
-job link-ZSign "${CXXLINK[@]}" -dynamiclib "${DYLIB_VERSIONS[@]}" \
-    -install_name @rpath/ZSign.dylib -F "$NC_OPENSSL" -framework OpenSSL -framework Foundation \
-    "${o[@]}" "$NC_CLANG_RT" -o "$F/ZSign.dylib"
 if has LiveProcess; then
     # DEAD_CODE_STRIPPING = NO in the Xcode project; nothing here is dead-stripped.
     mkdir -p "$APP/PlugIns/LiveProcess.appex"
@@ -305,7 +309,7 @@ if has LaunchAppExtension; then
 fi
 finish "linked"
 
-# 4. Strip like an Xcode archive (STRIP_STYLE): executables fully, dylibs of
+# 5. Strip like an Xcode archive (STRIP_STYLE): executables fully, dylibs of
 # their local symbols, and only debug symbols where the project says "debugging"
 # (LiveContainerShared and LiveProcess; LiveContainerMain is looked up by name).
 strip_style() {
@@ -322,22 +326,22 @@ while IFS= read -r -d '' bin; do
 done < <(find "$APP" -type f -print0)
 echo "  stripped"
 
-# 5. Info.plists, resources, strings, icons and the prebuilt frameworks.
+# 6. Info.plists, resources, strings, icons and the prebuilt CydiaSubstrate.
 # LCVersionInfo is what the Xcode target's Run Script writes.
 export NC_VERSION_INFO="Release ($GIT_BRANCH/$GIT_COMMIT)"
 "$PYTHON" "$NC_SCRIPTS/assemble.py" "$APP"
 
-# 6. Ad-hoc sign like Xcode's archive, so the entitlements travel with the IPA.
+# 7. Ad-hoc sign like Xcode's archive, so the entitlements travel with the IPA.
 if [[ "$NC_ADHOC_SIGN" == 1 ]]; then
     "$PYTHON" "$NC_SCRIPTS/codesign.py" "$APP"
 fi
 
-# 7. Check the bundle and its signatures before packaging it.
+# 8. Check the bundle and its signatures before packaging it.
 "$PYTHON" "$NC_SCRIPTS/check.py" "$APP"
 if [[ "$NC_ADHOC_SIGN" == 1 ]]; then
     "$PYTHON" "$NC_SCRIPTS/verify_sig.py" --unsigned-ok "$APP"
 fi
 
-# 8. Package.
+# 9. Package.
 (cd "$WORK" && zip -qrX -y "$NC_BUILD_DIR/$NC_IPA_NAME" Payload)
 echo "Built $NC_BUILD_DIR/$NC_IPA_NAME ($(du -h "$NC_BUILD_DIR/$NC_IPA_NAME" | cut -f1)) in $((SECONDS - started))s"

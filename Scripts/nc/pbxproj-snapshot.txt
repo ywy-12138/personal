@@ -25,10 +25,10 @@ project MTL_FAST_MATH = YES
 project SDKROOT = iphoneos
 project SWIFT_COMPILATION_MODE = wholemodule
 project VALIDATE_PRODUCT = YES
+package https://github.com/apple/swift-asn1.git exactVersion 1.6.0
 target LiveContainer type=com.apple.product-type.application
   depends LiveContainerSwiftUI
   depends TweakLoader
-  depends ZSign
   depends LiveProcess
   depends LiveContainerShared
   depends LaunchAppExtension
@@ -37,8 +37,8 @@ target LiveContainer type=com.apple.product-type.application
   phase PBXFrameworksBuildPhase  files=[]
   phase PBXResourcesBuildPhase  files=[]
   phase PBXCopyFilesBuildPhase Embed Foundation Extensions dst=13: files=['ShareExtension.appex[RemoveHeadersOnCopy]', 'LaunchAppExtension.appex[RemoveHeadersOnCopy]', 'LiveProcess.appex[RemoveHeadersOnCopy]']
-  phase PBXCopyFilesBuildPhase Embed Frameworks dst=10: files=['TweakLoader.dylib[CodeSignOnCopy]', 'TestJITLess.dylib', 'OpenSSL.xcframework[CodeSignOnCopy,RemoveHeadersOnCopy]', 'LiveContainerShared.framework[CodeSignOnCopy,RemoveHeadersOnCopy]', 'LiveContainerSwiftUI.framework[CodeSignOnCopy,RemoveHeadersOnCopy]', 'ZSign.dylib[CodeSignOnCopy]']
-  phase PBXShellScriptBuildPhase Run Script script='# Type a script or drag a script file from your workspace to insert its path.\nINFO_PLIST="${TARGET_BUILD_DIR}"/"${INFOPLIST_PATH}"\n\n# Get current Git branch and commit hash\nCONFIG_BRANCH=$(git rev-parse --abbrev-ref HEAD)\nCONFIG_COMMIT=$(git log -1 --format=%h)\n\n# Combine values into a version info string\nLCVersionInfo="$CONFIGURATION ($CONFIG_BRANCH/$CONFIG_COMMIT)"\n\n/usr/libexec/PlistBuddy -c "Add :LCVersionInfo string $LCVersionInfo" "${INFO_PLIST}"\ncp -n -r "$SRCROOT"/Resources/*.lproj "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH"\n\n# License texts the About page shows (LCLicense.swift), as Scripts/nc/assemble.py copies them\nLICENSES="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Licenses"\nmkdir -p "$LICENSES"\ncp "$SRCROOT"/LICENSE "$LICENSES"/Ncontainer.txt\ncp "$SRCROOT"/OpenSSL/LICENSE.txt "$LICENSES"/OpenSSL.txt\ncp "$SRCROOT"/Resources/Frameworks/CydiaSubstrate.framework/LICENSE "$LICENSES"/ElleKit.txt\ncp "$SRCROOT"/litehook/LICENSE "$LICENSES"/litehook.txt\ncp "$SRCROOT"/Resources/Licenses/*.txt "$LICENSES"\n\n# The icons Settings > Appearance offers instead of Ncontainer\'s own, as Scripts/nc/assemble.py adds them\npython3 "$SRCROOT"/Scripts/nc/alternate_icons.py "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH" "${INFO_PLIST}"\necho 1\n' files=[]
+  phase PBXCopyFilesBuildPhase Embed Frameworks dst=10: files=['TweakLoader.dylib[CodeSignOnCopy]', 'TestJITLess.dylib', 'LiveContainerShared.framework[CodeSignOnCopy,RemoveHeadersOnCopy]', 'LiveContainerSwiftUI.framework[CodeSignOnCopy,RemoveHeadersOnCopy]']
+  phase PBXShellScriptBuildPhase Run Script script='# Type a script or drag a script file from your workspace to insert its path.\nINFO_PLIST="${TARGET_BUILD_DIR}"/"${INFOPLIST_PATH}"\n\n# Get current Git branch and commit hash\nCONFIG_BRANCH=$(git rev-parse --abbrev-ref HEAD)\nCONFIG_COMMIT=$(git log -1 --format=%h)\n\n# Combine values into a version info string\nLCVersionInfo="$CONFIGURATION ($CONFIG_BRANCH/$CONFIG_COMMIT)"\n\n/usr/libexec/PlistBuddy -c "Add :LCVersionInfo string $LCVersionInfo" "${INFO_PLIST}"\ncp -n -r "$SRCROOT"/Resources/*.lproj "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH"\n\n# License texts the About page shows (LCLicense.swift), as Scripts/nc/assemble.py copies them\nLICENSES="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Licenses"\nmkdir -p "$LICENSES"\ncp "$SRCROOT"/LICENSE "$LICENSES"/Ncontainer.txt\ncp "$SRCROOT"/Resources/Frameworks/CydiaSubstrate.framework/LICENSE "$LICENSES"/ElleKit.txt\ncp "$SRCROOT"/litehook/LICENSE "$LICENSES"/litehook.txt\ncp "$SRCROOT"/Resources/Licenses/*.txt "$LICENSES"\n\n# The icons Settings > Appearance offers instead of Ncontainer\'s own, as Scripts/nc/assemble.py adds them\npython3 "$SRCROOT"/Scripts/nc/alternate_icons.py "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH" "${INFO_PLIST}"\necho 1\n' files=[]
   phase PBXCopyFilesBuildPhase Embed ExtensionKit Extensions dst=16:$(EXTENSIONS_FOLDER_PATH) files=[]
   ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
   ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
@@ -49,7 +49,8 @@ target LiveContainer type=com.apple.product-type.application
   CODE_SIGN_STYLE = Automatic
   CURRENT_PROJECT_VERSION = 7
   DEVELOPMENT_TEAM = $(DEVELOPMENT_TEAM)
-  FRAMEWORK_SEARCH_PATHS = $(inherited) $(PROJECT_DIR)/Resources/Frameworks $(PROJECT_DIR)/OpenSSL/Frameworks/iphoneos
+  ENABLE_DEBUG_DYLIB = NO
+  FRAMEWORK_SEARCH_PATHS = $(inherited) $(PROJECT_DIR)/Resources/Frameworks
   GENERATE_INFOPLIST_FILE = NO
   INFOPLIST_FILE = LiveContainer/Info.plist
   INFOPLIST_KEY_CFBundleDisplayName = LiveContainer
@@ -70,10 +71,11 @@ target LiveContainer type=com.apple.product-type.application
   SWIFT_VERSION = 5.0
   TARGETED_DEVICE_FAMILY = 1,2
 target LiveContainerSwiftUI type=com.apple.product-type.framework
+  package product SwiftASN1
   synced folder LiveContainerSwiftUI
   phase PBXHeadersBuildPhase  files=[]
   phase PBXSourcesBuildPhase  files=[]
-  phase PBXFrameworksBuildPhase  files=['IOKit.framework', 'LiveContainerShared.framework', 'libarchive.tbd']
+  phase PBXFrameworksBuildPhase  files=['17FCB2D12F1B26B90070E560', 'IOKit.framework', 'LiveContainerShared.framework', 'libarchive.tbd']
   phase PBXResourcesBuildPhase  files=[]
   BUILD_LIBRARY_FOR_DISTRIBUTION = NO
   CODE_SIGN_STYLE = Automatic
@@ -122,28 +124,6 @@ target TweakLoader type=com.apple.product-type.library.dynamic
   SUPPORTED_PLATFORMS = iphoneos iphonesimulator
   SUPPORTS_MACCATALYST = NO
   TARGETED_DEVICE_FAMILY = 1,2
-target ZSign type=com.apple.product-type.library.dynamic
-  synced folder ZSign
-  phase PBXHeadersBuildPhase  files=[]
-  phase PBXSourcesBuildPhase  files=[]
-  phase PBXFrameworksBuildPhase  files=['OpenSSL.xcframework']
-  phase PBXCopyFilesBuildPhase Embed Frameworks dst=10: files=[]
-  CODE_SIGN_STYLE = Automatic
-  DEVELOPMENT_ASSET_PATHS = OpenSSL/Frameworks/iphoneos/OpenSSL.framework
-  DEVELOPMENT_TEAM = $(DEVELOPMENT_TEAM)
-  DYLIB_COMPATIBILITY_VERSION = 1
-  DYLIB_CURRENT_VERSION = 1
-  EXECUTABLE_PREFIX = 
-  FRAMEWORK_SEARCH_PATHS = $(inherited) $(PROJECT_DIR)/OpenSSL/Frameworks/iphoneos
-  IPHONEOS_DEPLOYMENT_TARGET = 15.0
-  LOCALIZED_STRING_SWIFTUI_SUPPORT = NO
-  MACOSX_DEPLOYMENT_TARGET = 15.2
-  PRODUCT_NAME = $(TARGET_NAME)
-  SDKROOT = iphoneos
-  SKIP_INSTALL = YES
-  SUPPORTED_PLATFORMS = iphoneos iphonesimulator
-  SUPPORTS_MACCATALYST = NO
-  TARGETED_DEVICE_FAMILY = 1,2
 target TestJITLess type=com.apple.product-type.library.dynamic
   synced folder TestJITLess
   phase PBXHeadersBuildPhase  files=[]
@@ -170,6 +150,7 @@ target LiveProcess type=com.apple.product-type.app-extension
   CURRENT_PROJECT_VERSION = 7
   DEAD_CODE_STRIPPING = NO
   DEVELOPMENT_TEAM = $(DEVELOPMENT_TEAM)
+  ENABLE_DEBUG_DYLIB = NO
   ENABLE_USER_SCRIPT_SANDBOXING = YES
   EXECUTABLE_EXTENSION = 
   EXECUTABLE_NAME = LiveProcess
@@ -220,6 +201,7 @@ target LiveProcess type=com.apple.product-type.app-extension
   SWIFT_EMIT_LOC_STRINGS = YES
   TARGETED_DEVICE_FAMILY = 1,2
 target LiveContainerShared type=com.apple.product-type.framework
+  synced folder LivePlugInSupport
   synced folder Tweaks
   phase PBXHeadersBuildPhase  files=['dyld_bypass_validation.h']
   phase PBXSourcesBuildPhase  files=['dyld_bypass_validation.m', 'Localization.m', 'LCMachOUtils.m', 'LCSharedUtils.m', 'LCBootstrap.m', 'utils.m']
@@ -247,7 +229,7 @@ target LiveContainerShared type=com.apple.product-type.framework
   MODULE_VERIFIER_SUPPORTED_LANGUAGE_STANDARDS = gnu17 gnu++20
   OTHER_CFLAGS = -fcommon
   OTHER_LDFLAGS = 
-  PRODUCT_BUNDLE_IDENTIFIER = com.kdt.ncontainer.LiveContainerShared
+  PRODUCT_BUNDLE_IDENTIFIER = com.kdt.livecontainer.LiveContainerShared
   PRODUCT_NAME = $(TARGET_NAME:c99extidentifier)
   SKIP_INSTALL = YES
   STRIP_STYLE = debugging
@@ -300,7 +282,7 @@ target ShareExtension type=com.apple.product-type.app-extension
   ENABLE_USER_SCRIPT_SANDBOXING = YES
   GENERATE_INFOPLIST_FILE = NO
   INFOPLIST_FILE = ShareExtension/Info.plist
-  INFOPLIST_KEY_CFBundleDisplayName = Ncontainer
+  INFOPLIST_KEY_CFBundleDisplayName = LiveContainer
   INFOPLIST_KEY_NSHumanReadableCopyright = 
   IPHONEOS_DEPLOYMENT_TARGET = 16.0
   LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks
@@ -321,9 +303,9 @@ synced folder Resources
   PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet Embed Frameworks: ['Frameworks/CydiaSubstrate.framework'] attrs={'Frameworks/CydiaSubstrate.framework': ['CodeSignOnCopy', 'RemoveHeadersOnCopy']}
 synced folder LiveContainerSwiftUI
 synced folder TweakLoader
-  PBXFileSystemSynchronizedBuildFileExceptionSet TweakLoader: ['DocumentPicker.m', 'HomeButton/LCAppDeparture.m', 'HomeButton/LCHomeButtonController.m', 'HomeButton/LCHomeButtonPlacement.m', 'HomeButton/LCHomeButtonView.m', 'HomeButton/LCHomeButtonViewController.m', 'HomeButton/LCHomeButtonWindow.m', 'Notification.m', 'TweakLoader.m', 'UIKit+GuestHooks.m']
-synced folder ZSign
+  PBXFileSystemSynchronizedBuildFileExceptionSet TweakLoader: ['BackgroundTasks.m', 'DocumentPicker.m', 'HomeButton/LCAppDeparture.m', 'HomeButton/LCHomeButtonController.m', 'HomeButton/LCHomeButtonPlacement.m', 'HomeButton/LCHomeButtonView.m', 'HomeButton/LCHomeButtonViewController.m', 'HomeButton/LCHomeButtonWindow.m', 'Notification.m', 'TweakLoader.m', 'UIKit+GuestHooks.m']
 synced folder TestJITLess
+synced folder LivePlugInSupport
 synced folder litehook
   PBXFileSystemSynchronizedBuildFileExceptionSet LiveContainerShared: ['src/litehook.c']
 synced folder xcconfigs
@@ -336,5 +318,5 @@ synced folder LiveProcess
 synced folder Tweaks
   PBXFileSystemSynchronizedBuildFileExceptionSet LiveContainerShared: ['Tweaks.h']
 synced folder MultitaskSupport
-  PBXFileSystemSynchronizedBuildFileExceptionSet LiveContainerSwiftUI: ['AppSceneViewController.h', 'AppSceneViewController.m', 'DecoratedAppSceneViewController.h', 'DecoratedAppSceneViewController.m', 'LCSplitDividerView.h', 'LCSplitDividerView.m', 'LCStatusBarManager.h', 'LCStatusBarManager.m', 'LCWindowSnapManager.h', 'LCWindowSnapManager.m', 'MultitaskAppWindow.swift', 'MultitaskDockView.swift', 'MultitaskManager.swift', 'PiPManager.h', 'PiPManager.m', 'ResizeHandleView.h', 'ResizeHandleView.m', 'UIKitHooks.m', 'UIKitPrivate+MultitaskSupport.h', 'VirtualWindowsHostView.h', 'VirtualWindowsHostView.m']
+  PBXFileSystemSynchronizedBuildFileExceptionSet LiveContainerSwiftUI: ['AppSceneViewController.h', 'AppSceneViewController.m', 'DecoratedAppSceneViewController+DragResize.m', 'DecoratedAppSceneViewController+Genie.m', 'DecoratedAppSceneViewController+Internal.h', 'DecoratedAppSceneViewController+Split.m', 'DecoratedAppSceneViewController+TrafficLights.m', 'DecoratedAppSceneViewController+Zoom.m', 'DecoratedAppSceneViewController.h', 'DecoratedAppSceneViewController.m', 'LCStatusBarManager.h', 'LCStatusBarManager.m', 'MultitaskAppWindow.swift', 'MultitaskDockView.swift', 'MultitaskManager.swift', 'PiPManager.h', 'PiPManager.m', 'ResizeHandleView.h', 'ResizeHandleView.m', 'UIKitHooks.m', 'UIKitPrivate+MultitaskSupport.h', 'VirtualWindowsHostView.h', 'VirtualWindowsHostView.m']
   PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet 17413FB02D9C0BAE00F3F928: ['LCStatusBarManager.m', 'VirtualWindowsHostView.m']

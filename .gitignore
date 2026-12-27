@@ -5,7 +5,6 @@ packages/
 *.xccheckout
 *.xcarchive
 xcuserdata
-Resources/Frameworks/OpenSSL.framework
 
 # Linux build (Scripts/nc)
 /build/
