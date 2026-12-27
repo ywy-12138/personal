@@ -44,8 +44,9 @@
 //  scene cannot be scaled into a card without resizing the app itself, and
 //  iOS's own switcher shows snapshots for the same reason. On stage the
 //  picture is captured fresh; out of sight it is the window's one cached
-//  picture, lent (DecoratedAppSceneViewController lc_switcherSnapshotView)
-//  and given back untouched, or the app's icon when the window was never
+//  picture, taken and owned by the card
+//  (DecoratedAppSceneViewController lc_takeSwitcherPicture),
+//  or the app's icon when the window was never
 //  pictured.
 //
 //  The entrance, said plainly: from inside an app the front card

@@ -41,9 +41,11 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// A finger just landed on a strip: the owner's chance for one last,
     /// surest scan for the system's dismissal interaction.
     var onTouchBegan: ((UIWindow) -> Void)?
-    /// Guest: the mirror's cached edge-pan suppression, so a touch never
-    /// pays a whole-window scan for pans already known.
-    var onSuppressEdgePans: ((UIWindow) -> Void)?
+    /// The mirror binds the system's dismissal pans to this
+    /// driver (`require(toFail:)`): guest at every strip touch,
+    /// Settings at a left touch-down, so a pan the system
+    /// installed late is bound before it can claim the touch.
+    var onBindSystemPans: ((UIWindow) -> Void)?
     /// A claimed finger left, or was abandoned, before the swipe
     /// began (see the mirror's `onEdgeTouchAbandoned`).
     var onTouchAbandoned: (() -> Void)?
@@ -570,18 +572,18 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // back, right always), so the edge is known and no position or
             // host-navigation check applies. One last scan, now that the
             // presentation has certainly settled, then the system's own
-            // zoom edge pans back off — exactly matched, pinch untouched —
+            // zoom edge pans bound — exactly matched, pinch untouched —
             // before this touch can be arbitrated against them. If no pinch
             // was ever found the release fallback still closes the cover,
-            // so a native pan left on would only be a second driver.
+            // so a native pan left unbound would only be a second driver.
             guard let edge = stripEdge(for: touch) ?? entranceEdge else { return }
-            // Suppression before the snapshot and the pinch scan: both
-            // are slow, and a system dismissal gesture still enabled
+            // Binding before the snapshot and the pinch scan: both
+            // are slow, and a system dismissal gesture not yet bound
             // through them has that much longer to claim this touch
             // before our driver, 45ms behind on purpose, ever begins.
-            // Always the mirror's: suppression walks this cover's
+            // Always the mirror's: binding walks this cover's
             // ancestor chain only, which only the mirror knows.
-            onSuppressEdgePans?(window)
+            onBindSystemPans?(window)
             onTouchBegan?(window)
             startEdge = edge
         } else {
@@ -589,8 +591,8 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             let edgeWidth: CGFloat = 34
             if point.x <= edgeWidth {
                 if HomeNativeZoomMirror.hasPushedNavigation(in: window) { return }
-                // 左缘手指刚落下就再压一次系统左缘 pan，防止它晚到抢手势。
-                HomeNativeZoomMirror.disableNativeLeftEdgePans(in: window)
+                // 左缘手指刚落下就再绑一次系统左缘 pan，防止它晚到抢手势。
+                onBindSystemPans?(window)
                 startEdge = .left
             } else if point.x >= width - (appsSectionIndexShowing
                                             ? AppsSectionIndexEdge.claimWidth

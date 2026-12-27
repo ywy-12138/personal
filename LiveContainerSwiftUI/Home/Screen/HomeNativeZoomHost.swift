@@ -13,6 +13,11 @@ import Darwin
 /// （两者同时驱动会让缩放互相叠加，出现放大虚影）。边缘单指一旦开始驱动，
 /// 后落下的第二根手指不会再唤醒系统捏合，松手时也不会触发系统取消回弹。
 final class EdgePinchGestureDelegate: NSObject, UIGestureRecognizerDelegate {
+    /// The system's dismissal pans bound to the driver with
+    /// `require(toFail:)` — the mirror's own weak table, handed
+    /// over in `makeDriver`, never a copy.
+    var boundSystemPans = NSHashTable<UIGestureRecognizer>.weakObjects()
+
     /// The driver this delegate speaks for, whichever side of
     /// the question UIKit puts it on.
     func driver(in pair: (UIGestureRecognizer, UIGestureRecognizer))
@@ -33,6 +38,15 @@ final class EdgePinchGestureDelegate: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // A bound system pan never runs alongside the driver:
+        // its failure requirement already keeps it waiting, and
+        // this is the same answer said in arbitration's other
+        // voice, letters included.
+        if let driver = driver(in: (gestureRecognizer, otherGestureRecognizer)) {
+            let other = gestureRecognizer === driver
+                ? otherGestureRecognizer : gestureRecognizer
+            if boundSystemPans.contains(other) { return false }
+        }
         if let driver = driver(in: (gestureRecognizer, otherGestureRecognizer)),
            driver.isOverSectionIndex {
             // The letters' arbitration: simultaneous with the

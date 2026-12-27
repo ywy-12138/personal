@@ -99,10 +99,11 @@ final class HomeWallpaperLayer {
     /// backdrop of a blur already standing, which is a flash
     /// of its own. So no Core Animation fade is ever trusted
     /// to survive a move again: this fraction is the truth,
-    /// a paused property animator is only how it is shown,
-    /// a bounded display link walks it, and any reparent
-    /// rebuilds the animator at this exact fraction in the
-    /// same transaction as the move. Pinning, re-placing and
+    /// a property animator is only how it is shown and how a
+    /// travel runs, and any reparent rebuilds that animator
+    /// at the fraction standing in the same transaction as
+    /// the move, resuming the travel it was in. Pinning,
+    /// re-placing and
     /// asking again only ever take the travel over; nothing
     /// resets it.
     ///
@@ -124,9 +125,15 @@ final class HomeWallpaperLayer {
     private var desktopBlurAnimator: UIViewPropertyAnimator?
     private var desktopBlurLink: CADisplayLink?
     private var desktopBlurLinkTarget: DesktopBlurLinkTarget?
-    private var desktopBlurTravel: (from: CGFloat, to: CGFloat,
-                                    began: CFTimeInterval, duration: TimeInterval)?
-    private var desktopBlurLastTick: CFTimeInterval?
+    /// Where a travel in flight is headed (held share up,
+    /// nothing down), nil standing still: the watchdog's
+    /// threshold and the direction a rebuild resumes. The
+    /// animator itself runs the travel, at the folded
+    /// whole duration below; the generation keeps a down
+    /// travel's completion from clearing a newer state.
+    private var desktopBlurTravelTarget: CGFloat?
+    private var desktopBlurTravelDuration: TimeInterval = 1
+    private var desktopBlurTravelGeneration = 0
     var desktopBlurIsShown: Bool { desktopBlurWanted }
 
     /// Settings > Appearance: the desktop blurred while a screen
@@ -412,27 +419,28 @@ final class HomeWallpaperLayer {
             rebuildDesktopBlurAnimator()
             LCNavLog("[LCNav] blur-reparent: fraction=%.3f travelling=%@ pinned=%@",
                      desktopBlurFraction,
-                     desktopBlurTravel != nil ? "yes" : "no",
+                     desktopBlurTravelTarget != nil ? "yes" : "no",
                      desktopBlurPinned ? "yes" : "no")
         }
     }
 
-    private var desktopBlurPlacement: Task<Void, Never>?
-
-    /// The system moves the presenting root a beat after a cover
-    /// is asked for, and again as a dismissal begins; the same
-    /// layer is re-placed over it a few times on that clock, so
-    /// it is standing where the desktop actually is rather than
-    /// where it was. Placement only, never the effect.
-    private func followDesktopBlurPlacement() {
-        desktopBlurPlacement?.cancel()
-        desktopBlurPlacement = Task { @MainActor in
-            for delay in [60, 140, 300] {
-                try? await Task.sleep(for: .milliseconds(delay))
-                guard !Task.isCancelled, desktopBlurWanted || desktopBlurWarmed else { return }
-                placeDesktopBlur()
-            }
+    /// Event placement for a cover transition: re-placed
+    /// over the root alongside the transition and once on
+    /// completion, the two moments the system changes the
+    /// root's hands -- no timed follow-up. Placement only.
+    /// No coordinator standing is one plain placement.
+    func noteCoverTransition(_ coordinator: UIViewControllerTransitionCoordinator?) {
+        guard let coordinator else {
+            placeDesktopBlur()
+            return
         }
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            // Placement, not an animation of ours: the frame
+            // stands where the host is, it does not travel to it.
+            UIView.performWithoutAnimation { self?.placeDesktopBlur() }
+        }, completion: { [weak self] _ in
+            self?.placeDesktopBlur()
+        })
     }
 
     /// The blur in or out, once. Asked for where it already
@@ -444,69 +452,126 @@ final class HomeWallpaperLayer {
     /// itself is animated, never the effect view's alpha, which
     /// is the one way a blur fades without popping.
     /// The clear layer stood over the root ahead of any need
-    /// (an edge swipe's first move, blur setting off), and
-    /// followed into the transition container on the same
-    /// bounded clock, so a pause haptic a beat later finds it
-    /// in place and its effect can actually travel.
+    /// (an edge swipe's first move, blur setting off), so a
+    /// pause haptic a beat later finds it in place and its
+    /// effect can actually travel; a cover transition then
+    /// re-places it by event (`noteCoverTransition`).
     func warmDesktopBlur() {
         guard !desktopBlurWanted else { return }
         desktopBlurWarmed = true
         placeDesktopBlur()
-        followDesktopBlurPlacement()
     }
 
-    /// The paused animator that shows `desktopBlurFraction`,
-    /// built fresh from a clear effect every time: the one
-    /// public way to hold a material short of whole, and to
-    /// show an exact fraction again after a reparent took
-    /// the old animations. Linear, because the easing is in
-    /// the travel that walks the fraction, never in two
-    /// places. `pauseAnimation` on the fresh animator runs
-    /// its block and stands it paused, so the fraction set
-    /// next is what the glass gets.
+    /// The fraction standing, read off a running animator
+    /// before a takeover: the variable alone lags it.
+    private func syncDesktopBlurFraction() {
+        if let animator = desktopBlurAnimator, animator.state == .active {
+            desktopBlurFraction = animator.fractionComplete
+        }
+    }
+
+    /// The animator that shows `desktopBlurFraction`, built
+    /// fresh from a clear effect every time (the one public
+    /// way to hold a material short of whole, and to show an
+    /// exact fraction after a reparent). Standing still it
+    /// pauses at the fraction; travelling it is created
+    /// with the folded duration, paused at the fraction
+    /// standing, then started -- up as it is, down reversed
+    /// -- so it runs the travel itself, rebuild included.
+    /// Linear: the fraction is the material's share, and a
+    /// timing curve would show its own value at the held
+    /// fraction instead of the held share.
     private func rebuildDesktopBlurAnimator() {
+        // Mid-travel the running animator is the truth; standing
+        // still the fraction variable is (a caller may have just
+        // stood it at the held share for a rebuild).
+        if desktopBlurTravelTarget != nil { syncDesktopBlurFraction() }
         desktopBlurAnimator?.stopAnimation(true)
         desktopBlurAnimator = nil
         desktopBlurView.effect = nil
-        guard desktopBlurFraction > 0 || desktopBlurTravel != nil else { return }
-        let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [weak self] in
+        guard desktopBlurFraction > 0 || desktopBlurTravelTarget != nil else { return }
+        let travelling = desktopBlurTravelTarget != nil
+        let animator = UIViewPropertyAnimator(
+            duration: travelling ? desktopBlurTravelDuration : 1,
+            curve: .linear) { [weak self] in
             self?.desktopBlurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
         }
         animator.pausesOnCompletion = true
         animator.pauseAnimation()
         animator.fractionComplete = desktopBlurFraction
         desktopBlurAnimator = animator
+        guard let target = desktopBlurTravelTarget else { return }
+        if target < desktopBlurFraction {
+            // Down: reversed, the animator completes at
+            // nothing on its own and its completion is the
+            // only exit -- no watchdog writes anything.
+            stopDesktopBlurLink()
+            let generation = desktopBlurTravelGeneration
+            animator.addCompletion { [weak self] position in
+                MainActor.assumeIsolated {
+                    guard let self, position == .start,
+                          self.desktopBlurTravelGeneration == generation,
+                          self.desktopBlurTravelTarget == 0 else { return }
+                    self.desktopBlurTravelTarget = nil
+                    self.clearDesktopBlur()
+                    LCNavLog("[LCNav] blur-travel done: fraction=0.000 wanted=%@",
+                             self.desktopBlurWanted ? "yes" : "no")
+                }
+            }
+            animator.isReversed = true
+            animator.startAnimation()
+        } else if target > desktopBlurFraction {
+            // Up: the animator runs past the held share
+            // toward the whole material, so a bounded
+            // watchdog link pauses it at the target. It
+            // reads the fraction, never walks it.
+            animator.startAnimation()
+            startDesktopBlurWatchdog()
+        } else {
+            desktopBlurTravelTarget = nil
+        }
     }
 
-    /// The fraction walked to `target`, from wherever it
+    /// The fraction travelled to `target`, from wherever it
     /// stands this instant -- a travel interrupted (the
     /// pause taken back, the flash's own clock, a close over
     /// a fade in) is taken over at its current share, never
     /// restarted and never snapped. The duration asked for
     /// is the whole clear-to-held travel's, scaled to the
     /// share actually left, so a short remainder is not
-    /// stretched slow. Eased both ways as the search pull
-    /// reads. The link is bounded by the travel itself: it
-    /// dies the frame the fraction lands, and a held blur
-    /// costs the one backdrop pass it always cost and a
-    /// paused animator, nothing per frame of ours.
+    /// stretched slow; folded into the animator's whole
+    /// clear-to-material duration, that scaled share is
+    /// exactly the time the animator itself takes to cross
+    /// it, up to the target or reversed down to nothing.
     private func travelDesktopBlur(to target: CGFloat, duration: TimeInterval) {
+        syncDesktopBlurFraction()
         let distance = abs(target - desktopBlurFraction)
         guard distance > 0.001 else {
-            desktopBlurTravel = nil
+            desktopBlurTravelTarget = nil
+            desktopBlurTravelGeneration += 1
             stopDesktopBlurLink()
-            if target == 0 { clearDesktopBlur() }
+            if target == 0 {
+                clearDesktopBlur()
+            } else if let animator = desktopBlurAnimator {
+                if animator.isRunning { animator.pauseAnimation() }
+                animator.fractionComplete = target
+                desktopBlurFraction = target
+            }
             return
         }
         let scaled = max(duration * Double(distance / Self.desktopBlurHeldFraction), 0.08)
-        desktopBlurTravel = (desktopBlurFraction, target, CACurrentMediaTime(), scaled)
-        desktopBlurLastTick = nil
-        if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
+        desktopBlurTravelTarget = target
+        desktopBlurTravelDuration = scaled / Double(distance)
+        desktopBlurTravelGeneration += 1
         LCNavLog("[LCNav] blur-travel: %.3f to %.3f over %.2fs",
                  desktopBlurFraction, target, scaled)
+        rebuildDesktopBlurAnimator()
+    }
+
+    private func startDesktopBlurWatchdog() {
         guard desktopBlurLink == nil else { return }
         let linkTarget = DesktopBlurLinkTarget()
-        linkTarget.tick = { [weak self] in MainActor.assumeIsolated { self?.desktopBlurTick() } }
+        linkTarget.tick = { [weak self] in MainActor.assumeIsolated { self?.desktopBlurWatchdogTick() } }
         let link = CADisplayLink(target: linkTarget, selector: #selector(DesktopBlurLinkTarget.fire))
         link.add(to: .main, forMode: .common)
         desktopBlurLinkTarget = linkTarget
@@ -519,45 +584,24 @@ final class HomeWallpaperLayer {
         desktopBlurLinkTarget = nil
     }
 
-    /// One frame of the travel. At the end the link dies; a
-    /// blur travelled to nothing leaves the hierarchy whole
-    /// (animator stopped, effect nil), and one travelled to
-    /// the held share stands paused there until it is asked
-    /// down -- no resident link, no timer, no polling.
-    private func desktopBlurTick() {
-        guard var travel = desktopBlurTravel else { stopDesktopBlurLink(); return }
-        // A main-thread stall is never repaid in one frame:
-        // the release captures the screen and builds the
-        // cards on this thread while the clock runs (#68
-        // frames: one recorded frame repeated whole, then
-        // the dock's gradient halved at once, 2.02 to 1.04
-        // -- the blur snapping soft on the release). Any
-        // gap past 25ms moves the travel's start forward by
-        // the excess, so the ramp resumes from the fraction
-        // last shown and ends that much later. The fraction
-        // alone; no geometry, no card, no new link.
-        let now = CACurrentMediaTime()
-        if let last = desktopBlurLastTick, now - last > 0.025 {
-            travel.began += (now - last) - 0.025
-            desktopBlurTravel = travel
+    /// The up watchdog: reads the running animator's
+    /// fraction and, the frame it reaches the target,
+    /// pauses it there (one terminal write, held share
+    /// exact). No per-frame fraction, easing or stall
+    /// compensation of ours; the link dies with the pause.
+    private func desktopBlurWatchdogTick() {
+        guard let target = desktopBlurTravelTarget,
+              let animator = desktopBlurAnimator else {
+            stopDesktopBlurLink()
+            return
         }
-        desktopBlurLastTick = now
-        let raw = min(max((now - travel.began) / travel.duration, 0), 1)
-        // Ease in and out, the search pull's own feel: slow
-        // off the sharp desktop, slow onto the ground, so
-        // neither end has an edge to catch the eye.
-        let eased = raw < 0.5 ? 2 * raw * raw : 1 - pow(-2 * raw + 2, 2) / 2
-        desktopBlurFraction = travel.from + (travel.to - travel.from) * CGFloat(eased)
-        desktopBlurAnimator?.fractionComplete = desktopBlurFraction
-        guard raw >= 1 else { return }
-        desktopBlurTravel = nil
+        desktopBlurFraction = animator.fractionComplete
+        guard animator.fractionComplete >= target else { return }
+        if animator.isRunning { animator.pauseAnimation() }
+        animator.fractionComplete = target
+        desktopBlurFraction = target
+        desktopBlurTravelTarget = nil
         stopDesktopBlurLink()
-        desktopBlurFraction = travel.to
-        if travel.to == 0 {
-            clearDesktopBlur()
-        } else {
-            desktopBlurAnimator?.fractionComplete = travel.to
-        }
         LCNavLog("[LCNav] blur-travel done: fraction=%.3f wanted=%@",
                  desktopBlurFraction, desktopBlurWanted ? "yes" : "no")
     }
@@ -567,7 +611,8 @@ final class HomeWallpaperLayer {
     /// animator or backdrop pass outlives the ground it was
     /// for.
     private func clearDesktopBlur() {
-        desktopBlurTravel = nil
+        desktopBlurTravelTarget = nil
+        desktopBlurTravelGeneration += 1
         stopDesktopBlurLink()
         desktopBlurAnimator?.stopAnimation(true)
         desktopBlurAnimator = nil
@@ -585,13 +630,16 @@ final class HomeWallpaperLayer {
         let clamped = min(max(progress, 0), 1)
         if !desktopBlurWanted { desktopBlurGeneration += 1 }
         desktopBlurWanted = true
-        desktopBlurTravel = nil
+        desktopBlurTravelTarget = nil
+        desktopBlurTravelGeneration += 1
         stopDesktopBlurLink()
         placeDesktopBlur()
-        followDesktopBlurPlacement()
         guard desktopBlurView.superview != nil else { return }
         desktopBlurFraction = clamped * Self.desktopBlurHeldFraction
         if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
+        if desktopBlurAnimator?.isRunning == true {
+            desktopBlurAnimator?.pauseAnimation()
+        }
         desktopBlurAnimator?.fractionComplete = desktopBlurFraction
     }
 
@@ -601,7 +649,6 @@ final class HomeWallpaperLayer {
             desktopBlurWanted = true
             if !already { desktopBlurGeneration += 1 }
             placeDesktopBlur()
-            followDesktopBlurPlacement()
             guard desktopBlurView.superview != nil else { return }
             // Asked for where it already stands or is already
             // travelling -- the pause over a zoom blur, the
@@ -612,14 +659,16 @@ final class HomeWallpaperLayer {
             // layer; the fraction is logged so one device log
             // says what the pin found.
             if already {
+                syncDesktopBlurFraction()
                 LCNavLog("[LCNav] blur-asked-again: fraction=%.3f travelling=%@ pinned=%@",
                          desktopBlurFraction,
-                         desktopBlurTravel != nil ? "yes" : "no",
+                         desktopBlurTravelTarget != nil ? "yes" : "no",
                          desktopBlurPinned ? "yes" : "no")
                 return
             }
             if duration <= 0 {
-                desktopBlurTravel = nil
+                desktopBlurTravelTarget = nil
+                desktopBlurTravelGeneration += 1
                 stopDesktopBlurLink()
                 desktopBlurFraction = Self.desktopBlurHeldFraction
                 rebuildDesktopBlurAnimator()
@@ -629,9 +678,9 @@ final class HomeWallpaperLayer {
             // clear warmed layer; a share, where a fade out
             // is taken back) to the held share, on the
             // caller's clock. No runloop of grace needed any
-            // more: the animator stands paused at the current
+            // more: the animator is paused at the current
             // fraction in this transaction, inserted this
-            // breath or not, and the link walks it from there.
+            // breath or not, and started from there.
             travelDesktopBlur(to: Self.desktopBlurHeldFraction, duration: duration)
             return
         }
@@ -641,16 +690,15 @@ final class HomeWallpaperLayer {
         desktopBlurWarmed = false
         desktopBlurPinned = false
         desktopBlurGeneration += 1
-        desktopBlurPlacement?.cancel()
         guard desktopBlurView.superview != nil else { clearDesktopBlur(); return }
         // Asked down where it is already going down (the cover's
         // state after the driver's own close): the fade in flight
         // finishes, never cut short by the second ask.
         if !was, duration > 0 {
             // Only the clear warmed layer can be standing here,
-            // or a fade out already travelling, which the link
-            // is walking to nothing on its own.
-            if wasWarmed, desktopBlurTravel == nil { clearDesktopBlur() }
+            // or a fade out already travelling, which the
+            // reversed animator is running to nothing itself.
+            if wasWarmed, desktopBlurTravelTarget == nil { clearDesktopBlur() }
             return
         }
         if duration <= 0 {
@@ -672,6 +720,7 @@ final class HomeWallpaperLayer {
         // A peek scrub may have left the layer at the
         // finger's share; the cards' ground is the held
         // share, travelled on the entrance's clock.
+        syncDesktopBlurFraction()
         if desktopBlurFraction < Self.desktopBlurHeldFraction - 0.01 {
             travelDesktopBlur(to: Self.desktopBlurHeldFraction, duration: duration)
         }
@@ -694,9 +743,13 @@ final class HomeWallpaperLayer {
         desktopBlurWarmed = false
         desktopBlurPinned = false
         desktopBlurGeneration += 1
-        desktopBlurPlacement?.cancel()
-        desktopBlurTravel = nil
+        syncDesktopBlurFraction()
+        desktopBlurTravelTarget = nil
+        desktopBlurTravelGeneration += 1
         stopDesktopBlurLink()
+        if desktopBlurAnimator?.isRunning == true {
+            desktopBlurAnimator?.pauseAnimation()
+        }
         return desktopBlurView.superview != nil ? desktopBlurFraction : 0
     }
 
@@ -706,6 +759,9 @@ final class HomeWallpaperLayer {
         guard fraction > 0.001 else { clearDesktopBlur(); return }
         desktopBlurFraction = fraction
         if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
+        if desktopBlurAnimator?.isRunning == true {
+            desktopBlurAnimator?.pauseAnimation()
+        }
         desktopBlurAnimator?.fractionComplete = fraction
     }
 
@@ -735,7 +791,7 @@ final class HomeWallpaperLayer {
     /// Before the state that raises a cover, never after it: the
     /// layer stood over the desktop in the same breath, so the
     /// zoom opens over a ground already going soft, and the
-    /// placement checks that follow carry it into whatever
+    /// transition's own events carry it into whatever
     /// container the system moves the root to. Said plainly:
     /// while a cover stands settled the desktop is off the glass
     /// and the layer shows nothing, which is right; an edge
@@ -777,6 +833,12 @@ final class HomeWallpaperLayer {
 
     nonisolated static func warmDesktopBlur() {
         MainActor.assumeIsolated { shared.warmDesktopBlur() }
+    }
+
+    nonisolated static func noteCoverTransition(
+        _ coordinator: UIViewControllerTransitionCoordinator?
+    ) {
+        MainActor.assumeIsolated { shared.noteCoverTransition(coordinator) }
     }
 
     nonisolated static func takeDesktopBlurForExit() -> CGFloat {
@@ -904,10 +966,11 @@ struct HomeWallpaperLayerHost: UIViewRepresentable {
     }
 }
 
-/// The blur travel's display link needs an Objective-C
-/// target and the layer is no NSObject; this is that target
-/// and nothing more. Held by the layer beside the link, let
-/// go with it the frame the travel lands.
+/// The up travel's watchdog display link needs an
+/// Objective-C target and the layer is no NSObject; this
+/// is that target and nothing more. Held by the layer
+/// beside the link, let go with it the frame the animator
+/// is paused at the held share.
 private final class DesktopBlurLinkTarget: NSObject {
     var tick: (() -> Void)?
     @objc func fire() { tick?() }

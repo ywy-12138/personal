@@ -43,9 +43,11 @@
 //  What a card shows is a still picture, never the live guest: a remote
 //  scene cannot be scaled into a card without resizing the app itself, and
 //  iOS's own switcher shows snapshots for the same reason. On stage the
-//  picture is captured fresh; out of sight it is the window's one cached
-//  picture, lent (DecoratedAppSceneViewController lc_switcherSnapshotView)
-//  and given back untouched, or the app's icon when the window was never
+//  picture is captured fresh; out of sight it is the window's
+//  switcher clone, taken and owned by the card
+//  (DecoratedAppSceneViewController lc_takeSwitcherPicture,
+//  consumed, never given back -- the next capture clones
+//  afresh), or the app's icon when the window was never
 //  pictured.
 //
 //  The entrance, said plainly: from inside an app the front card
@@ -225,6 +227,40 @@ enum HomeAppSwitcher {
     /// under the cards above all) left the desktop.
     static var builtInOnScreen: Set<String> = []
 
+    /// A grown built-in card waiting for its screen to
+    /// report itself on the glass, by id -- the signal
+    /// replacing the 16ms `builtInOnScreen` poll. Keyed by
+    /// token so a cancel takes out only its own waiter;
+    /// nothing resident past the handoff.
+    static var builtInOnScreenWaiters: [String: [UUID: () -> Void]] = [:]
+
+    /// A built-in's screen appeared (`screenDidAppear`): on
+    /// the glass, and every waiter for it told in this breath.
+    static func noteBuiltInOnScreen(id: String) {
+        builtInOnScreen.insert(id)
+        let waiters = builtInOnScreenWaiters.removeValue(forKey: id) ?? [:]
+        for waiter in waiters.values { waiter() }
+    }
+
+    /// Told once when `id` is next on the glass -- at once,
+    /// synchronously, where it already stands. The returned
+    /// cancel removes only this waiter.
+    static func waitForBuiltInOnScreen(id: String,
+                                       _ waiter: @escaping () -> Void) -> () -> Void {
+        if builtInOnScreen.contains(id) {
+            waiter()
+            return {}
+        }
+        let token = UUID()
+        builtInOnScreenWaiters[id, default: [:]][token] = waiter
+        return {
+            HomeAppSwitcher.builtInOnScreenWaiters[id]?[token] = nil
+            if HomeAppSwitcher.builtInOnScreenWaiters[id]?.isEmpty == true {
+                HomeAppSwitcher.builtInOnScreenWaiters[id] = nil
+            }
+        }
+    }
+
     /// Records a built-in as the most recent built-in card —
     /// called when Settings/Sources is left, with a picture of it
     /// as it stood where one can be had. Noting an id again moves
@@ -387,7 +423,7 @@ enum HomeAppSwitcher {
         // stack comes to rest at its first card: the newest
         // centred and on top, the peek's cards no less than the
         // committed ones.
-        let shown = present(entries: entries, frozenBackdrop: nil,
+        let shown = present(entries: entries,
                             coverStanding: false, sourceRect: nil, peek: peek)
         if !peek {
             LCNavLog("[LCNav] switcher desktop show: cards=%d centred=newest shown=%@",
@@ -407,10 +443,11 @@ enum HomeAppSwitcher {
     /// a drag of one card leaves it, and centres the app opened
     /// before it, since a hand that paused in an app is likeliest
     /// on its way to another. The one card there is, is centred:
-    /// there is no other app to centre. `frozenBackdrop` is the screen as the pause
-    /// found it, static under the blur: the cancelled dismissal
-    /// springs back and the cover is torn down under these cards,
-    /// and a live blur would show both moving. The hand is NOT
+    /// there is no other app to centre. No frozen backdrop
+    /// stands under the blur (a window snapshot is the model
+    /// tree at full screen and flashed exactly that): the
+    /// cover is hidden in the cards' own transaction and its
+    /// spring-back runs unseen under them. The hand is NOT
     /// shielded while that cover stands (2026-12-21: the shield
     /// stood for the whole spring-back settle poll, up to its
     /// 0.9s deadline, and cards already on the glass answered
@@ -427,7 +464,7 @@ enum HomeAppSwitcher {
     /// dock), or when there is no scene to put a window in: the
     /// driver then unlocks and the swipe goes on as a swipe.
     static func show(front: DecoratedAppSceneViewController, picture: UIView?,
-                     frozenBackdrop: UIView?, sourceRect: CGRect? = nil) -> Bool {
+                     sourceRect: CGRect? = nil) -> Bool {
         guard window == nil else {
             LCNavLog("[LCNav] switcher refused: already up")
             return false
@@ -444,7 +481,7 @@ enum HomeAppSwitcher {
         // it and whether that door stamped it: the desktop's
         // cards then stand it in front, as these do.
         noteCardOpened(guestUUID: entry.guestUUID, builtInID: nil)
-        let shown = present(entries: entries, frozenBackdrop: frozenBackdrop,
+        let shown = present(entries: entries,
                             coverStanding: true, sourceRect: sourceRect,
                             centredIndex: 1)
         LCNavLog("[LCNav] switcher hold show: cards=%d centred=%d shown=%@ coverStanding=yes",
@@ -453,8 +490,8 @@ enum HomeAppSwitcher {
     }
 
     /// The cards from inside a built-in (Settings/Sources), the
-    /// guest door's twin: that built-in named in front, the frozen
-    /// screen under the blur, the hand live at once and only
+    /// guest door's twin: that built-in named in front, the
+    /// hand live at once and only
     /// stage work queued behind `enableInteraction` (the guest
     /// door's rule), and the front card starting exactly
     /// where the hand held the shrunken screen (`sourceRect`) so
@@ -465,7 +502,7 @@ enum HomeAppSwitcher {
     /// the app opened before it centred, or itself centred where
     /// it is the one card. False, nothing put up, when the
     /// cards are already up or the id has no card.
-    static func show(frontBuiltInID id: String, frozenBackdrop: UIView?,
+    static func show(frontBuiltInID id: String,
                      sourceRect: CGRect?) -> Bool {
         guard window == nil else { return false }
         var entries = runningEntries()
@@ -476,7 +513,7 @@ enum HomeAppSwitcher {
         let entry = entries.remove(at: index)
         entries.append(entry)
         noteCardOpened(guestUUID: nil, builtInID: id)
-        let shown = present(entries: entries, frozenBackdrop: frozenBackdrop,
+        let shown = present(entries: entries,
                             coverStanding: true, sourceRect: sourceRect,
                             centredIndex: 1)
         LCNavLog("[LCNav] switcher built-in hold show: cards=%d centred=%d shown=%@ coverStanding=yes",
@@ -664,7 +701,7 @@ enum HomeAppSwitcher {
     /// from the newest card: the desktop's 0, an app's 1. The
     /// controller clamps it to the cards there are.
     static func present(entries: [HomeAppSwitcherViewController.Entry],
-                                frozenBackdrop: UIView?, coverStanding: Bool,
+                                coverStanding: Bool,
                                 sourceRect: CGRect?, peek: Bool = false,
                                 centredIndex: Int = 0) -> Bool {
         guard window == nil, !entries.isEmpty,
@@ -675,7 +712,6 @@ enum HomeAppSwitcher {
         else { return false }
 
         let controller = HomeAppSwitcherViewController(entries: entries,
-                                                       frozenBackdrop: frozenBackdrop,
                                                        coverStanding: coverStanding,
                                                        sourceRect: sourceRect,
                                                        centredIndex: centredIndex)
@@ -746,10 +782,11 @@ enum HomeAppSwitcher {
         return true
     }
 
-    /// Takes the switcher down whole — every lent picture given back, every
-    /// card already swiped away closed for good — and only then runs what
-    /// follows, so a window being brought forward finds the stage exactly
-    /// as its own entrance expects it, its genie picture included.
+    /// Takes the switcher down whole — every card's picture
+    /// dropped with it, every card already swiped away closed
+    /// for good — and only then runs what follows, so a window
+    /// being brought forward finds the stage exactly as its
+    /// own entrance expects it.
     /// `liveAppAlreadyInHand`: a grown card's still dissolved
     /// over an app the hand could already touch (the handoff).
     /// Its bar came back while the card grew and its blur went
@@ -766,10 +803,9 @@ enum HomeAppSwitcher {
         }
         self.window = nil
         self.controller = nil
-        // Nothing lands on it while it fades: a card tapped mid-fade
-        // would bring its window forward with the pictures still lent,
-        // and the teardown a beat later would put the card's geometry
-        // back on a genie already in flight.
+        // Nothing lands on it while it fades: a card tapped
+        // mid-fade would bring its window forward over a
+        // switcher already leaving.
         window.isUserInteractionEnabled = false
         window.onLiveAppTouch = nil
         // The bar back on this exit's own clock, in the breath the
@@ -828,3 +864,10 @@ enum HomeAppSwitcher {
     }
 }
 
+extension DecoratedAppSceneViewController {
+    /// Told once when the zoom presentation finishes, or nil
+    /// to take a standing handler back. Set before the open.
+    func setZoomPresentationFinishedHandler(_ handler: (() -> Void)?) {
+        lc_onZoomPresentationFinished = handler
+    }
+}

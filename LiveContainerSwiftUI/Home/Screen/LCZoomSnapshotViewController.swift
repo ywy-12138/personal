@@ -250,6 +250,12 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// swipe the fallback still owes a close. Nil until the
     /// finger lifts; cleared wherever the gesture settles.
     private var releaseOutcome: HomeEdgeReleaseOutcome?
+    /// The system took the standing close gesture (read at
+    /// began, a runloop on, and again at ended; never
+    /// polled). Reset at every began.
+    private var systemTookGesture = false
+    private var dismissalCompletionRegistered = false
+    private var gestureWatchToken = 0
     /// The app switcher's cards stand over this cover and the cover
     /// is being taken down under them (see `edgeInteractionHeld`).
     /// From the moment the cards are asked for, no path here may
@@ -281,6 +287,11 @@ final class LCZoomSnapshotViewController: UIViewController {
     @objc var leftEdgeShouldClaim: (() -> Bool)?
     /// The SwiftUI cover's entrance finished: show the live window.
     @objc var onPresented: (() -> Void)?
+    /// Live swap only: this cover arrives unanimated over a
+    /// live window, so reaching a window is the entrance
+    /// landing and the probe reports it a runloop on. An
+    /// animated entrance never sets this.
+    @objc var finishWhenInWindow = false
 
     /// `initWithSnapshotView:` from Objective-C. No source view and no
     /// UIKit transition: SwiftUI's zoom, named by the real icon's item id
@@ -313,6 +324,7 @@ final class LCZoomSnapshotViewController: UIViewController {
                 LCNavLog("[LCNav] guest swap armed late, in began")
                 self.onInteractionBegan?()
             }
+            self.watchForSystemDismissal()
         }
         mirror.onEdgeInteractionEnded = { [weak self] outcome, velocity in
             self?.interactionEnded(outcome: outcome, velocity: velocity)
@@ -427,7 +439,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         // tree, the app full-screen, and it flashed exactly that
         // on device. The live desktop stands under the blur, and
         // the cover is hidden below in the cards' own transaction.
-        let frozen: UIView? = nil
         // Where the picture stands at this pause, read off the
         // presentation layers first — what the render server is
         // actually showing this instant, the transition container
@@ -471,7 +482,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         // this gesture while the switcher is rising.
         switcherTeardownPending = true
         guard HomeAppSwitcher.show(front: decorated, picture: cardPicture,
-                                   frozenBackdrop: frozen, sourceRect: sourceRect) else {
+                                   sourceRect: sourceRect) else {
             switcherTeardownPending = false
             LCNavLog("[LCNav] guest hold refused: switcher would not show")
             return false
@@ -642,7 +653,18 @@ final class LCZoomSnapshotViewController: UIViewController {
         let probe = WindowProbeView(frame: .zero)
         probe.isUserInteractionEnabled = false
         probe.onWindow = { [weak self] window in
-            self?.installMirror(in: window, from: "didMoveToWindow")
+            guard let self else { return }
+            self.installMirror(in: window, from: "didMoveToWindow")
+            // A live swap's landing, a runloop on from
+            // reaching the window -- no appearance report
+            // waited on, no timer insuring it.
+            if self.finishWhenInWindow {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.finishWhenInWindow,
+                          self.viewIfLoaded?.window != nil else { return }
+                    self.reportPresented()
+                }
+            }
         }
         view.addSubview(probe)
     }
@@ -721,20 +743,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         if let window = viewIfLoaded?.window { mirror.prewarm(in: window) }
     }
 
-    /// The live window is back above the picture: the picture goes out of
-    /// the render tree instead of sitting full-screen under a running
-    /// guest for the presentation's whole life, composited every frame
-    /// for nothing. `updateSnapshot` shows it again the moment a close
-    /// begins, which is the only time it is ever seen.
-    @objc func setSnapshotHidden(_ hidden: Bool) {
-        // Deliberately never hidden any more (see `prepareSnapshot`):
-        // the live window above it is opaque, so this costs one
-        // covered layer and buys a hierarchy that does not change
-        // shape between opening, touch-down and began. The call
-        // stays so the window's restore path needs no special case.
-        snapshot?.isHidden = false
-    }
-
     /// The strips' tint off while the system scales this cover, back on
     /// with the live window (see the mirror).
     @objc func setEdgeSensorTintVisible(_ visible: Bool) {
@@ -747,6 +755,16 @@ final class LCZoomSnapshotViewController: UIViewController {
         mirror.sensorViews { [weak self] in self?.leftEdgeShouldClaim?() ?? false }
     }
 
+    /// The entrance landed, said once by whichever signal
+    /// lands first: `viewDidAppear`, the coordinator's
+    /// completion, or (live swap) the probe in a window.
+    /// The window defers its finish under a gesture itself.
+    private func reportPresented() {
+        guard !didPresent else { return }
+        didPresent = true
+        onPresented?()
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // The scan starts with the entrance, not after it, as the Settings
@@ -757,6 +775,19 @@ final class LCZoomSnapshotViewController: UIViewController {
         if let window = view.window {
             installMirror(in: window, from: "viewWillAppear")
         }
+        // The desktop blur follows the root by transition
+        // event, not by timed re-placement.
+        HomeWallpaperLayer.noteCoverTransition(
+            transitionCoordinator ?? coverAncestor.transitionCoordinator)
+        // The coordinator's completion beside the appearance
+        // report; a cancelled entrance reports nothing, and
+        // a spring-back's answers to `didPresent` already true.
+        if let coordinator = transitionCoordinator ?? coverAncestor.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { [weak self] context in
+                guard let self, !context.isCancelled else { return }
+                self.reportPresented()
+            }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -764,7 +795,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         // Appearing again under the cards is the cancelled
         // dismissal springing back, and nothing here may answer
         // it: no settle, no live scene shown, no scans. The
-        // switcher's poll and teardown own this cover now.
+        // switcher's teardown owns this cover now.
         if switcherTeardownPending {
             // The spring-back landed: the system's own signal,
             // no polling behind it.
@@ -806,13 +837,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         if let window = view.window, !(interactionUnsettled && gestureBeganDuringEntrance) {
             installMirror(in: window, from: "viewDidAppear")
         }
-        if !didPresent {
-            didPresent = true
-            // The window defers its finish itself while a gesture is
-            // in flight, so this never shows the live scene under a
-            // finger still driving the picture.
-            onPresented?()
-        }
+        reportPresented()
         if interactionUnsettled, gestureBeganDuringEntrance {
             // No scans and no strips-only switch mid-gesture; the
             // settled report runs when the gesture settles.
@@ -848,8 +873,8 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// icon or springs back. Its transition coordinator knows which, so ask it
     /// instead of guessing a duration (a fixed half second restored the live
     /// window over a slow spring, and left a fast one showing a still picture
-    /// that took no touches). Polling only backs the coordinator up, for a
-    /// dismissal the system runs without one.
+    /// that took no touches). Read at the gesture's began and
+    /// again at its ended, never polled.
     /// This controller is the SwiftUI cover's child, so the dismissal and
     /// its coordinator live on an ancestor, not here.
     private var coverAncestor: UIViewController {
@@ -869,6 +894,50 @@ final class LCZoomSnapshotViewController: UIViewController {
         interactionCommittedToClose = true
     }
 
+    /// At began, one runloop on, once: whether the system
+    /// took this gesture. What this read misses, the
+    /// ended's synchronous re-read catches.
+    private func watchForSystemDismissal() {
+        systemTookGesture = false
+        dismissalCompletionRegistered = false
+        gestureWatchToken += 1
+        let token = gestureWatchToken
+        DispatchQueue.main.async { [weak self] in
+            guard let self, token == self.gestureWatchToken,
+                  self.interactionUnsettled, !self.switcherTeardownPending
+            else { return }
+            // Dismissing in so many words at this read: a
+            // lone coordinator this early can be the
+            // entrance's own.
+            _ = self.readSystemDismissal(requireDismissing: true)
+        }
+    }
+
+    /// The system's dismissal, read once; its completion
+    /// registered first time seen -- cancelled is a rebound
+    /// standing, at every depth.
+    @discardableResult
+    private func readSystemDismissal(requireDismissing: Bool) -> Bool {
+        let coordinator = coverAncestor.transitionCoordinator ?? transitionCoordinator
+        let dismissing = coverAncestor.isBeingDismissed || isBeingDismissed
+        guard coordinator != nil || dismissing,
+              !requireDismissing || dismissing else { return false }
+        if !systemTookGesture {
+            systemTookGesture = true
+            LCNavLog("[LCNav] edge-outcome: system took it; its answer stands")
+        }
+        if let coordinator, !dismissalCompletionRegistered {
+            dismissalCompletionRegistered = true
+            coordinator.animate(alongsideTransition: nil) { [weak self] context in
+                guard let self else { return }
+                LCNavLog("[LCNav] edge-outcome: system finished cancelled=%@",
+                         context.isCancelled ? "yes, rebound stands" : "no")
+                if context.isCancelled { self.settleInteraction(closed: false) }
+            }
+        }
+        return true
+    }
+
     private func interactionEnded(outcome: HomeEdgeReleaseOutcome, velocity: CGFloat) {
         guard interactionUnsettled, !switcherTeardownPending else { return }
         // The driver's decision, never re-judged here. This used
@@ -884,60 +953,42 @@ final class LCZoomSnapshotViewController: UIViewController {
         let meantToClose = outcome != .springBack
         LCNavLog("[LCNav] edge-outcome: release=%@ (system answer is final; no force-close behind a coordinator)",
                  String(describing: outcome))
-        // Said before the beat below, not after it: the driver's
+        // Said before the decision below, not after it: the driver's
         // commit already said this for an ordinary swipe, and this
         // covers a release that reached the line any other way.
         // The fallback closes under the same hold, never a resumed
         // guest. A spring-back says nothing and keeps its resume.
         if meantToClose { noteCommittedToClose() }
-        // A beat first: the recognizer's target action is not dispatched
-        // synchronously inside `touchesEnded`, so the coordinator for a
-        // dismissal the system really took may not exist on the very turn
-        // the finger lifted. After it, exactly one of three things is true.
-        // Look for the system's coordinator over the next
-        // ~0.2s, not once at 0.15s: one late look could miss
-        // a fast rebound whose coordinator had already gone
-        // and misread it as "no system interaction", then
-        // close it -- the same rebound-then-shrink by the
-        // other door. Once a coordinator (or a dismissal in
-        // flight) has EVER been seen, the system owns the
+        // The decision, synchronously, on what the began's
+        // one read found and one re-read here: the
+        // coordinator for a dismissal the system took may
+        // only stand by the release (or may already be gone
+        // behind a fast rebound the began's read caught --
+        // `systemTookGesture` is that catch, kept). Once a
+        // dismissal has EVER been seen the system owns the
         // answer whole: cancelled = rebound stands, at every
-        // depth, and no poll or deadline here may close it.
-        // The code close below is only for a gesture the
-        // system provably never took in any look.
-        func look(_ attempt: Int) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.03 : 0.06)) { [weak self] in
-                guard let self, self.interactionUnsettled, !self.switcherTeardownPending else { return }
-                if self.view.window == nil { return }
-                let coordinator = self.coverAncestor.transitionCoordinator ?? self.transitionCoordinator
-                if coordinator != nil || self.coverAncestor.isBeingDismissed || self.isBeingDismissed {
-                    LCNavLog("[LCNav] edge-outcome: system took it (look %d); its answer stands", attempt)
-                    coordinator?.animate(alongsideTransition: nil) { [weak self] context in
-                        guard let self else { return }
-                        LCNavLog("[LCNav] edge-outcome: system finished cancelled=%@",
-                                 context.isCancelled ? "yes, rebound stands" : "no")
-                        if context.isCancelled { self.settleInteraction(closed: false) }
-                    }
-                    return
-                }
-                if attempt < 3 { look(attempt + 1); return }
-                if meantToClose {
-                    LCNavLog("[LCNav] edge-outcome: no coordinator in any look; closing by code (outcome=%@)",
-                             String(describing: outcome))
-                    self.interactionUnsettled = false
-                    self.interactionArmed = false
-                    self.interactionCommittedToClose = false
-                    self.releaseOutcome = nil
-                    if !LCZoomCoverState.shared.dismiss(self, animated: true) {
-                        self.onInteractionCancelled?()
-                        self.flushSettledReportIfNeeded()
-                    }
-                    return
-                }
-                self.settleInteraction(closed: false)
-            }
+        // depth, and no deadline here may close it. The code
+        // close below is only for a gesture the system
+        // provably never took in either read.
+        if systemTookGesture || readSystemDismissal(requireDismissing: false) {
+            return
         }
-        look(0)
+        if view.window == nil { return }
+        if meantToClose {
+            LCNavLog("[LCNav] edge-outcome: no coordinator at began or ended; closing by code (outcome=%@)",
+                     String(describing: outcome))
+            interactionUnsettled = false
+            interactionArmed = false
+            interactionCommittedToClose = false
+            releaseOutcome = nil
+            systemTookGesture = false
+            if !LCZoomCoverState.shared.dismiss(self, animated: true) {
+                onInteractionCancelled?()
+                flushSettledReportIfNeeded()
+            }
+            return
+        }
+        settleInteraction(closed: false)
     }
 
     private func settleInteraction(closed: Bool) {
@@ -951,6 +1002,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         interactionArmed = false
         interactionCommittedToClose = false
         releaseOutcome = nil
+        systemTookGesture = false
         gestureBeganDuringEntrance = false
         if !closed {
             onInteractionCancelled?()

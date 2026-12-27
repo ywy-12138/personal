@@ -43,9 +43,11 @@
 //  What a card shows is a still picture, never the live guest: a remote
 //  scene cannot be scaled into a card without resizing the app itself, and
 //  iOS's own switcher shows snapshots for the same reason. On stage the
-//  picture is captured fresh; out of sight it is the window's one cached
-//  picture, lent (DecoratedAppSceneViewController lc_switcherSnapshotView)
-//  and given back untouched, or the app's icon when the window was never
+//  picture is captured fresh; out of sight it is the window's
+//  switcher clone, taken and owned by the card
+//  (DecoratedAppSceneViewController lc_takeSwitcherPicture,
+//  consumed, never given back -- the next capture clones
+//  afresh), or the app's icon when the window was never
 //  pictured.
 //
 //  The entrance, said plainly: from inside an app the front card
@@ -206,9 +208,9 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// A copy of this card's picture to grow into the app, or
     /// nil where there is none or it is not the screen's shape
     /// (a small window letterboxed in its card). A copy, never
-    /// the picture itself: the lent one goes back whole before
-    /// the real window opens, and its cover may install that
-    /// very view.
+    /// the picture itself: the card's own is dropped at the
+    /// teardown, and the grown still must survive that drop
+    /// dissolving over the live app.
     func growthPictureCopy(screenSize: CGSize) -> UIView? {
         guard let picture, picture.bounds.width >= 8, picture.bounds.height >= 8,
               screenSize.width > 0, screenSize.height > 0 else { return nil }
@@ -250,11 +252,11 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// What stands in the picture's place when the window was never
     /// pictured: the app's icon, large, in the middle of the card.
     let standingIcon = UIImageView()
+    /// The card's own still, however it arrived -- handed in,
+    /// taken from the window, or a built-in's noted image.
+    /// Owned whole and dropped whole (`dropPicture`); nothing
+    /// is ever given back, so no geometry is kept to restore.
     var picture: UIView?
-    /// The lent picture as it was lent, to give it back that way.
-    var lent: (transform: CATransform3D, position: CGPoint, bounds: CGRect, anchor: CGPoint,
-                       opacity: Float, hidden: Bool, autoresizing: UIView.AutoresizingMask, interactive: Bool,
-                       shadowOpacity: Float, borderWidth: CGFloat)?
 
     init(_ entry: HomeAppSwitcherViewController.Entry) {
         let title: String
@@ -332,50 +334,43 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // Handed in first: the front window's scene is hidden under
         // its cover and its cached picture stands in that cover's
         // hierarchy, so asking the window would get nothing (or a
-        // genie picture of some earlier screen). An injected picture
-        // is this card's own — no `lent`, nothing to give back. A
-        // built-in's picture is its own the same way, the image it
-        // was noted with at that image's own size, so the layout
-        // below stands it whole inside the card by transform like
-        // any guest's; no picture noted leaves the standing icon.
-        var own: UIView? = entry.injectedPicture
-        var borrowed: UIView? = nil
+        // genie picture of some earlier screen). Every other
+        // guest's is taken from its window -- consumed, this
+        // card's own from here, the next capture cloning afresh
+        // for whoever asks next. A built-in's is the image it
+        // was noted with, at that image's own size, so the
+        // layout below stands it whole inside the card by
+        // transform like any guest's; no picture noted leaves
+        // the standing icon.
+        var picture: UIView? = entry.injectedPicture
         switch entry.kind {
         case .guest(_, let decorated):
-            if own == nil { borrowed = decorated.lc_switcherSnapshotView() }
+            if picture == nil { picture = decorated.lc_takeSwitcherPicture() }
         case .builtIn(let builtIn):
-            if own == nil, let image = builtIn.picture,
+            if picture == nil, let image = builtIn.picture,
                image.size.width > 0, image.size.height > 0 {
                 let imageView = UIImageView(image: image)
                 imageView.contentMode = .scaleToFill
                 imageView.clipsToBounds = true
-                own = imageView
+                picture = imageView
             }
         }
-        if let picture = own ?? borrowed {
-            if own == nil {
-                lent = (picture.layer.transform, picture.layer.position, picture.bounds,
-                        picture.layer.anchorPoint, picture.layer.opacity, picture.isHidden,
-                        picture.autoresizingMask, picture.isUserInteractionEnabled,
-                       picture.layer.shadowOpacity, picture.layer.borderWidth)
-            }
+        if let picture {
             // Whole and showing, whatever trip left it as it stands: the
             // genie's picture lands in its icon at no opacity under a
             // perspective transform, the zoom's under its cover's size.
             // Only the transform is ever the card's to change, never the
-            // bounds — the genie reads the picture's natural size off
-            // them on the way back out, and its own snapshot stands at a
-            // fixed frame inside.
+            // bounds -- the layout stands it whole by transform alone.
             picture.layer.removeAllAnimations()
             picture.layer.transform = CATransform3DIdentity
             picture.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
             picture.alpha = 1
             // No rim of the picture's own either: a genie flyer
-            // lent to a card carries the window's shadow on its
+            // taken for a card carries the window's shadow on its
             // layer, and a border would stand the same way. The
             // card's clip already cut most of it; none of it is
-            // the card's to show, and a lent picture gets both
-            // back exactly as lent (`releasePicture`).
+            // the card's to show, and nothing restores either --
+            // the picture is the card's to drop, not to return.
             picture.layer.shadowOpacity = 0
             picture.layer.borderWidth = 0
             picture.isHidden = false
@@ -396,27 +391,13 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// The picture back exactly as it was lent, in no hierarchy: the
-    /// zoom's install sets its frame afresh, but the genie's trip reads
-    /// its bounds and stands its model where the last trip landed, and
-    /// neither should find the card's geometry on it. A picture captured
-    /// fresh for the card is simply dropped with it.
-    func releasePicture() {
-        guard let picture else { return }
-        self.picture = nil
-        picture.removeFromSuperview()
-        guard let lent else { return }
-        self.lent = nil
-        picture.bounds = lent.bounds
-        picture.layer.anchorPoint = lent.anchor
-        picture.layer.position = lent.position
-        picture.layer.transform = lent.transform
-        picture.layer.opacity = lent.opacity
-        picture.isHidden = lent.hidden
-        picture.autoresizingMask = lent.autoresizing
-        picture.isUserInteractionEnabled = lent.interactive
-        picture.layer.shadowOpacity = lent.shadowOpacity
-        picture.layer.borderWidth = lent.borderWidth
+    /// The picture dropped whole, in no hierarchy: it was
+    /// taken, never lent, so there is no geometry to give
+    /// back and no owner waiting for it. The window's next
+    /// capture clones afresh for its next card.
+    func dropPicture() {
+        picture?.removeFromSuperview()
+        picture = nil
     }
 
     override func layoutSubviews() {

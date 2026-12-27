@@ -6,6 +6,51 @@
 import SwiftUI
 import UIKit
 
+/// The background watch for a closing menu handing its
+/// icon back. A poll, plainly: the container is the
+/// system's private context-menu view -- no delegate,
+/// notification or completion for its leaving the window
+/// exists to take instead. Bounded, in the background.
+@MainActor
+private struct MenuHandBackWatch {
+    /// Between looks.
+    static let pollInterval = Duration.milliseconds(32)
+    /// From the tap; past it nothing is held any longer.
+    static let cap: CFTimeInterval = 1.6
+    /// No container found: this fixed hold instead.
+    static let unwatchedHold = Duration.milliseconds(420)
+
+    /// Held strongly, so its leaving the window can be
+    /// watched even once the system has let go of it.
+    let container: UIView?
+    let tappedAt: CFTimeInterval
+
+    /// Gone is out of the window, hidden, or faded to
+    /// nothing. The fade is read from the presentation
+    /// layer, never the model -- the model is at nothing
+    /// the moment the close begins. What is drawn counts.
+    private func containerIsGone(_ container: UIView) -> Bool {
+        container.window == nil || container.isHidden
+            || (container.layer.presentation() ?? container.layer).opacity < 0.01
+    }
+
+    /// Waits the hand-back out; the milliseconds from the
+    /// tap at which the container was seen gone, or nil
+    /// where none could be watched or the cap ran out.
+    func wait() async -> Int? {
+        guard let container else {
+            try? await Task.sleep(for: Self.unwatchedHold)
+            return nil
+        }
+        while !containerIsGone(container),
+              CACurrentMediaTime() - tappedAt < Self.cap {
+            try? await Task.sleep(for: Self.pollInterval)
+        }
+        return containerIsGone(container)
+            ? Int((CACurrentMediaTime() - tappedAt) * 1000) : nil
+    }
+}
+
 /// Edit mode: jiggling icons that can be dragged to a new place, into or out
 /// of the dock, onto another page by holding them at the side of the screen,
 /// into another icon to make or fill a folder, and around in an open folder
@@ -97,39 +142,11 @@ extension HomeScreenModel {
             jiggleRampStart = Date().timeIntervalSinceReferenceDate
             beginEditing()
             let editingAt = Int((CACurrentMediaTime() - tappedAt) * 1000)
-            // The background watch: nothing on screen waits for it but
-            // the pressed icon's own wobble, which is the point. A look
-            // every 32ms, only until the container leaves or about a
-            // second and a half has passed since the tap, so a container
-            // the system keeps can never hold the menus' actions -- or
-            // that icon level -- for good. A container kept in the window
-            // but hidden or faded to nothing is drawing no platter just
-            // the same, so it counts as gone rather than holding the
-            // icon still to the cap. The fade is read from the
-            // presentation layer, never the model: a fade the system
-            // animates puts the model at nothing the moment the close
-            // begins, and taking that for the hand-back would start the
-            // ramp under a platter still landing, which is the fault
-            // itself. What is drawn is what counts.
-            func containerIsGone(_ container: UIView) -> Bool {
-                container.window == nil || container.isHidden
-                    || (container.layer.presentation() ?? container.layer).opacity < 0.01
-            }
-            var containerGoneAt: Int?
-            if let container {
-                while !containerIsGone(container), CACurrentMediaTime() - tappedAt < 1.6 {
-                    try? await Task.sleep(for: .milliseconds(32))
-                }
-                if containerIsGone(container) {
-                    containerGoneAt = Int((CACurrentMediaTime() - tappedAt) * 1000)
-                }
-            } else {
-                // No container found -- the system named it differently, or
-                // the menu was already gone. The actions are kept a fixed
-                // while past the old close guess instead, in the background
-                // either way.
-                try? await Task.sleep(for: .milliseconds(420))
-            }
+            // The background watch (`MenuHandBackWatch`):
+            // nothing on screen waits for it but the pressed
+            // icon's own wobble, which is the point.
+            let containerGoneAt = await MenuHandBackWatch(
+                container: container, tappedAt: tappedAt).wait()
             guard token == menuEditToken else {
                 return
             }

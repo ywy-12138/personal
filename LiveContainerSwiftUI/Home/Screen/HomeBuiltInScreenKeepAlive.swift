@@ -49,12 +49,13 @@
 //  So none of the three is left standing. SwiftUI is handed a
 //  plain container, fresh per cover and worth nothing; the
 //  hosting controller is its child while the cover stands and
-//  is transferred, parent to parent, to a parking controller
-//  that is in no window before the container is dismantled —
+//  is transferred, parent to parent, to the graph owner
+//  (`HomeBuiltInSwiftUIGraphOwner`, below) that is in no
+//  window before the container is dismantled —
 //  never dismantled itself, never parentless, and never in a
 //  window's tree while away, so the edge driver's walk for a
 //  pushed navigation (`hasPushedNavigation`, every window)
-//  cannot find a parked screen and yield a desktop or guest
+//  cannot find a graph-owned screen and yield a desktop or guest
 //  left edge to it. The root view is said once and never
 //  replaced: the appearance is read from the observable that
 //  owns it, in the body, so a theme turned inside Settings
@@ -92,9 +93,9 @@
 //  whole (see `noteOpening`).
 //
 //  Memory only, like the cards: a relaunch has no card and no
-//  place to return to. Parked, the hierarchy is in no window,
-//  draws nothing and its tasks and subscriptions follow its
-//  disappearance, so what it costs is the resident views of a
+//  place to return to. Graph-owned between covers, the
+//  hierarchy is in no window, draws nothing and its tasks
+//  and subscriptions follow its disappearance, so what it costs is the resident views of a
 //  screen already opened once — no timer, no polling, nothing
 //  standing. An iPad keeps the plain screen in the cover: it
 //  has no card, so it would have no way to say the place is
@@ -112,10 +113,12 @@ import UIKit
 /// Main thread whole, like the switcher and the covers that ask.
 enum HomeBuiltInScreenKeepAlive {
     private static var controllers: [String: UIHostingController<HomeBuiltInScreenRoot>] = [:]
-    /// Where a screen stands between covers: a parent in no
-    /// window, its view never loaded, so a parked hierarchy is
-    /// neither drawn nor found by a walk of any window's tree.
-    private static let parking = UIViewController()
+    /// The explicit owner of each screen's SwiftUI graph
+    /// between covers (see the type below). Load-bearing,
+    /// not storage: parentless, the hosting controller is
+    /// dismantled with its cover, @State and all, and the
+    /// next open pays a rebuilt graph's first-push flash.
+    private static let swiftUIGraphOwner = HomeBuiltInSwiftUIGraphOwner()
     /// The door the next open is coming through, for the log:
     /// the card says so itself, everything else is the icon's
     /// own call (dock and folder included).
@@ -168,9 +171,9 @@ enum HomeBuiltInScreenKeepAlive {
     /// 2026-12-21: a second level scrolled down, home by the
     /// right edge, and the icon and the card alike reopened it
     /// at the top). The path survived because it is data handed
-    /// back; the scroll was only ever the parked graph's, and a
-    /// graph parked in no window is rebuilt at its top exactly
-    /// as it was rebuilt at its root. So the scroll is data
+    /// back; the scroll was only ever the graph-owned
+    /// graph's, and a graph owned in no window is rebuilt
+    /// at its top exactly as it was rebuilt at its root. So the scroll is data
     /// too, taken as the cover starts to leave and stood back
     /// on the way in, cleared only with the card. A few numbers
     /// for the run of the app: no timer, no polling, no
@@ -188,7 +191,7 @@ enum HomeBuiltInScreenKeepAlive {
     private static var pendingScrollRestore: [String: Set<String>] = [:]
     /// Whether this leaving's scroll was already taken at
     /// will-disappear, while the graph was certainly whole, so
-    /// the parking fallback can never overwrite it with a
+    /// the graph-owner fallback can never overwrite it with a
     /// graph SwiftUI has already stood back at its top.
     private static var scrollCapturedThisLeaving: Set<String> = []
     /// Page keys whose restore has been logged this arrival,
@@ -212,7 +215,8 @@ enum HomeBuiltInScreenKeepAlive {
         if let kept = controllers[id] {
             LCNavLog("[LCNav] keepalive reused id=%@ entry=%@ navDepth=%d parent=%@",
                      id, entry, navigationController(of: kept)?.viewControllers.count ?? -1,
-                     kept.parent === parking ? "parking" : kept.parent == nil ? "NONE" : "cover")
+                     swiftUIGraphOwner.owns(kept) ? "graph-owner"
+                         : kept.parent == nil ? "NONE" : "cover")
             return kept
         }
         let made = UIHostingController(rootView: root)
@@ -282,10 +286,10 @@ enum HomeBuiltInScreenKeepAlive {
         LCNavLog("[LCNav] keepalive reset id=%@: card swiped away, screen and stack dropped whole", id)
     }
 
-    // MARK: Borrowing and parking
+    // MARK: Borrowing and graph ownership
 
     /// The kept screen into this cover's container, transferred
-    /// from wherever it stands — the parking, ordinarily, or a
+    /// from wherever it stands — the graph owner, ordinarily, or a
     /// cover still springing out when the next open lands, whose
     /// opaque ground is what the leaving cover keeps. The stack
     /// is answered in the same breath, before the cover is seen,
@@ -338,13 +342,15 @@ enum HomeBuiltInScreenKeepAlive {
         noteOpening(id: id)
     }
 
-    /// The kept screen out of a cover being taken down, into the
-    /// parking, before SwiftUI dismantles the container it stood
-    /// in. Only from that container: a newer cover may already
-    /// have taken the screen, and it goes where the hand asked.
-    static func park(id: String, from container: UIViewController) {
+    /// The kept screen out of a cover being taken down, into
+    /// the graph owner's ownership, before SwiftUI dismantles
+    /// the container it stood in. Only from that container: a
+    /// newer cover may already have taken the screen, and it
+    /// goes where the hand asked.
+    static func transferToGraphOwner(id: String, from container: UIViewController) {
         guard let kept = controllers[id], kept.parent === container else {
-            LCNavLog("[LCNav] keepalive park skipped id=%@: not this cover's screen any more", id)
+            LCNavLog("[LCNav] keepalive graph-owner transfer skipped id=%@: "
+                     + "not this cover's screen any more", id)
             return
         }
         // A cover taken down without a will-disappear (the
@@ -356,29 +362,11 @@ enum HomeBuiltInScreenKeepAlive {
             captureScroll(id: id)
         }
         pendingScrollRestore[id] = nil
-        parking.addChild(kept)
-        kept.view.removeFromSuperview()
-        kept.didMove(toParent: parking)
-        LCNavLog("[LCNav] keepalive parked id=%@ navDepth=%d",
+        swiftUIGraphOwner.takeOwnership(of: kept)
+        LCNavLog("[LCNav] keepalive graph-owned id=%@ navDepth=%d",
                  id, navigationController(of: kept)?.viewControllers.count ?? -1)
     }
 
-    /// The cover settled (the container's answer, below), said
-    /// for the log before the hand is given the path back: a
-    /// first push that still flashed after this line, with the
-    /// stack in the window at the glass's size and no coordinator
-    /// standing, would be the destination's own first build and
-    /// not the transition's, and `noteFirstPush` says which.
-    ///
-    /// The park-and-reattach cycle 1246239 ran here is gone
-    /// whole: on device it fixed nothing (the flash stayed, and
-    /// waiting a beat was what made it slide), and it tore the
-    /// graph down and stood it back up at exactly the moment a
-    /// fast hand taps -- a navigation controller rebuilt under
-    /// the finger, a snapshot taken and a second layout paid,
-    /// for no answer. What the fast tap needed was not a new
-    /// stack but the old one at rest: the push queues in the
-    /// store until this settling and slides then.
     /// The cover started arriving (`viewWillAppear`): the
     /// floor the first push's ready instant is measured from.
     static func noteArrivalStart(id: String) {
@@ -912,6 +900,7 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         // taken back arrives without one.
         HomeBuiltInScreenKeepAlive.armScrollRestore(id: id)
         registerTransitionIfNeeded()
+        HomeWallpaperLayer.noteCoverTransition(transitionCoordinator)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1000,13 +989,39 @@ private final class HomeBuiltInContainerViewController: UIViewController {
     }
 }
 
+/// The owner of a kept screen's SwiftUI graph between
+/// covers. The hosting controller is transferred, parent
+/// to parent, into this owner in the cover's dismantle and
+/// back into the next container on the way in -- never
+/// dismantled, never parentless, root never re-said, so
+/// the graph and its @State stand whole and no later open
+/// rebuilds them. In no window, view never loaded: neither
+/// drawn nor found by a walk of any window's tree. Deleting
+/// this owner deletes the keeping itself.
+private final class HomeBuiltInSwiftUIGraphOwner: UIViewController {
+    /// Whether this owner is the screen's parent now.
+    func owns(_ kept: UIViewController) -> Bool {
+        kept.parent === self
+    }
+
+    /// The screen into this ownership, out of its cover's
+    /// container: parented here first, its view then taken
+    /// out of the container's, so at no instant is it
+    /// parentless or standing in two hierarchies.
+    func takeOwnership(of kept: UIViewController) {
+        addChild(kept)
+        kept.view.removeFromSuperview()
+        kept.didMove(toParent: self)
+    }
+}
+
 /// The borrowing itself. SwiftUI parents the container to the
 /// cover and dismantles it as the cover goes; the kept screen
-/// is transferred into it on the way in and out of it, into the
-/// parking, in the dismantle — never dismantled, never
-/// parentless, its root never said again. An update does
-/// nothing at all: everything the screen follows, it follows
-/// live from inside.
+/// is transferred into it on the way in and out of it, into
+/// the graph owner, in the dismantle — never dismantled,
+/// never parentless, its root never said again. An update
+/// does nothing at all: everything the screen follows, it
+/// follows live from inside.
 private struct HomeBuiltInKeptScreen: UIViewControllerRepresentable {
     let id: String
     let root: HomeBuiltInScreenRoot
@@ -1023,6 +1038,6 @@ private struct HomeBuiltInKeptScreen: UIViewControllerRepresentable {
 
     static func dismantleUIViewController(_ container: HomeBuiltInContainerViewController,
                                           coordinator: Void) {
-        HomeBuiltInScreenKeepAlive.park(id: container.id, from: container)
+        HomeBuiltInScreenKeepAlive.transferToGraphOwner(id: container.id, from: container)
     }
 }

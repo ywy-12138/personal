@@ -95,6 +95,24 @@ CGFloat LCSplitRatio = 0.5;
     if ([self lc_pointInTopStrip:point]) {
         return self.topStripView;
     }
+    // The edge sensors next, under the chrome as they stand
+    // in the hierarchy and before the scene: each strip's
+    // own pointInside decides its ground, the left one's
+    // gate included, so a declined left edge falls through
+    // to the guest untouched and a claimed one is the
+    // strip's by construction, never the desktop's.
+    UIView *leftStrip = self.leftStrip;
+    if ([self lc_chromeViewCanTakeTouch:leftStrip]
+        && [leftStrip pointInside:[self convertPoint:point toView:leftStrip]
+                        withEvent:event]) {
+        return leftStrip;
+    }
+    UIView *rightStrip = self.rightStrip;
+    if ([self lc_chromeViewCanTakeTouch:rightStrip]
+        && [rightStrip pointInside:[self convertPoint:point toView:rightStrip]
+                         withEvent:event]) {
+        return rightStrip;
+    }
     UIView *hit = [super hitTest:point withEvent:event];
     // Nobody inside claimed it (the guest scene defers its
     // touches past host hit-testing): the window itself
@@ -418,7 +436,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // fell through to the app, which then shrank the controls
     // instead. Not clipped to the capsule's shape, so the
     // glass keeps whatever shadow it casts past its frame.
-    lightsView.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
+    lightsView.backgroundColor = LCChromeClaimColor();
     self.lightsView = lightsView;
     UIVisualEffect *lightsEffect;
     if (@available(iOS 26.0, *)) {
@@ -919,7 +937,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // below the strip are the app's, untouched. Full screen the
     // strip hides and the app has its whole top edge.
     UIView *topStrip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, LCWindowTopStripHeight)];
-    topStrip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
+    topStrip.backgroundColor = LCChromeClaimColor();
     topStrip.hidden = _isMaximized;
     // Begins on touch-down, as the resize handle's does:
     // a pan only begins once the finger travels, and a

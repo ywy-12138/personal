@@ -265,7 +265,7 @@ final class HomeBuiltInCardSession {
         // and the release sprang back to full screen.
         switcherPending = false
         lastHeldRect = nil
-        HomeAppSwitcher.builtInOnScreen.insert(id)
+        HomeAppSwitcher.noteBuiltInOnScreen(id: id)
         scheduleSettledCapture(attempt: 0)
     }
 
@@ -413,9 +413,6 @@ final class HomeBuiltInCardSession {
         // covers it. A draw that came back nothing keeps the card
         // already noted rather than blanking it.
         if let picture = capture() { noteCard(picture: picture) }
-        // No frozen backdrop, the guest's reason: a window
-        // snapshot is the model tree at full screen.
-        let frozen: UIView? = nil
         // Where the hand holds the shrunken screen, presentation
         // layers first and never the full-screen model, so the
         // front card starts there and travels into its place —
@@ -439,7 +436,7 @@ final class HomeBuiltInCardSession {
                  shownRect.origin.x, shownRect.origin.y, shownRect.width,
                  shownRect.height, driverScale, rectOrigin)
         switcherPending = true
-        guard HomeAppSwitcher.show(frontBuiltInID: id, frozenBackdrop: frozen,
+        guard HomeAppSwitcher.show(frontBuiltInID: id,
                                    sourceRect: sourceRect) else {
             switcherPending = false
             LCNavLog("[LCNav] built-in hold refused id=%@: switcher would not show", id)

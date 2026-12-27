@@ -27,15 +27,15 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, readonly) BOOL lc_isDead;
 /// A still picture of this window for the app switcher's card, or nil
 /// when there is none to show (the card draws the app's icon instead).
-/// On stage it is a fresh capture of the guest scene, the window's one
-/// cached zoom snapshot left exactly as it was — the switcher opening
-/// must not move what a close gesture will shrink. Out of sight it is
-/// that cached picture itself, or the genie's, lent rather than copied
-/// (a snapshot view has no copy): only while it stands in no hierarchy,
-/// and the borrower must put it back with the geometry, transform and
-/// opacity it was lent with, which the zoom's install and the genie's
-/// trip back out both read.
-- (nullable UIView *)lc_switcherSnapshotView;
+/// Taken, never lent: the caller owns the picture and never gives it
+/// back. On stage it is a fresh capture of the guest scene; out of
+/// sight the standing clone (or cached zoom/genie picture) is consumed
+/// here and cloned afresh by the next capture.
+- (nullable UIView *)lc_takeSwitcherPicture;
+/// Told once when a zoom presentation finishes (live window adopted
+/// and unhidden), then cleared. Set before the open; nil takes a
+/// standing handler back.
+@property(nonatomic, copy, nullable) void (^lc_onZoomPresentationFinished)(void);
 /// Opens a full-screen window through the system's zoom transition, growing
 /// out of `rect`: a snapshot of the window is presented by iOS itself, and the
 /// live window is shown the moment that entrance finishes.

@@ -252,15 +252,26 @@ enum HomeCrossPageClose {
 /// is only ever excused where it plainly cannot be the clone —
 /// no subviews, no layer contents, near-black, near full-size.
 ///
-/// Bounded whole: one display link re-hides on every frame (a
-/// copy the cancelled dismissal adds or unhides mid-spring
-/// never reaches the glass, the link running before the frame
-/// renders), and it dies six frames after the cover really
-/// leaves the window, at a hard two seconds whatever happens
-/// (the owners' settle polls take the cover down by ~1.5), or
-/// when a newer close supersedes it. No standing timer, no
-/// snapshot, no second blur; the per-frame work is one
-/// container's subview list for well under two seconds.
+/// Bounded whole, and event-driven: one pass at the start,
+/// then KVO stands where a display link used to sweep every
+/// frame — the window's and the stage's layer sublayers (a
+/// copy the cancelled dismissal stands beside or in the
+/// container), every held view's and its layer's hidden (a
+/// copy the system puts back on the glass), the cover's
+/// hidden and its layer's superlayer (the cover leaving).
+/// Any of them re-runs the one pass, in the same call stack
+/// that made the change, before the frame renders, so a copy
+/// added or unhidden mid-spring still never reaches the
+/// glass; the pass's own hiding is fenced by a re-entrancy
+/// guard, so it cannot answer itself. It dies the runloop
+/// after the cover really leaves the window — rechecked
+/// then, so a cover merely reparented within the runloop
+/// keeps its isolation — at a hard two seconds whatever
+/// happens (the owners' settle polls take the cover down by
+/// ~1.5), or when a newer close supersedes it. No standing
+/// timer beyond that one deadline, no snapshot, no second
+/// blur, and no per-frame work at all: between events, this
+/// costs nothing.
 ///
 /// Given back: only a recorded view still standing directly in
 /// the window and not the cover's branch — a view of ours the
@@ -269,7 +280,7 @@ enum HomeCrossPageClose {
 /// on the glass by the cleanup, and the cover's branch stays
 /// its owner's, hidden, exactly as the old close left it. New
 /// subviews are only ever taken while the old cover still
-/// stands in the window: once it is gone the link only re-hides
+/// stands in the window: once it is gone a pass only re-hides
 /// what it already holds, so a fresh cover presented straight
 /// after can never be caught by a dying isolation.
 final class HomeCrossPageCloneIsolation: NSObject {
@@ -280,9 +291,20 @@ final class HomeCrossPageCloneIsolation: NSObject {
     weak var picture: UIView?
     weak var container: UIView?
     var held: [(view: HeldView, wasHidden: Bool, isCoverBranch: Bool)] = []
-    var link: CADisplayLink?
+    /// The KVO standing in for the old per-frame sweep, held
+    /// strongly by object so removal always has a living object
+    /// to remove from, and only ever added to: a stage the
+    /// dismissal reparents away from keeps its observation
+    /// until the end, its firing a harmless extra pass, rather
+    /// than an observer being torn down inside its own callback.
+    var observations: [(object: NSObject, keyPaths: [String])] = []
+    var observedKeys: Set<String> = []
+    /// True inside a pass, so the pass's own hiding — KVO
+    /// delivered synchronously, in the setter — cannot
+    /// re-enter and answer itself.
+    var applying = false
+    var deadlineWork: DispatchWorkItem?
     var startedAt: CFTimeInterval = 0
-    var coverGoneFrames = 0
     var finished = false
     var onFinish: (() -> Void)?
 
@@ -295,34 +317,70 @@ final class HomeCrossPageCloneIsolation: NSObject {
 
     func begin() {
         startedAt = CACurrentMediaTime()
+        // The one pass first, the KVO it installs at its end
+        // standing only over what that pass already hid, so
+        // nothing of ours is ever the event that wakes it.
         applyPass()
         LCNavLog("[LCNav] cross-page isolation: container=%@ hid=%d views=%@",
                  container.map { NSStringFromClass(type(of: $0)) } ?? "none",
                  held.count,
                  held.compactMap { $0.view.view.map { NSStringFromClass(type(of: $0)) } }
                      .joined(separator: ","))
-        let standing = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        standing.add(to: .main, forMode: .common)
-        link = standing
+        let deadline = DispatchWorkItem { [weak self] in
+            self?.finish(reason: "deadline")
+        }
+        deadlineWork = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: deadline)
+        if cover?.window == nil { scheduleCoverGoneCheck() }
     }
 
-    @objc private func tick(_ link: CADisplayLink) {
+    /// The event KVO, and nothing else this object observes:
+    /// any callback is the hierarchy moving under the
+    /// isolation. One pass answers it, and a cover found out
+    /// of the window — by its superlayer changing, by the
+    /// stage's or window's sublayers losing its branch, or by
+    /// the cover simply being gone — is checked again next
+    /// runloop before the isolation is given up.
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?,
+                               change: [NSKeyValueChangeKey: Any]?,
+                               context: UnsafeMutableRawPointer?) {
+        guard keyPath != nil else {
+            super.observeValue(forKeyPath: keyPath, of: object, change: change, context: context)
+            return
+        }
         guard !finished else { return }
         applyPass()
-        if cover?.window == nil {
-            coverGoneFrames += 1
-            if coverGoneFrames >= 6 { finish(reason: "cover-gone"); return }
-        } else {
-            coverGoneFrames = 0
+        if cover?.window == nil { scheduleCoverGoneCheck() }
+    }
+
+    /// Ends the isolation once the cover has really left: the
+    /// check itself is the next runloop's, re-reading the
+    /// cover then, so a cover reparented within the runloop
+    /// that reported it gone is never mistaken for a teardown.
+    /// Held views stay hidden in the meantime and the cover's
+    /// branch is never restored either way, so nothing can
+    /// reach the glass in the gap.
+    func scheduleCoverGoneCheck() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.finished, self.cover?.window == nil else { return }
+            self.finish(reason: "cover-gone")
         }
-        if link.timestamp - startedAt > 2.0 { finish(reason: "deadline") }
     }
 
     func finish(reason: String) {
         guard !finished else { return }
         finished = true
-        link?.invalidate()
-        link = nil
+        deadlineWork?.cancel()
+        deadlineWork = nil
+        // The observations go before anything is given back, so
+        // a restore's own unhiding cannot wake a dying pass.
+        for observation in observations {
+            for keyPath in observation.keyPaths {
+                observation.object.removeObserver(self, forKeyPath: keyPath)
+            }
+        }
+        observations = []
+        observedKeys = []
         var restored = 0
         for entry in held where !entry.isCoverBranch {
             guard let view = entry.view.view, view.superview is UIWindow else { continue }
@@ -346,9 +404,19 @@ final class HomeCrossPageCloneIsolation: NSObject {
     /// presenter out of the window) the window itself is the
     /// container, its exempt views and our picture aside.
     func applyPass() {
+        guard !applying, !finished else { return }
+        applying = true
+        defer { applying = false }
         cover?.isHidden = true
         for entry in held { entry.view.view?.isHidden = true }
-        guard let cover, cover.window != nil, let window else { return }
+        guard let cover, cover.window != nil, let window else {
+            // Nothing new is taken once the cover has left, but
+            // what is already held keeps its watch until the
+            // end, so a copy put back in the last runloop is
+            // still answered.
+            refreshObservations()
+            return
+        }
         let root = window.rootViewController?.view
         func ancestors(of v: UIView) -> [UIView] {
             var out: [UIView] = []; var cur: UIView? = v
@@ -382,6 +450,42 @@ final class HomeCrossPageCloneIsolation: NSObject {
         // and anything of ours caught here stands directly in
         // the window, so the cleanup gives it back whole.
         if stage !== window { sweep(window, sparing: stage) }
+        refreshObservations()
+    }
+
+    /// Stands the KVO over everything a pass has just settled:
+    /// the window's and the stage's sublayers, where a copy
+    /// added beside or in the container announces itself; each
+    /// held view's and its layer's hidden, where the system
+    /// putting one back announces itself; the cover's hidden
+    /// and its layer's superlayer, where the cover leaving
+    /// announces itself. Called at the end of every pass, so a
+    /// stage reparented or a sibling newly taken is covered
+    /// from that pass on; already-standing observations are
+    /// left exactly as they are.
+    func refreshObservations() {
+        if let window { observe(window.layer, ["sublayers"]) }
+        if let container { observe(container.layer, ["sublayers"]) }
+        if let cover {
+            observe(cover, ["hidden"])
+            observe(cover.layer, ["hidden", "superlayer"])
+        }
+        for entry in held {
+            guard let view = entry.view.view else { continue }
+            observe(view, ["hidden"])
+            observe(view.layer, ["hidden"])
+        }
+    }
+
+    func observe(_ object: NSObject, _ keyPaths: [String]) {
+        var added: [String] = []
+        for keyPath in keyPaths {
+            let key = "\(ObjectIdentifier(object))|\(keyPath)"
+            guard observedKeys.insert(key).inserted else { continue }
+            object.addObserver(self, forKeyPath: keyPath, options: [], context: nil)
+            added.append(keyPath)
+        }
+        if !added.isEmpty { observations.append((object, added)) }
     }
 
     /// A plain dimming view and nothing that could be a picture

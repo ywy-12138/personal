@@ -467,7 +467,7 @@
     // Load-bearing tint, as on the capsule itself: the button's
     // whole hit frame must claim its touches over the guest,
     // not just the dot drawn in its middle.
-    button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
+    button.backgroundColor = LCChromeClaimColor();
     UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 6, 6)];
     dot.backgroundColor = color;
     dot.layer.cornerRadius = 3;

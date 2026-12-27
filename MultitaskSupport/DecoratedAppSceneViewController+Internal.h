@@ -14,6 +14,21 @@
 
 #include <notify.h>
 
+// The claim tints, defined once: the remote scene's
+// compositor/hit path hands no touch to a fully clear host
+// view over the guest scene (it goes to the guest process
+// past the window), so every strip, capsule, button and
+// handle there carries a non-clear tint. Two device-verified
+// values, neither lowered nor unified: edge sensors mid
+// grey 0.004 (LCEdgeSensorView.tint mirrors it in Swift,
+// which cannot see this header), window chrome white 0.01.
+static inline UIColor *LCEdgeClaimColor(void) {
+    return [UIColor colorWithWhite:0.5 alpha:0.004];
+}
+static inline UIColor *LCChromeClaimColor(void) {
+    return [UIColor colorWithWhite:1 alpha:0.01];
+}
+
 // The strip along the top of a window that drags it, as in
 // Ncontainer: a transparent view over the content's top edge — the
 // app shows through it and is told to keep it clear (see
@@ -270,6 +285,14 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// hierarchy it sits over the strip and under the capsule,
 /// and the routing below keeps exactly that order.
 @property(nonatomic, weak) UIView *tapOutsideScrim;
+/// The two edge sensor strips inside this window, above the
+/// guest scene and under the chrome, while a zoom
+/// presentation lives. Weak: the controller's zoomEdgeStrips
+/// owns both. Hit-testing below hands each strip its own
+/// ground -- the left strip's pointInside asks its gate, so
+/// a guest confirmed able to go back keeps its left edge.
+@property(nonatomic, weak) UIView *leftStrip;
+@property(nonatomic, weak) UIView *rightStrip;
 @end
 
 @interface LCTrafficLightButton : UIButton
@@ -469,6 +492,10 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// the finish waits for the gesture to settle instead of showing
 /// the live scene under the finger.
 @property(nonatomic) BOOL zoomFinishPending;
+/// lc_onZoomPresentationFinished is declared in the public
+/// header; lc_finishZoomPresentation calls it once, then
+/// clears it (a finish deferred under a close gesture
+/// tells it only when the finish itself runs).
 /// The transparent drag strip over the content's top edge.
 @property(nonatomic) UIView *topStripView;
 @property(nonatomic) UIGestureRecognizer *topStripGesture;

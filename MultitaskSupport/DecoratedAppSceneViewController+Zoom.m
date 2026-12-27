@@ -1,5 +1,12 @@
 #import "DecoratedAppSceneViewController+Internal.h"
 
+/// The one timed backstop a zoom presentation keeps: seconds
+/// after any real entrance, a presentation still standing
+/// means a report went missing whole (the cover's own
+/// signals -- appearance, coordinator completion, in-window
+/// for a live swap -- are the finish's ordinary doors).
+static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
+
 @implementation DecoratedAppSceneViewController (Zoom)
 
 #pragma mark - System zoom open / close (full screen)
@@ -257,60 +264,49 @@
     return snapshot;
 }
 
-/// The app switcher's picture of this window (see the header). The
-/// scene view alone, as lc_captureZoomSnapshot takes it, so no traffic
-/// lights, sensor strip or scrim can stand in the card; but a capture
-/// of its own, never written over the cache: the cache is what the
-/// next close gesture shrinks and what a reopen grows, and the
-/// switcher looking in is neither. Hidden, the guest cannot be
-/// pictured again (a snapshot of a hidden remote scene can come back
-/// blank), so the last picture taken stands in — the zoom's cache,
-/// which minimizeWindow now keeps for a small or split window too, or
-/// failing that the genie's flyer from the trip into the icon. A
-/// picture still in a hierarchy is never lent: the genie's mid-flight
-/// belongs to that trip, whose completion would take it out of the
-/// card, and the zoom's under a cover belongs to the cover. Nil is a
-/// perfectly good answer — a window never pictured, in picture in
-/// picture since launch, say — and the card shows the icon.
-- (UIView *)lc_switcherSnapshotView {
+/// The app switcher's picture of this window, taken: what
+/// comes back is the caller's own, consumed and never given
+/// back, so no borrower geometry is ever restored and no
+/// standing picture is lent twice. On stage it is a fresh
+/// capture of the guest scene, the window's cached pictures
+/// left exactly as they were -- the switcher looking in is
+/// neither a close nor a reopen. Out of sight the guest
+/// cannot be pictured again (a snapshot of a hidden remote
+/// scene can come back blank), so the switcher clone stands
+/// in, consumed here and cloned afresh by the next capture
+/// (`lc_captureZoomSnapshot` clones at every capture);
+/// failing that the zoom's cached picture, then the genie's
+/// flyer from the trip into the icon, each consumed the
+/// same way -- a later capture or trip makes the next one.
+/// Nil is a perfectly good answer -- a window never
+/// pictured, in picture in picture since launch, say -- and
+/// the card shows the icon.
+- (UIView *)lc_takeSwitcherPicture {
     UIView *scene = self.appSceneVC.view;
     if (scene && !self.view.hidden && self.view.alpha >= 0.1 && !scene.hidden
         && scene.bounds.size.width >= 8 && scene.bounds.size.height >= 8) {
         UIView *snapshot = [scene snapshotViewAfterScreenUpdates:NO];
         if (snapshot.bounds.size.width >= 8 && snapshot.bounds.size.height >= 8) {
             snapshot.autoresizingMask = UIViewAutoresizingNone;
-            self.lc_switcherPictureView = snapshot;
             return snapshot;
         }
-        // Nothing fresh worth showing: the last picture below, if it
-        // can be lent, beats an empty card.
+        // Nothing fresh worth showing: the standing picture
+        // below beats an empty card.
     }
     UIView *own = self.lc_switcherPictureView;
-    if (own && own.bounds.size.width >= 8 && own.bounds.size.height >= 8 && !own.window) {
+    if (own && own.bounds.size.width >= 8 && own.bounds.size.height >= 8) {
+        self.lc_switcherPictureView = nil;
         return own;
     }
     UIView *cached = self.lastZoomSnapshotView;
     if (cached && cached.bounds.size.width >= 8 && cached.bounds.size.height >= 8) {
-        // In a hierarchy is the ordinary case, not a refusal: the
-        // zoom installs this very picture in its cover and the
-        // cover is torn down around it, so every window that ever
-        // went home by an edge kept its picture in a dead cover's
-        // view — and refusing it here is why the card behind the
-        // front one stood blank on device. Off the glass, it is
-        // lent whole; the next open installs it afresh
-        // (updateSnapshot puts a picture with no superview back).
-        // On the glass it belongs to a cover standing, so a copy
-        // goes to the card and the cover keeps its own.
-        if (cached.window) {
-            UIView *copy = [cached snapshotViewAfterScreenUpdates:NO];
-            if (copy.bounds.size.width >= 8 && copy.bounds.size.height >= 8) return copy;
-        } else {
-            return cached;
-        }
+        self.lastZoomSnapshotView = nil;
+        return cached;
     }
     UIView *genie = self.lc_geniePicture;
     if (genie && !genie.superview
         && genie.bounds.size.width >= 8 && genie.bounds.size.height >= 8) {
+        self.lc_geniePicture = nil;
         return genie;
     }
     LCNavLogF(@"[LCNav] switcher picture MISSING uuid=%@ cached=%@ genie=%@",
@@ -334,6 +330,10 @@
         [self.view addSubview:strip];
     }
     self.zoomEdgeStrips = strips;
+    if ([self.view isKindOfClass:LCWindowView.class]) {
+        ((LCWindowView *)self.view).leftStrip = strips.firstObject;
+        ((LCWindowView *)self.view).rightStrip = strips.lastObject;
+    }
     [self lc_layoutZoomEdgeStrips];
     if (self.tapOutsideScrim) [self.view bringSubviewToFront:self.tapOutsideScrim];
     [self.view bringSubviewToFront:self.lightsView];
@@ -357,6 +357,10 @@
         [strip removeFromSuperview];
     }
     self.zoomEdgeStrips = nil;
+    if ([self.view isKindOfClass:LCWindowView.class]) {
+        ((LCWindowView *)self.view).leftStrip = nil;
+        ((LCWindowView *)self.view).rightStrip = nil;
+    }
 }
 
 /// The live window's own parts back on: scene, background, controls. The
@@ -385,9 +389,9 @@
         self.appSceneVC.delegate = self;
         self.appSceneVC.view.hidden = NO;
     }
-    // The live scene is what shows now; the full-screen picture under it
-    // leaves the render tree until a close capture shows it again.
-    [self.zoomSnapshotVC setSnapshotHidden:YES];
+    // The picture stays resident under the live window, whose
+    // opaque background covers it whole: hiding and unhiding
+    // it round every swap was render-tree change for nothing.
     // The strips' faint tint back with the live window (clear while the
     // system scaled the cover). Every return passes here — spring-back,
     // entrance, cleanup — and a nil controller simply has no strips.
@@ -666,6 +670,12 @@
     // cover by them from viewWillAppear on, and its gate is shut until
     // the cover settles.
     BOOL liveSwap = !animated && !self.view.hidden;
+    // A live swap's finish is the cover reaching a window,
+    // said by the cover itself (its probe, a runloop on, in
+    // parallel with the appearance report and the
+    // coordinator's completion, once-only there) -- no
+    // half-second insurance timer behind it any more.
+    vc.finishWhenInWindow = liveSwap;
     LCNavLogF(@"[LCNav] zoom open animated=%@ liveSwap=%@", animated ? @"yes" : @"no", liveSwap ? @"yes" : @"no");
     // Before anything that can earn a background diff — hiding,
     // adopting into a controller in no window yet, the cover taking
@@ -696,23 +706,6 @@
         [self lc_scheduleSceneForegroundHoldReleaseAfter:0.5];
         return;
     }
-    if (liveSwap) {
-        // The live window is waiting under (or, full-screen cover up,
-        // out of the window behind) a still picture, so its finish must
-        // not wait on a three-second timeout if only the appearance
-        // report went missing: half a second on, a cover in the window
-        // still presenting is finished here. lc_finishZoomPresentation
-        // is once-only, so a real report landing first makes this a
-        // no-op, and a cover not in the window is the timeout's below.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            typeof(self) strongSelf = weakSelf;
-            LCZoomSnapshotViewController *presented = weakVC;
-            if (!strongSelf || !presented || strongSelf.zoomSnapshotVC != presented || !strongSelf.zoomPresenting) return;
-            if (!presented.view.window) return;
-            LCNavLogF(@"[LCNav] live swap finish insurance fired");
-            [strongSelf lc_finishZoomPresentation:presented];
-        });
-    }
     // A presentation whose completion never lands must not wedge this
     // window: `zoomPresenting` stuck on refuses every later open, which
     // on device is an icon that takes tap after tap and does nothing.
@@ -720,7 +713,7 @@
     // picture never reached a window — tear it down and simply show the
     // window, as every other unsound presentation here does — or it is
     // up and only the completion went missing, so finish the open.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LCZoomPresentationWatchdogDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         typeof(self) strongSelf = weakSelf;
         LCZoomSnapshotViewController *presented = weakVC;
         if (!strongSelf || !presented || strongSelf.zoomSnapshotVC != presented || !strongSelf.zoomPresenting) return;
@@ -783,6 +776,18 @@
     // The window stands full screen and live; the foreground hold
     // covers the hosting controller's last word on the move, then goes.
     [self lc_scheduleSceneForegroundHoldReleaseAfter:0.5];
+    // Whoever waited on this finish -- the switcher's grown
+    // card above all -- is told now the live window stands,
+    // and the handler is cleared behind the call (only where
+    // it is still the one that ran: a handler that stood a
+    // successor up inside its own call keeps it).
+    void (^presentationFinished)(void) = self.lc_onZoomPresentationFinished;
+    if (presentationFinished) {
+        presentationFinished();
+        if (self.lc_onZoomPresentationFinished == presentationFinished) {
+            self.lc_onZoomPresentationFinished = nil;
+        }
+    }
     // Prewarm, a beat on, with no finger anywhere: the remote-scene
     // snapshot taken and installed hidden at the back, the pan cache
     // and pinch targets asked for again. The first swipe after

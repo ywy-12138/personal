@@ -49,6 +49,12 @@ final class LCEdgeSensorView: UIView {
     /// lower: a strip a hair more visible is a cosmetic fault, a
     /// strip that stops claiming is dead edges, and that trade was
     /// already made once and lost.
+    /// The same value LCEdgeClaimColor defines in
+    /// DecoratedAppSceneViewController+Internal.h, where the
+    /// remote-scene compositor's non-clear requirement and
+    /// the chrome's separate 0.01 are written down; this file
+    /// has no sight of that internal header, so the value is
+    /// mirrored here bit-for-bit and moves only with it.
     /// During the close interaction itself the tint goes fully clear
     /// (see `setStripTintVisible`) — a background-colour change never
     /// cancels a touch; only hidden / alpha < 0.01 / interaction off do.
@@ -60,7 +66,7 @@ final class LCEdgeSensorView: UIView {
     init(side: LCEdgeSide) {
         self.side = side
         super.init(frame: .zero)
-        // The same faintest tint the drag strip carries, and nothing else:
+        // The edge claim tint, and nothing else:
         // a fully clear view does not claim touches over the guest scene in
         // this window stack. A stretched near-clear `layer.contents` pixel
         // was added here on a touch-deferring theory and was plainly

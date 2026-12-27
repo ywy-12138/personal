@@ -97,55 +97,16 @@ extension HomeNativeZoomMirror {
 
     /// 捏合关闭驱动：实际类名是私有的 `_UITransformGestureRecognizer`，
     /// target 是 `_UIPinchDismissSubInteraction`、selector 是 `handlePinch:`。
+    /// The four passes themselves live in `SystemZoomDismissal.locate`,
+    /// verbatim; only which tiers the loose passes may walk is this
+    /// mirror's to say.
     func findPinchDismiss(in window: UIWindow) -> UIGestureRecognizer? {
-        let tier = recognizerTierProvider(in: window)
-        // Memoised for the scan: four passes ask every recognizer its
-        // names, and each answer is ivar reflection — once each is enough.
-        var namesCache: [ObjectIdentifier: (className: String, pairs: [(selector: String, targetClass: String)])] = [:]
-        func names(_ recognizer: UIGestureRecognizer) -> (className: String, pairs: [(selector: String, targetClass: String)]) {
-            if let cached = namesCache[ObjectIdentifier(recognizer)] { return cached }
-            let found = (NSStringFromClass(type(of: recognizer)).lowercased(),
-                         Self.targetPairs(of: recognizer).map {
-                             (NSStringFromSelector($0.action).lowercased(),
-                              NSStringFromClass(type(of: $0.target)).lowercased())
-                         })
-            namesCache[ObjectIdentifier(recognizer)] = found
-            return found
-        }
-        // Exact passes first, then the baseline's loose passes restored
-        // verbatim — narrowing this to exact-only is one of the changes
-        // that left the guest's edges with no follow-finger at all on
-        // device, and the baseline scan is the one Settings was accepted
-        // with. Every pass walks the tiers nearest-first, and every hit is
-        // logged whole, so a device log says exactly what was copied and
-        // from where if a bystander ever wins.
-        func firstMatch(pass: String, tiers: ClosedRange<Int> = 0...2,
-                        where matches: (UIGestureRecognizer) -> Bool) -> UIGestureRecognizer? {
-            for index in tiers {
-                for recognizer in tier(index) where matches(recognizer) {
-                    let found = names(recognizer)
-                    LCNavLog("[LCNav] pinch scan hit pass=%@ tier=%d class=%@ targets=%@ view=%@ enabled=%@",
-                          pass, index, NSStringFromClass(type(of: recognizer)),
-                          found.pairs.map { "\($0.targetClass).\($0.selector)" }.joined(separator: ","),
-                          recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil",
-                          recognizer.isEnabled ? "yes" : "no")
-                    return recognizer
-                }
-            }
-            return nil
-        }
-        if let hit = firstMatch(pass: "exact-target", where: {
-            names($0).pairs.contains(where: { $0.targetClass.contains("pinchdismiss") })
-        }) { return hit }
-        if let hit = firstMatch(pass: "exact-selector", where: {
-            names($0).pairs.contains(where: { $0.selector.contains("handlepinch") && $0.targetClass.contains("dismiss") })
-        }) { return hit }
         // The loose passes only once the presentation has settled (always
         // true for Settings, whose gate never closes): run during a guest
         // entrance, before the system has installed its dismissal at all,
         // they could only copy a bystander — and copying anything marks
-        // this installed and stops every later scan. The retries run for
-        // seconds past the entrance and every edge touch scans again, so
+        // this installed and stops every later scan. Settled, the
+        // transition's end and every edge touch scan again, so
         // nothing is lost by waiting for the real thing to exist.
         // Guest only: Settings has no settled report and keeps the
         // loose passes from the start, as accepted. A guest entrance
@@ -158,45 +119,30 @@ extension HomeNativeZoomMirror {
         // bystander this gate existed for still cannot be copied.
         let looseTiers: ClosedRange<Int> =
             (strips.isEmpty || presentationHasSettled) ? 0...2 : 0...0
-        // Baseline, word for word: any pair whose selector names a pinch,
-        // whose target is the pinch dismissal, or whose recognizer is the
-        // private transform recognizer.
-        if let hit = firstMatch(pass: "baseline-loose", tiers: looseTiers, where: { recognizer in
-            let found = names(recognizer)
-            return found.pairs.contains { pair in
-                pair.selector.contains("pinch")
-                    || pair.targetClass.contains("pinchdismiss")
-                    || found.className.contains("transformgesturerecognizer")
-            }
-        }) { return hit }
-        if let hit = firstMatch(pass: "baseline-pinch", tiers: looseTiers, where: {
-            $0 is UIPinchGestureRecognizer && !names($0).pairs.isEmpty
-        }) { return hit }
-        LCNavLog("[LCNav] pinch scan: nothing among %d recognizers",
-              (0...2).reduce(0) { $0 + tier($1).count })
-        return nil
+        return SystemZoomDismissal.locate(
+            tier: recognizerTierProvider(in: window), looseTiers: looseTiers)
     }
 
     /// 原生左缘关闭 pan：`_UIParallaxTransitionPanGestureRecognizer` → `_UIEdgePanDismissSubInteraction.handlePan:`。
     /// Settings/Sources only, baseline verbatim — the guest's exact rule is
-    /// `disableNativeZoomEdgePans` below, and says why this one never
-    /// switched the system pan off through a cover.
+    /// `bindZoomEdgePans` below, and says why this one never
+    /// bound the system pan through a cover.
     static func findNativeLeftEdgePan(in window: UIWindow) -> UIGestureRecognizer? {
         for recognizer in allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
             // The nc dock's own window-level edge pans are bare
             // UIScreenEdgePanGestureRecognizers on the key window, so they
             // come first in this walk: without this skip the bare rule
-            // below would switch the dock's left swipe off and leave the
+            // below would bind the dock's left swipe and leave the
             // system's pan driving Settings alongside our driver.
-            if targetPairs(of: recognizer).contains(where: {
+            if SystemZoomDismissal.targets(of: recognizer).contains(where: {
                 NSStringFromClass(type(of: $0.target)).contains("MultitaskDockManager")
             }) { continue }
             if let edge = recognizer as? UIScreenEdgePanGestureRecognizer,
                edge.edges.contains(.left),
-               !targetPairs(of: edge).isEmpty {
+               !SystemZoomDismissal.targets(of: edge).isEmpty {
                 return edge
             }
-            let pairs = targetPairs(of: recognizer)
+            let pairs = SystemZoomDismissal.targets(of: recognizer)
             let className = NSStringFromClass(type(of: recognizer)).lowercased()
             let matches = pairs.contains { pair in
                 let selector = NSStringFromSelector(pair.action).lowercased()
@@ -209,37 +155,63 @@ extension HomeNativeZoomMirror {
         return nil
     }
 
-    static func disableNativeLeftEdgePans(in window: UIWindow) {
-        if let pan = findNativeLeftEdgePan(in: window) {
-            if pan.isEnabled { pan.isEnabled = false }
-        }
+    /// Settings/Sources: the system's left-edge pan waits for
+    /// our driver to fail instead of being switched off — public
+    /// arbitration, so a system re-enable cannot undo it. The
+    /// driver holds every touch it claimed (begun, or still
+    /// possible) and ignores one it did not; its one failure is
+    /// `abandonBeforeDriving` — a second finger, or the system
+    /// pinch already driving — which frees the pan mid-touch,
+    /// the one case disabling never had. Bound once, weak-recorded;
+    /// asked again at every left touch-down in case the system
+    /// installed its pan late, or replaced it.
+    func bindNativeLeftEdgePans(in window: UIWindow) {
+        guard let driver,
+              let pan = Self.findNativeLeftEdgePan(in: window),
+              !boundSystemPans.contains(pan) else { return }
+        boundSystemPans.add(pan)
+        pan.require(toFail: driver)
+        LCNavLog("[LCNav] native left edge pan bound to driver class=%@ view=%@",
+              NSStringFromClass(type(of: pan)),
+              pan.view.map { NSStringFromClass(type(of: $0)) } ?? "nil")
     }
 
     /// Guest path only: the system's zoom dismissal pans, all of them,
     /// exactly matched — `_UIParallaxTransitionPanGestureRecognizer` by
     /// class, or a target naming `_UIEdgePanDismissSubInteraction`, and
     /// now the third dismissal gesture the zoom installs, the content
-    /// swipe / swipe-down, which nothing here had ever suppressed.
+    /// swipe / swipe-down, which nothing here had ever bound.
     /// That asymmetry is the left edge's: our synthetic pinch is a
     /// continuous mirror of the right, but the driver waits 45ms
     /// before it begins and the delegate allows simultaneous
     /// recognition, so a content swipe left enabled takes a leftward-
     /// starting finger first and drives the same cover its own way —
     /// on device, off to the top-left. Pans only, still: the original
-    /// pinch stays enabled, as it does for Settings, and the delegate
-    /// is not turned to false, which would let a bystander cancel the
-    /// edge swipe instead.
+    /// pinch stays enabled and unbound, as it does for Settings.
+    /// Bound, not switched off: each matched pan is told to wait
+    /// for our driver to fail (`require(toFail:)`), public
+    /// arbitration a system re-enable cannot undo — the driver
+    /// holds every touch it claimed and ignores one it did not,
+    /// so a bound pan cannot take an edge touch the driver holds
+    /// (its one failure, `abandonBeforeDriving`, frees the pan
+    /// mid-touch; see `bindNativeLeftEdgePans`), and the
+    /// delegate's simultaneous answer for it is no besides.
     ///
     /// The old finder returned the *first* match and tried a bare
     /// `UIScreenEdgePanGestureRecognizer` before the exact rule, with no
     /// `isEnabled` filter: through the cover the desktop is still in the
     /// window, its navigation pop is exactly such a bare left edge pan and
     /// comes first in the walk, so the system's own parallax pan was never
-    /// the one switched off — a left swipe just after opening was the
+    /// the one dealt with — a left swipe just after opening was the
     /// system pan and our driver driving the same cover at once. No bare
     /// rule here, so no navigation pop, the desktop's included, can match.
-    /// Returns every pan it matched, enabled or not, so the caller can
-    /// cache them and never scan for them again.
+    /// Matching rules unchanged from the disabling days; only the
+    /// dealing-with changed. A pan already bound is skipped whole
+    /// — no second requirement, no ivar reflection — so asking
+    /// again at every signal (install, settled, prewarm, touch)
+    /// costs the ancestor walk alone once the pans are known, and
+    /// a pan the system installs late, or replaces, is bound at
+    /// the next ask.
     /// Ancestor chain only — the presented view up to the window, where
     /// the system hangs this cover's dismissal. The old walk crossed
     /// every window and the whole desktop under the cover, so the
@@ -249,29 +221,33 @@ extension HomeNativeZoomMirror {
     /// lives on the navigation view, a sibling under the cover, never
     /// an ancestor) and no other window's anything, so a target that
     /// names a dismissal and not the pinch is this cover's, whatever
-    /// this system calls it. Every full scan logs its whole matched
-    /// list, already-disabled included: "nothing was disabled" and
-    /// "it was already off" used to read exactly alike in a log.
-    @discardableResult
-    func disableNativeZoomEdgePans() -> [UIGestureRecognizer] {
+    /// this system calls it. Only a scan that binds something new
+    /// logs, and logs exactly what it bound: this runs at touch-down
+    /// too, where a log-file write per swipe was its own stall.
+    func bindZoomEdgePans() {
+        guard let driver else { return }
         let ancestors = ancestorRecognizers()
         let matched = ancestors.filter {
-            !($0 is EdgePinchDismissDriver) && Self.isNativeZoomDismissPan($0)
+            !($0 is EdgePinchDismissDriver)
+                && !boundSystemPans.contains($0)
+                && Self.isNativeZoomDismissPan($0)
         }
+        guard !matched.isEmpty else { return }
         let entries = matched.map { recognizer in
-            let targets = Self.targetPairs(of: recognizer)
+            let targets = SystemZoomDismissal.targets(of: recognizer)
                 .map { "\(NSStringFromClass(type(of: $0.target))).\(NSStringFromSelector($0.action))" }
                 .joined(separator: ",")
             return "\(NSStringFromClass(type(of: recognizer)))"
                 + "[on=\(recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil")"
-                + " wasEnabled=\(recognizer.isEnabled)"
+                + " enabled=\(recognizer.isEnabled)"
                 + " targets=\(targets.isEmpty ? "none" : targets)]"
         }
-        LCNavLog("[LCNav] zoom pan full scan ancestors=%d matched=%d: %@",
-                 ancestors.count, matched.count,
-                 entries.isEmpty ? "none" : entries.joined(separator: " | "))
-        for recognizer in matched { recognizer.isEnabled = false }
-        return matched
+        LCNavLog("[LCNav] zoom pans bound to driver ancestors=%d newlyBound=%d: %@",
+                 ancestors.count, matched.count, entries.joined(separator: " | "))
+        for recognizer in matched {
+            boundSystemPans.add(recognizer)
+            recognizer.require(toFail: driver)
+        }
     }
 
     static func isNativeZoomDismissPan(_ recognizer: UIGestureRecognizer) -> Bool {
@@ -287,7 +263,7 @@ extension HomeNativeZoomMirror {
             || className.contains("pinch") || className.contains("transformgesture") {
             return false
         }
-        return targetPairs(of: recognizer).contains {
+        return SystemZoomDismissal.targets(of: recognizer).contains {
             let target = NSStringFromClass(type(of: $0.target)).lowercased()
             if target.contains("edgepandismiss") || target.contains("swipedismiss")
                 || target.contains("contentpan") {
@@ -296,33 +272,9 @@ extension HomeNativeZoomMirror {
             // Fallback, safe only because the caller walks the ancestor
             // chain alone: any other dismissal target this system
             // hangs over the cover, the pinch's excepted. A renamed
-            // private interaction is then still suppressed instead of
+            // private interaction is then still bound instead of
             // driving the cover alongside our driver.
             return target.contains("dismiss") && !target.contains("pinch")
-        }
-    }
-
-    func scheduleLeftPanSuppression(in window: UIWindow) {
-        leftPanSuppression.forEach { $0.cancel() }
-        leftPanSuppression.removeAll()
-        for delay in [0.15, 0.4, 0.8, 1.3, 2.0, 3.0, 4.5] {
-            var work: DispatchWorkItem?
-            work = DispatchWorkItem { [weak self, weak window] in
-                guard let self, let window else { return }
-                if let work { self.leftPanSuppression.removeAll { $0 === work } }
-                if self.strips.isEmpty {
-                    Self.disableNativeLeftEdgePans(in: window)
-                } else {
-                    // Cached once known, so the timed suppressions that
-                    // land inside a swipe just after opening no longer
-                    // walk every window on the main thread mid-gesture.
-                    self.suppressZoomEdgePans(in: window)
-                }
-            }
-            if let work {
-                leftPanSuppression.append(work)
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-            }
         }
     }
 
@@ -371,14 +323,91 @@ extension HomeNativeZoomMirror {
         return depth
     }
 
-    // MARK: target/action 读取
+}
 
+/// 系统 zoom 关闭交互的适配层：私有 ivar 读取只许出现在这里。
+/// 外面只见两个入口——`locate` 找捏合关闭识别器（四级匹配原样，
+/// 收窄是功能变更），`targets(of:)` 读一个识别器的 target/action
+/// 供拷贝与匹配规则用。私有类名、ivar 名若随系统改名，改这一处。
+@MainActor
+enum SystemZoomDismissal {
     struct TargetAction {
         let target: AnyObject
         let action: Selector
     }
 
-    static func targetPairs(of gesture: UIGestureRecognizer) -> [TargetAction] {
+    /// 一个识别器的 target/action，读自私有 `_targets`。
+    static func targets(of recognizer: UIGestureRecognizer) -> [TargetAction] {
+        targetPairs(of: recognizer)
+    }
+
+    /// 捏合关闭驱动：实际类名是私有的 `_UITransformGestureRecognizer`，
+    /// target 是 `_UIPinchDismissSubInteraction`、selector 是 `handlePinch:`。
+    static func locate(tier: (Int) -> [UIGestureRecognizer],
+                       looseTiers: ClosedRange<Int>) -> UIGestureRecognizer? {
+        // Memoised for the scan: four passes ask every recognizer its
+        // names, and each answer is ivar reflection — once each is enough.
+        var namesCache: [ObjectIdentifier: (className: String, pairs: [(selector: String, targetClass: String)])] = [:]
+        func names(_ recognizer: UIGestureRecognizer) -> (className: String, pairs: [(selector: String, targetClass: String)]) {
+            if let cached = namesCache[ObjectIdentifier(recognizer)] { return cached }
+            let found = (NSStringFromClass(type(of: recognizer)).lowercased(),
+                         targetPairs(of: recognizer).map {
+                             (NSStringFromSelector($0.action).lowercased(),
+                              NSStringFromClass(type(of: $0.target)).lowercased())
+                         })
+            namesCache[ObjectIdentifier(recognizer)] = found
+            return found
+        }
+        // Exact passes first, then the baseline's loose passes restored
+        // verbatim — narrowing this to exact-only is one of the changes
+        // that left the guest's edges with no follow-finger at all on
+        // device, and the baseline scan is the one Settings was accepted
+        // with. Every pass walks the tiers nearest-first, and every hit is
+        // logged whole, so a device log says exactly what was copied and
+        // from where if a bystander ever wins.
+        func firstMatch(pass: String, tiers: ClosedRange<Int> = 0...2,
+                        where matches: (UIGestureRecognizer) -> Bool) -> UIGestureRecognizer? {
+            for index in tiers {
+                for recognizer in tier(index) where matches(recognizer) {
+                    let found = names(recognizer)
+                    LCNavLog("[LCNav] pinch scan hit pass=%@ tier=%d class=%@ targets=%@ view=%@ enabled=%@",
+                          pass, index, NSStringFromClass(type(of: recognizer)),
+                          found.pairs.map { "\($0.targetClass).\($0.selector)" }.joined(separator: ","),
+                          recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil",
+                          recognizer.isEnabled ? "yes" : "no")
+                    return recognizer
+                }
+            }
+            return nil
+        }
+        if let hit = firstMatch(pass: "exact-target", where: {
+            names($0).pairs.contains(where: { $0.targetClass.contains("pinchdismiss") })
+        }) { return hit }
+        if let hit = firstMatch(pass: "exact-selector", where: {
+            names($0).pairs.contains(where: { $0.selector.contains("handlepinch") && $0.targetClass.contains("dismiss") })
+        }) { return hit }
+        // Baseline, word for word: any pair whose selector names a pinch,
+        // whose target is the pinch dismissal, or whose recognizer is the
+        // private transform recognizer.
+        if let hit = firstMatch(pass: "baseline-loose", tiers: looseTiers, where: { recognizer in
+            let found = names(recognizer)
+            return found.pairs.contains { pair in
+                pair.selector.contains("pinch")
+                    || pair.targetClass.contains("pinchdismiss")
+                    || found.className.contains("transformgesturerecognizer")
+            }
+        }) { return hit }
+        if let hit = firstMatch(pass: "baseline-pinch", tiers: looseTiers, where: {
+            $0 is UIPinchGestureRecognizer && !names($0).pairs.isEmpty
+        }) { return hit }
+        LCNavLog("[LCNav] pinch scan: nothing among %d recognizers",
+              (0...2).reduce(0) { $0 + tier($1).count })
+        return nil
+    }
+
+    // MARK: 私有 ivar 读取（本类型私有实现）
+
+    private static func targetPairs(of gesture: UIGestureRecognizer) -> [TargetAction] {
         guard let rawTargets = objectIvar(gesture, named: "_targets") as? [AnyObject] else {
             return []
         }
@@ -391,7 +420,7 @@ extension HomeNativeZoomMirror {
         return result
     }
 
-    static func objectIvar(_ object: AnyObject, named name: String) -> AnyObject? {
+    private static func objectIvar(_ object: AnyObject, named name: String) -> AnyObject? {
         var cls: AnyClass? = object_getClass(object)
         while let current = cls {
             if let ivar = class_getInstanceVariable(current, name) {
@@ -402,7 +431,7 @@ extension HomeNativeZoomMirror {
         return nil
     }
 
-    static func selectorIvar(_ object: AnyObject, named name: String) -> Selector? {
+    private static func selectorIvar(_ object: AnyObject, named name: String) -> Selector? {
         var cls: AnyClass? = object_getClass(object)
         while let current = cls {
             if let ivar = class_getInstanceVariable(current, name) {

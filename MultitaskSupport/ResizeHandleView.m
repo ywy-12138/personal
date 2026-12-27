@@ -5,6 +5,7 @@
 //  Created by Duy Tran on 2/6/25.
 //
 #import "ResizeHandleView.h"
+#import "DecoratedAppSceneViewController+Internal.h"
 #include <dlfcn.h>
 
 /// The arc's width where it's drawn without the Home indicator's material.
@@ -104,7 +105,7 @@ static const CGFloat ResizeHandleWindowCornerRadius = 28.0;
     // grabbed where the arc itself is drawn. The tint makes
     // the whole square the grab area; at 1% white it does not
     // show over the guest.
-    self.backgroundColor = [UIColor colorWithWhite:1 alpha:0.01];
+    self.backgroundColor = LCChromeClaimColor();
     Class pillClass = ResizeGrabberPillClass();
     if (pillClass) {
         id settings = [NSClassFromString(@"MTLumaDodgePillSettings") sharedInstance];

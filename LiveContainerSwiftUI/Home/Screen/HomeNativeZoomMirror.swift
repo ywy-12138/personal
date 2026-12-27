@@ -92,31 +92,14 @@ final class HomeNativeZoomMirror {
     var diagnosticLabel = "settings" {
         didSet { driver?.diagnosticLabel = diagnosticLabel }
     }
-    /// The system's zoom edge pans, once a scan has found them: every
-    /// later suppression (each touch, the timed ones after opening) is
-    /// then just re-disabling these, never another whole-window walk
-    /// with ivar reflection on the main thread mid-gesture. Weak, and
-    /// per mirror — one cover's pans die with its presentation and can
-    /// never stand in for the next cover's.
-    let cachedZoomPans = NSHashTable<UIGestureRecognizer>.weakObjects()
-    /// A pan scan has run since the presentation settled. Until then the
-    /// cache is not trusted: a scan during the entrance can match only
-    /// part of what the system eventually installs (the real edge pan
-    /// lands with the dismissal interaction, after the zoom), and
-    /// serving that partial cache forever left the system's own left
-    /// pan enabled to drive the cover alongside our driver on the first
-    /// swipe after opening — the picture ran off to the top-left once,
-    /// then behaved. Cleared with the cache in `remove`.
-    var panScanSettled = false
-    /// When the last full pan scan ran, and whether a finger has landed
-    /// on this cover yet. Settled used to mean trusted forever, and it
-    /// was settled by a scan taken before the window was even adopted
-    /// into the cover — a nonempty cache of whatever existed then, and
-    /// the dismissal the adoption provoked never looked for again. A
-    /// touch now forces a full scan on this cover's first finger, and
-    /// again whenever the last one is more than a second old; the
-    /// timed suppressions between touches still ride the cache.
-    var lastFullPanScanAt: TimeInterval = 0
+    /// The system's zoom dismissal pans already bound to the
+    /// driver with `require(toFail:)` (see `bindZoomEdgePans` /
+    /// `bindNativeLeftEdgePans`): weak, and per mirror — one
+    /// cover's pans die with its presentation and can never stand
+    /// in for the next cover's. The same table is handed to the
+    /// gesture delegate, whose simultaneous answer for a bound
+    /// pan is always no.
+    let boundSystemPans = NSHashTable<UIGestureRecognizer>.weakObjects()
     var didLogSettledRecognizers = false
 
     /// The strips' tint off while the system scales the cover (they are
@@ -125,53 +108,6 @@ final class HomeNativeZoomMirror {
     /// is untouched.
     func setStripTintVisible(_ visible: Bool) {
         for strip in strips { strip.backgroundColor = visible ? LCEdgeSensorView.tint : .clear }
-    }
-
-    /// Guest edge-pan suppression through the cache: a full scan only
-    /// until the pans are known, re-disabling the known ones after that
-    /// (the system may re-enable them; that costs microseconds here) —
-    /// unless the caller forces one, as a touch does (see
-    /// `lastFullPanScanAt`).
-    func suppressZoomEdgePans(in window: UIWindow, forceFullScan: Bool = false) {
-        let known = cachedZoomPans.allObjects
-        if !forceFullScan, panScanSettled, !known.isEmpty {
-            for pan in known { pan.isEnabled = false }
-            return
-        }
-        for pan in disableNativeZoomEdgePans() { cachedZoomPans.add(pan) }
-        // Whatever the cache already held stays off too, matched this
-        // time or not.
-        for pan in known { pan.isEnabled = false }
-        lastFullPanScanAt = CFAbsoluteTimeGetCurrent()
-        // Only a scan taken once the presentation has settled *and*
-        // the live window adopted into the cover may stand for later
-        // ones (see `panScanSettled`). The snapshot controller's one
-        // child is that window, so a childless cover is a hierarchy
-        // the system has not finished building its dismissal over.
-        if strips.isEmpty || (presentationHasSettled && presentedController?.children.isEmpty == false) {
-            panScanSettled = true
-        }
-    }
-
-    /// A finger on a strip: the known pans back off, and nothing
-    /// more. A forced full scan used to run here — first touch, and
-    /// any touch a second after the last scan, which is the normal
-    /// swipe — stalling the main thread at touch-down so the first
-    /// moved frames arrived coalesced into one jump the dismissal
-    /// then anchored on. The cache is settled only over the finished
-    /// hierarchy (see `suppressZoomEdgePans`), and an empty or
-    /// unsettled cache still scans in full below, so no cover loses
-    /// its one real scan; a known one is just re-disabled.
-    func suppressZoomEdgePansAtTouch(in window: UIWindow) {
-        // No first-touch recognizer log here any more: it was the one
-        // piece of work only the first swipe after opening ever paid
-        // — ivar reflection over every ancestor recognizer and a
-        // log-file open/write/close inside `touchesBegan`, stalling
-        // the main thread at touch-down so the first moved events
-        // arrived coalesced. The settled log says the same thing,
-        // taken before any finger. First and later touches now run
-        // exactly the same code.
-        suppressZoomEdgePans(in: window)
     }
 
     /// The presented view's recognizers and its ancestors' up to the
@@ -185,7 +121,7 @@ final class HomeNativeZoomMirror {
     func logAncestorRecognizers(_ label: String) {
         guard !strips.isEmpty else { return }
         let entries = ancestorRecognizers().prefix(32).map { recognizer in
-            let targets = Self.targetPairs(of: recognizer)
+            let targets = SystemZoomDismissal.targets(of: recognizer)
                 .map { "\(NSStringFromClass(type(of: $0.target))).\(NSStringFromSelector($0.action))" }
                 .joined(separator: ",")
             return "\(NSStringFromClass(type(of: recognizer)))"
@@ -227,11 +163,11 @@ final class HomeNativeZoomMirror {
     }
 
     /// The guest cover's entrance is over, by whichever report landed:
-    /// the edges come off their transition gate, one full pan scan runs
-    /// now that the system's dismissal interaction is actually in the
-    /// window (so the cache it settles holds the real pans), and the
-    /// pinch scan asks again at the same moment instead of waiting for
-    /// a timed retry — or worse, for a finger already mid-swipe.
+    /// the edges come off their transition gate, the system's
+    /// dismissal pans are bound to the driver now that its
+    /// interaction is actually in the window, and the pinch scan
+    /// asks again at the same moment instead of waiting for a
+    /// timed retry — or worse, for a finger already mid-swipe.
     /// Guest only in practice; Settings never closes the gate and never
     /// calls this.
     func presentationSettled(in window: UIWindow?) {
@@ -239,18 +175,21 @@ final class HomeNativeZoomMirror {
         presentationHasSettled = true
         entranceInProgress = false
         guard let window, !strips.isEmpty else { return }
-        suppressZoomEdgePans(in: window)
+        bindZoomEdgePans()
         attempt(in: window)
-        // The timed suppressions have nothing left to do once the
-        // cache is settled on the finished hierarchy: every touch
-        // re-disables the known pans before it can be arbitrated.
-        // Left running they were first-seconds-only main-thread
-        // wakeups landing inside the first swipe and no later one.
-        if panScanSettled, !cachedZoomPans.allObjects.isEmpty {
-            leftPanSuppression.forEach { $0.cancel() }
-            leftPanSuppression.removeAll()
+        if !isInstalledFlag, !didSettledAsyncRetry {
+            // One more ask a runloop on, no ladder: the dismissal
+            // interaction can land a beat after the settled report,
+            // and the next signal after that is a finger. Once per
+            // cover, however many times settled reports.
+            didSettledAsyncRetry = true
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, !self.isInstalledFlag else { return }
+                self.bindZoomEdgePans()
+                self.attempt(in: window)
+            }
         }
-        // Once per cover, after suppression, so the line shows what
+        // Once per cover, after binding, so the line shows what
         // stands enabled over the finished hierarchy — settled can
         // report twice (the window's finish, then viewDidAppear).
         if !didLogSettledRecognizers {
@@ -258,7 +197,6 @@ final class HomeNativeZoomMirror {
             logAncestorRecognizers("settled")
         }
     }
-    weak var nativeLeftEdgePan: UIGestureRecognizer?
     /// The mirror installed on a window. The presented screen tears it down as
     /// it goes away so the single-finger edge driver can never linger on the
     /// Home Screen and keep driving the old pinch-dismiss interaction.
@@ -268,9 +206,15 @@ final class HomeNativeZoomMirror {
         active?.remove()
     }
     weak var presentedController: UIViewController?
-    var retries: [DispatchWorkItem] = []
-    var leftPanSuppression: [DispatchWorkItem] = []
     var isInstalledFlag = false
+    /// The install-time transition completion is armed once per
+    /// presentation; install itself can be asked twice.
+    var didArmTransitionCompletion = false
+    /// The settled report's one async re-ask has been spent.
+    var didSettledAsyncRetry = false
+    /// An attempt found a finger already tracking and stood
+    /// down; the touch's own end (or abandonment) asks again.
+    var attemptDeferredUntilTouchEnds = false
     let gestureDelegate = EdgePinchGestureDelegate()
     /// The driver's tracking gate. It no longer closes for a guest
     /// entrance — the opening can be swiped back mid-animation, as
@@ -282,7 +226,7 @@ final class HomeNativeZoomMirror {
     /// The entrance has landed (`presentationSettled`). Separate from
     /// the tracking gate above, which no longer closes for the
     /// entrance: what settled still gates is trusting scans — the
-    /// pan cache and the pinch scan's loose passes — never the finger.
+    /// pinch scan's loose passes — never the finger.
     var presentationHasSettled = false
     /// A guest cover is still growing out of its icon. The strips
     /// cannot take the touch then — they sit in the live window,
@@ -297,14 +241,14 @@ final class HomeNativeZoomMirror {
     }
 
     /// Everything the first swipe would otherwise be the first to
-    /// pay for, done with no finger anywhere: the pan cache settled,
-    /// the system's pinch targets joined to the driver if they exist
+    /// pay for, done with no finger anywhere: the system's pans
+    /// bound to the driver, its pinch targets joined if they exist
     /// by now. Called by the cover a beat after the live window
-    /// stands; the timed retries still cover an interaction the
-    /// system installs later than this.
+    /// stands; settled and the first touch cover an interaction
+    /// the system installs later than this.
     func prewarm(in window: UIWindow) {
         guard !strips.isEmpty else { return }
-        suppressZoomEdgePans(in: window)
+        bindZoomEdgePans()
         attempt(in: window)
     }
 
@@ -357,6 +301,7 @@ final class HomeNativeZoomMirror {
         // Named, so the section-index arbitration and the device
         // log can name this one recognizer (see `AppsSectionIndexEdge`).
         gesture.name = AppsSectionIndexEdge.driverRecognizerName
+        gestureDelegate.boundSystemPans = boundSystemPans
         gesture.delegate = gestureDelegate
         gesture.isTrackingEnabled = edgeInteractionEnabled
         gesture.diagnosticLabel = diagnosticLabel
@@ -377,16 +322,17 @@ final class HomeNativeZoomMirror {
         }
         gesture.onEnded = { [weak self] outcome, velocity in
             self?.onEdgeInteractionEnded?(outcome, velocity)
+            self?.retryDeferredAttemptIfNeeded()
         }
         gesture.onCommitted = { [weak self] in self?.onEdgeInteractionCommitted?() }
         gesture.onTouchBegan = { [weak self] window in
             // The surest scan there is: a finger is on the edge, the
             // presentation has long settled, and whatever dismissal
             // interaction the system was ever going to install is in the
-            // window now. Timed retries can all miss a late or lazily
-            // installed interaction; this cannot.
+            // window now. Every earlier signal can miss a late or
+            // lazily installed interaction; this cannot.
             guard let self else { return }
-            // Suppression already ran (the driver puts it first, so no
+            // Binding already ran (the driver puts it first, so no
             // system gesture can claim this touch while a snapshot is
             // being taken); the picture now, of the screen exactly as
             // the finger found it, then the pinch scan.
@@ -397,15 +343,41 @@ final class HomeNativeZoomMirror {
                 LCNavLog("[LCNav] edge touch: no system pinch dismissal found in window; release fallback armed")
             }
         }
-        gesture.onTouchAbandoned = { [weak self] in self?.onEdgeTouchAbandoned?() }
+        gesture.onTouchAbandoned = { [weak self] in
+            self?.onEdgeTouchAbandoned?()
+            self?.retryDeferredAttemptIfNeeded()
+        }
         gesture.onHold = { [weak self] scale in self?.onEdgeInteractionHeld?(scale) ?? false }
         gesture.onHoldArmedMoved = { [weak self] scale, rect in self?.onEdgeHoldArmedMoved?(scale, rect) }
         gesture.onCrossPageClose = { [weak self] rect in self?.onEdgeCrossPageClose?(rect) ?? false }
         gesture.holdSupported = onEdgeInteractionHeld != nil
-        gesture.onSuppressEdgePans = { [weak self] window in
-            self?.suppressZoomEdgePansAtTouch(in: window)
+        gesture.onBindSystemPans = { [weak self] window in
+            guard let self else { return }
+            if self.strips.isEmpty {
+                self.bindNativeLeftEdgePans(in: window)
+            } else {
+                self.bindZoomEdgePans()
+            }
         }
         return gesture
+    }
+
+    /// A touch that deferred `attempt` has ended or been
+    /// abandoned: ask again, a runloop on — the ended callback
+    /// itself still stands inside the driver's tracking, and
+    /// the owner's ended may tear this mirror down first, in
+    /// which case `remove` has cleared the flag and the window
+    /// and this asks nothing. A new finger already tracking by
+    /// then simply defers again, on its own end.
+    func retryDeferredAttemptIfNeeded() {
+        guard attemptDeferredUntilTouchEnds else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.attemptDeferredUntilTouchEnds,
+                  let window = self.installedWindow,
+                  !self.isInstalledFlag else { return }
+            self.attemptDeferredUntilTouchEnds = false
+            self.attempt(in: window)
+        }
     }
 
     @discardableResult
@@ -460,25 +432,23 @@ final class HomeNativeZoomMirror {
             driver?.coordinateView = presentedController.view
         }
 
-        // 系统左缘 pan 可能比捏合驱动晚装上，也可能被系统重新启用，
-        // 在呈现后的几秒内持续压住它，避免左缘两个手势互相抢导致松手回弹。
-        scheduleLeftPanSuppression(in: window)
-        // 系统的关闭交互在呈现动画结束后才装上，按多个时间点重试。
+        // 系统的关闭交互可能比呈现晚装上：先绑已有的 pan、找一次
+        // 捏合，呈现转场结束时再各问一次（见下），之后靠 settled /
+        // prewarm / 触摸这些已有信号，不再按时间点轮询。
+        if !strips.isEmpty { bindZoomEdgePans() }
         attempt(in: window)
-        if isInstalledFlag { return true }
-        retries.forEach { $0.cancel() }
-        retries.removeAll()
-        for delay in [0.1, 0.25, 0.45, 0.7, 1.0, 1.4, 2.0, 2.8, 3.8, 5.0, 7.0] {
-            var work: DispatchWorkItem?
-            work = DispatchWorkItem { [weak self, weak window] in
-                guard let self, let window else { return }
-                if let work { self.retries.removeAll { $0 === work } }
-                guard !self.isInstalledFlag else { return }
+        if !isInstalledFlag, !didArmTransitionCompletion,
+           let coordinator = presentedController?.transitionCoordinator {
+            // The entrance's own end, the moment the dismissal
+            // interaction is installed by construction. Armed
+            // once: install can be asked again (viewWillAppear,
+            // then viewDidAppear) over the same transition.
+            didArmTransitionCompletion = true
+            _ = coordinator.animate(alongsideTransition: nil) { [weak self, weak window] context in
+                guard let self, let window, !context.isCancelled,
+                      !self.isInstalledFlag else { return }
+                if !self.strips.isEmpty { self.bindZoomEdgePans() }
                 self.attempt(in: window)
-            }
-            if let work {
-                retries.append(work)
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
             }
         }
         return isInstalledFlag
@@ -495,30 +465,14 @@ final class HomeNativeZoomMirror {
             // off to the top-left, and every later one (targets long
             // installed, began first) was fine. The touch-down scan is
             // unaffected: it runs inside `touchesBegan` before the touch
-            // is tracked. Ask again once the finger has had time to go.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak window] in
-                guard let self, let window else { return }
-                self.attempt(in: window)
-            }
+            // is tracked. The touch's own end asks again (see
+            // `retryDeferredAttemptIfNeeded`), not a timer.
+            attemptDeferredUntilTouchEnds = true
             return
         }
         guard let source = findPinchDismiss(in: window) else { return }
-        let pairs = Self.targetPairs(of: source)
+        let pairs = SystemZoomDismissal.targets(of: source)
         guard !pairs.isEmpty else { return }
-
-        if strips.isEmpty {
-            // Settings/Sources, unchanged: 左缘系统 pan 与我们的左缘触发
-            // 二选一，避免它抢走左缘手势。That path is accepted on device
-            // and keeps its exact old behaviour, bare screen-edge rule and
-            // all — the exact guest rule below is not worth re-testing it.
-            Self.disableNativeLeftEdgePans(in: window)
-        } else {
-            // Guest: the system's zoom edge pans off, exactly matched and
-            // all of them. The original pinch stays enabled — Settings
-            // never disables it and works; disabling it here may switch
-            // off the very interaction our copied target feeds.
-            suppressZoomEdgePans(in: window)
-        }
 
         if strips.isEmpty {
             let gesture = makeDriver(guest: false)
@@ -541,6 +495,19 @@ final class HomeNativeZoomMirror {
             }
             gesture.pinchTargetsInstalled = true
         }
+        if strips.isEmpty {
+            // Settings/Sources: 左缘系统 pan 绑到我们的驱动上等它失败，
+            // 避免它抢走左缘手势。The bare screen-edge rule and all —
+            // the exact guest rule below is not worth re-testing it.
+            bindNativeLeftEdgePans(in: window)
+        } else {
+            // Guest: the system's zoom edge pans bound to the driver,
+            // exactly matched and all of them. The original pinch
+            // stays enabled and unbound — Settings never disables it
+            // and works; touching it may switch off the very
+            // interaction our copied target feeds.
+            bindZoomEdgePans()
+        }
         // The new base's driver wiring, guest and Settings alike: the
         // presented view's coordinate space for translation, the system
         // pinch the delegate must never run alongside, and its targets
@@ -553,26 +520,19 @@ final class HomeNativeZoomMirror {
               NSStringFromClass(type(of: source)), strips.isEmpty ? "no" : "yes")
         installedWindow = window
         isInstalledFlag = true
-        // Found: the remaining timed retries could only wake the
-        // main thread inside the first seconds — the first swipe's
-        // seconds — to find this already done.
-        retries.forEach { $0.cancel() }
-        retries.removeAll()
+        attemptDeferredUntilTouchEnds = false
         if strips.isEmpty { Self.active = self }
 
     }
 
     func remove(detachingStrips: Bool = true) {
-        retries.forEach { $0.cancel() }
-        retries.removeAll()
-        leftPanSuppression.forEach { $0.cancel() }
-        leftPanSuppression.removeAll()
-        cachedZoomPans.removeAllObjects()
-        panScanSettled = false
+        boundSystemPans.removeAllObjects()
         presentationHasSettled = false
         entranceInProgress = false
-        lastFullPanScanAt = 0
         didLogSettledRecognizers = false
+        didArmTransitionCompletion = false
+        didSettledAsyncRetry = false
+        attemptDeferredUntilTouchEnds = false
         // The driver always goes, teardown or window change alike: it is
         // on a window and may carry that presentation's pinch targets, so
         // leaving it would let a dead cover's driver claim edges under the
@@ -587,12 +547,10 @@ final class HomeNativeZoomMirror {
             for strip in strips { strip.removeFromSuperview() }
             strips = []
         }
-        nativeLeftEdgePan?.isEnabled = true
-        nativeLeftEdgePan = nil
-        // The system's edge dismiss recognizers are NOT re-enabled: they
-        // belong to the presentation that is coming down, and turning them
-        // back on mid-dismissal would hand the dismissal a second driver.
-        // They die with the transition.
+        // The bound system pans keep their failure requirement:
+        // they belong to the presentation that is coming down, and
+        // unbinding mid-dismissal would hand it a second driver.
+        // They die with the transition, requirement and all.
         presentedController = nil
         installedWindow = nil
         isInstalledFlag = false
