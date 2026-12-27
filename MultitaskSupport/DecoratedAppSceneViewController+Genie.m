@@ -729,267 +729,90 @@
     }];
 }
 
-/// One switch between full screen and the small or split
-/// window, either way. Growing is the reference window's
-/// own maximize, in its order. Shrinking out of the
-/// zoom cover travels as a picture: the cover comes down
-/// under it in parallel, the live window is placed at its
-/// final frame hidden, and the guest is told its new
-/// size, insets and corners exactly once and relaid out
-/// where nobody sees it. The landing only unhides the
-/// live window and takes the picture away.
-- (void)lc_switchWindowToFrame:(CGRect)newFrame maximized:(BOOL)maximized holdGeneration:(NSUInteger)holdGeneration {
-    CGRect startFrame = self.view.frame;
-    if (CGRectIsEmpty(startFrame) || CGRectIsEmpty(newFrame)) return;
-    CGRect finalFrame = maximized ? newFrame
-        : (self.snapSlot == 0 ? [self lc_clampedFloatingFrame:newFrame] : newFrame);
-    if (maximized && !self.zoomSnapshotVC && self.view.superview) {
-        // Growing is one animation of the window itself,
-        // as the reference maximizeWindow has it: layout
-        // first, then the frame, the style and the strip
-        // inset move together and layout follows. The
-        // scene view is pinned to the window and the
-        // content view autoresizes inside it, so the
-        // hosting controller tells the guest each size
-        // on the way. Nothing in the animation writes
-        // the guest a size, a corner or a safe area:
-        // every such write named the final full-screen
-        // geometry while the window was still small,
-        // and the guest laid out full screen inside a
-        // growing window -- stretched, then stopped
-        // while it laid out again at the landing. The
-        // one sync stands in the completion, at the
-        // size the window already has. Shrinking out
-        // of the zoom cover keeps the picture below:
-        // the cover has to come down under something.
-        [self setLightsExpanded:NO animated:NO];
-        self.isWindowFrameTransitioning = YES;
-        self.topStripGesture.enabled = NO;
-        self.lightsView.userInteractionEnabled = NO;
-        self.view.transform = CGAffineTransformIdentity;
-        LCNavLogF(@"[LCNav] maximize start frame=%.0f,%.0f %.0fx%.0f content=%.0fx%.0f final=%.0fx%.0f t=%.3f",
-                  startFrame.origin.x, startFrame.origin.y,
-                  startFrame.size.width, startFrame.size.height,
-                  self.appSceneVC.contentView.frame.size.width,
-                  self.appSceneVC.contentView.frame.size.height,
-                  finalFrame.size.width, finalFrame.size.height,
-                  CACurrentMediaTime());
-        [self.view layoutIfNeeded];
-        __weak typeof(self) weakSelf = self;
-        [UIView animateWithDuration:0.3 delay:0
-                            options:UIViewAnimationOptionCurveEaseInOut
-                         animations:^{
-            typeof(self) strongSelf = weakSelf;
-            if (!strongSelf) return;
-            strongSelf.isMaximized = YES;
-            strongSelf.view.frame = finalFrame;
-            // The reference maximize's own guest write, in
-            // the animation: frame and safe area in the one
-            // settings pass, layout following in the same
-            // animation, so the guest grows with the window
-            // instead of being told once at the landing.
-            strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
-            [strongSelf.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-                [strongSelf updateMaximizedFrameWithSettings:settings];
-            }];
-            // The strip inset leaves with the window's
-            // growth, in the same animation, not ahead
-            // of it.
-            strongSelf.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsZero;
-            strongSelf.view.layer.borderWidth = 0;
-            strongSelf.view.layer.cornerRadius = 0;
-            strongSelf.resizeHandle.alpha = 0;
-            // The strip fades with the growth, not off in
-            // one frame ahead of it.
-            strongSelf.topStripView.alpha = 0;
-            [strongSelf.view layoutIfNeeded];
-        } completion:^(BOOL finished) {
-            typeof(self) strongSelf = weakSelf;
-            if (!strongSelf) return;
-            strongSelf.isWindowFrameTransitioning = NO;
-            strongSelf.topStripGesture.enabled = YES;
-            strongSelf.lightsView.userInteractionEnabled = YES;
-            LCNavLogF(@"[LCNav] maximize landed frame=%.0f,%.0f %.0fx%.0f content=%.0fx%.0f finished=%@ t=%.3f",
-                      strongSelf.view.frame.origin.x, strongSelf.view.frame.origin.y,
-                      strongSelf.view.frame.size.width, strongSelf.view.frame.size.height,
-                      strongSelf.appSceneVC.contentView.frame.size.width,
-                      strongSelf.appSceneVC.contentView.frame.size.height,
-                      finished ? @"yes" : @"no", CACurrentMediaTime());
-            // Landed, and that is all: no corner diff, no
-            // second sync, no lights/divider/status-bar
-            // pass in the landing frame, and no cover
-            // swap moving the live window into a new
-            // hierarchy a turn later -- that swap was the
-            // stop-and-restart after every maximize. The
-            // window stands full screen on the stage; the
-            // zoom cover is built lazily on the first edge
-            // touch, under the finger that asked for it.
-            strongSelf.topStripView.hidden = YES;
-            [strongSelf lc_installLazyZoomEdgeSensors];
-        }];
-        return;
-    }
-    UIView *picture = [self pictureOfWindow];
-    UIWindow *window = self.view.window;
-    if (!picture || !window || !self.view.superview) {
-        // Nothing to picture: place the window and tell the
-        // guest once, unanimated, rather than strand it.
-        self.isMaximized = maximized;
-        self.view.frame = finalFrame;
-        [self updateWindowCornerMask];
-        self.appSceneVC.shouldSkipDebounceOnce = YES;
-        __weak typeof(self) weakSelf = self;
-        [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
-            if (maximized) {
-                [weakSelf updateMaximizedSafeAreaWithSettings:settings];
-            } else {
-                [weakSelf applyWindowedInsetsToSettings:settings];
-            }
-        }];
-        [self updateLightsVisibility];
-        [self refreshSplitDivider];
-        [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
-        if (maximized) [self lc_installLazyZoomEdgeSensors];
-        return;
-    }
-    // The picture trips in window coordinates, above
-    // whichever hierarchy the live window is leaving --
-    // the stage growing, the zoom cover shrinking, whose
-    // dismissal under the picture must not take the
-    // picture with it.
-    CGRect pictureStart = [self.view.superview convertRect:startFrame toView:window];
-    CGRect pictureEnd = [self.view.superview convertRect:finalFrame toView:window];
-    picture.frame = pictureStart;
-    picture.subviews.firstObject.autoresizingMask =
-        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    picture.layer.shadowOpacity = 0;
-    [window addSubview:picture];
-
-    self.isMaximized = maximized;
-    [self setLightsExpanded:NO animated:NO];
-    self.isWindowFrameTransitioning = YES;
-    self.topStripGesture.enabled = NO;
-    self.lightsView.userInteractionEnabled = NO;
-    if (self.topStripView) {
-        self.topStripView.hidden = maximized;
-        self.topStripView.alpha = maximized ? 0 : 1;
-    }
-    if (!maximized) [self lc_removeLazyZoomEdgeSensors];
-    self.view.hidden = YES;
-
-    __weak typeof(self) weakSelf = self;
-    [UIView animateWithDuration:0.3 delay:0
-                        options:UIViewAnimationOptionCurveEaseInOut
-                     animations:^{
-        picture.frame = pictureEnd;
-        picture.subviews.firstObject.layer.cornerRadius =
-            maximized ? 0 : LCWindowCornerRadius;
-    } completion:^(BOOL finished) {
-        typeof(self) strongSelf = weakSelf;
-        [picture removeFromSuperview];
-        if (!strongSelf) return;
-        strongSelf.view.hidden = NO;
-        strongSelf.isWindowFrameTransitioning = NO;
-        strongSelf.topStripGesture.enabled = YES;
-        strongSelf.lightsView.userInteractionEnabled = YES;
-        [strongSelf updateLightsVisibility];
-        [strongSelf refreshSplitDivider];
-        [[MultitaskDockManager shared] updateStatusBarFix];
-        [strongSelf lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
-        if (maximized) {
-            // No cover swap after the landing (see the
-            // growing branch): built on first edge touch.
-            [strongSelf lc_installLazyZoomEdgeSensors];
-        }
-    }];
-
-    // Under the travelling picture, in the next turn so
-    // the animation is already committed to the render
-    // server: the cover down, the live window placed at
-    // its final frame, and the guest told once -- size,
-    // insets, corners, safe area in the one sync -- and
-    // relaid out hidden. None of it can hold a frame of
-    // the picture's trip.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        void (^placeLiveWindow)(void) = ^{
-            strongSelf.view.transform = CGAffineTransformIdentity;
-            strongSelf.view.frame = finalFrame;
-            strongSelf.view.layer.borderWidth = maximized ? 0 : 1;
-            strongSelf.view.layer.cornerRadius = maximized ? 0 : LCWindowCornerRadius;
-            strongSelf.resizeHandle.alpha = (maximized || strongSelf.snapSlot != 0) ? 0 : 1;
-            [strongSelf updateWindowCornerMask];
-            strongSelf.appSceneVC.additionalSafeAreaInsets =
-                UIEdgeInsetsMake(!maximized && strongSelf.snapSlot == 0
-                                     ? LCWindowTopStripHeight : 0, 0, 0, 0);
-            strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
-            [strongSelf.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
-                if (maximized) {
-                    [weakSelf updateMaximizedSafeAreaWithSettings:settings];
-                } else {
-                    [weakSelf applyWindowedInsetsToSettings:settings];
-                }
-            }];
-            [strongSelf.view layoutIfNeeded];
-            if (strongSelf.isWindowFrameTransitioning) {
-                strongSelf.view.hidden = YES;
-            }
-            if (!maximized && strongSelf.snapSlot == 0) {
-                [strongSelf updateOriginalFrame];
-            }
-        };
-        if (!maximized && strongSelf.zoomSnapshotVC) {
-            // Shrinking out of the cover: it comes down
-            // under the picture, and its completion places
-            // the live window on the stage it returned to.
-            [strongSelf lc_dismissZoomAnimated:NO goesHome:NO completion:placeLiveWindow];
-        } else {
-            placeLiveWindow();
-        }
-    });
-}
-
 // The green button and the menu's 全屏: full screen from a small
 // or split window, and back to exactly that state from full
 // screen (a split window returns to its half, a small one to its
 // frame). The menu's 小窗 always lands on the small window.
+//
+// This is the shape that worked on device before the iOS 27.3.1
+// round (the 2026-12-22 build): one live frame animation either
+// way under a foreground hold, the guest told its new size
+// inside that animation, and the zoom cover put up in the
+// landing completion when growing -- so the first edge swipe
+// after maximizing is already the zoom return, never a touch
+// spent arming a cover. Shrinking dismisses the cover first
+// and animates the live window on the stage. The layers added
+// after that build (diff refusal, content size withheld,
+// landing work stripped, lazy cover sensors) are gone; the
+// cover swap at the landing stands under the hold exactly as
+// it did then.
 - (void)maximizeWindow {
     // Held in the foreground from before anything moves, either
-    // way. This switch used to stand under no hold at all: growing,
-    // the first hold opened only in the cover swap after the frame
-    // animation had already landed, so whatever the hosting
-    // controller answered the resize, the corners and the safe-area
-    // change with — a deactivation, a background diff — reached the
-    // guest unanswered and a playing video paused, then resumed on
-    // the swap's pin. Shrinking with no cover up had no hold from
-    // end to end. With a cover up the dismissal and the recursive
-    // call below each open a newer generation over this one, which
-    // is why the releases name theirs. A hidden window is not
-    // woken: whatever is placing it, it is not on stage.
+    // way: growing, the resize and the cover swap after the
+    // landing each earn hosting diffs, and unanswered a playing
+    // guest paused and resumed across them. A hidden window is
+    // not woken: whatever is placing it, it is not on stage.
+    NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
     [self cancelLightsAutoDismiss];
     [self hideSnapPreview];
     [self dismissSplitPicker];
     self.isOpeningIntoSplitSlot = NO;
-    // No foreground hold over a maximize: the reference
-    // window grows under none, and the pin writes during
-    // the resize could pause and resume the guest.
-    // Shrinking keeps its hold as before.
-    NSUInteger holdGeneration = (self.view.hidden || !self.isMaximized) ? 0 : [self lc_beginSceneForegroundHold];
-    // The cover, when one stands, comes down inside the
-    // switch, under the travelling picture -- dismissing
-    // it here first paid the whole teardown, reparenting
-    // and SwiftUI removal included, before a frame moved.
+    [self.view layoutIfNeeded];
+    if (self.isMaximized && self.zoomSnapshotVC) {
+        // The green dot out of full screen (and a promoted partner put back in
+        // its half, which comes through here): presentation down first, app
+        // still running, then the frame animation below from a clean stage.
+        __weak typeof(self) weakSelf = self;
+        [self lc_dismissZoomAnimated:NO goesHome:NO completion:^{
+            [weakSelf maximizeWindow];
+        }];
+        return;
+    }
     if (self.isMaximized) {
         // Leaving full screen by hand ends any promotion: the
         // window it was promoted for no longer restores it.
         // (Restoring a promoted partner clears the marker
         // before calling this, so that path is unaffected.)
         self.splitLinkagePartnerUUID = nil;
+        self.isMaximized = NO;
+        [self setLightsExpanded:NO animated:NO];
         CGRect newFrame = self.snapSlot != 0
             ? [self snapFrameForSlot:self.snapSlot]
             : [self lc_floatingFrameFromOriginalFrame];
-        [self lc_switchWindowToFrame:newFrame maximized:NO holdGeneration:holdGeneration];
+        [self updateVerticalConstraints];
+        [self refreshSplitDivider];
+        __weak typeof(self) weakSelf = self;
+        self.isWindowFrameTransitioning = YES;
+        // The guest told its new size inside the animation, not 50ms
+        // into it: skipping the debounce once runs the frame sync
+        // from layoutIfNeeded inside the animation block, so the
+        // guest's frame animates with the window's.
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            self.view.frame = newFrame;
+            self.view.layer.borderWidth = 1;
+            self.view.layer.cornerRadius = LCWindowCornerRadius;
+            self.resizeHandle.alpha = self.snapSlot != 0 ? 0 : 1;
+            [self updateWindowCornerMask];
+            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+                [weakSelf applyWindowedInsetsToSettings:settings];
+            }];
+            [self.view layoutIfNeeded];
+            [self layoutTrafficLightsAnimated:NO];
+        } completion:^(BOOL finished) {
+            self.isWindowFrameTransitioning = NO;
+            if (self.isMaximized) {
+                CGRect hostBounds = self.view.superview.bounds;
+                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
+            } else if (self.snapSlot == 0) {
+                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+                [self updateOriginalFrame];
+            }
+            [self updateLightsVisibility];
+            [self refreshSplitDivider];
+            [[MultitaskDockManager shared] updateStatusBarFix];
+            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
+        }];
     } else {
         if (self.isStashed) {
             [self unstashAnimated:NO];
@@ -999,9 +822,59 @@
             self.frameBeforeSnap = self.view.frame;
             [self updateOriginalFrame];
         }
-        CGRect hostBounds = self.view.superview ? self.view.superview.bounds : CGRectZero;
-        CGRect newFrame = CGRectIsEmpty(hostBounds) ? self.view.window.frame : hostBounds;
-        [self lc_switchWindowToFrame:newFrame maximized:YES holdGeneration:holdGeneration];
+        self.isWindowFrameTransitioning = YES;
+        // As shrinking above: the resize sync inside the animation,
+        // never a debounced jump 50ms into it.
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
+        LCNavLogF(@"[LCNav] maximize start frame=%.0f,%.0f %.0fx%.0f content=%.0fx%.0f t=%.3f",
+                  self.view.frame.origin.x, self.view.frame.origin.y,
+                  self.view.frame.size.width, self.view.frame.size.height,
+                  self.appSceneVC.contentView.frame.size.width,
+                  self.appSceneVC.contentView.frame.size.height,
+                  CACurrentMediaTime());
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            self.isMaximized = YES;
+            [self setLightsExpanded:NO animated:NO];
+            [self updateVerticalConstraints];
+            [self refreshSplitDivider];
+            self.view.layer.borderWidth = 0;
+            self.view.layer.cornerRadius = 0;
+            self.resizeHandle.alpha = 0;
+            [self updateWindowCornerMask];
+            __weak typeof(self) weakSelf = self;
+            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+                [weakSelf updateMaximizedFrameWithSettings:settings];
+            }];
+            [self.view layoutIfNeeded];
+            [self layoutTrafficLightsAnimated:NO];
+        } completion:^(BOOL finished) {
+            self.isWindowFrameTransitioning = NO;
+            if (self.isMaximized) {
+                CGRect hostBounds = self.view.superview.bounds;
+                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
+            } else if (self.snapSlot == 0) {
+                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+                [self updateOriginalFrame];
+            }
+            [self updateLightsVisibility];
+            [self refreshSplitDivider];
+            [[MultitaskDockManager shared] updateStatusBarFix];
+            LCNavLogF(@"[LCNav] maximize landed frame=%.0f,%.0f %.0fx%.0f content=%.0fx%.0f finished=%@ t=%.3f",
+                      self.view.frame.origin.x, self.view.frame.origin.y,
+                      self.view.frame.size.width, self.view.frame.size.height,
+                      self.appSceneVC.contentView.frame.size.width,
+                      self.appSceneVC.contentView.frame.size.height,
+                      finished ? @"yes" : @"no", CACurrentMediaTime());
+            // Full screen however it was reached: the presentation
+            // and its edge swipes go up under the settled window,
+            // unanimated, in this landing -- the first edge swipe
+            // is the return itself.
+            [self lc_syncZoomPresentationForFullScreen];
+            // A cover that went up opened its own generation and
+            // releases that; this timer then finds nothing of its
+            // own. No cover and this is the release.
+            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
+        }];
     }
 }
 

@@ -1346,56 +1346,7 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 /// it, unanimated, once its frame has settled.
 - (void)lc_syncZoomPresentationForFullScreen {
     if (!self.isMaximized || self.view.hidden || self.zoomSnapshotVC || self.zoomPresenting) return;
-    [self lc_removeLazyZoomEdgeSensors];
     [self lc_openFullScreenWithZoomAnimated:NO];
 }
-
-/// A maximized window on the stage carries no zoom cover:
-/// building one at the landing moved the live window into
-/// a new hierarchy and the guest stopped and restarted
-/// under it. Two plain sensors stand on the edges instead,
-/// and the first edge touch builds the cover then, under
-/// the finger that asked for the swipe.
-- (void)lc_installLazyZoomEdgeSensors {
-    if (!self.isMaximized || self.zoomSnapshotVC || self.zoomPresenting) return;
-    if (self.lazyZoomEdgeStrips.count == 2) return;
-    [self lc_removeLazyZoomEdgeSensors];
-    NSMutableArray<UIView *> *strips = [NSMutableArray array];
-    for (NSInteger side = 0; side < 2; side++) {
-        UIView *strip = [[UIView alloc] initWithFrame:CGRectZero];
-        // The same near-clear claim the cover's sensors make:
-        // a fully clear view does not claim touches here.
-        strip.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.004];
-        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc]
-            initWithTarget:self action:@selector(lc_lazyZoomEdgePanned:)];
-        [strip addGestureRecognizer:pan];
-        [self.view addSubview:strip];
-        [strips addObject:strip];
-    }
-    self.lazyZoomEdgeStrips = strips;
-    CGFloat width = self.view.bounds.size.width;
-    CGFloat height = self.view.bounds.size.height;
-    strips.firstObject.frame = CGRectMake(0, 0, LCZoomEdgeStripWidth, height);
-    strips.lastObject.frame = CGRectMake(MAX(0, width - LCZoomEdgeStripWidth), 0,
-                                         LCZoomEdgeStripWidth, height);
-    strips.firstObject.autoresizingMask = UIViewAutoresizingFlexibleHeight;
-    strips.lastObject.autoresizingMask =
-        UIViewAutoresizingFlexibleHeight | UIViewAutoresizingFlexibleLeftMargin;
-    if (self.lightsView) [self.view bringSubviewToFront:self.lightsView];
-}
-
-- (void)lc_removeLazyZoomEdgeSensors {
-    for (UIView *strip in self.lazyZoomEdgeStrips) {
-        [strip removeFromSuperview];
-    }
-    self.lazyZoomEdgeStrips = nil;
-}
-
-- (void)lc_lazyZoomEdgePanned:(UIPanGestureRecognizer *)pan {
-    if (pan.state != UIGestureRecognizerStateBegan) return;
-    [self lc_removeLazyZoomEdgeSensors];
-    [self lc_syncZoomPresentationForFullScreen];
-}
-
 
 @end
