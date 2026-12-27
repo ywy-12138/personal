@@ -87,7 +87,12 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         }
 
         deinit {
-            host?.unregister(self)
+            // A view is torn down on the main thread, and the host
+            // it unregisters from is the main actor's; deinit is
+            // the one entry the compiler cannot see that from.
+            MainActor.assumeIsolated {
+                host?.unregister(self)
+            }
         }
 
         func registerWithHost() {
@@ -109,6 +114,11 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
     /// to the anchor whose slot it landed in; a press anywhere
     /// else in the host is no dock icon's and opens nothing.
     /// The last anchor leaving takes the interaction with it.
+    /// UIKit calls the delegate on the main actor and every
+    /// anchor registers from its view's life there, so the host
+    /// and its registry are the main actor's, like the model
+    /// the menus act on.
+    @MainActor
     final class DockMenuHost: NSObject, UIContextMenuInteractionDelegate {
         private static var hosts: [ObjectIdentifier: DockMenuHost] = [:]
 
@@ -188,6 +198,12 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         }
     }
 
+    /// One dock icon's menu state. The page icons' menu is a
+    /// SwiftUI view and so already on the main actor; this
+    /// coordinator mirrors it in UIKit, calling the same
+    /// main-actor model, and is the main actor's for the
+    /// same reason.
+    @MainActor
     final class Coordinator: NSObject {
         weak var anchorView: AnchorView?
         private var item: HomeItem = .blank("")
@@ -416,7 +432,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         private func action(_ title: String, _ systemImage: String?,
                             attributes: UIMenuElement.Attributes = [],
                             state: UIMenuElement.State = .off,
-                            handler: @escaping () -> Void) -> UIAction {
+                            handler: @escaping @MainActor () -> Void) -> UIAction {
             UIAction(title: title,
                      image: systemImage.flatMap {
                          UIImage(systemName: $0)?.withTintColor(

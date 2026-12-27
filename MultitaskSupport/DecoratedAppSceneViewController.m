@@ -700,6 +700,35 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
 }
 
+/// A maximized window fills its host -- the stage, or the zoom
+/// cover while the presentation stands. On the stage its frame
+/// is written by hand (autoresizing stands at None there), and
+/// the only writer was the settings-diff answer, so a host
+/// turn the guest sent no diff after left the window at the
+/// old orientation's frame anchored top-left: portrait-sized
+/// in the left half of a landscape screen, right half black,
+/// until some unrelated sync. The snap halves already re-pin
+/// themselves on layout for exactly this; the maximized
+/// window now does the same, from layout and from the trait
+/// change that reaches it even when its own bounds never
+/// changed. Transitions own the frame while they run: a
+/// growing window's model frame is already the host's bounds,
+/// and a shrinking one is no longer maximized.
+- (void)lc_repinMaximizedWindowToHostIfNeeded {
+    if (!self.isMaximized || self.isWindowFrameTransitioning
+        || self.isMinimizing || self.isStashed || self.view.hidden
+        || !CGAffineTransformIsIdentity(self.view.transform)) return;
+    CGRect hostBounds = self.view.superview.bounds;
+    if (CGRectIsEmpty(hostBounds)) return;
+    if (CGRectEqualToRect(self.view.frame, hostBounds)) return;
+    LCNavLogF(@"[LCNav] frame-sync repin maximized %@ -> %@ host=%ld bundleId=%@",
+              NSStringFromCGRect(self.view.frame),
+              NSStringFromCGRect(hostBounds),
+              (long)self.view.window.windowScene.interfaceOrientation,
+              self.appSceneVC.bundleId);
+    self.view.frame = hostBounds;
+}
+
 /// A small window's own bounds need not change when the host
 /// turns, so its layout may never run for the rotation that
 /// should stand its capsule down (or bring it back). The trait
@@ -708,6 +737,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// applies it and the other finds nothing to do.
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
+    [self lc_repinMaximizedWindowToHostIfNeeded];
     if (self.lightsView
         && [self lc_lightsSuppressedForLandscape]
             != self.lc_lightsLandscapeSuppressedApplied) {
@@ -717,6 +747,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    [self lc_repinMaximizedWindowToHostIfNeeded];
     // Rotation is a layout pass with a new orientation standing:
     // the capsule's landscape suppression (hidden and not
     // answering in landscape, back closed in portrait) is

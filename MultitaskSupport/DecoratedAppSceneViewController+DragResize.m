@@ -276,7 +276,6 @@
     // on the guest in one jump at the end.
     [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
         settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
-        settings.interfaceOrientation = baseSettings.interfaceOrientation;
         settings.deviceOrientation = baseSettings.deviceOrientation;
         settings.foreground = YES;
 
@@ -285,20 +284,47 @@
         } else {
             [self updateWindowedFrameWithSettings:settings];
         }
-        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height);
-
-        // Swap only when the guest's orientation and the host's
-        // agree landscape: the scene frame is in unrotated
-        // display coordinates, so a guest asking landscape
-        // while the host still stands portrait (the geometry
-        // request above in flight) keeps the portrait frame --
-        // swapping here handed it a landscape-sized scene in a
-        // portrait window until the host landed.
-        if (UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)
-            && UIInterfaceOrientationIsLandscape(self.view.window.windowScene.interfaceOrientation)) {
-            settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
+        // One orientation decides both the orientation handed
+        // to the guest and the frame's axes: the host's, read
+        // once. The scene frame is in unrotated display
+        // coordinates, so it is this window's bounds swapped
+        // exactly when the host stands landscape. Keying the
+        // swap on the guest's orientation as well made the
+        // answer depend on which side of the turn each signal
+        // stood: guest already landscape, host landed
+        // landscape, bounds landscape -- but a diff still
+        // echoing portrait (or, coming back, one already
+        // echoing portrait while the host still stood
+        // landscape) skipped the swap, and the guest was told
+        // a transposed size anchored top-left: portrait-sized
+        // sideways in the left half of a landscape window, or
+        // shrunk to the left on the way back to portrait, for
+        // as long as no later diff happened to agree. The
+        // guest's ask still turns the host (above); it never
+        // sizes the scene. Echoing the guest's orientation
+        // back as the scene's had the same split: landscape
+        // orientation over a portrait frame.
+        UIInterfaceOrientation hostOrientation =
+            self.view.window.windowScene.interfaceOrientation;
+        if (hostOrientation == UIInterfaceOrientationUnknown) {
+            hostOrientation = baseSettings.interfaceOrientation;
+        }
+        settings.interfaceOrientation = hostOrientation;
+        CGSize boundsSize = self.view.bounds.size;
+        if (UIInterfaceOrientationIsLandscape(hostOrientation)) {
+            settings.frame = CGRectMake(0, 0, boundsSize.height, boundsSize.width);
         } else {
-            settings.frame = CGRectMake(0, 0, newFrame.size.width, newFrame.size.height);
+            settings.frame = CGRectMake(0, 0, boundsSize.width, boundsSize.height);
+        }
+        if (UIInterfaceOrientationIsLandscape(hostOrientation)
+            || UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
+            LCNavLogF(@"[LCNav] frame-sync diff guest=%ld host=%ld bounds=%@ settingsFrame=%@ maximized=%@ bundleId=%@",
+                      (long)baseSettings.interfaceOrientation,
+                      (long)hostOrientation,
+                      NSStringFromCGSize(boundsSize),
+                      NSStringFromCGRect(settings.frame),
+                      self.isMaximized ? @"YES" : @"NO",
+                      self.appSceneVC.bundleId);
         }
     }];
 }
@@ -927,7 +953,11 @@
     // scale peripheryInsets to match the scale ratio
     settings.peripheryInsets = UIEdgeInsetsMake(settings.peripheryInsets.top/_scaleRatio, settings.peripheryInsets.left/_scaleRatio, settings.peripheryInsets.bottom/_scaleRatio, settings.peripheryInsets.right/_scaleRatio);
     if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) {
-        UIInterfaceOrientation currentOrientation = UIApp.statusBarOrientation;
+        UIInterfaceOrientation currentOrientation =
+            self.view.window.windowScene.interfaceOrientation;
+        if (currentOrientation == UIInterfaceOrientationUnknown) {
+            currentOrientation = UIApp.statusBarOrientation;
+        }
         settings.safeAreaInsetsPortrait = LCUIEdgeInsetsRotateToOrientation(settings.peripheryInsets, currentOrientation);
     } else {
         settings.safeAreaInsetsPortrait = UIEdgeInsetsMake(settings.peripheryInsets.top, settings.peripheryInsets.left, settings.peripheryInsets.bottom, settings.peripheryInsets.right);
@@ -969,7 +999,12 @@
     insets = UIEdgeInsetsMake(insets.top/_scaleRatio, insets.left/_scaleRatio, insets.bottom/_scaleRatio, insets.right/_scaleRatio);
     settings.peripheryInsets = insets;
     if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) {
-        settings.safeAreaInsetsPortrait = LCUIEdgeInsetsRotateToOrientation(insets, UIApp.statusBarOrientation);
+        UIInterfaceOrientation currentOrientation =
+            self.view.window.windowScene.interfaceOrientation;
+        if (currentOrientation == UIInterfaceOrientationUnknown) {
+            currentOrientation = UIApp.statusBarOrientation;
+        }
+        settings.safeAreaInsetsPortrait = LCUIEdgeInsetsRotateToOrientation(insets, currentOrientation);
     } else {
         settings.safeAreaInsetsPortrait = insets;
     }

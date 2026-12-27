@@ -44,6 +44,10 @@
 @property CGFloat lastQueuedScaleRatio;
 @property BOOL hasQueuedFrame;
 @property bool isNativeWindow;
+/// Reentrancy guard for the hosting frame write below: laying
+/// the superview out to learn this view's true bounds can
+/// re-enter through viewWillLayoutSubviews.
+@property BOOL lcApplyingContentFrame;
 @property NSUUID* identifier;
 @end
 
@@ -355,6 +359,17 @@
     }];
     self.contentView.layer.anchorPoint = CGPointMake(0, 0);
     self.contentView.layer.position = CGPointMake(0, 0);
+    // This controller owns the content frame (updateSettingsWithBlock:
+    // writes it from this view's bounds on every sync). An
+    // autoresizing mask left standing -- the hosting controller
+    // sets one on its scene view -- resizes by delta when the
+    // superview turns, which preserves a transposed size exactly:
+    // a portrait content view in a landscape window stayed
+    // portrait-sized, anchored top-left, however the host turned.
+    // Native windows are iPadOS's to resize, as before.
+    if (!self.isNativeWindow) {
+        self.contentView.autoresizingMask = UIViewAutoresizingNone;
+    }
     
     [self.view.window.windowScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
 }
@@ -459,8 +474,13 @@
 }
 
 - (void)viewWillLayoutSubviews {
-    /// For native window we let iPadOS handle it however it wants, which is usually live resize (autoresizingMask set in appSceneVCWillActivateScene)
-    if(_contentView.autoresizingMask != (UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight)) {
+    // For native windows iPadOS handles the resize itself
+    // (live resize). Every other window syncs from here: the
+    // content frame is this controller's to write (see
+    // setUpAppPresenter), so layout is the one door a host
+    // rotation is guaranteed to come through, whether or not
+    // the guest sends another settings diff after the turn.
+    if (!self.isNativeWindow) {
         [self updateFrameWithSettingsBlock:nil];
     }
 }
@@ -473,12 +493,39 @@
     // debounce to throw it away. A caller carrying its
     // own settings, or demanding the sync now, always
     // runs.
+    UIInterfaceOrientation hostOrientation =
+        self.view.window.windowScene.interfaceOrientation;
+    // The dedup stands only while the content actually stands
+    // at the size the guest was last told. A frame written by
+    // any other door at a transposed size (the rotation race:
+    // guest and host orientations disagreeing mid-turn) left
+    // the size and orientation here unchanged, so the dedup
+    // suppressed the very sync that would have corrected it,
+    // and the guest stayed portrait-sized in a landscape
+    // window until some unrelated resize.
+    // Frame, not bounds: under the scale transform the
+    // content's bounds stand at frame/scale by design.
+    BOOL contentStandsAtViewSize = !self.contentView
+        || CGSizeEqualToSize(self.contentView.frame.size,
+                             self.view.bounds.size);
     if (!block && !_shouldSkipDebounceOnce && _hasQueuedFrame
+        && contentStandsAtViewSize
         && CGSizeEqualToSize(self.view.frame.size, _lastQueuedFrameSize)
-        && self.view.window.windowScene.interfaceOrientation == _lastQueuedOrientation
+        && hostOrientation == _lastQueuedOrientation
         && self.scaleRatio == _lastQueuedScaleRatio) {
         return;
     }
+    // A host turn is a landing, not resize churn: syncing it
+    // 50ms late left the old orientation's size anchored
+    // top-left in the turned window for those frames (the
+    // shrink-to-the-left on the way back to portrait). The
+    // debounce still coalesces drags and live resizes, where
+    // the orientation stands.
+    BOOL hostTurned = _hasQueuedFrame
+        && hostOrientation != UIInterfaceOrientationUnknown
+        && _lastQueuedOrientation != UIInterfaceOrientationUnknown
+        && UIInterfaceOrientationIsLandscape(hostOrientation)
+            != UIInterfaceOrientationIsLandscape(_lastQueuedOrientation);
     if (!_shouldIgnoreSceneUpdates) {
         // While scene updates are ignored (picture in
         // picture) the queued sync will not reach the
@@ -512,8 +559,15 @@
             }
         }];
     };
-    if(_shouldSkipDebounceOnce) {
+    if(_shouldSkipDebounceOnce || hostTurned) {
         _shouldSkipDebounceOnce = NO;
+        if (hostTurned) {
+            LCNavLogF(@"[LCNav] frame-sync host turned orientation=%ld view=%@ content=%@ bundleId=%@",
+                      (long)hostOrientation,
+                      NSStringFromCGSize(self.view.bounds.size),
+                      NSStringFromCGSize(self.contentView.frame.size),
+                      self.bundleId);
+        }
         queueBlock();
     } else {
         dispatch_time_t delay = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC));
@@ -545,6 +599,57 @@
     }
     if (updateSettingsBlock) updateSettingsBlock(tempSettings);
     [self applyCornerRadiusConfigurationToSettings:tempSettings];
+    if (self.contentView) {
+        // On the hosting path this frame is the guest's size:
+        // the settings above never reach the scene. It is
+        // therefore read off the one ground truth -- this
+        // view's bounds, which the window pins full-bleed in
+        // every state -- never derived from tempSettings.frame.
+        // That frame is whatever the scene last stood at, and
+        // callers that only carry insets (split, genie, drag)
+        // leave it untouched, so deriving the content frame
+        // from it re-imposed a stale size, transposed by the
+        // swap below whenever the host stood landscape: the
+        // guest kept its portrait size sideways in the left
+        // half of a landscape window, right half black, for
+        // any app that sent no further diff after the turn.
+        // The block above may have just resized the window
+        // (maximize landing, rotation re-pin); lay the
+        // superview out so this view's bounds are the landed
+        // ones, not the pre-turn ones. Guarded: that layout
+        // re-enters here through viewWillLayoutSubviews.
+        if (!self.lcApplyingContentFrame && self.view.superview
+            && !CGSizeEqualToSize(self.contentView.frame.size,
+                                  self.view.bounds.size)) {
+            self.lcApplyingContentFrame = YES;
+            [self.view.superview layoutIfNeeded];
+            self.lcApplyingContentFrame = NO;
+        }
+        CGRect bounds = self.view.bounds;
+        if (!CGRectIsEmpty(bounds)) {
+            if (!CGSizeEqualToSize(self.contentView.frame.size,
+                                   bounds.size)) {
+                LCNavLogF(@"[LCNav] frame-sync content %@ -> %@ host=%ld guestSettings=%@ bundleId=%@",
+                          NSStringFromCGSize(self.contentView.frame.size),
+                          NSStringFromCGSize(bounds.size),
+                          (long)self.view.window.windowScene.interfaceOrientation,
+                          NSStringFromCGRect(tempSettings.frame),
+                          self.bundleId);
+            }
+            // Anchor and position stand at the top-left the
+            // scale transform grows from, re-asserted before
+            // the frame so a hosting-controller reset of
+            // either cannot offset the content.
+            self.contentView.layer.anchorPoint = CGPointMake(0, 0);
+            self.contentView.layer.position = CGPointMake(0, 0);
+            self.contentView.frame = CGRectMake(0, 0,
+                                                bounds.size.width,
+                                                bounds.size.height);
+            return;
+        }
+        // Bounds not laid out yet (early setup): fall through
+        // to the settings frame below.
+    }
     CGRect frame = tempSettings.frame;
     // The scene frame is in unrotated display coordinates; the
     // content view is in the host's. They differ by a swap
@@ -556,7 +661,6 @@
     if(UIInterfaceOrientationIsLandscape(self.view.window.windowScene.interfaceOrientation)) {
         frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
     }
-    
     if (self.contentView) {
         // Discard position
         frame.origin = CGPointZero;

@@ -689,6 +689,9 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_listenForGuestOrientation;
 - (void)lc_readGuestOrientationState;
 - (void)lc_requestHostOrientationMask:(UIInterfaceOrientationMask)mask reason:(NSString *)reason;
+/// A maximized window fills its host; re-pin it when the host
+/// turns under it (see the definition in the main file).
+- (void)lc_repinMaximizedWindowToHostIfNeeded;
 @end
 
 
