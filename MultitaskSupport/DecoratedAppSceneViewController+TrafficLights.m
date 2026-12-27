@@ -111,16 +111,18 @@
             && otherGestureRecognizer == self.lightsMenuLongPress);
 }
 
-/// The strip and the capsule own their ground. SwiftUI installs
-/// the desktop icons' context-menu recognizers on a common
-/// ancestor of the desktop and the window host, so a stationary
-/// press on the strip was offered to the icon underneath as
-/// well as to the strip, and simultaneity let the icon's menu
-/// win after its half second even though hit-testing had given
-/// the touch to the window. A long press elsewhere therefore
-/// waits for the strip's drag (which begins on touch-down) or
-/// the capsule's menu press to fail; either beginning fails it.
-/// The window-level touch observer is exempt: it only reports
+/// The strip and the capsule own their ground. The desktop's
+/// icon menus and pick-up presses are driven by recognizers
+/// outside this window that still see a stationary press on
+/// the strip, and simultaneity granted from their side let
+/// the icon's menu win after its half second even though
+/// hit-testing had given the touch to the window. Every other
+/// recognizer therefore waits for the strip's drag (which
+/// begins on touch-down) or the capsule's menu press to fail;
+/// either beginning fails it. No class filter: the menu
+/// recognizer is not a plain long-press subclass, which is
+/// why filtering on that class let it through. The
+/// window-level touch observer is exempt: it only reports
 /// the touch so other windows' controls can shrink.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     if (gestureRecognizer != self.topStripGesture
@@ -132,7 +134,16 @@
         || [otherGestureRecognizer.view isKindOfClass:UIWindow.class]) {
         return NO;
     }
-    return [otherGestureRecognizer isKindOfClass:UILongPressGestureRecognizer.class];
+    return YES;
+}
+
+/// The other half of the same agreement, asked from this
+/// side: the strip and the capsule wait for nobody. Both
+/// answers must agree, or the failure requirement above is
+/// set up only when the system happens to ask that way
+/// first.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return NO;
 }
 
 /// How far the capsule grows for its menu, by state.

@@ -729,6 +729,91 @@
     }];
 }
 
+/// One switch between full screen and the small or split
+/// window, either way. The travel rides on the window's
+/// transform, not its frame: writing the final frame inside
+/// the animation told the guest its final size at once, and
+/// the insets, corner radii and safe-area writes beside it
+/// each landed as their own scene diff, so the guest
+/// relaid out several times while the window was still
+/// travelling -- the stop-and-restart hitch growing, and
+/// the long stall shrinking. A transform is the
+/// compositor's alone: the guest keeps its starting size
+/// for the whole travel, scaled with the window, and is
+/// told the new size, insets and corners exactly once,
+/// when the frame lands. The chrome scales with the window
+/// for the same 0.3s and is laid out again at the landing.
+- (void)lc_switchWindowToFrame:(CGRect)newFrame maximized:(BOOL)maximized holdGeneration:(NSUInteger)holdGeneration {
+    CGRect startFrame = self.view.frame;
+    if (CGRectIsEmpty(startFrame) || CGRectIsEmpty(newFrame)) return;
+    self.isMaximized = maximized;
+    [self setLightsExpanded:NO animated:NO];
+    [self refreshSplitDivider];
+    self.isWindowFrameTransitioning = YES;
+    // Nothing grabs the window mid-travel: a drag beginning
+    // here would take over a transform that is not the
+    // frame, and a second switch would stack on the first.
+    self.topStripGesture.enabled = NO;
+    self.lightsView.userInteractionEnabled = NO;
+    if (self.topStripView) {
+        self.topStripView.hidden = maximized;
+    }
+    CGFloat scaleX = newFrame.size.width / startFrame.size.width;
+    CGFloat scaleY = newFrame.size.height / startFrame.size.height;
+    CGPoint centerDelta = CGPointMake(CGRectGetMidX(newFrame) - CGRectGetMidX(startFrame),
+                                      CGRectGetMidY(newFrame) - CGRectGetMidY(startFrame));
+    CGAffineTransform travel = CGAffineTransformConcat(
+        CGAffineTransformMakeScale(scaleX, scaleY),
+        CGAffineTransformMakeTranslation(centerDelta.x, centerDelta.y));
+    __weak typeof(self) weakSelf = self;
+    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        self.view.transform = travel;
+        self.view.layer.borderWidth = maximized ? 0 : 1;
+        self.view.layer.cornerRadius = maximized ? 0 : LCWindowCornerRadius;
+        self.resizeHandle.alpha = (maximized || self.snapSlot != 0) ? 0 : 1;
+    } completion:^(BOOL finished) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        // Land: transform off, final frame on, and the one
+        // guest sync -- size, insets, corners, safe area --
+        // in this turn, not debounced behind it.
+        strongSelf.view.transform = CGAffineTransformIdentity;
+        strongSelf.view.frame = maximized ? newFrame
+            : (strongSelf.snapSlot == 0
+                   ? [strongSelf lc_clampedFloatingFrame:newFrame]
+                   : newFrame);
+        strongSelf.isWindowFrameTransitioning = NO;
+        [strongSelf updateWindowCornerMask];
+        [strongSelf.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+            if (maximized) {
+                [weakSelf updateMaximizedFrameWithSettings:settings];
+            } else {
+                [weakSelf applyWindowedInsetsToSettings:settings];
+            }
+        }];
+        strongSelf.appSceneVC.additionalSafeAreaInsets =
+            UIEdgeInsetsMake(!maximized && strongSelf.snapSlot == 0
+                                 ? LCWindowTopStripHeight : 0, 0, 0, 0);
+        strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
+        [strongSelf.view layoutIfNeeded];
+        strongSelf.topStripGesture.enabled = YES;
+        strongSelf.lightsView.userInteractionEnabled = YES;
+        if (!maximized && strongSelf.snapSlot == 0) {
+            [strongSelf updateOriginalFrame];
+        }
+        [strongSelf updateLightsVisibility];
+        [strongSelf refreshSplitDivider];
+        [[MultitaskDockManager shared] updateStatusBarFix];
+        [strongSelf lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
+        if (maximized) {
+            // Full screen however it was reached: the
+            // presentation and its edge swipes go up under
+            // the settled window, unanimated.
+            [strongSelf lc_syncZoomPresentationForFullScreen];
+        }
+    }];
+}
+
 // The green button and the menu's 全屏: full screen from a small
 // or split window, and back to exactly that state from full
 // screen (a split window returns to its half, a small one to its
@@ -768,129 +853,22 @@
         // (Restoring a promoted partner clears the marker
         // before calling this, so that path is unaffected.)
         self.splitLinkagePartnerUUID = nil;
-        self.isMaximized = NO;
-        [self setLightsExpanded:NO animated:NO];
-        CGRect newFrame;
-        if (self.snapSlot != 0) {
-            newFrame = [self snapFrameForSlot:self.snapSlot];
-        } else {
-            newFrame = [self lc_floatingFrameFromOriginalFrame];
-        }
-        [self refreshSplitDivider];
-        self.isWindowFrameTransitioning = YES;
-        // The guest told its new size inside the animation, not 50ms
-        // into it. On the hosting-controller path the settings write
-        // below only sets the content view to the scene's old frame;
-        // the real resize is the layout callback's frame sync, and
-        // debounced it landed a twentieth of a second into a 0.3s
-        // animation as one unanimated jump of the whole guest —
-        // the visible hitch in the middle of every switch. Skipping
-        // the debounce once runs that sync from layoutIfNeeded
-        // inside the animation block, so the guest's frame animates
-        // with the window's.
-        __weak typeof(self) weakShrinkSelf = self;
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-            self.view.frame = newFrame;
-            self.view.layer.borderWidth = 1;
-            self.view.layer.cornerRadius = LCWindowCornerRadius;
-            self.resizeHandle.alpha = self.snapSlot != 0 ? 0 : 1;
-            [self updateWindowCornerMask];
-            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-                [weakShrinkSelf applyWindowedInsetsToSettings:settings];
-            }];
-            self.appSceneVC.additionalSafeAreaInsets =
-                UIEdgeInsetsMake(self.snapSlot == 0 ? LCWindowTopStripHeight : 0, 0, 0, 0);
-            // Armed here, at the new size: armed before the
-            // settling layout above, that layout consumed it at
-            // the old size and this sync debounced 50ms into
-            // the animation as one unanimated guest jump.
-            self.appSceneVC.shouldSkipDebounceOnce = YES;
-            [self.view layoutIfNeeded];
-            [self layoutTrafficLightsAnimated:NO];
-        } completion:^(BOOL finished) {
-            self.isWindowFrameTransitioning = NO;
-            CGRect settledFrame = self.view.frame;
-            if (self.isMaximized) {
-                CGRect hostBounds = self.view.superview.bounds;
-                if (!CGRectIsEmpty(hostBounds)) settledFrame = hostBounds;
-            } else if (self.snapSlot == 0) {
-                settledFrame = [self lc_clampedFloatingFrame:self.view.frame];
-            }
-            if (!CGRectEqualToRect(settledFrame, self.view.frame)) {
-                self.view.frame = settledFrame;
-                self.appSceneVC.shouldSkipDebounceOnce = YES;
-                [self.view layoutIfNeeded];
-            }
-            if (!self.isMaximized && self.snapSlot == 0) {
-                [self updateOriginalFrame];
-            }
-            [self updateLightsVisibility];
-            [self refreshSplitDivider];
-            [[MultitaskDockManager shared] updateStatusBarFix];
-            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
-        }];
+        CGRect newFrame = self.snapSlot != 0
+            ? [self snapFrameForSlot:self.snapSlot]
+            : [self lc_floatingFrameFromOriginalFrame];
+        [self lc_switchWindowToFrame:newFrame maximized:NO holdGeneration:holdGeneration];
     } else {
         if (self.isStashed) {
             [self unstashAnimated:NO];
         }
         if (self.snapSlot == 0) {
-            // Where 小窗 returns to from full screen.
+            // Where the small window returns to from full screen.
             self.frameBeforeSnap = self.view.frame;
             [self updateOriginalFrame];
         }
-        self.isWindowFrameTransitioning = YES;
-        // As shrinking above: the resize sync inside the animation,
-        // never a debounced jump 50ms into it.
-        __weak typeof(self) weakGrowSelf = self;
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-            self.isMaximized = YES;
-            [self setLightsExpanded:NO animated:NO];
-            [self refreshSplitDivider];
-
-            self.view.layer.borderWidth = 0;
-            self.view.layer.cornerRadius = 0;
-            self.resizeHandle.alpha = 0;
-            [self updateWindowCornerMask];
-            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-                [weakGrowSelf updateMaximizedFrameWithSettings:settings];
-            }];
-            self.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsZero;
-            self.appSceneVC.shouldSkipDebounceOnce = YES;
-            [self.view layoutIfNeeded];
-            [self layoutTrafficLightsAnimated:NO];
-        } completion:^(BOOL finished) {
-            // Unconditional clear, and the settled frame
-            // written back over anything a settings sync
-            // tried to place mid-flight.
-            self.isWindowFrameTransitioning = NO;
-            CGRect settledFrame = self.view.frame;
-            if (self.isMaximized) {
-                CGRect hostBounds = self.view.superview.bounds;
-                if (!CGRectIsEmpty(hostBounds)) settledFrame = hostBounds;
-            } else if (self.snapSlot == 0) {
-                settledFrame = [self lc_clampedFloatingFrame:self.view.frame];
-            }
-            if (!CGRectEqualToRect(settledFrame, self.view.frame)) {
-                self.view.frame = settledFrame;
-                self.appSceneVC.shouldSkipDebounceOnce = YES;
-                [self.view layoutIfNeeded];
-            }
-            if (!self.isMaximized && self.snapSlot == 0) {
-                [self updateOriginalFrame];
-            }
-            [self updateLightsVisibility];
-            [self refreshSplitDivider];
-            [[MultitaskDockManager shared] updateStatusBarFix];
-            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
-            // Full screen however it was reached — green dot, a partner
-            // promoted, a split picker cancelled: the presentation and its
-            // edge swipes go up under the settled window, unanimated.
-            [self lc_syncZoomPresentationForFullScreen];
-            // A cover that went up opened its own generation and
-            // releases that; this timer then finds nothing of its
-            // own. No cover (refused, no icon, Reduce Motion) and
-            // this is the release.
-        }];
+        CGRect hostBounds = self.view.superview ? self.view.superview.bounds : CGRectZero;
+        CGRect newFrame = CGRectIsEmpty(hostBounds) ? self.view.window.frame : hostBounds;
+        [self lc_switchWindowToFrame:newFrame maximized:YES holdGeneration:holdGeneration];
     }
 }
 
