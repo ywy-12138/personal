@@ -325,6 +325,13 @@
         [self.contentView addSubview:self.presenter.presentationView];
     }
     [self.view addSubview:_contentView];
+    // Live resize, as the reference sets it when the scene
+    // activates: the scene view follows this view's bounds,
+    // so the guest redraws at each size while a window
+    // grows or shrinks instead of stretching until a
+    // debounced sync tells it the final size.
+    _contentView.autoresizingMask =
+        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     // Containment completed in legal order: the scene controller
     // was added as a child above, its view (contentView) is in
     // now, so didMove closes the pair. It was missing, leaving

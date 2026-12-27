@@ -142,16 +142,22 @@ private struct HomeWidgetHandleGlass: View {
     @ViewBuilder
     private var glass: some View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-            // The system's glass in the arc's own shape.
-            // Masking a UIKit glass view to the arc left
-            // its backdrop unlit -- a black block on the
-            // corner -- where the folder glass, shaped by
-            // its corner configuration, stays clear.
-            shape.fill(.clear)
-                .glassEffect(.clear, in: shape)
+            // The arc itself in a clear material, drawn in
+            // the tile's own tree: it tilts as one with the
+            // folder or widget as it jiggles, like the minus
+            // badge. SwiftUI's glass is drawn as the upright
+            // box around a tilted shape, so the handle grew,
+            // shrank and stood square against the tile's
+            // wobble instead of following it; a masked UIKit
+            // glass view left its backdrop square and unlit.
+            shape.fill(.ultraThinMaterial)
+                .overlay {
+                    shape.stroke(.white.opacity(0.55), lineWidth: 1)
+                }
                 .overlay {
                     shape.fill(.white.opacity(isHighlighted ? 0.18 : 0))
                 }
+                .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
         } else {
             shape
                 .fill(LinearGradient(colors: [Color(white: 0.84), Color(white: 0.5)], startPoint: .top, endPoint: .bottom))

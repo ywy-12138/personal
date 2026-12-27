@@ -772,14 +772,6 @@
                   finalFrame.size.width, finalFrame.size.height,
                   CACurrentMediaTime());
         [self.view layoutIfNeeded];
-        // Live resize, the native window's way: the scene
-        // view follows the window's bounds through the
-        // animation and the hosting controller tells the
-        // guest each intermediate size, instead of the
-        // remote layer stretching over a guest still laid
-        // out small until a debounced sync after landing.
-        self.appSceneVC.contentView.autoresizingMask =
-            UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         __weak typeof(self) weakSelf = self;
         [UIView animateWithDuration:0.3 delay:0
                             options:UIViewAnimationOptionCurveEaseInOut
@@ -787,7 +779,7 @@
             typeof(self) strongSelf = weakSelf;
             if (!strongSelf) return;
             strongSelf.isMaximized = YES;
-            strongSelf.view.frame = finalFrame;
+            [strongSelf updateVerticalConstraints];
 
             strongSelf.view.layer.borderWidth = 0;
             strongSelf.view.layer.cornerRadius = 0;
