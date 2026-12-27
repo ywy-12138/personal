@@ -28968,13 +28968,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Maximized"
+            "value": "Open in Multitasking"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "最大化打开"
+            "value": "多任务打开"
           }
         }
       }

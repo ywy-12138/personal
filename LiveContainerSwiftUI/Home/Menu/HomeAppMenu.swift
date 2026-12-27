@@ -38,6 +38,7 @@ struct HomeAppMenu: View {
                 Label("lc.common.container".loc, systemImage: "shippingbox")
             }
             .pickerStyle(.menu)
+            .tint(.primary)
         }
 
         // Arranged like Ncontainer 2.0's app menu (see the reference
@@ -50,6 +51,7 @@ struct HomeAppMenu: View {
             Button("lc.appBanner.runSmallWindow".loc, systemImage: "macwindow", action: openAsSmallWindow)
                 .disabled(!model.canRunWithMultitasking(app))
         }
+        .tint(.primary)
 
         Section {
             Menu {
@@ -73,15 +75,18 @@ struct HomeAppMenu: View {
             }
             Button("nc.home.appSettings".loc, systemImage: "gearshape", action: showSettings)
         }
+        .tint(.primary)
 
         Section {
             if showsEditHomeScreen {
                 Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
                     model.beginEditingAfterMenu(item: homeItem, isRecent: isRecent)
                 }
+                .tint(.primary)
             }
             if !app.uiIsShared {
                 Button("nc.home.removeApp".loc, systemImage: "minus.circle", role: .destructive, action: requestRemoval)
+                    .tint(.red)
             }
         }
     }

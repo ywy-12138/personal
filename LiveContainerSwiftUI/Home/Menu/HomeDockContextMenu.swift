@@ -219,7 +219,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
                     }
                 }
                 children.append(UIMenu(title: "lc.common.container".loc,
-                                       image: UIImage(systemName: "shippingbox"),
+                                       image: UIImage(systemName: "shippingbox")?.withTintColor(.label, renderingMode: .alwaysOriginal),
                                        children: containers))
             }
             children.append(section([
@@ -275,7 +275,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             ]))
             children.append(section(lockActions(app: app, model: model)))
             return UIMenu(title: "nc.home.moreOptions".loc,
-                          image: UIImage(systemName: "slider.horizontal.3"),
+                          image: UIImage(systemName: "slider.horizontal.3")?.withTintColor(.label, renderingMode: .alwaysOriginal),
                           children: children)
         }
 
@@ -295,7 +295,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
                 return actions
             }
             return [UIMenu(title: biometry.requireTitle,
-                           image: UIImage(systemName: biometry.systemImage),
+                           image: UIImage(systemName: biometry.systemImage)?.withTintColor(.label, renderingMode: .alwaysOriginal),
                            children: [
                                action(biometry.requireTitle, biometry.systemImage) {
                                    model.requireAuthentication(for: app, hiding: false)
@@ -321,7 +321,11 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
                             state: UIMenuElement.State = .off,
                             handler: @escaping () -> Void) -> UIAction {
             UIAction(title: title,
-                     image: systemImage.flatMap { UIImage(systemName: $0) },
+                     image: systemImage.flatMap {
+                         UIImage(systemName: $0)?.withTintColor(
+                             attributes.contains(.destructive) ? .systemRed : .label,
+                             renderingMode: .alwaysOriginal)
+                     },
                      attributes: attributes, state: state) { _ in
                 handler()
             }

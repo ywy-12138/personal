@@ -32,7 +32,7 @@ static UIVisualEffectView *LCSidebarGlass(CGFloat radius) {
     if (effect) {
         if (@available(iOS 26.0, *)) {
             glassView.cornerConfiguration =
-                [UICornerConfiguration configurationWithRadius:radius];
+                [UICornerConfiguration configurationWithRadius:[UICornerRadius fixedRadius:radius]];
         }
     } else {
         glassView.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
