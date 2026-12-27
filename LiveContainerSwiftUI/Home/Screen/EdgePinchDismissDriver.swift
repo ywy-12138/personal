@@ -337,7 +337,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let releaseVelocity: CGFloat
     }
     var releaseCompletion: ReleaseCompletion?
-    var releaseDisplayLink: CADisplayLink?
 
     var window: UIWindow? {
         (view as? UIWindow) ?? view?.window ?? driverWindow

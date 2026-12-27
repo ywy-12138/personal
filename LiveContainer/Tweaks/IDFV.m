@@ -15,6 +15,9 @@ NSUUID* getIDFV_hook(NSObject* cur) {
 
 void IDFVHookInit(NSUUID* uuid) {
     idForVendorUUID = uuid;
-    Method getIDFVOrig = class_getInstanceMethod(objc_getClass("LSApplicationWorkspace"), @selector(deviceIdentifierForVendor));
-    method_setImplementation(getIDFVOrig, (IMP)getIDFV_hook);
+    Class workspaceClass = objc_getClass("LSApplicationWorkspace");
+    Method getIDFVOrig = workspaceClass ? class_getInstanceMethod(workspaceClass, @selector(deviceIdentifierForVendor)) : NULL;
+    if (getIDFVOrig) {
+        method_setImplementation(getIDFVOrig, (IMP)getIDFV_hook);
+    }
 }

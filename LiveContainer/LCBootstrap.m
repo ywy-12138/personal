@@ -305,8 +305,8 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if([guestAppInfo[@"doUseLCBundleId"] boolValue] ) {
         NSMutableDictionary* infoPlist = [NSMutableDictionary dictionaryWithContentsOfFile:[NSString stringWithFormat:@"%@/Info.plist", bundlePath]];
         CFErrorRef error = NULL;
-        void* taskSelf = SecTaskCreateFromSelf(NULL);
-        CFTypeRef value = taskSelf ? SecTaskCopyValueForEntitlement(taskSelf, CFSTR("application-identifier"), &error) : NULL;
+        void* taskSelf = SecTaskCreateFromSelf ? SecTaskCreateFromSelf(NULL) : NULL;
+        CFTypeRef value = (taskSelf && SecTaskCopyValueForEntitlement) ? SecTaskCopyValueForEntitlement(taskSelf, CFSTR("application-identifier"), &error) : NULL;
         if (taskSelf) CFRelease(taskSelf);
         if (error) CFRelease(error);
         if (value && CFGetTypeID(value) != CFStringGetTypeID()) {
@@ -387,7 +387,9 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
 
     // Locate dyld image name address
-    const char **path = _CFGetProcessPath();
+    static const char *fallbackProcessPath = NULL;
+    const char **path = _CFGetProcessPath ? _CFGetProcessPath() : &fallbackProcessPath;
+    if (!path) path = &fallbackProcessPath;
     const char *oldPath = *path;
     
     // Overwrite @executable_path
@@ -506,14 +508,23 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // Overwrite executable info
     NSMutableArray<NSString *> *objcArgv = NSProcessInfo.processInfo.arguments.mutableCopy;
     objcArgv[0] = appBundle.executablePath;
-    [NSProcessInfo.processInfo performSelector:@selector(setArguments:) withObject:objcArgv];
+    if ([NSProcessInfo.processInfo respondsToSelector:@selector(setArguments:)]) {
+        [NSProcessInfo.processInfo performSelector:@selector(setArguments:) withObject:objcArgv];
+    }
     NSProcessInfo.processInfo.processName = appBundle.infoDictionary[@"CFBundleExecutable"];
-    *_CFGetProgname() = NSProcessInfo.processInfo.processName.UTF8String;
+    if (_CFGetProgname) {
+        const char **progname = _CFGetProgname();
+        if (progname) *progname = NSProcessInfo.processInfo.processName.UTF8String;
+    }
     Class swiftNSProcessInfo = NSClassFromString(@"_NSSwiftProcessInfo");
     if(swiftNSProcessInfo) {
         // Swizzle the arguments method to return the ObjC arguments
         SEL selector = @selector(arguments);
-        method_setImplementation(class_getInstanceMethod(swiftNSProcessInfo, selector), class_getMethodImplementation(NSProcessInfo.class, selector));
+        Method swiftArguments = class_getInstanceMethod(swiftNSProcessInfo, selector);
+        IMP objcArguments = class_getMethodImplementation(NSProcessInfo.class, selector);
+        if (swiftArguments && objcArguments) {
+            method_setImplementation(swiftArguments, objcArguments);
+        }
     }
     
     // hook NSUserDefault before running libraries' initializers
@@ -611,7 +622,9 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     
     // Fix dynamic properties of some apps
-    [NSUserDefaults performSelector:@selector(initialize)];
+    if ([NSUserDefaults respondsToSelector:@selector(initialize)]) {
+        [NSUserDefaults performSelector:@selector(initialize)];
+    }
 
     // Attempt to load the bundle. 32-bit bundle will always fail because of 32-bit main executable, so ignore it
     if (!is32bit && ![appBundle loadAndReturnError:&error]) {

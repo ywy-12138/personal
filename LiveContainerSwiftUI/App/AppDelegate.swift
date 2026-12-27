@@ -16,9 +16,10 @@ import SwiftUI
         }
         
         // allow new scene pop up as a new fullscreen window
-        method_exchangeImplementations(
-            class_getInstanceMethod(UIApplication.self, #selector(UIApplication.requestSceneSessionActivation(_ :userActivity:options:errorHandler:)))!,
-            class_getInstanceMethod(UIApplication.self, #selector(UIApplication.hook_requestSceneSessionActivation(_:userActivity:options:errorHandler:)))!)
+        if let original = class_getInstanceMethod(UIApplication.self, #selector(UIApplication.requestSceneSessionActivation(_ :userActivity:options:errorHandler:))),
+           let hook = class_getInstanceMethod(UIApplication.self, #selector(UIApplication.hook_requestSceneSessionActivation(_:userActivity:options:errorHandler:))) {
+            method_exchangeImplementations(original, hook)
+        }
 
         // remove symbol caches if user upgraded iOS
         if let lastIOSBuildVersion = LCUtils.appGroupUserDefault.string(forKey: "LCLastIOSBuildVersion"),
@@ -138,7 +139,9 @@ class SceneDelegate: NSObject, UIWindowSceneDelegate, ObservableObject { // Make
         var newOptions = options
         if let frontScene, let frontWindow = frontScene.keyWindow {
             let fullScreenOptions = options ?? UIScene.ActivationRequestOptions()
-            fullScreenOptions._setRequestFullscreen(frontWindow.bounds == frontScene.screen.bounds)
+            if fullScreenOptions.responds(to: Selector(("_setRequestFullscreen:"))) {
+                fullScreenOptions._setRequestFullscreen(frontWindow.bounds == frontScene.screen.bounds)
+            }
             newOptions = fullScreenOptions
         }
         self.hook_requestSceneSessionActivation(sceneSession, userActivity: userActivity, options: newOptions, errorHandler: errorHandler)

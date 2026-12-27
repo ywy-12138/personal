@@ -12,9 +12,25 @@
 void bypass_os_variant_has_internal_content(void (^block)(void));
 
 static BOOL LCSetScalarIvar(id object, const char *name, const void *value, size_t size) {
+    if (!object || !value) return NO;
     Ivar ivar = class_getInstanceVariable(object_getClass(object), name);
     if (!ivar) return NO;
+    const char *type = ivar_getTypeEncoding(ivar);
+    if (!type) return NO;
+    // Only write when the ivar is at least as wide as the value:
+    // a narrower or retyped ivar on a new system must degrade to
+    // no probe, never a heap overwrite.
+    size_t ivarSize = 0;
+    switch (type[0]) {
+        case 'c': case 'C': case 'B': ivarSize = 1; break;
+        case 's': case 'S': ivarSize = 2; break;
+        case 'i': case 'I': case 'f': ivarSize = 4; break;
+        case 'l': case 'L': case 'q': case 'Q': case 'd': case '@': case '#': case ':': case '*': case '^': ivarSize = 8; break;
+        default: return NO;
+    }
+    if (ivarSize < size) return NO;
     ptrdiff_t offset = ivar_getOffset(ivar);
+    if (offset < 0) return NO;
     memcpy((uint8_t *)(__bridge void *)object + offset, value, size);
     return YES;
 }
@@ -263,11 +279,14 @@ NSNumber *LCGetDefaultClassicMode(NSURL *appURL) {
                                      sdkVersion:LCVersionString(sdk)
                                      entitlements:@{}];
     
+    if (!SBApplicationInfoClass || !SBApplicationClass) return nil;
     SBApplicationInfo* sbAppInfo;
     if ([SBApplicationInfoClass instancesRespondToSelector:@selector(_initWithApplicationProxy:record:appIdentity:processIdentity:overrideURL:)]) {
         sbAppInfo = [[SBApplicationInfoClass alloc] _initWithApplicationProxy:proxy record:[LCFakeApplicationRecord new] appIdentity:[LCFakeApplicationIdentity new] processIdentity:[LCFakeProcessIdentity new] overrideURL:appURL];
-    } else {
+    } else if ([SBApplicationInfoClass instancesRespondToSelector:@selector(_initWithApplicationProxy:overrideURL:)]) {
         sbAppInfo = [[SBApplicationInfoClass alloc] _initWithApplicationProxy:proxy overrideURL:appURL];
+    } else {
+        return nil;
     }
     if (!sbAppInfo || !SBApplicationClass) return nil;
     SBApplication* sbApp = [[SBApplicationClass alloc] initWithApplicationInfo:sbAppInfo];

@@ -112,8 +112,8 @@ static void NSFMGuestHooksInit() {
 static void LC_DOCConfiguration_hook_setHostIdentifier(id self, SEL _cmd, NSString *ignored) {
     void (*original)(id, SEL, NSString *) = (void (*)(id, SEL, NSString *))objc_msgSend;
     CFErrorRef error = NULL;
-    void *taskSelf = SecTaskCreateFromSelf(NULL);
-    CFTypeRef value = taskSelf ? SecTaskCopyValueForEntitlement(taskSelf, CFSTR("application-identifier"), &error) : NULL;
+    void *taskSelf = SecTaskCreateFromSelf ? SecTaskCreateFromSelf(NULL) : NULL;
+    CFTypeRef value = (taskSelf && SecTaskCopyValueForEntitlement) ? SecTaskCopyValueForEntitlement(taskSelf, CFSTR("application-identifier"), &error) : NULL;
     if(taskSelf) CFRelease(taskSelf);
     if (value) {
         NSString *entStr = (__bridge NSString *)value;

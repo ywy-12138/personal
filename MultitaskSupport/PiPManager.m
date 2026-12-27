@@ -79,7 +79,12 @@ static PiPManager* sharedInstance = nil;
     self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:contentSource];
     self.pipController.canStartPictureInPictureAutomaticallyFromInline = YES;
     self.pipController.delegate = self;
-    [self.pipController setValue:@1 forKey:@"controlsStyle"];
+    @try {
+        [self.pipController setValue:@1 forKey:@"controlsStyle"];
+    } @catch (NSException *exception) {
+        // controlsStyle is private; losing it only loses the PiP
+        // control style, never the window.
+    }
     [self.pipVideoCallViewController.view layoutIfNeeded];
     [self.pipController startPictureInPicture];
 }

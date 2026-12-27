@@ -59,12 +59,10 @@ final class HomeWidgetAccess {
         case .photos:
             await HomeFeaturedPhotos.shared.requestAccess()
         case .maps:
-            HomeMapLocation.shared.requestAccess()
-            // Location's question answers through the location manager;
-            // the next question waits until this one is answered.
-            while HomeMapLocation.shared.canAsk, !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(300))
-            }
+            // Location's question answers through the location
+            // manager's delegate; the next question waits for that
+            // callback, not a polling loop.
+            await HomeMapLocation.shared.requestAccessAndWait()
         case .news:
             break
         case .clock:

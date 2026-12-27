@@ -25,9 +25,9 @@
 - (void)_hostWillResignActiveNote:(NSNotification *)note;
 @end
 
-void* SecTaskCreateFromSelf(CFAllocatorRef allocator);
-NSString *SecTaskCopyTeamIdentifier(void *task, NSError **error);
-CFTypeRef SecTaskCopyValueForEntitlement(void *task, CFStringRef key, CFErrorRef *error);
+void* SecTaskCreateFromSelf(CFAllocatorRef allocator) __attribute__((weak_import));
+NSString *SecTaskCopyTeamIdentifier(void *task, NSError **error) __attribute__((weak_import));
+CFTypeRef SecTaskCopyValueForEntitlement(void *task, CFStringRef key, CFErrorRef *error) __attribute__((weak_import));
 
 
 @interface _CFXPreferences2 : NSObject

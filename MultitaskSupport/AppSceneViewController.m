@@ -222,9 +222,10 @@
         config.sceneSpecification = specification;
         if (@available(iOS 27.0, *)) {} else {
             // on 27 manually adding this is not need, also setAdditionalExtensions: doesn't exist for some reason
-            config.additionalExtensions = [NSOrderedSet orderedSetWithArray:@[
-                PrivClass(_UISceneHostingEventDeferringExtension),
-            ]];
+            Class deferringExtensionClass = PrivClass(_UISceneHostingEventDeferringExtension);
+            if (deferringExtensionClass) {
+                config.additionalExtensions = [NSOrderedSet orderedSetWithArray:@[deferringExtensionClass]];
+            }
         }
         self.hostingController = [[hostingClass alloc] initWithAdvancedConfiguration:config];
         /// !! do NOT use self.hostingController.sceneView here as it breaks keyboard focus on iOS 26 below. I have no idea why this happens even though both return the same object. Maybe sceneView didn't initialize its ViewController properly?
@@ -290,6 +291,12 @@
         [center removeObserver:self.extension name:UIApplicationDidEnterBackgroundNotification object:UIApp];
         [center removeObserver:self.extension name:UIApplicationWillEnterForegroundNotification object:UIApp];
     } else {
+        if (!PrivClass(FBSMutableSceneDefinition) || !PrivClass(FBSSceneIdentity) ||
+            !PrivClass(FBSSceneClientIdentity) || !PrivClass(FBSMutableSceneParameters) ||
+            !PrivClass(FBSceneManager)) {
+            [self lc_failPresenterSetup];
+            return;
+        }
         self.sceneID = [NSString stringWithFormat:@"sceneID:%@-%@", @"LiveProcess", self.dataUUID];
         FBSMutableSceneDefinition *definition = [PrivClass(FBSMutableSceneDefinition) definition];
         definition.identity = [PrivClass(FBSSceneIdentity) identityForIdentifier:self.sceneID];

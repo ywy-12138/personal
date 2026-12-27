@@ -6,7 +6,7 @@
 - (NSString *)lc_realpath {
     // stringByResolvingSymlinksInPath does not fully resolve symlink, and some apps will crash without /private prefix
     char result[PATH_MAX];
-    realpath(self.fileSystemRepresentation, result);
+    if (!realpath(self.fileSystemRepresentation, result)) return self;
     return [NSString stringWithUTF8String:result];
 }
 @end
@@ -18,7 +18,10 @@
     id cfBundle = CFBridgingRelease(CFBundleCreate(NULL, url));
     if(!cfBundle) return nil;
     self = [self initWithPath:path];
-    object_setIvar(self, class_getInstanceVariable(self.class, "_cfBundle"), cfBundle);
+    Ivar cfBundleIvar = self ? class_getInstanceVariable(self.class, "_cfBundle") : NULL;
+    if (cfBundleIvar) {
+        object_setIvar(self, cfBundleIvar, cfBundle);
+    }
     return self;
 }
 @end

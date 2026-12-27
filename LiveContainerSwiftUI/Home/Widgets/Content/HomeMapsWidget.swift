@@ -115,6 +115,7 @@ final class HomeMapLocation: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private let manager = CLLocationManager()
     /// How many Maps widgets are on screen.
     @ObservationIgnored private var showing = 0
+    @ObservationIgnored private var authorizationWaiters: [CheckedContinuation<Void, Never>] = []
 
     override init() {
         super.init()
@@ -160,6 +161,16 @@ final class HomeMapLocation: NSObject, CLLocationManagerDelegate {
         manager.requestWhenInUseAuthorization()
     }
 
+    /// Asks, then waits for the system's answer through the
+    /// delegate callback -- no polling for the status to change.
+    func requestAccessAndWait() async {
+        guard canAsk else { return }
+        await withCheckedContinuation { continuation in
+            authorizationWaiters.append(continuation)
+            manager.requestWhenInUseAuthorization()
+        }
+    }
+
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         MainActor.assumeIsolated {
             isApproximate = manager.accuracyAuthorization == .reducedAccuracy
@@ -167,6 +178,11 @@ final class HomeMapLocation: NSObject, CLLocationManagerDelegate {
                 coordinate = nil
             }
             update()
+            if !canAsk {
+                let waiters = authorizationWaiters
+                authorizationWaiters = []
+                for waiter in waiters { waiter.resume() }
+            }
         }
     }
 

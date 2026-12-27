@@ -22,8 +22,8 @@
 #define LC_GUEST_NAV_STATE_ROOT 1
 #define LC_GUEST_NAV_STATE_CAN_GO_BACK 2
 
-const char **_CFGetProgname(void);
-const char **_CFGetProcessPath(void);
+const char **_CFGetProgname(void) __attribute__((weak_import));
+const char **_CFGetProcessPath(void) __attribute__((weak_import));
 int _NSGetExecutablePath(char* buf, uint32_t* bufsize);
 int csops_audittoken(pid_t pid, unsigned int ops, void * useraddr, size_t usersize, audit_token_t * token);
 #define CS_DEBUGGED 0x10000000
