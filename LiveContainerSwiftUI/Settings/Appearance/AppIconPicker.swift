@@ -9,7 +9,7 @@ import UIKit
 /// Settings > Appearance > NContainer Icon: the alternate icons the build
 /// registers under CFBundleAlternateIcons (Scripts/nc/alternate_icons.py
 /// copies Resources/AppIcons into the bundle and lists each name, and the
-/// asset catalog's AppIconGrey rides along), shown as circles in a grid.
+/// asset catalog's AppIconGrey rides along), shown as rounded squares, like Home Screen icons, in a grid.
 /// Tapping one switches the Home Screen icon for real through
 /// UIApplication.setAlternateIconName; the default icon switches back with
 /// nil. The names come from the bundle's own Info.plist, so the picker can
@@ -51,9 +51,9 @@ struct AppIconPicker: View {
                             ZStack(alignment: .bottomTrailing) {
                                 iconImage(choice.image)
                                     .frame(width: 64, height: 64)
-                                    .clipShape(Circle())
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     .overlay {
-                                        Circle()
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
                                             .strokeBorder(
                                                 choice.name == currentName
                                                     ? Color.accentColor
