@@ -746,19 +746,11 @@
         : (self.snapSlot == 0 ? [self lc_clampedFloatingFrame:newFrame] : newFrame);
     if (maximized && !self.zoomSnapshotVC && self.view.superview) {
         // Growing goes the way the reference window does:
-        // the live window's own frame animates, and the
-        // guest is told its final size, insets and corners
-        // in the one sync at the start, so it redraws at
-        // the new size while the window is still travelling
-        // and lands already laid out. The picture trip this
-        // replaces stretched a still of the small window
-        // over the whole screen for the full 0.3s -- the
-        // visible deformation -- and the guest, hidden
-        // underneath, had often not redrawn when the
-        // picture came away, so the window stopped and
-        // started again at the landing. Shrinking out of
-        // the zoom cover keeps the picture below: the cover
-        // has to come down under something.
+        // the live window's own frame animates and the
+        // guest redraws at each intermediate size.
+        // Shrinking out of the zoom cover keeps the
+        // picture below: the cover has to come down
+        // under something.
         [self setLightsExpanded:NO animated:NO];
         self.isMaximized = YES;
         self.isWindowFrameTransitioning = YES;
@@ -780,22 +772,28 @@
             }
             [strongSelf updateWindowCornerMask];
             strongSelf.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsZero;
-            // Lay the scene view out at the final frame
-            // first: the sync below reads its frame, and
-            // the layout's own debounced sync is superseded
-            // by it.
-            [strongSelf.view layoutIfNeeded];
-            strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
-            [strongSelf.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
+            // The reference window's way: only the safe
+            // area is told to the guest here, never its
+            // final frame. Telling it the final size at
+            // the start made it lay out full screen while
+            // the window was still small, so its content
+            // stretched over the travelling window and
+            // snapped at the landing -- the deformation
+            // and the stop-and-start. The hosting view
+            // follows the animated bounds, so the guest
+            // redraws at each intermediate size and lands
+            // already laid out.
+            [strongSelf.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
                 [weakSelf updateMaximizedSafeAreaWithSettings:settings];
             }];
-            [strongSelf layoutTrafficLightsAnimated:NO];
+            [strongSelf.view layoutIfNeeded];
         } completion:^(BOOL finished) {
             typeof(self) strongSelf = weakSelf;
             if (!strongSelf) return;
             strongSelf.isWindowFrameTransitioning = NO;
             strongSelf.topStripGesture.enabled = YES;
             strongSelf.lightsView.userInteractionEnabled = YES;
+            [strongSelf layoutTrafficLightsAnimated:NO];
             [strongSelf updateLightsVisibility];
             [strongSelf refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
