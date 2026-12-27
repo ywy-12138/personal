@@ -756,6 +756,21 @@
         self.isWindowFrameTransitioning = YES;
         self.topStripGesture.enabled = NO;
         self.lightsView.userInteractionEnabled = NO;
+        // No scene sync may land mid-trip: the layout the
+        // frame animation drives queues the debounced frame
+        // sync, which told the guest its final size 50ms
+        // into a 0.3s trip -- content stretched over the
+        // still-growing window, then snapped at the landing.
+        // The content view travels with the window below and
+        // the guest is told once, at the landing.
+        self.appSceneVC.shouldIgnoreSceneUpdates = YES;
+        LCNavLogF(@"[LCNav] maximize start frame=%.0f,%.0f %.0fx%.0f content=%.0fx%.0f final=%.0fx%.0f t=%.3f",
+                  startFrame.origin.x, startFrame.origin.y,
+                  startFrame.size.width, startFrame.size.height,
+                  self.appSceneVC.contentView.frame.size.width,
+                  self.appSceneVC.contentView.frame.size.height,
+                  finalFrame.size.width, finalFrame.size.height,
+                  CACurrentMediaTime());
         __weak typeof(self) weakSelf = self;
         [UIView animateWithDuration:0.3 delay:0
                             options:UIViewAnimationOptionCurveEaseInOut
@@ -772,27 +787,30 @@
             }
             [strongSelf updateWindowCornerMask];
             strongSelf.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsZero;
-            // The reference window's way: only the safe
-            // area is told to the guest here, never its
-            // final frame. Telling it the final size at
-            // the start made it lay out full screen while
-            // the window was still small, so its content
-            // stretched over the travelling window and
-            // snapped at the landing -- the deformation
-            // and the stop-and-start. The hosting view
-            // follows the animated bounds, so the guest
-            // redraws at each intermediate size and lands
-            // already laid out.
-            [strongSelf.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-                [weakSelf updateMaximizedSafeAreaWithSettings:settings];
-            }];
-            [strongSelf.view layoutIfNeeded];
+            // The guest's own view travels in the same
+            // animation: it has no autoresizing, so left
+            // alone it kept the small size inside the
+            // growing window until the debounced sync
+            // jumped it to full screen mid-trip.
+            strongSelf.appSceneVC.contentView.frame =
+                CGRectMake(0, 0, finalFrame.size.width, finalFrame.size.height);
         } completion:^(BOOL finished) {
             typeof(self) strongSelf = weakSelf;
             if (!strongSelf) return;
             strongSelf.isWindowFrameTransitioning = NO;
             strongSelf.topStripGesture.enabled = YES;
             strongSelf.lightsView.userInteractionEnabled = YES;
+            strongSelf.appSceneVC.shouldIgnoreSceneUpdates = NO;
+            strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
+            [strongSelf.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
+                [weakSelf updateMaximizedSafeAreaWithSettings:settings];
+            }];
+            LCNavLogF(@"[LCNav] maximize landed frame=%.0f,%.0f %.0fx%.0f content=%.0fx%.0f finished=%@ t=%.3f",
+                      strongSelf.view.frame.origin.x, strongSelf.view.frame.origin.y,
+                      strongSelf.view.frame.size.width, strongSelf.view.frame.size.height,
+                      strongSelf.appSceneVC.contentView.frame.size.width,
+                      strongSelf.appSceneVC.contentView.frame.size.height,
+                      finished ? @"yes" : @"no", CACurrentMediaTime());
             [strongSelf layoutTrafficLightsAnimated:NO];
             [strongSelf updateLightsVisibility];
             [strongSelf refreshSplitDivider];
