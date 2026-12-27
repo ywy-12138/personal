@@ -10,6 +10,9 @@
 #import <mach-o/dyld.h>
 #import "../LiveContainer/utils.h"
 #import "../LiveContainer/Tweaks/Tweaks.h"
+#import "../LiveContainer/LivePlugInSupport/PrivateXPC.h"
+#import "../LiveContainer/LivePlugInSupport/LivePlugInServer.h"
+#import "../LiveContainer/LCSharedUtils.h"
 
 @interface LiveProcessHandler : NSObject<NSExtensionRequestHandling>
 @end
@@ -97,8 +100,25 @@ static void* hook_dlopen(void* dyldApiInstancePtr, const char* path, int mode) {
     }
 }
 
+extern int LivePlugInMain(int argc, char *argv[], char *envp[], char *apple[]);
 // Extension entry point
 int NSExtensionMain(int argc, char *argv[], char *envp[], char *apple[]) {
+    // A guest extension launched through helper-process support finds its
+    // host's LivePlugIn service registered under the host PID; an ordinary
+    // LiveProcess launch has no such service and falls through.
+    xpc_object_t properties = launch_copy_extension_properties_for_pid(getpid());
+    pid_t expectedHostPID = (pid_t)xpc_dictionary_get_int64(properties, "XPCExtensionHostPID");
+
+    NSString *appGroup = LCSharedUtils.appGroupID;
+
+    NSString *service = LCLivePlugInServiceName(appGroup, expectedHostPID);
+    mach_port_t port = MACH_PORT_NULL;
+    kern_return_t status = bootstrap_look_up(bootstrap_port, service.UTF8String, &port);
+    if (status == KERN_SUCCESS && MACH_PORT_VALID(port)) {
+        mach_port_deallocate(mach_task_self(), port);
+        return LivePlugInMain(argc, argv, envp, apple);
+    }
+
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wundeclared-selector"
     Method validateMethod = class_getInstanceMethod(NSClassFromString(@"NSXPCDecoder"), @selector(_validateAllowedClass:forKey:allowingInvocations:));

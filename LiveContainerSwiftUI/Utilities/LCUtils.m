@@ -8,18 +8,17 @@
 #import "LCUtils.h"
 #import <objc/runtime.h>
 
-// PKZipArchiver and ZSigner are provided at runtime (zip library and
-// ZSign.dylib respectively). Declare the selectors we use so ARC does not
-// reject these dynamic calls and we do not link their classes statically.
+// PKZipArchiver is provided at runtime (PassKitCore's zip library).
+// Declare the selector we use so ARC does not reject the dynamic call
+// and we do not link its class statically.
 @interface NSObject (NCRuntimeHelpers)
 - (NSData *)zippedDataForURL:(NSURL *)url;
-- (BOOL)adhocSignMachOAtPath:(NSString *)path bundleId:(NSString *)bundleId entitlementData:(NSData *)entitlementData;
 @end
 
 #import "../../LiveContainer/LCSharedUtils.h"
 #import "LCAppInfo.h"
 #import "../../MultitaskSupport/DecoratedAppSceneViewController.h"
-#import "../../ZSign/zsigner.h"
+#import "../codesign/CodeSigner.h"
 #import "LiveContainerSwiftUI-Swift.h"
 
 // make SFSafariView happy and open data: URLs
@@ -141,107 +140,33 @@
 #pragma mark Code signing
 
 
-+ (void)loadStoreFrameworksWithError2:(NSError **)error {
-    // too lazy to use dispatch_once
-    static BOOL loaded = NO;
-    if (loaded) return;
-
-    void* handle = dlopen("@executable_path/Frameworks/ZSign.dylib", RTLD_GLOBAL);
-    const char* dlerr = dlerror();
-    if (!handle || (uint64_t)handle > 0xf00000000000) {
-        if (dlerr) {
-            *error = [NSError errorWithDomain:NSBundle.mainBundle.bundleIdentifier code:1 userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"Failed to load ZSign: %s", dlerr]}];
-        } else {
-            *error = [NSError errorWithDomain:NSBundle.mainBundle.bundleIdentifier code:1 userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"Failed to load ZSign: An unknown error occurred."]}];
-        }
-        NSLog(@"[LC] %s", dlerr);
-        return;
-    }
-    
-    loaded = YES;
-}
-
-+ (NSProgress *)signAppBundleWithZSign:(NSURL *)path completionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
-    NSError *error;
-
-    // use zsign as our signer~
-    // Load libraries from Documents, yeah
-    [self loadStoreFrameworksWithError2:&error];
-
-    if (error) {
-        completionHandler(NO, error);
-        return nil;
-    }
-
++ (NSProgress *)signAppBundleWithURL:(NSURL *)url completionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
     NSLog(@"[LC] starting signing...");
-    
-    NSProgress* ans = [NSClassFromString(@"ZSigner") signWithAppPath:[path path] bundleId:NSBundle.mainBundle.bundleIdentifier cert:self.certificateData pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
-    
-    return ans;
+    return [SecuritySigner signWithAppURL:url key:self.certificateData pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
 }
 
-// fix #1794 (official CodeSigner fixMachO): a malformed Mach-O whose
-// LC_CODE_SIGNATURE does not point to the end of its slice makes codesign
-// fail; normalize datasize to the slice end before signing.
-static void LCFixMachOCodeSignatureSize(NSURL *file) {
-    LCParseMachO(file.fileSystemRepresentation, NO, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr, uint64_t sliceSize) {
-        struct load_command *command;
-        if (header->magic == MH_MAGIC) {
-            command = (struct load_command *)((uint8_t *)header + sizeof(struct mach_header));
-        } else {
-            command = (struct load_command *)((uint8_t *)header + sizeof(struct mach_header_64));
-        }
-        for (int i = 0; i < header->ncmds; i++) {
-            if (command->cmdsize == 0) break;
-            if (command->cmd == LC_CODE_SIGNATURE) {
-                struct linkedit_data_command *csCmd = (struct linkedit_data_command *)command;
-                if (csCmd->dataoff < sliceSize &&
-                    ((sliceSize > 7 && csCmd->dataoff + csCmd->datasize < sliceSize - 7) || csCmd->dataoff + csCmd->datasize > sliceSize)) {
-                    csCmd->datasize = (uint32_t)(sliceSize - csCmd->dataoff);
-                }
-            }
-            command = (struct load_command *)((void *)command + command->cmdsize);
-        }
++ (NSProgress *)signFilesWithURLs:(NSArray<NSURL *> *)urls completionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
+    return [SecuritySigner signWithFileURLs:urls key:self.certificateData pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
+}
+
++ (NSString *)getCertTeamIdWithKeyData:(NSData *)keyData password:(NSString *)password {
+    return [LCCertWrapper certificateWithPKCS12Data:keyData password:password error:nil].organizationalUnit;
+}
+
++ (void)validateCertificateWithCompletionHandler:(void (^)(int status, NSDate *expirationDate, NSString *organizationalUnitName, NSError *error))completionHandler {
+    NSData *data = self.certificateData;
+    NSString *password = LCSharedUtils.certificatePassword;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *error;
+        LCCertWrapper *certificate = [LCCertWrapper certificateWithPKCS12Data:data password:password error:&error];
+        BOOL valid = certificate && [certificate checkValidityWithError:&error];
+        int status = valid ? 0 : (error.code == errSecCertificateRevoked ? 1 : 2);
+        NSDate *expirationDate = certificate.notValidAfter;
+        NSString *teamId = certificate.organizationalUnit;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completionHandler(status, expirationDate, teamId, status == 2 ? error : nil);
+        });
     });
-}
-
-+ (NSProgress *)signFilesWithZSignWithURLs:(NSArray<NSURL*>*)urls completionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
-    NSError *error;
-    [self loadStoreFrameworksWithError2:&error];
-    if (error) {
-        completionHandler(NO, error);
-        return nil;
-    }
-    NSMutableArray *paths = [NSMutableArray arrayWithCapacity:[urls count]];
-    for (NSURL *url in urls) {
-        LCFixMachOCodeSignatureSize(url);
-        [paths addObject:url.path];
-    }
-    
-    return [NSClassFromString(@"ZSigner") signMachOPathArr:paths bundleId:NSBundle.mainBundle.bundleIdentifier cert:self.certificateData
-                                                      pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
-}
-
-+ (NSString*)getCertTeamIdWithKeyData:(NSData*)keyData password:(NSString*)password {
-    NSError *error;
-    [self loadStoreFrameworksWithError2:&error];
-    if (error) {
-        return nil;
-    }
-    NSString* ans = [NSClassFromString(@"ZSigner") getTeamIdWithCert:keyData pass:password];
-    return ans;
-}
-
-+ (int)validateCertificateWithCompletionHandler:(void(^)(int status, NSDate *expirationDate, NSString *organizationalUnitName, NSString *error))completionHandler {
-    NSError *error = nil;
-    [self loadStoreFrameworksWithError2:&error];
-    if (error) {
-        completionHandler(2, nil, nil, error.localizedDescription);
-        return -6;
-    }
-    NSData *certData = [LCUtils certificateData];
-    int ans = [NSClassFromString(@"ZSigner") checkCert:certData pass:[LCSharedUtils certificatePassword] completionHandler:completionHandler];
-    return ans;
 }
 
 #pragma mark JIT
@@ -289,7 +214,7 @@ static void LCFixMachOCodeSignatureSize(NSURL *file) {
     
     // Sign the test app bundle
 
-    [LCUtils signFilesWithZSignWithURLs:@[[NSURL fileURLWithPath:tmpLibPath]]
+    [LCUtils signFilesWithURLs:@[[NSURL fileURLWithPath:tmpLibPath]]
                   completionHandler:^(BOOL success, NSError *_Nullable error) {
         signSuccess = success;
         signError = error;
@@ -466,14 +391,7 @@ static void LCFixMachOCodeSignatureSize(NSURL *file) {
     NSData* newEntitlementData = [NSPropertyListSerialization dataWithPropertyList:dict format:NSPropertyListXMLFormat_v1_0 options:0 error:error];
     if (!newEntitlementData) return nil;
 
-    NSError* zsignLoadError = nil;
-    [self loadStoreFrameworksWithError2:&zsignLoadError];
-    id zsignerClass = NSClassFromString(@"ZSigner");
-    BOOL adhocSignSuccess = NO;
-    if (!zsignLoadError && zsignerClass &&
-        [zsignerClass respondsToSelector:@selector(adhocSignMachOAtPath:bundleId:entitlementData:)]) {
-        adhocSignSuccess = [zsignerClass adhocSignMachOAtPath:execFromPath.path bundleId:infoDict[@"CFBundleIdentifier"] entitlementData:newEntitlementData];
-    }
+    BOOL adhocSignSuccess = [SecuritySigner adhocSignMachOAtPath:execFromPath bundleId:infoDict[@"CFBundleIdentifier"] entitlementData:newEntitlementData];
     if (!adhocSignSuccess) {
         *error = [NSError errorWithDomain:@"archiveIPAWithBundleName" code:-1 userInfo:@{NSLocalizedDescriptionKey:@"Failed to adhoc sign main executable!"}];
         return nil;

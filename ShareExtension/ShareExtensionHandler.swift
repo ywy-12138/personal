@@ -26,4 +26,12 @@ final class ShareExtensionHandler: UIViewController {
     override func beginRequest(with context: NSExtensionContext) {
         viewModel.loadPayload(from: context)
     }
+
+    // The extension process can outlive one presentation; reload
+    // the app list each time it appears so it never shows a stale
+    // one (official c557dd3).
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        viewModel.reloadApps()
+    }
 }

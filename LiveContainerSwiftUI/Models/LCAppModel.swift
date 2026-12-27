@@ -38,6 +38,7 @@ public class LCAppModel: NSObject, ObservableObject {
     @Published dynamic var isSigningInProgress = false
     @Published dynamic var signProgress = 0.0
     private var observer : NSKeyValueObservation?
+    private var signingProgress: Progress?
     
     @Published dynamic var uiIsJITNeeded : Bool {
         didSet {
@@ -212,9 +213,14 @@ public class LCAppModel: NSObject, ObservableObject {
     @Published dynamic var supportedLanguages : [String]?
     
     @nonobjc weak var delegate : LCAppModelDelegate?
-    
-    @objc
-    init(appInfo : LCAppInfo, delegate: LCAppModelDelegate? = nil) {
+
+    // The delegate is Ncontainer's own Swift protocol (it carries
+    // `isInstalling` and `changeAppVisibility`, and its only
+    // conformer is the pure-Swift AppLaunchCoordinator), so this
+    // initializer is Swift-only; add-ons construct a model with
+    // the Objective-C initializer below.
+    @nonobjc
+    init(appInfo : LCAppInfo, delegate: LCAppModelDelegate?) {
         self.appInfo = appInfo
         self.delegate = delegate
 
@@ -263,6 +269,14 @@ public class LCAppModel: NSObject, ObservableObject {
     
     // Identity equality and hashing come from NSObject, as in
     // official LiveContainer since LCAppModel was exposed to add-ons.
+
+    /// The initializer add-ons in Objective-C construct a model
+    /// with (`initWithAppInfo:`); the delegate stays Ncontainer's
+    /// to assign.
+    @objc
+    convenience init(appInfo: LCAppInfo) {
+        self.init(appInfo: appInfo, delegate: nil)
+    }
     
     // You should let LCAppModel.runApp to decide whether to run in multitask mode, but you may override the multitask parameter if necessary.
     // `willLaunch` runs just before Ncontainer turns into the app the classic way, after signing, so the Home Screen can zoom into it.
@@ -484,15 +498,39 @@ public class LCAppModel: NSObject, ObservableObject {
         try await signApp(force: true)
     }
     
+    // Signing callbacks can arrive off the main thread. Ignore late
+    // updates from the previous phase or from an earlier launch of
+    // this app (official c557dd3).
+    private func observeSigning(_ progress: Progress) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.signingProgress = progress
+            self.signProgress = progress.fractionCompleted
+            self.isSigningInProgress = true
+            self.observer = progress.observe(\.fractionCompleted, options: [.initial, .new]) { [weak self] current, _ in
+                DispatchQueue.main.async {
+                    guard let self, self.signingProgress === current else { return }
+                    self.signProgress = current.fractionCompleted
+                }
+            }
+        }
+    }
+
+    private func finishSigning() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.signingProgress != nil else { return }
+            self.observer = nil
+            self.signingProgress = nil
+            self.isSigningInProgress = false
+            self.signProgress = 0
+        }
+    }
+
     func signApp(force: Bool = false) async throws {
         var signError : String? = nil
         var signSuccess = false
-        defer {
-            Task{ await MainActor.run {
-                self.isSigningInProgress = false
-            }}
-        }
-        
+        defer { finishSigning() }
+
         await withUnsafeContinuation({ c in
             appInfo.patchExecAndSignIfNeed(completionHandler: { success, error in
                 signError = error;
@@ -502,15 +540,7 @@ public class LCAppModel: NSObject, ObservableObject {
                 guard let signProgress else {
                     return
                 }
-                DispatchQueue.main.async {
-                    self.isSigningInProgress = true
-                }
-                self.observer = signProgress.observe(\.fractionCompleted) { [weak self] progress, _ in
-                    let fraction = progress.fractionCompleted
-                    DispatchQueue.main.async {
-                        self?.signProgress = fraction
-                    }
-                }
+                self.observeSigning(signProgress)
             }, forceSign: force)
         })
         if let signError {
@@ -525,25 +555,13 @@ public class LCAppModel: NSObject, ObservableObject {
         // still loads the global ones, so they are signed regardless.
         let tweakRoot = appInfo.isShared ? LCPath.lcGroupTweakPath : LCPath.tweakPath
         if let tweakFolder = appInfo.tweakFolder, !tweakFolder.isEmpty, tweakFolder != "global" {
-            try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent(tweakFolder), force: force) { p in
-                Task{ await MainActor.run {
-                    self.isSigningInProgress = true
-                }}
-            }
+            try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent(tweakFolder), force: force, progressHandler: observeSigning)
         }
 
         // sign global tweaks: the official "global" folder, and the
         // ones kept as files in the tweaks root itself
-        try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent("global"), force: force) { p in
-            Task{ await MainActor.run {
-                self.isSigningInProgress = true
-            }}
-        }
-        try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot, force: force, recursive: false) { p in
-            Task{ await MainActor.run {
-                self.isSigningInProgress = true
-            }}
-        }
+        try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent("global"), force: force, progressHandler: observeSigning)
+        try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot, force: force, recursive: false, progressHandler: observeSigning)
 
         // UI add-ons load into Ncontainer itself at launch, before
         // anything could sign them, so they are signed here, with
@@ -551,11 +569,7 @@ public class LCAppModel: NSObject, ObservableObject {
         // LiveContainer does not sign them at all; an unsigned
         // add-on then fails to load.
         if tweakRoot == LCPath.tweakPath {
-            try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent(LCAddOn.folderName), force: force) { p in
-                Task{ await MainActor.run {
-                    self.isSigningInProgress = true
-                }}
-            }
+            try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent(LCAddOn.folderName), force: force, progressHandler: observeSigning)
         }
     }
 

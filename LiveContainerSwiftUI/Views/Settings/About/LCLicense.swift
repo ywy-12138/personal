@@ -87,31 +87,10 @@ extension LCLicense {
     /// otherwise hold. Update the copy and its link along with the project.
     static let thirdParty = [
         LCLicense(
-            name: "OpenSSL",
-            licenseName: "Apache License 2.0",
-            fileName: "OpenSSL.txt",
-            url: URL(string: "https://github.com/openssl/openssl/blob/openssl-3.3.3/LICENSE.txt")!
-        ),
-        LCLicense(
             name: "ElleKit",
             licenseName: "BSD 3-Clause License",
             fileName: "ElleKit.txt",
             url: URL(string: "https://github.com/evelyneee/ellekit/blob/main/LICENSE")!
-        ),
-        // zsign's license when LiveContainer took Feather's version of it, late
-        // in 2024. zsign moved to the MIT License in 2025.
-        LCLicense(
-            name: "zsign",
-            licenseName: "BSD 3-Clause License",
-            fileName: "zsign.txt",
-            url: URL(string: "https://github.com/zhlynn/zsign/blob/5076ab496343e9c94059ff8a1122cdb12f27ee91/LICENSE")!
-        ),
-        // Feather, whose changes to zsign LiveContainer uses.
-        LCLicense(
-            name: "Feather",
-            licenseName: "GNU General Public License v3.0",
-            fileName: "Feather.txt",
-            url: URL(string: "https://github.com/khcrysalis/Feather/blob/main/LICENSE")!
         ),
         LCLicense(
             name: "litehook",

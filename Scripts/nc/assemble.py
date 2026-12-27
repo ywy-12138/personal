@@ -13,7 +13,7 @@ resource steps Xcode would:
   Script copies, and LCVersionInfo, which that script adds.
 - No asset catalog compiler exists on Linux, so the app icon and images become loose
   PNG files. Asset catalog colors are skipped (the code falls back to system colors).
-- The prebuilt OpenSSL and CydiaSubstrate frameworks, without headers.
+- The prebuilt CydiaSubstrate framework, without headers.
 - The license texts the About page shows, in Licenses/, as the Xcode target's Run
   Script copies them.
 - NC_URL_SCHEME as the main app's first URL scheme, and NC_DISPLAY_NAME as the
@@ -24,7 +24,7 @@ resource steps Xcode would:
 
 Settings come from the environment (see env.sh): NC_REPO, NC_BUNDLE_ID,
 NC_DISPLAY_NAME, NC_URL_SCHEME, NC_MIN_IOS, NC_SDK, NC_SDK_VERSION,
-NC_RECORDED_SDK, NC_OPENSSL, NC_VERSION_INFO.
+NC_RECORDED_SDK, NC_VERSION_INFO.
 
 Usage: assemble.py <path to LiveContainer.app>
 """
@@ -56,7 +56,6 @@ URL_SCHEME = ENV.get('NC_URL_SCHEME') or 'ncontainer'
 # (the licenses the source doesn't otherwise hold) after them.
 LICENSES = {
     'Ncontainer.txt': 'LICENSE',
-    'OpenSSL.txt': 'OpenSSL/LICENSE.txt',
     'ElleKit.txt': 'Resources/Frameworks/CydiaSubstrate.framework/LICENSE',
     'litehook.txt': 'litehook/LICENSE',
 }
@@ -239,8 +238,7 @@ def nested_bundles(app):
 # Prebuilt frameworks, embedded the way Xcode's "Remove Headers on Copy" does.
 
 def copy_prebuilt(app):
-    prebuilt = [os.path.join(ENV['NC_OPENSSL'], 'OpenSSL.framework'),  # OpenSSL.xcframework's ios-arm64 slice
-                os.path.join(REPO, 'Resources/Frameworks/CydiaSubstrate.framework')]
+    prebuilt = [os.path.join(REPO, 'Resources/Frameworks/CydiaSubstrate.framework')]
     for src in prebuilt:
         dst = os.path.join(app, 'Frameworks', os.path.basename(src))
         shutil.rmtree(dst, ignore_errors=True)
