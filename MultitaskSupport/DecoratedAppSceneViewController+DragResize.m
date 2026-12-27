@@ -108,6 +108,12 @@
         [vc lc_noteDeactivationReasons:baseSettings.deactivationReasons];
     }
     if (vc.lc_sceneSentHome) return;
+    // A maximize in flight owns the window: answering a
+    // diff here wrote the final frame and size back over
+    // the animation, outside it, and the window stopped
+    // and restarted under each one. The landing syncs
+    // once, with the state as it then stands.
+    if (self.isWindowFrameTransitioning && self.isMaximized) return;
     [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
         settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
         settings.interfaceOrientation = baseSettings.interfaceOrientation;
@@ -756,6 +762,13 @@
 }
 
 - (void)updateMaximizedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
+    if (self.isWindowFrameTransitioning) {
+        // The transition owns the frame (see the windowed
+        // twin below); a sync arriving mid-flight applies
+        // its safe area and leaves the frame to land.
+        [self updateMaximizedSafeAreaWithSettings:settings];
+        return;
+    }
     // The host's bounds, not the window's frame: the host
     // is the area windows actually live in, and the two
     // disagreeing (rotation, a host not yet full size) put

@@ -744,21 +744,24 @@
     CGRect finalFrame = maximized ? newFrame
         : (self.snapSlot == 0 ? [self lc_clampedFloatingFrame:newFrame] : newFrame);
     if (maximized && !self.zoomSnapshotVC && self.view.superview) {
-        // Growing is the reference window's maximizeWindow,
-        // in its order: layout first, then one animation
-        // that flips isMaximized, moves the window to its
-        // final frame, restyles it, tells the guest its
-        // maximized frame and safe area once and lays
-        // out. The scene view is pinned to the
-        // window by constraints, so it grows with the
-        // window and the guest redraws at each size on
-        // the way. Nothing here writes the content view's
-        // frame, holds scene updates back or syncs again
-        // at the landing -- those were ours, and the
-        // window stopped and stretched under them.
-        // Shrinking out of the zoom cover keeps the
-        // picture below: the cover has to come down
-        // under something.
+        // Growing is one animation of the window itself,
+        // as the reference maximizeWindow has it: layout
+        // first, then the frame, the style and the strip
+        // inset move together and layout follows. The
+        // scene view is pinned to the window and the
+        // content view autoresizes inside it, so the
+        // hosting controller tells the guest each size
+        // on the way. Nothing in the animation writes
+        // the guest a size, a corner or a safe area:
+        // every such write named the final full-screen
+        // geometry while the window was still small,
+        // and the guest laid out full screen inside a
+        // growing window -- stretched, then stopped
+        // while it laid out again at the landing. The
+        // one sync stands in the completion, at the
+        // size the window already has. Shrinking out
+        // of the zoom cover keeps the picture below:
+        // the cover has to come down under something.
         [self setLightsExpanded:NO animated:NO];
         self.isWindowFrameTransitioning = YES;
         self.topStripGesture.enabled = NO;
@@ -779,26 +782,17 @@
             typeof(self) strongSelf = weakSelf;
             if (!strongSelf) return;
             strongSelf.isMaximized = YES;
-            // One animation owns the frame, as the reference
-            // shrink branch writes it: updateVerticalConstraints
-            // opens its own 0.3s animation and syncs the guest
-            // again inside this one, and the two animations on
-            // the same frame stopped and restarted each other.
             strongSelf.view.frame = finalFrame;
+            // The strip inset leaves with the window's
+            // growth, in the same animation, not ahead
+            // of it.
             strongSelf.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsZero;
-
             strongSelf.view.layer.borderWidth = 0;
             strongSelf.view.layer.cornerRadius = 0;
             strongSelf.resizeHandle.alpha = 0;
             if (strongSelf.topStripView) {
                 strongSelf.topStripView.hidden = YES;
             }
-            [strongSelf updateWindowCornerMask];
-
-            [strongSelf.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-                [weakSelf updateMaximizedFrameWithSettings:settings];
-            }];
-
             [strongSelf.view layoutIfNeeded];
         } completion:^(BOOL finished) {
             typeof(self) strongSelf = weakSelf;
@@ -812,6 +806,14 @@
                       strongSelf.appSceneVC.contentView.frame.size.width,
                       strongSelf.appSceneVC.contentView.frame.size.height,
                       finished ? @"yes" : @"no", CACurrentMediaTime());
+            // Landed: the corners and the one guest sync,
+            // at the final size the guest already stands
+            // at, so neither moves anything on screen.
+            [strongSelf updateWindowCornerMask];
+            strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
+            [strongSelf.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
+                [weakSelf updateMaximizedSafeAreaWithSettings:settings];
+            }];
             [strongSelf layoutTrafficLightsAnimated:NO];
             [strongSelf updateLightsVisibility];
             [strongSelf refreshSplitDivider];

@@ -324,6 +324,7 @@
         self.contentView = [[UIView alloc] init];
         [self.contentView addSubview:self.presenter.presentationView];
     }
+    _contentView.frame = self.view.bounds;
     [self.view addSubview:_contentView];
     // Live resize, as the reference sets it when the scene
     // activates: the scene view follows this view's bounds,
@@ -540,14 +541,19 @@
     [self applyCornerRadiusConfigurationToSettings:tempSettings];
 
     if (self.contentView) {
-        // The scene view fills this view and autoresizes with
-        // it, so it takes this view's bounds, never the frame
-        // in the settings: that frame is the size the guest
-        // was last told, and writing it back here pinned the
-        // content at the old small-window size while the
-        // window grew around it, then jumped it to full
-        // screen at the landing.
-        self.contentView.frame = self.view.bounds;
+        // The content view's size is not written here.
+        // It is set once when the scene is set up and
+        // autoresizes with this view after that, and
+        // the hosting controller tells the guest the
+        // size it stands at. Writing this view's bounds
+        // here named the model size -- inside a window
+        // animation, the final size, while the window
+        // on screen was still growing -- and the guest
+        // laid out at that size inside the smaller
+        // window, stretched until the landing. The
+        // settings above are a discarded copy on this
+        // path; only the caller's block side effects
+        // (the window's own frame, its insets) stand.
     } else {
         CGRect frame = tempSettings.frame;
         if(UIInterfaceOrientationIsLandscape(tempSettings.interfaceOrientation)) {
