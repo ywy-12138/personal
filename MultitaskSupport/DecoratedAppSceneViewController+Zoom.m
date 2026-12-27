@@ -444,14 +444,18 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 }
 
 - (NSUInteger)lc_beginSceneForegroundHold {
-    if (!self.appSceneVC.presenter.scene) {
-        self.zoomForegroundHoldGeneration = 0;
-        LCNavLogF(@"[LCNav] scene foreground hold: no scene yet bundleId=%@", self.appSceneVC.bundleId);
-        return 0;
-    }
-    self.zoomForegroundHoldGeneration = [self lc_bumpSceneGeneration];
+    // Sent-home comes off before the hold stands, so the hold
+    // never stands over a guest already written home; the hold
+    // itself (UIKitHooks.m) registers first and only then pushes
+    // foreground if the scene is not already standing there --
+    // the one-shot pin this replaces early-returned in exactly
+    // the small window's normal state and left the swap's diffs
+    // unanswered.
     [self.appSceneVC lc_clearSceneSentHome];
-    [self.appSceneVC lc_pinSceneForeground];
+    self.zoomForegroundHoldGeneration = LCSceneHoldForeground(self.appSceneVC.presenter.scene);
+    if (self.zoomForegroundHoldGeneration == 0) {
+        LCNavLogF(@"[LCNav] scene foreground hold: no scene yet bundleId=%@", self.appSceneVC.bundleId);
+    }
     return self.zoomForegroundHoldGeneration;
 }
 
@@ -477,10 +481,15 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
-        if (strongSelf.sceneGeneration != generation
-            || strongSelf.appSceneVC.lc_sceneSentHome) return;
-        [strongSelf lc_bumpSceneGeneration];
-        if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
+        // Generation-checked in the hold itself: a newer swap's
+        // hold is not this timer's to lift. A guest sent home
+        // under the hold still gets the hold lifted -- it must
+        // not stand over the background write -- it just needs
+        // no second background write behind it.
+        FBScene *scene = strongSelf.appSceneVC.presenter.scene;
+        if (!LCSceneReleaseForegroundHold(scene, generation)) return;
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground
+            && !strongSelf.appSceneVC.lc_sceneSentHome) {
             [strongSelf.appSceneVC lc_writeSceneBackgroundOnce];
         }
     });
@@ -539,6 +548,16 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     if (self.zoomPauseHoldGeneration || self.zoomPauseHoldIsBackground) return;
     FBScene *scene = self.appSceneVC.presenter.scene;
     if (!scene) return;
+    // The pause supersedes any foreground hold still standing
+    // (the cover open's, inside its half second): left standing,
+    // the hold would force the pause's deactivation straight
+    // back to zero on the next update through the door. Its
+    // release timer then finds its generation gone and does
+    // nothing.
+    if (self.zoomForegroundHoldGeneration) {
+        LCSceneReleaseForegroundHold(scene, self.zoomForegroundHoldGeneration);
+        self.zoomForegroundHoldGeneration = 0;
+    }
     if ([self.appSceneVC lc_pauseSceneDeactivated]) {
         self.zoomPauseHoldGeneration = [self lc_bumpSceneGeneration];
     } else {

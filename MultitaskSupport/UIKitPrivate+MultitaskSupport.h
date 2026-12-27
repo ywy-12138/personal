@@ -328,3 +328,21 @@ API_AVAILABLE(ios(17.4)) // 17.0
 // Not really private ones
 UIEdgeInsets LCUIEdgeInsetsRotateToOrientation(UIEdgeInsets insets, UIInterfaceOrientation orientation);
 void UIKitFixesInit(void);
+
+/// Per-scene foreground hold (UIKitHooks.m). A one-shot settings
+/// write cannot win against the hosting controller: it answers a
+/// window resizing, changing parents or hiding with its own
+/// foreground/deactivation diff, after (or before) ours, and
+/// whoever writes last decides whether a video pauses across a
+/// swap. While a hold stands, an update through the one hooked
+/// door (_performUpdateWithoutActivation:) is forced back to the
+/// held foreground/deactivation values after its own block ran.
+/// Geometry, orientation, safe area and everything else pass
+/// through untouched, so a resize under a hold still resizes.
+/// No other door is hooked and there is no background or
+/// deactivated hold: a trip home is still one background write
+/// plus hiding, and the hold's release timer lifts the hold
+/// generation-checked, so a stale timer can never lift a newer
+/// hold. Returns a generation token (0 for no scene).
+NSUInteger LCSceneHoldForeground(FBScene *scene);
+BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);

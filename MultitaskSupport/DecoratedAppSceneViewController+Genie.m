@@ -826,12 +826,6 @@
         // As shrinking above: the resize sync inside the animation,
         // never a debounced jump 50ms into it.
         self.appSceneVC.shouldSkipDebounceOnce = YES;
-        LCNavLogF(@"[LCNav] maximize start frame=%.0f,%.0f %.0fx%.0f content=%.0fx%.0f t=%.3f",
-                  self.view.frame.origin.x, self.view.frame.origin.y,
-                  self.view.frame.size.width, self.view.frame.size.height,
-                  self.appSceneVC.contentView.frame.size.width,
-                  self.appSceneVC.contentView.frame.size.height,
-                  CACurrentMediaTime());
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.isMaximized = YES;
             [self setLightsExpanded:NO animated:NO];
@@ -859,12 +853,6 @@
             [self updateLightsVisibility];
             [self refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
-            LCNavLogF(@"[LCNav] maximize landed frame=%.0f,%.0f %.0fx%.0f content=%.0fx%.0f finished=%@ t=%.3f",
-                      self.view.frame.origin.x, self.view.frame.origin.y,
-                      self.view.frame.size.width, self.view.frame.size.height,
-                      self.appSceneVC.contentView.frame.size.width,
-                      self.appSceneVC.contentView.frame.size.height,
-                      finished ? @"yes" : @"no", CACurrentMediaTime());
             // Full screen however it was reached: the presentation
             // and its edge swipes go up under the settled window,
             // unanimated, in this landing -- the first edge swipe
