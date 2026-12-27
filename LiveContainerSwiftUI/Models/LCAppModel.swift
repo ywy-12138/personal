@@ -512,25 +512,27 @@ class LCAppModel: ObservableObject, Hashable {
             }
         }
         
-        // sign its tweak
-        guard let tweakFolder = appInfo.tweakFolder else {
-            return
+        // Sign the tweaks this app will load, in the tweaks root it
+        // loads them from: its selected folder if it has one, and the
+        // global tweaks either way. An app with no folder selected
+        // still loads the global ones, so they are signed regardless.
+        let tweakRoot = appInfo.isShared ? LCPath.lcGroupTweakPath : LCPath.tweakPath
+        if let tweakFolder = appInfo.tweakFolder, !tweakFolder.isEmpty, tweakFolder != "global" {
+            try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent(tweakFolder), force: force) { p in
+                Task{ await MainActor.run {
+                    self.isSigningInProgress = true
+                }}
+            }
         }
-        
-        let tweakFolderUrl : URL
-        if(appInfo.isShared) {
-            tweakFolderUrl = LCPath.lcGroupTweakPath.appendingPathComponent(tweakFolder)
-        } else {
-            tweakFolderUrl = LCPath.tweakPath.appendingPathComponent(tweakFolder)
-        }
-        try await LCUtils.signTweaks(tweakFolderUrl: tweakFolderUrl, force: force) { p in
+
+        // sign global tweaks: the official "global" folder, and the
+        // ones kept as files in the tweaks root itself
+        try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent("global"), force: force) { p in
             Task{ await MainActor.run {
                 self.isSigningInProgress = true
             }}
         }
-        
-        // sign global tweak
-        try await LCUtils.signTweaks(tweakFolderUrl: LCPath.tweakPath, force: force) { p in
+        try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot, force: force, recursive: false) { p in
             Task{ await MainActor.run {
                 self.isSigningInProgress = true
             }}

@@ -76,7 +76,6 @@ struct AppearanceSettingsView: View {
 
         }
         .animation(.easeInOut(duration: 0.25), value: customZoomAnimation)
-        .onAppear { HomeZoomAnimationSettings.migrateIfNeeded() }
         .navigationTitle("nc.settings.appearance".loc)
         .navigationBarTitleDisplayMode(.inline)
     }

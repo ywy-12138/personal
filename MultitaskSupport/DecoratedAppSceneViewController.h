@@ -54,6 +54,21 @@ API_AVAILABLE(ios(16.0))
 /// paths that end by simply showing the window plain, where
 /// standing is a fact to read, not a promise to make.
 - (void)lc_reportOpenStandingOrFailed:(NSString * _Nonnull)reason;
+/// Whether the live guest scene, pictured by the render server
+/// this instant, is uniform black -- the decoder's black stretch
+/// after a foreground diff, read off the content itself. There
+/// is no host signal for a remote scene's first real frame: the
+/// presenter/hosting headers this target builds against expose
+/// activation and the presentation view, no delegate, no
+/// contents-ready callback, and the decoder's layer lives in the
+/// guest process, so the server snapshot is the one content read
+/// the host has. NO where no usable picture can be taken (a
+/// hidden scene snapshots blank, which proves nothing) and NO
+/// for a scene with any real picture in it, however dark: only
+/// a frame that is black across the whole sampled grid answers
+/// YES. The grown card's handoff holds its still on this alone,
+/// and only where the still itself was not black.
+- (BOOL)lc_liveSceneIsUniformBlack;
 /// Opens a full-screen window through the system's zoom transition, growing
 /// out of `rect`: a snapshot of the window is presented by iOS itself, and the
 /// live window is shown the moment that entrance finishes.

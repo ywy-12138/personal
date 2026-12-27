@@ -23,7 +23,15 @@ extension LCUtils {
         )
     }
 
-    public static func signTweaks(tweakFolderUrl: URL, force : Bool = false, progressHandler : ((Progress) -> Void)? = nil) async throws {
+    /// Signs the tweaks TweakLoader will load from `tweakFolderUrl`: a
+    /// single imported dylib or framework, or a folder. Folders are
+    /// walked recursively, matching how the loader loads a selected or
+    /// global folder, unless `recursive` is false, which signs only the
+    /// tweaks sitting in the folder itself (the global tweaks kept as
+    /// files in the tweaks root, without signing every selected folder
+    /// beside them). Disabled tweaks are left alone; they are signed
+    /// when they are enabled again and an app launches.
+    public static func signTweaks(tweakFolderUrl: URL, force : Bool = false, recursive: Bool = true, progressHandler : ((Progress) -> Void)? = nil) async throws {
         guard LCSharedUtils.certificatePassword() != nil else {
             return
         }
@@ -34,60 +42,87 @@ extension LCUtils {
         guard fm.fileExists(atPath: tweakFolderUrl.path) else {
             return
         }
-        var isFolder :ObjCBool = false
-        if(fm.fileExists(atPath: tweakFolderUrl.path, isDirectory: &isFolder) && !isFolder.boolValue) {
-            return
-        }
-        
-        // check if re-sign is needed
-        // if signature is invalid, we need to re-sign. dylib and framework's main binary are supported
-        let fileURLs = try fm.contentsOfDirectory(at: tweakFolderUrl, includingPropertiesForKeys: nil)
 
         var filesToSign: [URL] = []
-        
-        for fileURL in fileURLs {
-            var fileURL = fileURL
-            let attributes = try fm.attributesOfItem(atPath: fileURL.path)
-            let fileType = attributes[.type] as? FileAttributeType
-            if(fileType != FileAttributeType.typeDirectory && fileType != FileAttributeType.typeRegular) {
-                continue
+        var seen: Set<String> = []
+        func collect(_ fileURL: URL) {
+            let path = fileURL.standardizedFileURL.path
+            guard !seen.contains(path) else {
+                return
             }
-            let name = fileURL.lastPathComponent
-            let baseName = name.hasSuffix(".disabled") ? String(name.dropLast(".disabled".count)) : name
-            if(fileType == FileAttributeType.typeDirectory) {
-                if(!baseName.hasSuffix(".framework")) {
-                    continue
-                }
-                guard let frameworkBundle = Bundle(url: fileURL), let executableURL = frameworkBundle.executableURL else {
-                    continue
-                }
-                fileURL = executableURL
-            } else if (fileType == FileAttributeType.typeRegular && !baseName.hasSuffix(".dylib")) {
-                continue
-            }
-
+            seen.insert(path)
             if !force, checkCodeSignature((fileURL.path as NSString).utf8String) {
-                continue;
+                return
             }
-            
             filesToSign.append(fileURL)
         }
-        
+        func consider(_ fileURL: URL) {
+            let name = fileURL.lastPathComponent
+            if name.hasSuffix(".disabled") || name == "TweakLoader.dylib" {
+                return
+            }
+            var isFolder :ObjCBool = false
+            guard fm.fileExists(atPath: fileURL.path, isDirectory: &isFolder) else {
+                return
+            }
+            if isFolder.boolValue {
+                if name.hasSuffix(".framework"),
+                   let frameworkBundle = Bundle(url: fileURL),
+                   let executableURL = frameworkBundle.executableURL {
+                    collect(executableURL)
+                }
+            } else if name.hasSuffix(".dylib") {
+                // A symlink's target is signed where it lives, not here;
+                // the TweakLoader link in the tweaks root is one.
+                let attributes = try? fm.attributesOfItem(atPath: fileURL.path)
+                if (attributes?[.type] as? FileAttributeType) == .typeRegular {
+                    collect(fileURL)
+                }
+            }
+        }
+
+        var isFolder :ObjCBool = false
+        fm.fileExists(atPath: tweakFolderUrl.path, isDirectory: &isFolder)
+        if !isFolder.boolValue || tweakFolderUrl.lastPathComponent.hasSuffix(".framework") {
+            consider(tweakFolderUrl)
+            // A framework module can bundle dylibs of its own.
+            if isFolder.boolValue, recursive,
+               let enumerator = fm.enumerator(at: tweakFolderUrl, includingPropertiesForKeys: nil) {
+                for case let fileURL as URL in enumerator {
+                    consider(fileURL)
+                }
+            }
+        } else if recursive {
+            if let enumerator = fm.enumerator(at: tweakFolderUrl, includingPropertiesForKeys: nil) {
+                for case let fileURL as URL in enumerator {
+                    if fileURL.lastPathComponent.hasSuffix(".disabled") {
+                        enumerator.skipDescendants()
+                        continue
+                    }
+                    consider(fileURL)
+                }
+            }
+        } else {
+            for fileURL in try fm.contentsOfDirectory(at: tweakFolderUrl, includingPropertiesForKeys: nil) {
+                consider(fileURL)
+            }
+        }
+
         if filesToSign.isEmpty {
             return
         }
-        
+
         for fileURL in filesToSign {
             LCPatchAppBundleFixupARM64eSlice(fileURL)
         }
-        
+
         try await withUnsafeThrowingContinuation({ c in
             let progress = signFilesWithZSign(with: filesToSign) { success, error in
                 if(success) {
                     c.resume()
                     return
                 }
-                
+
                 guard let error else {
                     c.resume()
                     return
@@ -99,7 +134,7 @@ extension LCUtils {
             }
         })
     }
-        
+
     private static func authenticateUser(completion: @escaping (Bool, Error?) -> Void) {
         // Create a context for authentication
         let context = LAContext()

@@ -210,12 +210,16 @@ enum HomeAppSwitcher {
     /// unanimated — the card was the entrance. False is the
     /// ordinary icon zoom, for a card with no picture to grow.
     /// The return is the open's synchronous verdict: true where
-    /// the raise was accepted (the screen's appearance is then
-    /// the settled signal, `waitForBuiltInOpen`), false where it
-    /// was refused on the spot (a cover or presentation standing,
-    /// searching/editing/dragging, an unknown id) -- a grown
-    /// card's handoff fails on that false at once, with no
-    /// deadline retry asking again.
+    /// the raise was issued or chained behind a running
+    /// transition (the screen's appearance is then the settled
+    /// signal, `waitForBuiltInOpen`, and a presentation that
+    /// does not land reports settled NO itself), false where it
+    /// was refused on the spot (an unknown id, no window to
+    /// present from) -- a grown card's handoff fails on that
+    /// false at once, with no deadline retry asking again. The
+    /// raise is a UIKit presentation (`HomeCardScreenPresenter`):
+    /// the SwiftUI cover swallowed it whole while another
+    /// presentation stood, with no callback to wait on.
     static var builtInOpener: ((String, Bool) -> Bool)?
 
     /// An icon's real frame on the glass by its desktop item

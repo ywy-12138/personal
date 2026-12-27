@@ -360,18 +360,26 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     } else {
         tweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];
     }
-    setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
+    setenv("LC_TWEAKS_FOLDER_ROOT", tweakFolder.UTF8String, 1);
+    // The official global folder, beside the selected folders. Global
+    // tweaks kept as files in the root itself keep loading too.
+    [fm createDirectoryAtPath:[tweakFolder stringByAppendingPathComponent:@"global"]
+  withIntermediateDirectories:YES attributes:nil error:nil];
 
-    // Update TweakLoader symlink
+    // Update TweakLoader symlink. A link left pointing at an older
+    // install, or a stale copy in its place, would keep loading that
+    // loader instead of the bundled one, so replace anything that is
+    // not a link to the bundled TweakLoader.
     NSString *tweakLoaderPath = [tweakFolder stringByAppendingPathComponent:@"TweakLoader.dylib"];
-    if (![fm fileExistsAtPath:tweakLoaderPath]) {
+    NSString *lcBundlePath = NSBundle.mainBundle.bundlePath;
+    if([lcBundlePath hasSuffix:@"PlugIns/LiveProcess.appex"]) {
+        // traverse back to LiveContainer.app
+        lcBundlePath = lcBundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    }
+    NSString *target = [lcBundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"];
+    NSString *linkTarget = [fm destinationOfSymbolicLinkAtPath:tweakLoaderPath error:nil];
+    if (![linkTarget isEqualToString:target]) {
         remove(tweakLoaderPath.UTF8String);
-        NSString *bundlePath = NSBundle.mainBundle.bundlePath;
-        if([bundlePath hasSuffix:@"PlugIns/LiveProcess.appex"]) {
-            // traverse back to LiveContainer.app
-            bundlePath = bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
-        }
-        NSString *target = [bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"];
         symlink(target.UTF8String, tweakLoaderPath.UTF8String);
     }
 
@@ -862,7 +870,9 @@ int LiveContainerMain(int argc, char *argv[]) {
             NSString *docPath = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject.path;
             tweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];
         }
-        setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
+        setenv("LC_TWEAKS_FOLDER_ROOT", tweakFolder.UTF8String, 1);
+        [fm createDirectoryAtPath:[tweakFolder stringByAppendingPathComponent:@"global"]
+      withIntermediateDirectories:YES attributes:nil error:nil];
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
         extern void DyldHookLoadableIntoProcess(void);
         DyldHookLoadableIntoProcess();

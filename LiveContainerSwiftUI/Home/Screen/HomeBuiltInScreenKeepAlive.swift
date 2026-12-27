@@ -744,7 +744,6 @@ struct HomeBuiltInScreenRoot: View {
     let model: HomeScreenModel
     let coordinator: AppLaunchCoordinator
     let router: HomeRouter
-    let onboarding: OnboardingModel
     let wallpaper: WallpaperStore
     let systemAppearance: SystemAppearance
     let sharedModel: SharedModel
@@ -763,7 +762,6 @@ struct HomeBuiltInScreenRoot: View {
         .environment(model)
         .environment(coordinator)
         .environment(router)
-        .environment(onboarding)
         .environment(wallpaper)
         .environment(systemAppearance)
         .environmentObject(sharedModel)
@@ -789,7 +787,6 @@ struct HomeBuiltInKeptScreenView: View {
     @Environment(HomeScreenModel.self) private var model
     @Environment(AppLaunchCoordinator.self) private var coordinator
     @Environment(HomeRouter.self) private var router
-    @Environment(OnboardingModel.self) private var onboarding
     @Environment(WallpaperStore.self) private var wallpaper
     @Environment(SystemAppearance.self) private var systemAppearance
     @EnvironmentObject private var sharedModel: SharedModel
@@ -804,7 +801,6 @@ struct HomeBuiltInKeptScreenView: View {
                                 model: model,
                                 coordinator: coordinator,
                                 router: router,
-                                onboarding: onboarding,
                                 wallpaper: wallpaper,
                                 systemAppearance: systemAppearance,
                                 sharedModel: sharedModel,

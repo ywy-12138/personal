@@ -97,7 +97,10 @@ enum HomeZoomAnimationSettings {
     /// The defaults changed once (1.40/22%/edge share to
     /// 1.00/30%/5pt): values stored under the old defaults
     /// are dropped once so the sliders open at the new
-    /// defaults; the switch itself is kept.
+    /// defaults; the switch itself is kept. Run at launch,
+    /// before any view or touch reads the stored values, so
+    /// the old values never take effect, opened Settings or
+    /// not; the version stamp makes later launches a no-op.
     static func migrateIfNeeded() {
         let store = UserDefaults.standard
         guard store.integer(forKey: defaultsVersionKey) < 2 else { return }
@@ -108,7 +111,6 @@ enum HomeZoomAnimationSettings {
     }
 
     static var tuning: Tuning {
-        migrateIfNeeded()
         let store = UserDefaults.standard
         guard store.bool(forKey: enabledKey) else { return defaults }
         func value(_ key: String, _ fallback: CGFloat,

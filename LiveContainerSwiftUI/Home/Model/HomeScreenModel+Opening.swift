@@ -224,6 +224,30 @@ extension HomeScreenModel {
         presentedScreen = screen
     }
 
+    /// A built-in raised from its switcher card, presented by
+    /// UIKit (`HomeCardScreenPresenter`) instead of the SwiftUI
+    /// cover: the state said here exactly as `present` says it
+    /// -- blur stood, covered, screen named, dock recents noted
+    /// -- so every close path that reads `presentedScreen`
+    /// (go home, the edge pause's close, add-app) answers the
+    /// same, while the presentation itself is UIKit's, with a
+    /// completion and a presenter chain that can be read,
+    /// where setting the cover's item into an occupied SwiftUI
+    /// presentation slot was swallowed whole with no callback
+    /// of any kind. The cover modifier stands aside for the
+    /// screen the presenter owns (`HomeScreenPresentation`).
+    /// No icon-open guards here: searching, editing or dragging
+    /// on the desktop under the cards is not a reason a card's
+    /// screen cannot stand over it.
+    func presentFromCard(_ screen: HomePresentedScreen, item: HomeItem) {
+        HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
+        if HomeScreenPresentation.coversHomeScreen {
+            isCoveredByScreen = true
+        }
+        presentedScreen = screen
+        noteOpenedBehindScreen(item)
+    }
+
     /// Hands the status bar back to the Home Screen once the screen over it
     /// has closed, and opens Files or the link question if the screen asked
     /// to add an app.

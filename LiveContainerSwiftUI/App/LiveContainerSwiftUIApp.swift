@@ -12,7 +12,6 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
     @State private var coordinator: AppLaunchCoordinator
     @State private var router: HomeRouter
     @State private var home: HomeScreenModel
-    @State private var onboarding: OnboardingModel
     @State private var wallpaper = WallpaperStore()
     @State private var systemAppearance = SystemAppearance()
     
@@ -24,6 +23,10 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
         var tempHiddenApps: [LCAppModel] = []
         var tempURLSchemes: Set<String>? = DataManager.shared.model.multiLCStatus != 2 ? Set() : nil
         Self.moveGuestSettingsToAppGroup()
+        // Before any view reads the zoom sliders' stored values, so
+        // values saved under the old defaults are dropped even if
+        // Settings > Appearance is never opened.
+        HomeZoomAnimationSettings.migrateIfNeeded()
 
         do {
             // load apps
@@ -83,6 +86,9 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
             // only an app's settings and the tweaks page read those names.
             try fm.createDirectory(at: LCPath.dataPath, withIntermediateDirectories: true)
             try fm.createDirectory(at: LCPath.tweakPath, withIntermediateDirectories: true)
+            // The official global tweaks folder, so a module placed
+            // there the official way loads for every app.
+            try fm.createDirectory(at: LCPath.tweakPath.appendingPathComponent("global"), withIntermediateDirectories: true)
         } catch {
             NSLog("[LC] error:\(error)")
         }
@@ -108,10 +114,8 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
         // Made after the apps are loaded, so the coordinator becomes their
         // delegate and the Home Screen places them.
         let coordinator = AppLaunchCoordinator(sharedModel: DataManager.shared.model)
-        let onboarding = OnboardingModel(coordinator: coordinator)
         _coordinator = State(initialValue: coordinator)
-        _onboarding = State(initialValue: onboarding)
-        _router = State(initialValue: HomeRouter(coordinator: coordinator, onboarding: onboarding))
+        _router = State(initialValue: HomeRouter(coordinator: coordinator))
         _home = State(initialValue: HomeScreenModel(coordinator: coordinator))
     }
     
@@ -123,7 +127,6 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
                 .environment(coordinator)
                 .environment(router)
                 .environment(home)
-                .environment(onboarding)
                 .environment(wallpaper)
                 .environment(systemAppearance)
         }
@@ -160,6 +163,11 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
             }
             var tweakFolderNames: [String] = []
             for tweakDir in (try? fm.contentsOfDirectory(atPath: LCPath.tweakPath.path)) ?? [] {
+                // "global" loads for every app; it is not a folder an
+                // app selects, so it stays out of the picker.
+                if tweakDir == "global" || tweakDir == "global.disabled" {
+                    continue
+                }
                 if LCPath.tweakPath.appendingPathComponent(tweakDir).hasDirectoryPath {
                     tweakFolderNames.append(tweakDir.hasSuffix(".disabled") ? String(tweakDir.dropLast(".disabled".count)) : tweakDir)
                 }

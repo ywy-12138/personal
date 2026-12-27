@@ -101,6 +101,28 @@ import UIKit
 /// Nothing resident: two fields, set for the length of one
 /// handoff and cleared as the window goes down.
 
+/// A display link that says each frame to a closure, for the
+/// one handoff gate that reads content per frame (the grown
+/// card's dissolve waiting out a guest decoder's black stretch,
+/// `handOffGrownCard`). Made for that handoff, invalidated with
+/// it; nothing resident, and no frame count or deadline in it --
+/// the closure alone decides, off the content it reads.
+private final class HomeCardFrameLink: NSObject {
+    var onFrame: (() -> Void)?
+    private var link: CADisplayLink?
+    func start() {
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+    func stop() {
+        link?.invalidate()
+        link = nil
+        onFrame = nil
+    }
+    @objc private func tick() { onFrame?() }
+}
+
 /// One noted built-in: Settings or Sources as a card can know it
 /// — an id its opener answers to, a name, an icon, and a picture
 /// of it as it was left where one was handed over.
@@ -2548,6 +2570,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                  desktopStill != nil ? "opaque still+blur" : "NONE (old order)")
         let began = Date()
         var dissolveStarted = false
+        // The content gate's link, where the untouched dissolve
+        // is held on the guest's picture itself (below); nil
+        // wherever no gate stood. Stopped by the dissolve, by a
+        // first touch, and by a failure -- the three endings.
+        var contentGate: HomeCardFrameLink?
+        var contentGateFrames = 0
         // The settled signal, once: registered before
         // `openReal` below (a report can land inside it),
         // cancelled when it fires, so no stale waiter
@@ -2593,18 +2621,34 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // app under the still, and a frozen ghost cross-faded
         // over scrolling content for the whole 0.22 reads as
         // the app lagging the finger it is in fact following.
-        // The ceiling stands either way: no host signal
-        // reports a remote video layer's first real frame, so
-        // a hand that touches a guest inside its decoder's
-        // black stretch can be shown that black -- its own
-        // ask for the live app now. Untouched, the still
-        // stands until settled-and-landed (the growth's own
-        // 0.46 is most of that cover) and the 0.22 cross-fade
-        // is the rest; there is no fixed grace past the
-        // signals pretending to know the decoder's clock.
+        // The ceiling, said plainly: no host signal reports a
+        // remote video layer's first real frame. The guest is a
+        // remote scene (presenter/hosting presentation view);
+        // the private headers expose activation and that view,
+        // no delegate and no contents-ready callback, and the
+        // decoder's layer is in the guest process. A settings
+        // diff's completion says the guest applied foreground,
+        // not that its decoder has presented. So the untouched
+        // dissolve waits on the one content read the host has --
+        // the render server's snapshot of the live scene
+        // (`lc_liveSceneIsUniformBlack`) -- and only where that
+        // read proves the dip: live frame uniform black under a
+        // still that had a picture. Then the still stands,
+        // frame by frame, until the snapshot has a picture in
+        // it again; that change is the first-frame signal, read
+        // off the content, with no grace and no deadline. A
+        // hand that touches first dissolves at once as before
+        // and can be shown the black -- its own ask for the
+        // live app now. The residual, honestly: a guest whose
+        // content legitimately went black while away is
+        // indistinguishable from a decoder still black, so its
+        // still stands until the picture changes or the hand
+        // touches; no host read can tell those two apart.
         func dissolveStill(_ reason: String, duration: TimeInterval) {
             guard !dissolveStarted, self.isOpeningCard else { return }
             dissolveStarted = true
+            contentGate?.stop()
+            contentGate = nil
             self.openingGrowthDoneWork = nil
             (self.view.window as? HomeAppSwitcherWindow)?.onLiveAppTouch = nil
             // The ground out whole in this same breath, while
@@ -2635,6 +2679,91 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 CATransaction.commit()
             }
         }
+        // Whether the still itself has a picture worth
+        // protecting, sampled off its own layer on the same
+        // coarse grid the live read uses. A still already black
+        // (a dark app left dark) has no dip to prevent, and a
+        // still that cannot be sampled proves nothing either
+        // way -- both dissolve on the settled signal alone.
+        func stillHasPicture() -> Bool {
+            guard let copy = overlay.subviews.first,
+                  copy.bounds.width > 8, copy.bounds.height > 8 else { return false }
+            let grid = 16
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let image = UIGraphicsImageRenderer(
+                size: CGSize(width: grid, height: grid), format: format).image { context in
+                // The middle of the still, as the live read
+                // samples the middle of the scene.
+                let crop = CGRect(x: copy.bounds.width * 0.1,
+                                  y: copy.bounds.height * 0.1,
+                                  width: copy.bounds.width * 0.8,
+                                  height: copy.bounds.height * 0.8)
+                context.cgContext.scaleBy(x: CGFloat(grid) / crop.width,
+                                          y: CGFloat(grid) / crop.height)
+                context.cgContext.translateBy(x: -crop.minX, y: -crop.minY)
+                copy.layer.render(in: context.cgContext)
+            }
+            guard let cg = image.cgImage,
+                  let data = cg.dataProvider?.data,
+                  let bytes = CFDataGetBytePtr(data) else { return false }
+            let bytesPerRow = cg.bytesPerRow
+            let bytesPerPixel = max(cg.bitsPerPixel / 8, 1)
+            var brightest = 0
+            var total = 0
+            for y in 0..<grid {
+                for x in 0..<grid {
+                    let offset = y * bytesPerRow + x * bytesPerPixel
+                    let luminance = bytesPerPixel >= 3
+                        ? (Int(bytes[offset]) * 54 + Int(bytes[offset + 1]) * 182
+                           + Int(bytes[offset + 2]) * 19) >> 8
+                        : Int(bytes[offset])
+                    total += luminance
+                    brightest = max(brightest, luminance)
+                }
+            }
+            return total / (grid * grid) > 6 || brightest > 24
+        }
+        // The untouched dissolve, gated on content where the
+        // dip is proven and on nothing else: built-ins render
+        // in this process (their appearance is a real first
+        // frame), a still with no picture has nothing to dip
+        // from, and a live scene with any picture in it
+        // dissolves in this breath -- one snapshot read, the
+        // same server picture the card itself was made from.
+        // Only a uniform-black live frame under a pictured
+        // still stands the gate, re-read each display frame
+        // until the guest's picture is back. Each read is a
+        // server snapshot, so the gate's frames are logged:
+        // if this ever runs long on device, the log says how
+        // long the decoder actually took, in frames.
+        func requestDissolve(_ reason: String, duration: TimeInterval) {
+            guard !dissolveStarted, self.isOpeningCard, contentGate == nil else { return }
+            guard card.builtInID == nil, let decorated = card.decorated,
+                  stillHasPicture(), decorated.lc_liveSceneIsUniformBlack() else {
+                dissolveStill(reason, duration: duration)
+                return
+            }
+            LCNavLog("[LCNav] card-handoff: live scene uniform black under a pictured still %.2fs after tap; still stands on content, no clock",
+                     Date().timeIntervalSince(tappedAt))
+            let gate = HomeCardFrameLink()
+            contentGate = gate
+            gate.onFrame = {
+                guard self.isOpeningCard, !dissolveStarted else {
+                    gate.stop()
+                    if contentGate === gate { contentGate = nil }
+                    return
+                }
+                contentGateFrames += 1
+                if !decorated.lc_liveSceneIsUniformBlack() {
+                    LCNavLog("[LCNav] card-handoff: guest picture back after %d gated frames, dissolving",
+                             contentGateFrames)
+                    dissolveStill(reason + ", picture back", duration: duration)
+                }
+            }
+            gate.start()
+        }
         // The real app proven up, said by its own settled
         // signal (`registerSettled`, standing YES with the
         // reporting path as the reason). Once.
@@ -2655,23 +2784,21 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // back -- the decoder re-presenting after
             // the foreground diff, the black stretch
             // measured ~0.25s from the window showing.
-            // No host signal reports that first real
+            // No host callback reports that first real
             // frame, and the fixed grace that used to
             // cover it (0.38s guest, 0.12s built-in past
-            // the landing) is gone with the deadlines:
-            // what covers the stretch now is mechanism,
-            // not a clock -- the still stands until BOTH
-            // signals have landed (this settled report
-            // and the growth's own 0.46 landing, the
-            // mount having started at the tap), then
-            // cross-fades over 0.22 eased both ways, so
-            // a decoder still black at the landing is
-            // met by a picture mostly standing, not a
-            // cut. Said plainly, the residual: a guest
-            // whose decoder runs past landing+cross-fade
-            // can still dip -- no signal exists to wait
-            // on for it, and a longer fixed wait would
-            // only be the grace back under another name.
+            // the landing) is gone with the deadlines.
+            // What covers the stretch now is the content
+            // itself: the still stands until BOTH signals
+            // have landed (this settled report and the
+            // growth's own 0.46 landing, the mount having
+            // started at the tap), and the untouched
+            // dissolve then reads the live scene's server
+            // snapshot -- uniform black under a pictured
+            // still holds the still frame by frame until
+            // the guest's picture is back in the snapshot
+            // (`requestDissolve`), however long the decoder
+            // takes, with no clock anywhere in it.
             //
             // Touches from this frame, growth running or
             // not: the live app proven standing under
@@ -2776,10 +2903,10 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // above, at the mount, and a first touch dissolves
             // at once whenever it lands.
             if self.openingGrowthDone {
-                dissolveStill("settled and landed", duration: 0.22)
+                requestDissolve("settled and landed", duration: 0.22)
             } else if !self.openingFastForwarded {
                 self.openingGrowthDoneWork = {
-                    dissolveStill("settled, then landed", duration: 0.22)
+                    requestDissolve("settled, then landed", duration: 0.22)
                 }
             }
         }
@@ -2794,6 +2921,8 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             outcomeHandled = true
             cancelSettled?()
             cancelSettled = nil
+            contentGate?.stop()
+            contentGate = nil
             self.openingGrowthDoneWork = nil
             (self.view.window as? HomeAppSwitcherWindow)?.onLiveAppTouch = nil
             LCNavLog("[LCNav] switcher card growth: open failed %.2fs after tap, reason=%@, cards restored",

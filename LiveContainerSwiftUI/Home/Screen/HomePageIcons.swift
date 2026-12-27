@@ -143,7 +143,7 @@ struct HomePageIcons: View {
                 .transition(.opacity)
             }
 
-            // Legacy single install (Files import, onboarding, plist) that has
+            // Legacy single install (Files import, install link, plist) that has
             // no queue job. A queue-driven install is drawn above instead.
             if coordinator.isInstalling && !isUpdatingInstalledApp && activeQueueJob == nil {
                 HomeInstallingIcon(

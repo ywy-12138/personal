@@ -413,7 +413,8 @@ struct LCTweakFolderView : View {
             return
         }
         tweakItems.append(LCTweakItem(fileUrl: dest, isFolder: true, isFramework: false, isTweak: false, isEnabled: true))
-        if isRoot {
+        if isRoot && newName != "global" {
+            // "global" is the global folder, not a folder an app selects
             sharedModel.tweakFolderNames.append(newName)
         }
     }
@@ -437,6 +438,15 @@ struct LCTweakFolderView : View {
                 let isFramework = toPath.lastPathComponent.hasSuffix(".framework")
                 let isTweak = toPath.lastPathComponent.hasSuffix(".dylib")
                 self.tweakItems.append(LCTweakItem(fileUrl: toPath, isFolder: false, isFramework: isFramework, isTweak: isTweak, isEnabled: true))
+
+                // Sign it now, as official LiveContainer does: a tweak
+                // loaded into Ncontainer itself, or a global tweak for
+                // an app with no folder selected, is not signed again
+                // before it loads.
+                try await LCUtils.signTweaks(tweakFolderUrl: toPath, force: true) { p in
+                    isTweakSigning = true
+                }
+                isTweakSigning = false
             }
         } catch {
             errorInfo = error.localizedDescription

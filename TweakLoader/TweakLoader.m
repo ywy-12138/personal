@@ -77,24 +77,46 @@ static void showDlerrAlert(NSString *error) {
 }
 
  __attribute__((constructor))
-static void TweakLoaderConstructor() {
-    const char *tweakFolderC = getenv("LC_GLOBAL_TWEAKS_FOLDER");
-    NSString *globalTweakFolder = @(tweakFolderC);
-    unsetenv("LC_GLOBAL_TWEAKS_FOLDER");
-    
+static void TweakLoaderConstructor(void) {
+    // The tweaks root, as official LiveContainer passes it: global tweaks
+    // live in its "global" folder and an app's selected folder beside it.
+    // Ncontainer also keeps global tweaks as files in the root itself, so
+    // both places are loaded below.
+    const char *tweakFolderC = getenv("LC_TWEAKS_FOLDER_ROOT");
+    if (!tweakFolderC) {
+        NSLog(@"LC_TWEAKS_FOLDER_ROOT is not set, skip loading tweaks");
+        return;
+    }
+    NSString *tweakFolderRoot = @(tweakFolderC);
+    unsetenv("LC_TWEAKS_FOLDER_ROOT");
+
     if([NSUserDefaults.guestAppInfo[@"dontInjectTweakLoader"] boolValue]) {
         // don't load any tweak since tweakloader is loaded after all initializers
         NSLog(@"Skip loading tweaks");
         return;
     }
-    
+
     NSMutableArray *errors = [NSMutableArray new];
-    
+
+    NSArray<NSURL *> *rootTweaks = [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:tweakFolderRoot]
+    includingPropertiesForKeys:@[NSURLIsDirectoryKey] options:0 error:nil];
+    NSString *globalTweakFolder = [tweakFolderRoot stringByAppendingPathComponent:@"global"];
     NSArray<NSURL *> *globalTweaks = [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:globalTweakFolder]
     includingPropertiesForKeys:@[] options:0 error:nil];
     NSString *tweakFolderName = NSUserDefaults.guestAppInfo[@"LCTweakFolder"];
-    
-    if([globalTweaks count] <= 1 && tweakFolderName.length == 0) {
+
+    BOOL hasRootTweak = NO;
+    for (NSURL *fileURL in rootTweaks) {
+        NSString *name = fileURL.lastPathComponent;
+        if ([name isEqualToString:@"TweakLoader.dylib"] || [name hasSuffix:@".disabled"]) {
+            continue;
+        }
+        if ([name hasSuffix:@".dylib"] || [name hasSuffix:@".framework"]) {
+            hasRootTweak = YES;
+            break;
+        }
+    }
+    if(!hasRootTweak && [globalTweaks count] == 0 && tweakFolderName.length == 0) {
         // nothing to load
         return;
     }
@@ -114,10 +136,11 @@ static void TweakLoaderConstructor() {
         [errors addObject:@(substrateError)];
     }
 
-    // Load global tweaks
+    // Load global tweaks: the files in the tweaks root itself, then the
+    // official "global" folder, recursively like a selected folder.
     NSLog(@"Loading tweaks from the global folder");
 
-    for (NSURL *fileURL in globalTweaks) {
+    for (NSURL *fileURL in rootTweaks) {
         NSString *name = fileURL.lastPathComponent;
         if ([name isEqualToString:@"TweakLoader.dylib"]) {
             // skip loading myself
@@ -127,16 +150,24 @@ static void TweakLoaderConstructor() {
             NSLog(@"Skipping disabled global tweak %@", name);
             continue;
         }
+        NSNumber *isDirectory = nil;
+        [fileURL getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil];
+        if (isDirectory.boolValue && ![name hasSuffix:@".framework"]) {
+            // a selected folder, or "global" itself, handled below
+            continue;
+        }
         NSString *error = loadTweakAtURL(fileURL);
         if (error) {
             [errors addObject:error];
         }
     }
+    loadTweaksRecursively([NSURL fileURLWithPath:globalTweakFolder], errors);
 
-    // Load selected tweak folder, recursively
-    if (tweakFolderName.length > 0) {
+    // Load selected tweak folder, recursively. "global" is already loaded
+    // above, so an app still set to it does not load it twice.
+    if (tweakFolderName.length > 0 && ![tweakFolderName isEqualToString:@"global"]) {
         NSLog(@"Loading tweaks from the selected folder");
-        NSString *tweakFolder = [globalTweakFolder stringByAppendingPathComponent:tweakFolderName];
+        NSString *tweakFolder = [tweakFolderRoot stringByAppendingPathComponent:tweakFolderName];
         loadTweaksRecursively([NSURL fileURLWithPath:tweakFolder], errors);
     }
 

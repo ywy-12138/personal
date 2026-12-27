@@ -28,7 +28,6 @@ struct HomeWidgetCell: View {
     let isOnScreen: Bool
 
     @Environment(HomeScreenModel.self) private var model
-    @Environment(OnboardingModel.self) private var onboarding
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
     /// The widget showing at the top of a stack.
@@ -168,18 +167,18 @@ struct HomeWidgetCell: View {
         .frame(width: shown.width, height: shown.height, alignment: .topLeading)
     }
 
-    /// Whether the widget is in sight: on the page showing, with neither
-    /// onboarding nor a screen over the Home Screen, outside edit mode.
+    /// Whether the widget is in sight: on the page showing, with no
+    /// screen over the Home Screen, outside edit mode.
     private var isShowing: Bool {
-        isOnScreen && !onboarding.isPresented && model.presentedScreen == nil && !model.isEditing
+        isOnScreen && model.presentedScreen == nil && !model.isEditing
     }
 
     /// Whether the widget's ticking runs: in sight as `isShowing` says, but
     /// edit mode counts -- a clock jiggling in edit mode still ticks, as
-    /// iOS's does. Only a neighbouring page, onboarding, or a screen over
-    /// the Home Screen stops it.
+    /// iOS's does. Only a neighbouring page or a screen over the Home
+    /// Screen stops it.
     private var isInSight: Bool {
-        isOnScreen && !onboarding.isPresented && model.presentedScreen == nil
+        isOnScreen && model.presentedScreen == nil
     }
 
     /// A number that stays the same for this widget, so it always jiggles its own way.

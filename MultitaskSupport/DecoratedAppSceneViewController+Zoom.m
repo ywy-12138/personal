@@ -302,6 +302,67 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     return snapshot;
 }
 
+/// The live scene's content read for the card handoff's
+/// dissolve gate (see the header): a server snapshot of the
+/// scene view, sampled on a coarse grid. The snapshot is the
+/// render server's own picture of the remote layers, decoder
+/// layer included -- the black stretch composites into it
+/// exactly as it composites onto the glass, which is what makes
+/// this a content signal and not a clock. Sampling is coarse
+/// (16x16 over the middle of the frame, status bar and home
+/// indicator left out) because the question is only "is there
+/// any picture at all": a guest UI standing round a black video
+/// layer answers NO, and rightly -- dissolving over it reveals
+/// the app, not a dip. Only a frame black everywhere sampled
+/// holds the still.
+- (BOOL)lc_liveSceneIsUniformBlack {
+    UIView *scene = self.appSceneVC.view;
+    if (!scene || self.view.hidden || scene.hidden
+        || scene.bounds.size.width < 8 || scene.bounds.size.height < 8) {
+        return NO;
+    }
+    UIView *snapshot = [scene snapshotViewAfterScreenUpdates:NO];
+    id contents = snapshot.layer.contents;
+    if (!contents || CFGetTypeID((__bridge CFTypeRef)contents) != CGImageGetTypeID()) {
+        // No picture to read is no evidence of black: the
+        // dissolve proceeds on the settled signal alone, as it
+        // did before this gate existed.
+        return NO;
+    }
+    CGImageRef image = (__bridge CGImageRef)contents;
+    const size_t grid = 16;
+    uint8_t pixels[16 * 16 * 4] = {0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels, grid, grid, 8,
+                                                 grid * 4, space,
+                                                 kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!context) return NO;
+    // The middle of the frame: a tenth in from every edge, so
+    // a bright status bar over a black decoder cannot answer
+    // for the picture, and letterbox bars cannot either.
+    CGFloat width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    CGRect crop = CGRectMake(width * 0.1, height * 0.1, width * 0.8, height * 0.8);
+    CGImageRef middle = CGImageCreateWithImageInRect(image, crop);
+    if (middle) {
+        CGContextDrawImage(context, CGRectMake(0, 0, grid, grid), middle);
+        CGImageRelease(middle);
+    }
+    CGContextRelease(context);
+    if (!middle) return NO;
+    NSUInteger brightest = 0;
+    NSUInteger total = 0;
+    for (size_t i = 0; i < grid * grid; i++) {
+        NSUInteger luminance = (pixels[i * 4] * 54 + pixels[i * 4 + 1] * 182
+                                + pixels[i * 4 + 2] * 19) >> 8;
+        total += luminance;
+        if (luminance > brightest) brightest = luminance;
+    }
+    // Black across the grid, not merely dark: mean and peak
+    // both at the floor a decoder's empty frame stands at.
+    return total / (grid * grid) <= 6 && brightest <= 24;
+}
+
 /// The app switcher's picture of this window, taken: what
 /// comes back is the caller's own, consumed and never given
 /// back, so no borrower geometry is ever restored and no

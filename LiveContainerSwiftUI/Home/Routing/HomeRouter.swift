@@ -20,8 +20,9 @@ final class HomeRouter {
     /// The app state the launch checks read, the coordinator's own.
     @ObservationIgnored let sharedModel: SharedModel
     /// Holds install links while apps it received are still coming in, or
-    /// while another app installs.
-    @ObservationIgnored let onboarding: OnboardingModel
+    /// while another app installs, so none is lost, even when the app
+    /// closes before they're installed.
+    @ObservationIgnored let pendingInstalls: PendingInstallQueue
 
     /// A .p12 file the app was asked to open, while its password is
     /// asked for.
@@ -42,10 +43,10 @@ final class HomeRouter {
     /// Whether `crashReport` is on screen.
     var isShowingCrashReport = false
 
-    init(coordinator: AppLaunchCoordinator, onboarding: OnboardingModel) {
+    init(coordinator: AppLaunchCoordinator) {
         self.coordinator = coordinator
         self.sharedModel = coordinator.sharedModel
-        self.onboarding = onboarding
+        self.pendingInstalls = PendingInstallQueue(coordinator: coordinator)
         coordinator.onAppsChanged = {
             NCSourceUpdateMonitor.shared.refresh()
         }
@@ -76,7 +77,9 @@ final class HomeRouter {
     /// app installs, waits in the queue instead, downloading at once, since
     /// a one-time local link only answers for about a minute.
     private func send(_ link: AppLink) {
-        if onboarding.takeLink(link, whileInstalling: coordinator.isInstalling) {
+        if case .install(let address) = link,
+           pendingInstalls.hasUnfinishedItems || coordinator.isInstalling,
+           pendingInstalls.receive(address: address) {
             return
         }
         coordinator.handle(link)

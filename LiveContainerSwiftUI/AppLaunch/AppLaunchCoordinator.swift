@@ -30,7 +30,7 @@ final class AppLaunchCoordinator {
 
     /// Whether an IPA is being installed: downloaded, unpacked, moved in and
     /// signed. Installs run one at a time. Install links that arrive meanwhile
-    /// wait in onboarding's queue (HomeRouter), the queue's installs and IPAs
+    /// wait in HomeRouter's install queue, the queue's installs and IPAs
     /// picked in Files wait their turn (`waitForInstallTurn()`), and an
     /// install started some other way meanwhile, such as an itms-services
     /// link from the built-in browser or an `open-url` link, says Ncontainer
@@ -118,7 +118,7 @@ final class AppLaunchCoordinator {
         switch link {
         case .install(let address):
             // Claimed now, not in the Task, so a link that arrives in the same
-            // turn finds isInstalling set and waits in onboarding's queue.
+            // turn finds isInstalling set and waits in HomeRouter's queue.
             guard let url = claimInstall(urlStr: address) else {
                 return
             }
