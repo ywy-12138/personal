@@ -541,19 +541,20 @@
     [self applyCornerRadiusConfigurationToSettings:tempSettings];
 
     if (self.contentView) {
-        // The content view's size is not written here.
-        // It is set once when the scene is set up and
-        // autoresizes with this view after that, and
-        // the hosting controller tells the guest the
-        // size it stands at. Writing this view's bounds
-        // here named the model size -- inside a window
-        // animation, the final size, while the window
-        // on screen was still growing -- and the guest
-        // laid out at that size inside the smaller
-        // window, stretched until the landing. The
-        // settings above are a discarded copy on this
-        // path; only the caller's block side effects
-        // (the window's own frame, its insets) stand.
+        // The reference write, restored: the content view
+        // takes the settings frame in the same pass that
+        // writes the window's, inside the caller's
+        // animation when there is one, so layout carries
+        // the guest with the growing window instead of
+        // the hosting controller's diffs arriving after
+        // it and stretching the remote layer to catch up.
+        CGRect frame = tempSettings.frame;
+        if (UIInterfaceOrientationIsLandscape(tempSettings.interfaceOrientation)) {
+            frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
+        }
+        if (!CGRectIsEmpty(frame)) {
+            self.contentView.frame = frame;
+        }
     } else {
         CGRect frame = tempSettings.frame;
         if(UIInterfaceOrientationIsLandscape(tempSettings.interfaceOrientation)) {

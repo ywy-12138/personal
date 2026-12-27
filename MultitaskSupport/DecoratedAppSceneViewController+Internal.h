@@ -428,6 +428,10 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// The two edge sensors inside this container, above the guest scene, for
 /// exactly as long as the zoom presentation lives.
 @property(nonatomic) NSArray<UIView *> *zoomEdgeStrips;
+/// Plain edge sensors standing on a maximized stage window
+/// whose zoom cover has not been built yet: the first edge
+/// touch builds it. Nil once the cover is up.
+@property(nonatomic) NSArray<UIView *> *lazyZoomEdgeStrips;
 /// The one cached picture of the scene: retaken before every close, grown back
 /// out of the icon on a reopen. Nil until the guest has shown a frame.
 @property(nonatomic, strong) UIView *lastZoomSnapshotView;
@@ -607,6 +611,8 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion;
 - (void)lc_cleanupZoomGoesHome:(BOOL)goesHome;
 - (void)lc_syncZoomPresentationForFullScreen;
+- (void)lc_installLazyZoomEdgeSensors;
+- (void)lc_removeLazyZoomEdgeSensors;
 - (void)lc_layoutZoomEdgeStrips;
 - (BOOL)lc_guestLeftEdgeShouldGoHome;
 - (UIView *)lc_captureZoomSnapshot;

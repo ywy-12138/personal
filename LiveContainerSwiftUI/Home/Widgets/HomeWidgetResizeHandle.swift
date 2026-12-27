@@ -193,29 +193,44 @@ private struct HomeWidgetHandleGlassView: UIViewRepresentable {
     let edge: Double
     let isHighlighted: Bool
 
-    func makeUIView(context: Context) -> UIVisualEffectView {
+    func makeUIView(context: Context) -> UIView {
+        // The mask stands on the container, not on the glass
+        // view itself: a mask on the effect view does not
+        // clip its backdrop, and the whole square of glass
+        // showed. Clipped by its ancestor, the backdrop is
+        // cut to the arc with everything else. The container
+        // is a real view in the tile's tree, so the handle
+        // still tilts as one with the folder or widget as
+        // it jiggles, like the minus badge -- SpringBoard's
+        // handle is part of the icon, and so is this.
+        let container = UIView()
+        container.isUserInteractionEnabled = false
         let effect = UIGlassEffect(style: .clear)
         effect.isInteractive = true
-        let view = UIVisualEffectView(effect: effect)
-        view.isUserInteractionEnabled = false
+        let glass = UIVisualEffectView(effect: effect)
+        glass.isUserInteractionEnabled = false
+        glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(glass)
         let mask = CAShapeLayer()
         mask.fillColor = UIColor.clear.cgColor
         mask.strokeColor = UIColor.black.cgColor
         mask.lineWidth = HomeWidgetDesign.resizeHandleLineWidth
         mask.lineCap = .round
-        view.layer.mask = mask
+        container.layer.mask = mask
         let edgeLayer = CAShapeLayer()
         edgeLayer.fillColor = UIColor.clear.cgColor
         edgeLayer.strokeColor = UIColor.white.withAlphaComponent(0.55).cgColor
         edgeLayer.lineWidth = 1
         edgeLayer.lineCap = .round
-        view.layer.addSublayer(edgeLayer)
+        container.layer.addSublayer(edgeLayer)
         context.coordinator.mask = mask
         context.coordinator.edgeLayer = edgeLayer
-        return view
+        context.coordinator.glass = glass
+        return container
     }
 
-    func updateUIView(_ view: UIVisualEffectView, context: Context) {
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.glass?.frame = view.bounds
         let inset = HomeWidgetDesign.resizeHandleArcRadius + HomeWidgetDesign.resizeHandleInset
         let center = CGPoint(x: view.bounds.maxX - edge - inset,
                              y: view.bounds.maxY - edge - inset)
@@ -226,7 +241,7 @@ private struct HomeWidgetHandleGlassView: UIViewRepresentable {
                                clockwise: true)
         context.coordinator.mask?.path = arc.cgPath
         context.coordinator.edgeLayer?.path = arc.cgPath
-        if let effect = view.effect as? UIGlassEffect {
+        if let effect = context.coordinator.glass?.effect as? UIGlassEffect {
             effect.tintColor = isHighlighted ? UIColor.white.withAlphaComponent(0.25) : nil
         }
     }
@@ -236,5 +251,6 @@ private struct HomeWidgetHandleGlassView: UIViewRepresentable {
     final class Coordinator {
         var mask: CAShapeLayer?
         var edgeLayer: CAShapeLayer?
+        var glass: UIVisualEffectView?
     }
 }

@@ -783,6 +783,15 @@
             if (!strongSelf) return;
             strongSelf.isMaximized = YES;
             strongSelf.view.frame = finalFrame;
+            // The reference maximize's own guest write, in
+            // the animation: frame and safe area in the one
+            // settings pass, layout following in the same
+            // animation, so the guest grows with the window
+            // instead of being told once at the landing.
+            strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
+            [strongSelf.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+                [strongSelf updateMaximizedFrameWithSettings:settings];
+            }];
             // The strip inset leaves with the window's
             // growth, in the same animation, not ahead
             // of it.
@@ -790,9 +799,9 @@
             strongSelf.view.layer.borderWidth = 0;
             strongSelf.view.layer.cornerRadius = 0;
             strongSelf.resizeHandle.alpha = 0;
-            if (strongSelf.topStripView) {
-                strongSelf.topStripView.hidden = YES;
-            }
+            // The strip fades with the growth, not off in
+            // one frame ahead of it.
+            strongSelf.topStripView.alpha = 0;
             [strongSelf.view layoutIfNeeded];
         } completion:^(BOOL finished) {
             typeof(self) strongSelf = weakSelf;
@@ -806,26 +815,17 @@
                       strongSelf.appSceneVC.contentView.frame.size.width,
                       strongSelf.appSceneVC.contentView.frame.size.height,
                       finished ? @"yes" : @"no", CACurrentMediaTime());
-            // Landed: the corners and the one guest sync,
-            // at the final size the guest already stands
-            // at, so neither moves anything on screen.
-            [strongSelf updateWindowCornerMask];
-            strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
-            [strongSelf.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
-                [weakSelf updateMaximizedSafeAreaWithSettings:settings];
-            }];
-            [strongSelf layoutTrafficLightsAnimated:NO];
-            [strongSelf updateLightsVisibility];
-            [strongSelf refreshSplitDivider];
-            [[MultitaskDockManager shared] updateStatusBarFix];
-            [strongSelf lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
-            // The cover and its edge swipes go up a turn
-            // after the landing frame has presented: its
-            // synchronous snapshot must not sit in the
-            // landing turn itself.
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [weakSelf lc_syncZoomPresentationForFullScreen];
-            });
+            // Landed, and that is all: no corner diff, no
+            // second sync, no lights/divider/status-bar
+            // pass in the landing frame, and no cover
+            // swap moving the live window into a new
+            // hierarchy a turn later -- that swap was the
+            // stop-and-restart after every maximize. The
+            // window stands full screen on the stage; the
+            // zoom cover is built lazily on the first edge
+            // touch, under the finger that asked for it.
+            strongSelf.topStripView.hidden = YES;
+            [strongSelf lc_installLazyZoomEdgeSensors];
         }];
         return;
     }
@@ -849,7 +849,7 @@
         [self updateLightsVisibility];
         [self refreshSplitDivider];
         [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
-        if (maximized) [self lc_syncZoomPresentationForFullScreen];
+        if (maximized) [self lc_installLazyZoomEdgeSensors];
         return;
     }
     // The picture trips in window coordinates, above
@@ -872,7 +872,9 @@
     self.lightsView.userInteractionEnabled = NO;
     if (self.topStripView) {
         self.topStripView.hidden = maximized;
+        self.topStripView.alpha = maximized ? 0 : 1;
     }
+    if (!maximized) [self lc_removeLazyZoomEdgeSensors];
     self.view.hidden = YES;
 
     __weak typeof(self) weakSelf = self;
@@ -895,13 +897,9 @@
         [[MultitaskDockManager shared] updateStatusBarFix];
         [strongSelf lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
         if (maximized) {
-            // The cover and its edge swipes go up under the
-            // settled window, a turn after the landing frame
-            // has presented: its synchronous snapshot must
-            // not sit in the landing turn itself.
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [weakSelf lc_syncZoomPresentationForFullScreen];
-            });
+            // No cover swap after the landing (see the
+            // growing branch): built on first edge touch.
+            [strongSelf lc_installLazyZoomEdgeSensors];
         }
     }];
 
@@ -973,7 +971,11 @@
     [self hideSnapPreview];
     [self dismissSplitPicker];
     self.isOpeningIntoSplitSlot = NO;
-    NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
+    // No foreground hold over a maximize: the reference
+    // window grows under none, and the pin writes during
+    // the resize could pause and resume the guest.
+    // Shrinking keeps its hold as before.
+    NSUInteger holdGeneration = (self.view.hidden || !self.isMaximized) ? 0 : [self lc_beginSceneForegroundHold];
     // The cover, when one stands, comes down inside the
     // switch, under the travelling picture -- dismissing
     // it here first paid the whole teardown, reparenting
