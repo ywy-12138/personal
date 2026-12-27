@@ -763,7 +763,13 @@
     // area still goes to the guest as periphery insets.
     [self updateMaximizedSafeAreaWithSettings:settings];
     CGRect hostBounds = self.view.superview ? self.view.superview.bounds : CGRectZero;
-    self.view.frame = CGRectIsEmpty(hostBounds) ? self.view.window.frame : hostBounds;
+    CGRect frame = CGRectIsEmpty(hostBounds) ? self.view.window.frame : hostBounds;
+    self.view.frame = frame;
+    // The guest is told the same frame in the same sync:
+    // leaving settings.frame at the small size stretched
+    // its remote layer over the growing window and its
+    // layout only caught up after landing.
+    settings.frame = frame;
 }
 
 /// What a windowed guest is told about the screen around it: a

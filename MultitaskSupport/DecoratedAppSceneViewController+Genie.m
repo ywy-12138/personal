@@ -746,11 +746,10 @@
     if (maximized && !self.zoomSnapshotVC && self.view.superview) {
         // Growing is the reference window's maximizeWindow,
         // in its order: layout first, then one animation
-        // that flips isMaximized, re-pins the scene view
-        // (updateVerticalConstraints, which tells the
-        // guest its maximized frame and safe area),
-        // restyles the window, tells the guest again and
-        // lays out. The scene view is pinned to the
+        // that flips isMaximized, moves the window to its
+        // final frame, restyles it, tells the guest its
+        // maximized frame and safe area once and lays
+        // out. The scene view is pinned to the
         // window by constraints, so it grows with the
         // window and the guest redraws at each size on
         // the way. Nothing here writes the content view's
@@ -773,6 +772,14 @@
                   finalFrame.size.width, finalFrame.size.height,
                   CACurrentMediaTime());
         [self.view layoutIfNeeded];
+        // Live resize, the native window's way: the scene
+        // view follows the window's bounds through the
+        // animation and the hosting controller tells the
+        // guest each intermediate size, instead of the
+        // remote layer stretching over a guest still laid
+        // out small until a debounced sync after landing.
+        self.appSceneVC.contentView.autoresizingMask =
+            UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         __weak typeof(self) weakSelf = self;
         [UIView animateWithDuration:0.3 delay:0
                             options:UIViewAnimationOptionCurveEaseInOut
@@ -780,7 +787,7 @@
             typeof(self) strongSelf = weakSelf;
             if (!strongSelf) return;
             strongSelf.isMaximized = YES;
-            [strongSelf updateVerticalConstraints];
+            strongSelf.view.frame = finalFrame;
 
             strongSelf.view.layer.borderWidth = 0;
             strongSelf.view.layer.cornerRadius = 0;
