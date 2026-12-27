@@ -779,7 +779,13 @@
             typeof(self) strongSelf = weakSelf;
             if (!strongSelf) return;
             strongSelf.isMaximized = YES;
-            [strongSelf updateVerticalConstraints];
+            // One animation owns the frame, as the reference
+            // shrink branch writes it: updateVerticalConstraints
+            // opens its own 0.3s animation and syncs the guest
+            // again inside this one, and the two animations on
+            // the same frame stopped and restarted each other.
+            strongSelf.view.frame = finalFrame;
+            strongSelf.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsZero;
 
             strongSelf.view.layer.borderWidth = 0;
             strongSelf.view.layer.cornerRadius = 0;
