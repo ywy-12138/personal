@@ -324,15 +324,7 @@
         self.contentView = [[UIView alloc] init];
         [self.contentView addSubview:self.presenter.presentationView];
     }
-    _contentView.frame = self.view.bounds;
     [self.view addSubview:_contentView];
-    // Live resize, as the reference sets it when the scene
-    // activates: the scene view follows this view's bounds,
-    // so the guest redraws at each size while a window
-    // grows or shrinks instead of stretching until a
-    // debounced sync tells it the final size.
-    _contentView.autoresizingMask =
-        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     // Containment completed in legal order: the scene controller
     // was added as a child above, its view (contentView) is in
     // now, so didMove closes the pair. It was missing, leaving
@@ -539,27 +531,16 @@
     }
     if (updateSettingsBlock) updateSettingsBlock(tempSettings);
     [self applyCornerRadiusConfigurationToSettings:tempSettings];
-
+    CGRect frame = tempSettings.frame;
+    if(UIInterfaceOrientationIsLandscape(tempSettings.interfaceOrientation)) {
+        frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
+    }
+    
     if (self.contentView) {
-        // The reference write, restored: the content view
-        // takes the settings frame in the same pass that
-        // writes the window's, inside the caller's
-        // animation when there is one, so layout carries
-        // the guest with the growing window instead of
-        // the hosting controller's diffs arriving after
-        // it and stretching the remote layer to catch up.
-        CGRect frame = tempSettings.frame;
-        if (UIInterfaceOrientationIsLandscape(tempSettings.interfaceOrientation)) {
-            frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
-        }
-        if (!CGRectIsEmpty(frame)) {
-            self.contentView.frame = frame;
-        }
+        // Discard position
+        frame.origin = CGPointZero;
+        self.contentView.frame = frame;
     } else {
-        CGRect frame = tempSettings.frame;
-        if(UIInterfaceOrientationIsLandscape(tempSettings.interfaceOrientation)) {
-            frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
-        }
         // This method can be called while contentView is nil to set up initial frame
         self.view.frame = frame;
     }

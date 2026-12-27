@@ -78,6 +78,7 @@ struct HomeWidgetCell: View {
                 } onEnd: {
                     model.widgetResizeEnded(item)
                 }
+                .transition(HomeWidgetResizeHandle.transition(size: shown, cornerRadius: metrics.widgetCornerRadius))
                 // The badge whose menu Edit Home Screen was picked
                 // from waits for the hand-back, as an app icon's
                 // does, instead of standing under the platter.

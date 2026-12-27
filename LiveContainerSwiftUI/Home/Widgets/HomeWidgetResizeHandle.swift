@@ -13,8 +13,9 @@ import UIKit
 /// is a little bigger and brighter, and it springs back when let go.
 /// Dragging it pulls the corner with the finger.
 ///
-/// Drawn directly in the tile's own tree, so it tilts as one
-/// with the widget as it jiggles, like the minus badge.
+/// Its glass is drawn in a hosting view of its own, as SpringBoard's is, so
+/// it tilts as one with the widget as it jiggles: SwiftUI draws the glass of
+/// a tilted view as the upright box around it, which grows and shrinks.
 struct HomeWidgetResizeHandle: View {
     /// The widget's size on screen and its corner radius.
     let size: CGSize
@@ -37,7 +38,7 @@ struct HomeWidgetResizeHandle: View {
         let hitOutset = min(HomeWidgetDesign.resizeHandleHitOutset,
                             max(shortestSide * 0.09, 4.0))
 
-        HomeWidgetHandleGlass(shape: HomeWidgetHandleShape(edge: metrics.edge), isHighlighted: isTouched, isDark: system?.isDark ?? true)
+        HomeWidgetHandleGlassHost(metrics: metrics, isHighlighted: isTouched, isDark: system?.isDark ?? true)
             .frame(width: metrics.side, height: metrics.side)
             .scaleEffect(isTouched ? HomeWidgetDesign.resizeHandlePressedScale : 1)
             .animation(isTouched ? HomeWidgetDesign.resizeHandlePress : HomeWidgetDesign.resizeHandleRelease, value: isTouched)
@@ -71,6 +72,17 @@ struct HomeWidgetResizeHandle: View {
             }
     }
 
+    /// How the handle comes and goes with edit mode, as SpringBoard's does:
+    /// it grows out of a dot by the corner, and shrinks back into it.
+    static func transition(size: CGSize, cornerRadius: Double) -> AnyTransition {
+        let center = HomeWidgetHandleMetrics.center(in: size, cornerRadius: cornerRadius)
+        let anchor = UnitPoint(x: center.x / max(size.width, 1), y: center.y / max(size.height, 1))
+        return AnyTransition.modifier(
+            active: HomeWidgetHandleAppearance(isHidden: true, anchor: anchor),
+            identity: HomeWidgetHandleAppearance(isHidden: false, anchor: anchor)
+        )
+        .animation(HomeWidgetDesign.resizeHandleAppearance)
+    }
 }
 
 /// Where the handle goes and how big it is, as SpringBoard measures it from
@@ -123,6 +135,103 @@ private struct HomeWidgetHandleHitShape: Shape {
     }
 }
 
+/// The handle hidden by edit mode ending, or showing: shrunk to a tenth
+/// toward the corner and faded out, or as it is.
+private struct HomeWidgetHandleAppearance: ViewModifier {
+    let isHidden: Bool
+    let anchor: UnitPoint
+
+    func body(content: Content) -> some View {
+        let shift = isHidden ? HomeWidgetDesign.resizeHandleHiddenShift : 0
+        content
+            .scaleEffect(isHidden ? HomeWidgetDesign.resizeHandleHiddenScale : 1, anchor: anchor)
+            .offset(x: shift, y: shift)
+            .opacity(isHidden ? 0 : 1)
+    }
+}
+
+/// The handle's glass in a hosting view of its own, which the handle tilts
+/// and scales as a whole.
+private struct HomeWidgetHandleGlassHost: UIViewControllerRepresentable {
+    let metrics: HomeWidgetHandleMetrics
+    let isHighlighted: Bool
+    let isDark: Bool
+
+    func makeUIViewController(context: Context) -> HomeWidgetHandleGlassController {
+        let controller = HomeWidgetHandleGlassController(rootView: glass)
+        controller.view.backgroundColor = .clear
+        controller.view.isUserInteractionEnabled = false
+        controller.sizingOptions = []
+        controller.safeAreaRegions = []
+        return controller
+    }
+
+    func updateUIViewController(_ controller: HomeWidgetHandleGlassController, context: Context) {
+        controller.rootView = glass
+        controller.tuneGlassSoon()
+    }
+
+    private var glass: HomeWidgetHandleGlass {
+        HomeWidgetHandleGlass(shape: HomeWidgetHandleShape(edge: metrics.edge), isHighlighted: isHighlighted, isDark: isDark)
+    }
+}
+
+/// Hosts the handle's glass and makes it SpringBoard's: SwiftUI only offers
+/// glass the size of a button, which bends what's behind it like a lens,
+/// while SpringBoard's handle uses the small size, made for handles and
+/// badges, which bends it about a quarter as much, with a smaller shadow and
+/// a flatter face. Core Animation draws the glass with a filter on a
+/// backdrop layer, whose settings are set to SpringBoard's once SwiftUI has
+/// made it, and again whenever it may have made it anew.
+private final class HomeWidgetHandleGlassController: UIHostingController<HomeWidgetHandleGlass> {
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        HomeWidgetHandleGlassTuning.apply(to: view.layer)
+    }
+
+    /// Tunes the glass after SwiftUI's next update, which may replace it.
+    func tuneGlassSoon() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, isViewLoaded else {
+                return
+            }
+            HomeWidgetHandleGlassTuning.apply(to: view.layer)
+        }
+    }
+}
+
+/// The settings of SpringBoard's resize handle glass that differ from
+/// SwiftUI's clear glass, as iOS 26.5 sets them on the glass filter: the
+/// refraction and shadow of its small size, a quarter of a button's, and the
+/// flatter face of its "homescreenResizeHandle" kind.
+private enum HomeWidgetHandleGlassTuning {
+    static let filterName = "glassBackground"
+    static let settings: [String: Double] = [
+        "inputInnerRefractionAmount": -8,
+        "inputInnerRefractionHeight": 2.88,
+        "inputOuterRefractionAmount": 1.6,
+        "inputOuterRefractionHeight": 1,
+        "inputShadowAmount": 5,
+        "inputShadowHeight": 3.2,
+        "inputFaceColorMatrixBlack": 0.15,
+        "inputFaceColorMatrixWhite": 0.96,
+        "inputClamp": 1,
+    ]
+
+    /// Sets the settings on every glass filter in `layer`'s tree, leaving
+    /// it alone where there's none, as before iOS 26.
+    static func apply(to layer: CALayer) {
+        if layer.filters?.contains(where: { ($0 as AnyObject).value(forKey: "name") as? String == filterName }) == true {
+            for (key, value) in settings where (layer.value(forKeyPath: "filters.\(filterName).\(key)") as? Double) != value {
+                layer.setValue(value, forKeyPath: "filters.\(filterName).\(key)")
+            }
+        }
+        for sublayer in layer.sublayers ?? [] {
+            apply(to: sublayer)
+        }
+    }
+}
+
 /// The handle's glass: iOS 26's clear Liquid Glass in the handle's shape,
 /// in the Home Screen's appearance, brightened while touched as SpringBoard
 /// lights it, or before iOS 26, a light gray curve with a glossy edge.
@@ -142,14 +251,8 @@ private struct HomeWidgetHandleGlass: View {
     @ViewBuilder
     private var glass: some View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-            // UIKit's clear glass, masked to the arc, in the
-            // tile's own tree: a real view tilts as one with
-            // the folder or widget as it jiggles, like the
-            // minus badge. SwiftUI's glassEffect is drawn in
-            // screen space and stays upright against the
-            // tile's wobble, so the handle jiggled on its own.
-            HomeWidgetHandleGlassView(edge: shape.edge, isHighlighted: isHighlighted)
-                .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
+            Color.clear
+                .glassEffect(.clear, in: shape)
         } else {
             shape
                 .fill(LinearGradient(colors: [Color(white: 0.84), Color(white: 0.5)], startPoint: .top, endPoint: .bottom))
@@ -179,78 +282,5 @@ struct HomeWidgetHandleShape: Shape {
             clockwise: false
         )
         return arc.strokedPath(StrokeStyle(lineWidth: HomeWidgetDesign.resizeHandleLineWidth, lineCap: .round))
-    }
-}
-
-/// The handle's arc in UIKit's clear Liquid Glass: a visual
-/// effect view masked to the arc's stroked outline, with the
-/// same white edge the SwiftUI drawing had. As a real view in
-/// the tile's tree it takes the tile's jiggle transform whole,
-/// so it follows the folder or widget instead of standing
-/// upright against it.
-@available(iOS 26.0, *)
-private struct HomeWidgetHandleGlassView: UIViewRepresentable {
-    let edge: Double
-    let isHighlighted: Bool
-
-    func makeUIView(context: Context) -> UIView {
-        // The mask stands on the container, not on the glass
-        // view itself: a mask on the effect view does not
-        // clip its backdrop, and the whole square of glass
-        // showed. Clipped by its ancestor, the backdrop is
-        // cut to the arc with everything else. The container
-        // is a real view in the tile's tree, so the handle
-        // still tilts as one with the folder or widget as
-        // it jiggles, like the minus badge -- SpringBoard's
-        // handle is part of the icon, and so is this.
-        let container = UIView()
-        container.isUserInteractionEnabled = false
-        let effect = UIGlassEffect(style: .clear)
-        effect.isInteractive = true
-        let glass = UIVisualEffectView(effect: effect)
-        glass.isUserInteractionEnabled = false
-        glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        container.addSubview(glass)
-        let mask = CAShapeLayer()
-        mask.fillColor = UIColor.clear.cgColor
-        mask.strokeColor = UIColor.black.cgColor
-        mask.lineWidth = HomeWidgetDesign.resizeHandleLineWidth
-        mask.lineCap = .round
-        container.layer.mask = mask
-        let edgeLayer = CAShapeLayer()
-        edgeLayer.fillColor = UIColor.clear.cgColor
-        edgeLayer.strokeColor = UIColor.white.withAlphaComponent(0.55).cgColor
-        edgeLayer.lineWidth = 1
-        edgeLayer.lineCap = .round
-        container.layer.addSublayer(edgeLayer)
-        context.coordinator.mask = mask
-        context.coordinator.edgeLayer = edgeLayer
-        context.coordinator.glass = glass
-        return container
-    }
-
-    func updateUIView(_ view: UIView, context: Context) {
-        context.coordinator.glass?.frame = view.bounds
-        let inset = HomeWidgetDesign.resizeHandleArcRadius + HomeWidgetDesign.resizeHandleInset
-        let center = CGPoint(x: view.bounds.maxX - edge - inset,
-                             y: view.bounds.maxY - edge - inset)
-        let arc = UIBezierPath(arcCenter: center,
-                               radius: HomeWidgetDesign.resizeHandleArcRadius,
-                               startAngle: 0,
-                               endAngle: .pi / 2,
-                               clockwise: true)
-        context.coordinator.mask?.path = arc.cgPath
-        context.coordinator.edgeLayer?.path = arc.cgPath
-        if let effect = context.coordinator.glass?.effect as? UIGlassEffect {
-            effect.tintColor = isHighlighted ? UIColor.white.withAlphaComponent(0.25) : nil
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    final class Coordinator {
-        var mask: CAShapeLayer?
-        var edgeLayer: CAShapeLayer?
-        var glass: UIVisualEffectView?
     }
 }

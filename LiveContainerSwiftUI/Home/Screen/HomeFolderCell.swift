@@ -165,6 +165,7 @@ struct HomeFolderCell: View {
                     } onEnd: {
                         model.folderResizeEnded(item)
                     }
+                    .transition(HomeWidgetResizeHandle.transition(size: shown, cornerRadius: radius))
                     // A folder's badge takes it apart, so it's always there
                     // in edit mode, as a small folder's is. The one whose
                     // menu Edit Home Screen was picked from waits for the
