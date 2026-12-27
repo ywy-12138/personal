@@ -77,8 +77,7 @@ CGFloat LCSplitRatio = 0.5;
     // outside the window is ever offered it. The capsule
     // routes its own ground (nearest button expanded, the
     // capsule whole closed); the strip takes its touch
-    // itself, where its zero-duration drag begins at
-    // touch-down.
+    // itself, where its pan begins once the finger travels.
     if (CGRectContainsPoint([self resizeGrabArea], point)) {
         return self.resizeHandle;
     }
@@ -943,29 +942,32 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     UIView *topStrip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, LCWindowTopStripHeight)];
     topStrip.backgroundColor = LCChromeClaimColor();
     topStrip.hidden = _isMaximized;
-    // Begins on touch-down, as the resize handle's does:
-    // a pan only begins once the finger travels, and a
-    // stationary press on the strip would sit unclaimed
-    // until some other recognizer's duration ran out. The
-    // strip stands in the window's own subtree and the
-    // window view's hit test hands its ground to the strip
-    // itself (see LCWindowView), so the desktop under the
-    // window is never offered the touch; recognizing at
-    // once then cancels it for every ancestor recognizer
-    // that was, and the drag itself is unchanged: moves
-    // are tracked from the grab point either way.
-    UILongPressGestureRecognizer *moveGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(moveWindow:)];
-    moveGesture.minimumPressDuration = 0;
-    moveGesture.allowableMovement = CGFLOAT_MAX;
-    moveGesture.numberOfTouchesRequired = 1;
-    moveGesture.cancelsTouchesInView = YES;
-    moveGesture.delaysTouchesBegan = NO;
-    moveGesture.delaysTouchesEnded = NO;
+    // A pan, as in #97: it begins only once the finger
+    // travels, so a tap or a stationary press on the strip
+    // does nothing at all -- no window popped out of its
+    // half, no controls dismissed, no entrance animation
+    // cancelled by a touch that never meant to drag. The
+    // zero-duration long press that replaced it began on
+    // touch-down and ran moveWindow:'s whole Began side
+    // (promote the split partner, resize under the finger,
+    // dismiss the lights) for every touch that merely
+    // landed here. The strip's ground is still the
+    // window's by construction -- the window view's hit
+    // test hands it to the strip itself (see LCWindowView),
+    // so the desktop under the window is never offered the
+    // touch -- and a stationary press is kept from every
+    // ancestor recognizer by the failure requirement in
+    // the delegate, not by recognizing early. No
+    // exclusiveTouch either: the pan takes one finger, and
+    // a second finger's tap on the capsule or the guest
+    // is not this strip's to block.
+    UIPanGestureRecognizer *moveGesture = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveWindow:)];
+    moveGesture.minimumNumberOfTouches = 1;
+    moveGesture.maximumNumberOfTouches = 1;
     // The controller arbitrates the strip's drag against
     // the capsule's press, and refuses simultaneity with
-    // everything else (see the delegate above).
+    // everything else (see the delegate).
     moveGesture.delegate = self;
-    topStrip.exclusiveTouch = YES;
     self.topStripGesture = moveGesture;
     [topStrip addGestureRecognizer:moveGesture];
     [self.view addSubview:topStrip];

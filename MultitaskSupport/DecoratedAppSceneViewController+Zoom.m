@@ -31,6 +31,31 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     return self.zoomSnapshotVC != nil;
 }
 
+/// The one settled report every open path ends through (see
+/// `lc_onOpenSettled` in the public header): fired once, cleared
+/// behind the call where it is still the handler that ran (a
+/// handler that stood a successor up inside its own call keeps
+/// it), and logged with its reason so a device log names the
+/// path that settled a grown card's handoff -- or failed it.
+/// Nothing where nobody waits: an ordinary icon open reports to
+/// no one and costs a nil check.
+- (void)lc_reportOpenSettled:(BOOL)standing reason:(NSString *)reason {
+    void (^handler)(BOOL, NSString *) = self.lc_onOpenSettled;
+    if (!handler) return;
+    LCNavLogF(@"[LCNav] open settled signal: standing=%@ reason=%@",
+              standing ? @"yes" : @"NO", reason);
+    handler(standing, reason);
+    if (self.lc_onOpenSettled == handler) {
+        self.lc_onOpenSettled = nil;
+    }
+}
+
+- (void)lc_reportOpenStandingOrFailed:(NSString *)reason {
+    BOOL standing = self.view.window != nil && !self.view.hidden
+        && self.view.alpha >= 0.1;
+    [self lc_reportOpenSettled:standing reason:reason];
+}
+
 - (BOOL)lc_isDead {
     // Asked to terminate (the red dot, SIGTERM still in flight), or a
     // process that once had a pid and is gone — whose exit report can be
@@ -132,8 +157,13 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         // Gone or hidden meanwhile (the app exited, or was put
         // away under the animation): nothing to show here; the
         // way back sets its own alpha.
-        if (!strongSelf.view.superview || strongSelf.view.hidden) return;
+        if (!strongSelf.view.superview || strongSelf.view.hidden) {
+            [strongSelf lc_reportOpenSettled:NO
+                                      reason:@"genie restore landed with no stage"];
+            return;
+        }
         strongSelf.view.alpha = 1;
+        [strongSelf lc_reportOpenStandingOrFailed:@"genie restore landed"];
         [strongSelf refreshSplitDivider];
         [[MultitaskDockManager shared] updateStatusBarFix];
     }];
@@ -154,6 +184,13 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
             [self lc_adoptIntoZoomPresentation];
             [self lc_layoutZoomEdgeStrips];
             [self lc_applyLeftEdgeStripVisibility];
+            // Already up and settled, the finish is in the past:
+            // whoever waits on this open is told here, or never.
+            // Still presenting, the finish (or its dismissal, or
+            // the watchdog) is the report still to come.
+            if (!self.zoomPresenting) {
+                [self lc_reportOpenStandingOrFailed:@"zoom cover already up"];
+            }
             return;
         }
         // A picture that is in no window and presented by nobody is a
@@ -430,14 +467,6 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 /// (UIKitHooks.m), so the guest is simply never told it left.
 /// Geometry still flows, so the resize itself — and any hitch the
 /// guest's own relayout makes of it — is untouched.
-- (BOOL)prefersStatusBarHidden {
-    return LCStatusBarState.shared.hidden;
-}
-
-- (UIStatusBarAnimation)preferredStatusBarUpdateAnimation {
-    return UIStatusBarAnimationFade;
-}
-
 - (NSUInteger)lc_beginSceneForegroundHold {
     self.zoomForegroundHoldGeneration = LCSceneHoldForeground(self.appSceneVC.presenter.scene);
     if (self.zoomForegroundHoldGeneration == 0) {
@@ -744,17 +773,29 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     if (!self.zoomSnapshotVC && !self.zoomPresenting) [self lc_clearSceneHoldForReopen];
     if (!self.isMaximized || self.zoomSnapshotVC || self.zoomPresenting) {
         if (!self.zoomSnapshotVC && !self.zoomPresenting) self.view.hidden = NO;
+        // No presentation will finish behind this return, so the
+        // settled report is this return's own -- unless one is
+        // still presenting, whose finish/dismissal/watchdog
+        // reports instead. A settled cover standing here finished
+        // in the past, exactly as in the from-rect door above.
+        if (!self.zoomPresenting) {
+            [self lc_reportOpenStandingOrFailed:
+                self.zoomSnapshotVC ? @"zoom cover already up (animated door)"
+                                    : @"not maximized, shown plain"];
+        }
         return;
     }
     if (@available(iOS 18.0, *)) {
     } else {
         self.view.hidden = NO;
+        [self lc_reportOpenStandingOrFailed:@"pre-iOS 18, shown plain"];
         return;
     }
     if (UIAccessibilityIsReduceMotionEnabled()) {
         // No zoom to drive and no picture to shrink: the window simply shows,
         // as it did before any of this, and the dots take it home.
         self.view.hidden = NO;
+        [self lc_reportOpenStandingOrFailed:@"Reduce Motion, shown plain"];
         return;
     }
     DecoratedAppSceneViewController *other = [self lc_otherZoomPresentedWindow];
@@ -779,6 +820,15 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     NSString *sourceID = [[LCZoomCoverState shared] sourceIDForBundleId:self.appSceneVC.bundleId];
     if (!window || !sourceID.length || [LCZoomCoverState shared].isCoverUp) {
         self.view.hidden = NO;
+        // Shown plain, and no finish is coming: standing read off
+        // the glass (no window at all is the one failure here --
+        // the stage was ready when this open was asked for, so a
+        // window still out of every window is not coming back by
+        // being asked again).
+        [self lc_reportOpenStandingOrFailed:
+            !window ? @"no window to stand in"
+                    : (!sourceID.length ? @"no zoom source icon, shown plain"
+                                        : @"another cover up, shown plain")];
         return;
     }
     self.zoomWindowSize = window.bounds.size;
@@ -807,6 +857,14 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         if (!strongSelf || strongSelf.zoomSnapshotVC != weakVC) return;
         strongSelf.zoomSnapshotVC = nil;
         [strongSelf lc_cleanupZoomGoesHome:YES];
+        // The hand took this presentation home before (or instead
+        // of) its finish: an open still waiting on it has ended
+        // without the window standing, and is told so here --
+        // the deferred-finish-under-a-gesture path lands exactly
+        // here when the gesture dismisses rather than springs
+        // back.
+        [strongSelf lc_reportOpenSettled:NO
+                                  reason:@"zoom cover dismissed by hand"];
     };
 
     vc.onPresented = ^{ [weakSelf lc_finishZoomPresentation:weakVC]; };
@@ -868,6 +926,9 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         self.zoomSnapshotVC = nil;
         [self lc_cleanupZoomGoesHome:NO];
         [self lc_scheduleSceneForegroundHoldReleaseAfter:0.5];
+        // Cleanup stood the window back on the stage plain; that
+        // standing (or its absence) is the settled report.
+        [self lc_reportOpenStandingOrFailed:@"zoom cover refused, shown plain"];
         return;
     }
     if (liveSwap) {
@@ -906,6 +967,11 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         [presented dismissZoomAnimated:NO completion:^{
             [strongSelf lc_cleanupZoomGoesHome:NO];
             [strongSelf lc_scheduleSceneForegroundHoldReleaseAfter:0.5];
+            // The presentation never landed and the window stands
+            // plain instead: the watchdog is this open's last
+            // signal, and it reports like every other ending.
+            [strongSelf lc_reportOpenStandingOrFailed:
+                @"zoom presentation watchdog, shown plain"];
         }];
     });
 }
@@ -928,10 +994,25 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         self.zoomFinishPending = YES;
         return;
     }
+    if (self.zoomSnapshotVC && self.zoomSnapshotVC != vc) {
+        // A stale cover's report (an insurance/watchdog/onPresented
+        // of a presentation already superseded): the cover standing
+        // now is still presenting, and clearing `zoomPresenting`
+        // here would make its own finish an early return above --
+        // the settled signal lost whole, the exact hole a deadline
+        // retry used to paper over. Touch nothing; the standing
+        // cover's finish, dismissal or watchdog reports.
+        LCNavLogF(@"[LCNav] zoom finish from a stale cover ignored; standing cover still presenting");
+        return;
+    }
     self.zoomPresenting = NO;
-    if (self.zoomSnapshotVC != vc) {
+    if (self.zoomSnapshotVC != vc || !vc) {
+        // The presentation is gone under its own finish (dismissed
+        // between the report and here): siblings back, and the
+        // settled report read off the glass as it stands.
         [self lc_restoreSiblingsAfterZoom];
         [self lc_scheduleSceneForegroundHoldReleaseAfter:0.5];
+        [self lc_reportOpenStandingOrFailed:@"zoom presentation gone at its finish"];
         return;
     }
     // The adoption itself, every path, now that the cover is in
@@ -958,17 +1039,8 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     // covers the hosting controller's last word on the move, then goes.
     [self lc_scheduleSceneForegroundHoldReleaseAfter:0.5];
     // Whoever waited on this finish -- the switcher's grown
-    // card above all -- is told now the live window stands,
-    // and the handler is cleared behind the call (only where
-    // it is still the one that ran: a handler that stood a
-    // successor up inside its own call keeps it).
-    void (^presentationFinished)(void) = self.lc_onZoomPresentationFinished;
-    if (presentationFinished) {
-        presentationFinished();
-        if (self.lc_onZoomPresentationFinished == presentationFinished) {
-            self.lc_onZoomPresentationFinished = nil;
-        }
-    }
+    // card above all -- is told now the live window stands.
+    [self lc_reportOpenSettled:YES reason:@"zoom presentation finished"];
     // Prewarm, a beat on, with no finger anywhere: the remote-scene
     // snapshot taken and installed hidden at the back, the pan cache
     // and pinch targets asked for again. The first swipe after
@@ -1308,6 +1380,14 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     if (!vc) {
         if (goesHome) [self lc_cleanupZoomGoesHome:YES];
         if (completion) completion();
+        // No presentation to finish: an open waiting on this
+        // window ends here, home or standing plain as the glass
+        // reads after the caller's placement above.
+        if (goesHome) {
+            [self lc_reportOpenSettled:NO reason:@"dismissed home, no zoom cover"];
+        } else {
+            [self lc_reportOpenStandingOrFailed:@"zoom dismissal, no cover standing"];
+        }
         return;
     }
     // Cleared before the dismissal runs, so a state change landing mid-animation
@@ -1360,6 +1440,10 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
             }
             strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
             if (completion) completion();
+            // Placed by the caller above (a small window, a half,
+            // picture in picture): standing read off the glass is
+            // the settled report for an open this swap superseded.
+            [strongSelf lc_reportOpenStandingOrFailed:@"zoom swapped down, window placed"];
             [strongSelf lc_scheduleSceneForegroundHoldReleaseAfter:0.8];
         };
         UIView *host = [MultitaskDockManager shared].windowHostingView;
@@ -1412,6 +1496,15 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         if (strongSelf) [strongSelf lc_cleanupZoomGoesHome:goesHome];
         if (completion) completion();
         if (!goesHome) [strongSelf lc_scheduleSceneForegroundHoldReleaseAfter:0.8];
+        // The dismissal is the ending an open waiting on this
+        // window gets: home is standing NO, a down-swap with no
+        // window to swap in reads the glass after cleanup and
+        // the caller's placement.
+        if (goesHome) {
+            [strongSelf lc_reportOpenSettled:NO reason:@"zoom dismissed home"];
+        } else {
+            [strongSelf lc_reportOpenStandingOrFailed:@"zoom dismissed down, window placed"];
+        }
     }];
 }
 

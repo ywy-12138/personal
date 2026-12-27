@@ -52,6 +52,10 @@
     // Once: a second close landing while the first termination is in
     // flight must not promote partners or terminate twice.
     if (_isAppTerminationRequested) return;
+    // Closing ends any open still waiting on this window: told
+    // here, where the close is decided, not left for a deadline
+    // in the switcher to guess at.
+    [self lc_reportOpenSettled:NO reason:@"window closing"];
     if (self.stashTab) {
         [self.stashTab removeFromSuperview];
         self.stashTab = nil;
@@ -472,6 +476,10 @@
 - (void)hideInDock {
     self.isMinimizing = NO;
     self.view.hidden = YES;
+    // Into the dock is an ending: an open waiting on this window
+    // (a grown card mid-handoff above all) is told standing NO
+    // rather than left waiting on a restore nobody asked for.
+    [self lc_reportOpenSettled:NO reason:@"window hidden into the dock"];
     // A window that leaves the stage drops its tap-outside scrim with it —
     // a hidden window must never carry one back in when it returns.
     [self setTapOutsideScrimVisible:NO];
@@ -519,10 +527,21 @@
             self.view.transform = CGAffineTransformMakeScale(0.85, 0.85);
         }
         self.view.hidden = NO;
+        __weak typeof(self) weakSelf = self;
         [UIView animateWithDuration:0.25 delay:0 options:options | UIViewAnimationOptionCurveEaseOut animations:^{
             self.view.alpha = 1;
             self.view.transform = CGAffineTransformIdentity;
-        } completion:nil];
+        } completion:^(BOOL finished) {
+            // The plain restore's landing is its settled signal:
+            // no zoom finish follows this path, ever. Interrupted,
+            // this landing never happened: whatever superseded
+            // the fade (a minimize, a close, a zoom open, another
+            // restore) owns the report, and reading the glass
+            // here would call a window standing on its model
+            // values while its presentation is being taken away.
+            if (!finished) return;
+            [weakSelf lc_reportOpenStandingOrFailed:@"plain restore fade landed"];
+        }];
         return;
     }
     // The quick bar off, and the picture this window went in as still
@@ -560,10 +579,16 @@
             strongSelf.lc_genieRestoring = NO;
             strongSelf.lc_geniePicture = nil;
             // Gone from the stage meanwhile (the app exited under the
-            // animation): nothing to show.
-            if (!strongSelf.view.superview) return;
+            // animation): nothing to show, and an open waiting on
+            // this trip is told so instead of waiting forever.
+            if (!strongSelf.view.superview) {
+                [strongSelf lc_reportOpenSettled:NO
+                                          reason:@"genie restore landed with no stage"];
+                return;
+            }
             strongSelf.view.alpha = 1;
             strongSelf.view.hidden = NO;
+            [strongSelf lc_reportOpenStandingOrFailed:@"genie restore landed"];
             // The divider refresh prepareToReturnToStage scheduled
             // ran while the window was still hidden under the picture,
             // and the status bar was read the same way: both again,
@@ -602,9 +627,16 @@
     [UIView animateWithDuration:LCDockAnimationDuration delay:0 options:options | UIViewAnimationOptionCurveEaseIn animations:^{
         self.view.transform = CGAffineTransformIdentity;
     } completion:nil];
+    __weak typeof(self) weakSelf = self;
     [UIView animateWithDuration:LCDockAnimationDuration * LCDockFadeShare delay:0 options:options | UIViewAnimationOptionCurveEaseOut animations:^{
         self.view.alpha = 1;
-    } completion:nil];
+    } completion:^(BOOL finished) {
+        // Grown out of its icon and faded up: the landing a
+        // plain open settles by, reported like the fade above
+        // -- and only where it landed, for the same reason.
+        if (!finished) return;
+        [weakSelf lc_reportOpenStandingOrFailed:@"plain restore grow landed"];
+    }];
 }
 
 /// This window's icon on the Home Screen, in the host's coordinates, or
@@ -710,6 +742,10 @@
     } completion:^(BOOL finished) {
         self.view.hidden = YES;
         [self setTapOutsideScrimVisible:NO];
+        // Away into picture in picture: an open waiting on this
+        // window ends here (its return reports afresh through
+        // unminimize and the zoom sync behind it).
+        [self lc_reportOpenSettled:NO reason:@"window minimized into PiP"];
     }];
 }
 
@@ -720,10 +756,21 @@
         self.view.hidden = NO;
         self.view.alpha = 1;
     } completion:^(BOOL finished) {
+        if (!finished) return;
         [self refreshSplitDivider];
         // Back full screen from picture in picture: the edge swipes return
         // with it. A small or split window syncs to nothing.
         [self lc_syncZoomPresentationForFullScreen];
+        // Full screen, the sync above either presents (its finish
+        // reports) or already stands a cover (its finish did, or
+        // the from-rect door reports it). Not full screen, no
+        // zoom path exists to report at all, so the unminimize
+        // landing itself is the settled signal. Hidden again
+        // meanwhile (minimized back under the animation), the
+        // glass read says so honestly.
+        if (!self.isMaximized || self.view.hidden) {
+            [self lc_reportOpenStandingOrFailed:@"PiP unminimize landed"];
+        }
     }];
 }
 

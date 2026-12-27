@@ -16,7 +16,6 @@ struct HomeScreenPresentation: ViewModifier {
     let zoomNamespace: Namespace.ID
     /// The guest app cover, when one is up (see LCZoomCoverState).
     @ObservedObject private var guestCover = LCZoomCoverState.shared
-    @ObservedObject private var statusBarState = LCStatusBarState.shared
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
@@ -45,7 +44,6 @@ struct HomeScreenPresentation: ViewModifier {
             }) { cover in
                 LCZoomCoverView(controller: cover.controller)
                     .ignoresSafeArea()
-                    .homeStatusBarHidden(statusBarState.hidden)
                     .navigationTransition(.zoom(sourceID: cover.sourceID, in: zoomNamespace))
                     .presentationBackground(.clear)
             }

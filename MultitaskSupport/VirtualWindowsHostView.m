@@ -397,9 +397,22 @@ static const CGFloat LCSplitDetentReach = 0.05;
         // through to the desktop.
         hitView = nil;
         for (UIView *windowView in [self.subviews reverseObjectEnumerator]) {
-            if (!windowView.hidden && windowView.alpha >= 0.01
+            // Only a decorated window claims ground, only
+            // while it plainly stands (a window fading out
+            // to the dock, model alpha already 0, gives the
+            // desktop under it back at once, as moveWindow:
+            // refuses to grab it), and only the ground the
+            // window itself claims: its own pointInside, in
+            // its own coordinates, so a transform the drag
+            // or an entrance has on it is answered for
+            // exactly, where its frame under a transform is
+            // only a bounding box.
+            DecoratedAppSceneViewController *decoratedVC = (id)windowView.lc_windowController;
+            if (![decoratedVC isKindOfClass:DecoratedAppSceneViewController.class]) continue;
+            if (!windowView.hidden && windowView.alpha >= 0.99
                 && windowView.userInteractionEnabled
-                && CGRectContainsPoint(windowView.frame, point)) {
+                && [windowView pointInside:[self convertPoint:point toView:windowView]
+                                 withEvent:event]) {
                 hitView = windowView;
                 break;
             }

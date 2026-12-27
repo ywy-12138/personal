@@ -24,10 +24,14 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
 #if !TARGET_OS_SIMULATOR
-        void* taskSelf = SecTaskCreateFromSelf(NULL);
+        // Weak imports (FoundationPrivate.h): every other call site
+        // checks before calling, this one must too, or a missing
+        // symbol is a jump through a null pointer instead of the
+        // keychain fallback below.
+        void* taskSelf = SecTaskCreateFromSelf ? SecTaskCreateFromSelf(NULL) : NULL;
         if(taskSelf) {
             CFErrorRef error = NULL;
-            CFTypeRef cfans = SecTaskCopyValueForEntitlement(taskSelf, CFSTR("com.apple.developer.team-identifier"), &error);
+            CFTypeRef cfans = SecTaskCopyValueForEntitlement ? SecTaskCopyValueForEntitlement(taskSelf, CFSTR("com.apple.developer.team-identifier"), &error) : NULL;
             if(cfans && CFGetTypeID(cfans) == CFStringGetTypeID()) {
                 ans = (__bridge_transfer NSString*)cfans;
             } else if(cfans) {

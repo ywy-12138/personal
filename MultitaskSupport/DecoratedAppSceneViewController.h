@@ -32,10 +32,27 @@ API_AVAILABLE(ios(16.0))
 /// sight the standing clone (or cached zoom/genie picture) is consumed
 /// here and cloned afresh by the next capture.
 - (nullable UIView *)lc_takeSwitcherPicture;
-/// Told once when a zoom presentation finishes (live window adopted
-/// and unhidden), then cleared. Set before the open; nil takes a
-/// standing handler back.
-@property(nonatomic, copy, nullable) void (^lc_onZoomPresentationFinished)(void);
+/// Told once how an open settled: standing YES where the live
+/// window stands on the glass (a zoom presentation finished, a
+/// plain restore landed, a cover already up), NO where the open
+/// ended without it (dismissed home, closed, exited, hidden into
+/// the dock, no window to stand in). Every terminal open path
+/// reports through `lc_reportOpenSettled:reason:` -- the grown
+/// card's handoff waits on this signal alone, with no deadline
+/// retry behind it, so a path that ends an open without
+/// reporting strands that still. Set before the open; cleared
+/// behind the call; nil takes a standing handler back.
+@property(nonatomic, copy, nullable) void (^lc_onOpenSettled)(BOOL standing, NSString *reason);
+/// Reports the open settled, once, to whoever waits on
+/// `lc_onOpenSettled`; nothing where nobody waits. The reason is
+/// logged at the report, so a device log names the exact path
+/// that settled (or failed) a grown card's handoff.
+- (void)lc_reportOpenSettled:(BOOL)standing reason:(NSString *)reason;
+/// The same report, standing read off the glass as it stands
+/// this instant (in a window, unhidden, alpha up): for the open
+/// paths that end by simply showing the window plain, where
+/// standing is a fact to read, not a promise to make.
+- (void)lc_reportOpenStandingOrFailed:(NSString *)reason;
 /// Opens a full-screen window through the system's zoom transition, growing
 /// out of `rect`: a snapshot of the window is presented by iOS itself, and the
 /// live window is shown the moment that entrance finishes.

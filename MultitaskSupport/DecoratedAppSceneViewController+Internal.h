@@ -491,10 +491,11 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// the finish waits for the gesture to settle instead of showing
 /// the live scene under the finger.
 @property(nonatomic) BOOL zoomFinishPending;
-/// lc_onZoomPresentationFinished is declared in the public
-/// header; lc_finishZoomPresentation calls it once, then
-/// clears it (a finish deferred under a close gesture
-/// tells it only when the finish itself runs).
+/// lc_onOpenSettled is declared in the public header;
+/// lc_reportOpenSettled:reason: calls it once, then clears it
+/// (a finish deferred under a close gesture tells it only
+/// when the finish itself runs; a dismissal or close in its
+/// place tells it standing NO instead).
 /// The transparent drag strip over the content's top edge.
 @property(nonatomic) UIView *topStripView;
 @property(nonatomic) UIGestureRecognizer *topStripGesture;

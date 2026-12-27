@@ -21,7 +21,7 @@ final class OnboardingModel {
     let pendingInstalls: PendingInstallQueue
 
     init(coordinator: AppLaunchCoordinator) {
-        pendingInstalls = PendingInstallQueue(coordinator: coordinator, holdsForOnboarding: false)
+        pendingInstalls = PendingInstallQueue(coordinator: coordinator)
     }
 
     /// Takes an install link while apps the queue took are still coming

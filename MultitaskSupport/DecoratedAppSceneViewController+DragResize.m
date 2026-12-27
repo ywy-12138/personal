@@ -13,6 +13,13 @@
         [self lc_dismissZoomAnimated:NO goesHome:isManual || skipTerminationScreen completion:nil];
     }
     if (isManual || skipTerminationScreen) {
+        // Really leaving: an open still waiting on this window
+        // (a grown card whose guest died under the handoff) is
+        // told standing NO at the exit report itself. The
+        // terminated-screen branch below keeps the window
+        // standing plain, and its dismissal/restore reports
+        // that standing instead.
+        [self lc_reportOpenSettled:NO reason:@"guest exited"];
         // The app leaving its half — closed by hand (already
         // promoted in closeWindow, so this finds no partner) or
         // exited on its own — leaves the other half the whole
@@ -169,6 +176,14 @@
         if (!scrim) return;
         self.tapOutsideScrim = nil;
         ((LCWindowView *)self.view).tapOutsideScrim = nil;
+        // Out of the touch path before it fades: left
+        // interactive, the fading scrim still stood over
+        // the strip and the guest in super's hit test for
+        // its 0.25 seconds, swallowing their touches --
+        // and a tap landing in the fade ran
+        // tapOutsideScrimTapped again, toggling the dock
+        // back open.
+        scrim.userInteractionEnabled = NO;
         [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             scrim.alpha = 0;
         } completion:^(BOOL finished) {
@@ -439,12 +454,11 @@
             }];
         }
         if (self.dragOriginSlot == 0) {
-            // The strip's gesture began on touch-down, so
-            // no travel precedes this: the window keeps
-            // the grab offset it was touched at, and the
-            // first move is the drag's first step. (The
-            // stash tab's pan still begins after its
-            // threshold; its travel is that first step.)
+            // The pan began after its travel threshold:
+            // that travel is the drag's first step, applied
+            // whole here so the window does not lag the
+            // finger by the threshold for the rest of the
+            // drag (the stash tab's pan the same).
             if ([sender isKindOfClass:UIPanGestureRecognizer.class]) {
                 self.dragTranslation = [(UIPanGestureRecognizer *)sender translationInView:self.view.superview];
                 [self lc_applyDragTranslation];

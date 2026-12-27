@@ -842,6 +842,10 @@ class AppInfoProvider {
     func bringMultitaskViewToFront(uuid: String, from sourceRect: CGRect? = nil) -> Bool {
         guard let windowScene = MainWindow.window?.windowScene
                 ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene) else {
+            // Said out loud: a grown card's handoff now fails on
+            // this return alone, with no deadline retry behind
+            // it, so the log must name why the open refused.
+            LCNavLog("[LCNav] bring refused uuid=%@: no window scene", uuid)
             return false
         }
         LCNavLog("[LCNav] bring: uuid=%@ from=%@ windows=%@ hostInMain=%@",
@@ -855,6 +859,17 @@ class AppInfoProvider {
                 // the host itself has been buried under the desktop by a
                 // re-render; bring the host back above the desktop too.
                 let decorated = targetView.lc_windowController() as? DecoratedAppSceneViewController
+                if decorated == nil {
+                    // A view in the list with no window controller
+                    // is not a window that can be brought anywhere:
+                    // animating it plain reported success to every
+                    // caller (a card handoff waited on a settled
+                    // signal no one owned), where false is the
+                    // honest answer -- a fresh launch for an icon
+                    // tap, cards restored for a grown card.
+                    LCNavLog("[LCNav] bring refused uuid=%@: view with no window controller", uuid)
+                    return false
+                }
                 if let decorated, decorated.lc_isDead {
                     // A window whose termination was asked for, or whose
                     // process is gone and whose exit report was lost:
@@ -865,6 +880,7 @@ class AppInfoProvider {
                     // delegate, so a late exit report cannot remove the
                     // fresh window's entry by the same uuid), then false:
                     // the caller launches it new.
+                    LCNavLog("[LCNav] bring refused uuid=%@: window dead", uuid)
                     apps.removeAll { $0.appUUID == uuid }
                     // View and controller leave together; only
                     // the view was removed, leaving a dead
@@ -944,6 +960,7 @@ class AppInfoProvider {
             }
         }
 
+        LCNavLog("[LCNav] bring refused uuid=%@: no window in the dock list", uuid)
         return false
     }
 
@@ -1020,6 +1037,15 @@ class AppInfoProvider {
             }) { _ in
                 UIView.animate(withDuration: Constants.shortAnimationDuration2) {
                     view.transform = .identity
+                } completion: { finished in
+                    // Already standing and bounced to the front:
+                    // no zoom finish follows a plain bring, so
+                    // this landing is the settled signal a grown
+                    // card waits on (its window flipped out of
+                    // maximized between the tap and the bring).
+                    // Interrupted, the superseding path reports.
+                    guard finished else { return }
+                    decoratedVC?.lc_reportOpenStandingOrFailed("plain bring bounce landed")
                 }
             }
         }
@@ -1309,9 +1335,9 @@ class AppInfoProvider {
         if frontAppUUID != frontUUID {
             frontAppUUID = frontUUID
         }
-        if hide != statusBarFixApplied {
+        if hide != statusBarFixApplied,
+           LCStatusBarManager.lc_setOverridingStatusBarHidden(hide) {
             statusBarFixApplied = hide
-            LCStatusBarState.shared.setFixHidden(hide)
         }
     }
 

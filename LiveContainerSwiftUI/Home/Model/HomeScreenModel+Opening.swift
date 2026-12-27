@@ -11,32 +11,45 @@ import SwiftUI
 extension HomeScreenModel {
     /// Opens what an icon stands for, unless edit mode is on or search covers
     /// the icons: Settings, or the app, after Face ID when the app is locked.
-    /// A folder opens in edit mode too, as on iOS.
-    func open(_ item: HomeItem) {
+    /// A folder opens in edit mode too, as on iOS. The return is
+    /// whether the open was accepted at all: a grown built-in
+    /// card's handoff fails on a false in the same breath,
+    /// where a silent return used to leave it waiting for an
+    /// appearance that was never coming (searching, editing or
+    /// dragging standing over the desktop the cards rose from).
+    @discardableResult
+    func open(_ item: HomeItem) -> Bool {
         guard !isSearching, drag == nil else {
-            return
+            LCNavLog("[LCNav] home open refused: searching=%@ dragging=%@",
+                     isSearching ? "yes" : "no", drag != nil ? "yes" : "no")
+            return false
         }
         if case .folder(let id) = item {
             openFolder(id)
-            return
+            return true
         }
         guard !isEditing else {
-            return
+            LCNavLog("[LCNav] home open refused: editing")
+            return false
         }
         switch item {
         case .settings:
             present(.settings)
             noteOpenedBehindScreen(item)
+            return true
         case .sources:
             present(.sources)
             noteOpenedBehindScreen(item)
+            return true
         case .app(let key):
             guard let app = apps[key] else {
-                return
+                LCNavLog("[LCNav] home open refused: no app for key")
+                return false
             }
             launch(app, from: item)
+            return true
         case .folder, .widget, .blank:
-            break
+            return false
         }
     }
 

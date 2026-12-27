@@ -22,25 +22,18 @@ import Foundation
 final class PendingInstallQueue {
     /// The apps, in the order they arrived.
     private(set) var items: [PendingInstall] = []
-    /// Whether installs wait. Downloads never wait.
-    private(set) var holdsInstalls: Bool
 
-    /// Whether a failure shows as an alert, as it does while no list shows
-    /// it.
-    @ObservationIgnored private var reportsFailures: Bool
     /// Whether one of the apps is installing.
     @ObservationIgnored private var isInstalling = false
     @ObservationIgnored private let coordinator: AppLaunchCoordinator
 
     /// Brings back the apps that were still on their way in when the app
     /// last closed. Downloads that hadn't finished start again; the rest
-    /// install now, or once installs are let go.
-    /// - Parameter holdsForOnboarding: Whether installs wait from the
-    ///   start.
-    init(coordinator: AppLaunchCoordinator, holdsForOnboarding: Bool) {
+    /// install now. (Installs once waited for a first-run setup screen;
+    /// there is none, so nothing holds them and a failure always shows
+    /// as an alert, no list showing it.)
+    init(coordinator: AppLaunchCoordinator) {
         self.coordinator = coordinator
-        holdsInstalls = holdsForOnboarding
-        reportsFailures = !holdsForOnboarding
         items = PendingInstallStore.restore()
         for item in items where item.state == .downloading {
             switch item.source {
@@ -99,11 +92,9 @@ final class PendingInstallQueue {
     }
 
     private func add(_ item: PendingInstall) {
-        // While failures are reported as alerts, no list shows the apps
-        // that are done coming in, so they're let go.
-        if reportsFailures {
-            items.removeAll { $0.state.isFinished }
-        }
+        // No list shows the apps that are done coming in, so they're
+        // let go.
+        items.removeAll { $0.state.isFinished }
         items.append(item)
         saveItems()
         installNext()
@@ -138,14 +129,6 @@ final class PendingInstallQueue {
         return (try? LCUtils.resolveSecurityScopedBookmark(bookmark)) ?? file
     }
 
-    // MARK: Holding
-
-    /// Lets the apps install.
-    func startInstalling() {
-        holdsInstalls = false
-        installNext()
-    }
-
     // MARK: Downloading
 
     /// Downloads a link's IPA into the app's own folder, the way installing
@@ -175,10 +158,10 @@ final class PendingInstallQueue {
 
     // MARK: Installing
 
-    /// Installs the first app that's ready, unless installs wait or one is
-    /// installing, then the next, until none is ready.
+    /// Installs the first app that's ready, unless one is installing,
+    /// then the next, until none is ready.
     private func installNext() {
-        guard !holdsInstalls, !isInstalling,
+        guard !isInstalling,
               let item = items.first(where: { $0.state == .waiting }) else {
             return
         }
@@ -199,9 +182,7 @@ final class PendingInstallQueue {
             return
         }
         await coordinator.waitForInstallTurn()
-        // Installs may have been held again while this app waited for its
-        // turn.
-        guard !holdsInstalls, isQueued(item) else {
+        guard isQueued(item) else {
             return
         }
         item.startInstalling()
@@ -243,13 +224,11 @@ final class PendingInstallQueue {
         }
     }
 
-    /// Marks an app as failed, and says so in an alert when no list shows it.
+    /// Marks an app as failed, and says so in an alert: no list shows it.
     private func fail(_ item: PendingInstall, because reason: String) {
         item.fail(reason)
         saveItems()
-        if reportsFailures {
-            coordinator.errorMessage = "nc.install.failedAlert %@ %@".localizeWithFormat(item.name, reason)
-        }
+        coordinator.errorMessage = "nc.install.failedAlert %@ %@".localizeWithFormat(item.name, reason)
     }
 
     /// Whether an app is still in the queue, rather than let go of.

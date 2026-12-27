@@ -145,7 +145,7 @@ enum HomeAppSwitcher {
     /// timer, no link, nothing per frame, and asking twice for
     /// what already stands restarts no fade.
     static func setStatusBarHidden(_ hidden: Bool, duration: TimeInterval) {
-        LCStatusBarState.shared.setSwitcherHidden(hidden, duration: duration)
+        LCStatusBarManager.lc_setSwitcherStatusBarHidden(hidden, fadeDuration: duration)
     }
 
     /// Whether a card could stand at all, a running guest window
@@ -209,7 +209,14 @@ enum HomeAppSwitcher {
     /// already grown to the full screen, so it must arrive
     /// unanimated — the card was the entrance. False is the
     /// ordinary icon zoom, for a card with no picture to grow.
-    static var builtInOpener: ((String, Bool) -> Void)?
+    /// The return is the open's synchronous verdict: true where
+    /// the raise was accepted (the screen's appearance is then
+    /// the settled signal, `waitForBuiltInOpen`), false where it
+    /// was refused on the spot (a cover or presentation standing,
+    /// searching/editing/dragging, an unknown id) -- a grown
+    /// card's handoff fails on that false at once, with no
+    /// deadline retry asking again.
+    static var builtInOpener: ((String, Bool) -> Bool)?
 
     /// An icon's real frame on the glass by its desktop item
     /// id -- the page showing or the dock only, nil across
@@ -228,35 +235,61 @@ enum HomeAppSwitcher {
     static var builtInOnScreen: Set<String> = []
 
     /// A grown built-in card waiting for its screen to
-    /// report itself on the glass, by id -- the signal
-    /// replacing the 16ms `builtInOnScreen` poll. Keyed by
-    /// token so a cancel takes out only its own waiter;
-    /// nothing resident past the handoff.
-    static var builtInOnScreenWaiters: [String: [UUID: () -> Void]] = [:]
+    /// report how its open settled, by id -- the signal
+    /// replacing the 16ms `builtInOnScreen` poll. The Bool is
+    /// standing (appeared) or not (disappeared before/without
+    /// appearing), the String the reason, logged at the report
+    /// so a device log names the path. Keyed by token so a
+    /// cancel takes out only its own waiter; nothing resident
+    /// past the handoff.
+    static var builtInOpenWaiters: [String: [UUID: (Bool, String) -> Void]] = [:]
 
     /// A built-in's screen appeared (`screenDidAppear`): on
     /// the glass, and every waiter for it told in this breath.
     static func noteBuiltInOnScreen(id: String) {
         builtInOnScreen.insert(id)
-        let waiters = builtInOnScreenWaiters.removeValue(forKey: id) ?? [:]
-        for waiter in waiters.values { waiter() }
+        let waiters = builtInOpenWaiters.removeValue(forKey: id) ?? [:]
+        if !waiters.isEmpty {
+            LCNavLog("[LCNav] built-in open settled signal: standing=yes id=%@ reason=screen appeared", id)
+        }
+        for waiter in waiters.values { waiter(true, "screen appeared") }
     }
 
-    /// Told once when `id` is next on the glass -- at once,
+    /// A built-in's screen disappeared (`screenDidDisappear`):
+    /// off the glass, and a waiter still standing for it is an
+    /// open that ended without the screen standing -- dismissed
+    /// under the cards, closed by another door before it
+    /// appeared -- told standing NO here, at the disappearance
+    /// itself, rather than left for a handoff deadline to
+    /// guess. A disappearance after the appearance finds no
+    /// waiter (the appearance took it) and says nothing.
+    static func noteBuiltInOffScreen(id: String) {
+        builtInOnScreen.remove(id)
+        let waiters = builtInOpenWaiters.removeValue(forKey: id) ?? [:]
+        if !waiters.isEmpty {
+            LCNavLog("[LCNav] built-in open settled signal: standing=NO id=%@ reason=screen disappeared before settling", id)
+        }
+        for waiter in waiters.values {
+            waiter(false, "screen disappeared before settling")
+        }
+    }
+
+    /// Told once how `id`'s open settles -- at once,
     /// synchronously, where it already stands. The returned
     /// cancel removes only this waiter.
-    static func waitForBuiltInOnScreen(id: String,
-                                       _ waiter: @escaping () -> Void) -> () -> Void {
+    static func waitForBuiltInOpen(id: String,
+                                   _ waiter: @escaping (Bool, String) -> Void) -> () -> Void {
         if builtInOnScreen.contains(id) {
-            waiter()
+            LCNavLog("[LCNav] built-in open settled signal: standing=yes id=%@ reason=screen already on glass", id)
+            waiter(true, "screen already on glass")
             return {}
         }
         let token = UUID()
-        builtInOnScreenWaiters[id, default: [:]][token] = waiter
+        builtInOpenWaiters[id, default: [:]][token] = waiter
         return {
-            HomeAppSwitcher.builtInOnScreenWaiters[id]?[token] = nil
-            if HomeAppSwitcher.builtInOnScreenWaiters[id]?.isEmpty == true {
-                HomeAppSwitcher.builtInOnScreenWaiters[id] = nil
+            HomeAppSwitcher.builtInOpenWaiters[id]?[token] = nil
+            if HomeAppSwitcher.builtInOpenWaiters[id]?.isEmpty == true {
+                HomeAppSwitcher.builtInOpenWaiters[id] = nil
             }
         }
     }
@@ -875,9 +908,17 @@ enum HomeAppSwitcher {
 }
 
 extension DecoratedAppSceneViewController {
-    /// Told once when the zoom presentation finishes, or nil
-    /// to take a standing handler back. Set before the open.
-    func setZoomPresentationFinishedHandler(_ handler: (() -> Void)?) {
-        lc_onZoomPresentationFinished = handler
+    /// Told once how an open settled -- standing on the glass
+    /// or ended without it, with the reason -- or nil to take
+    /// a standing handler back. Set before the open; every
+    /// terminal open path reports (see `lc_onOpenSettled`).
+    func setOpenSettledHandler(_ handler: ((Bool, String) -> Void)?) {
+        guard let handler else {
+            lc_onOpenSettled = nil
+            return
+        }
+        lc_onOpenSettled = { standing, reason in
+            handler(standing, reason)
+        }
     }
 }

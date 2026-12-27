@@ -29,7 +29,6 @@ struct HomePresentedScreenView: View {
     /// (see `MultitaskDockManager.presentedScreenCount`), so it
     /// gives back exactly what it took.
     @State private var countedForDock = false
-    @ObservedObject private var statusBarState = LCStatusBarState.shared
 
     init(screen: HomePresentedScreen) {
         self.screen = screen
@@ -65,7 +64,6 @@ struct HomePresentedScreenView: View {
         // No Home button bar over Settings, Sources or App Settings: each
         // has its own in-page back/done control, as asked.
         .homeButtonBar(isShown: false, action: model.goHome)
-        .homeStatusBarHidden(statusBarState.hidden)
         .background {
             if !SharedModel.isPhone {
                 Color.clear
@@ -280,7 +278,11 @@ final class HomeBuiltInCardSession {
         // this session through its polls, so nothing here takes
         // the still-and-blur ground down early.
         isGone = true
-        HomeAppSwitcher.builtInOnScreen.remove(id)
+        // Off the glass, said through the switcher's own door:
+        // a grown card still waiting on this screen's open is
+        // told standing NO in this breath (see
+        // `noteBuiltInOffScreen`), never left for a deadline.
+        HomeAppSwitcher.noteBuiltInOffScreen(id: id)
     }
 
     // MARK: The card's picture

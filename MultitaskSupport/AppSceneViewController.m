@@ -639,15 +639,6 @@
     LCNavLogF(@"[LCNav] scene pinned foreground bundleId=%@", self.bundleId);
 }
 
-
-- (BOOL)prefersStatusBarHidden {
-    return LCStatusBarState.shared.hidden;
-}
-
-- (UIStatusBarAnimation)preferredStatusBarUpdateAnimation {
-    return UIStatusBarAnimationFade;
-}
-
 - (void)viewDidMoveToWindow:(UIWindow *)newWindow shouldAppearOrDisappear:(BOOL)appear {
     [super viewDidMoveToWindow:newWindow shouldAppearOrDisappear:appear];
     if(!newWindow) {

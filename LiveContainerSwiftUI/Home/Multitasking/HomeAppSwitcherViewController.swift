@@ -85,15 +85,15 @@ import UIKit
 
 /// The switcher's window, plain but for one moment: a grown
 /// card's real app proven live underneath its still. From that
-/// frame the still is a picture only -- grace and dissolve are
-/// there so a guest's black decoder frame is never shown, not
-/// so the hand waits them out -- so hit testing answers nil
+/// frame the still is a picture only -- it stands until the
+/// growth lands and dissolves over the live app, never so the
+/// hand waits it out -- so hit testing answers nil
 /// and every touch lands on the live app in the window below,
 /// scroll, tap and edge strip alike, while the still stands
 /// and dissolves over it exactly as it did. The one touch that
 /// arrives first is also said (`onLiveAppTouch`), so the still
 /// can start dissolving at once instead of being scrolled
-/// under, frozen, for the rest of its grace. Nil from a
+/// under, frozen, for the growth's remainder. Nil from a
 /// window's hit test is UIKit's own door to the window below;
 /// interaction off would pass the touch just as well but say
 /// nothing, and a recognizer here would never see a guest's
@@ -232,7 +232,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// longer waits for (see `grow`): landed, fast-forwarded
     /// by the hand's first touch on that app, and the one
     /// thing waiting on the landing (an untouched dissolve
-    /// whose grace ran out first). Reset at every tap.
+    /// whose settled signal landed first). Reset at every tap.
     var openingGrowthDone = false
     var openingFastForwarded = false
     var openingGrowthDoneWork: (() -> Void)?
@@ -2183,17 +2183,16 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // screen picture, never by way of the desktop or its
             // icon. No picture (or Reduce Motion) keeps the
             // ordinary icon zoom whole.
-            if grow(card, contentGrace: 0.12,
-                    then: { HomeAppSwitcher.builtInOpener?(id, true) },
-                    registerSettled: { onSettled in
-                        HomeAppSwitcher.waitForBuiltInOnScreen(id: id, onSettled)
-                    },
-                    settledNow: { HomeAppSwitcher.builtInOnScreen.contains(id) }) {
+            if grow(card,
+                    then: { HomeAppSwitcher.builtInOpener?(id, true) ?? false },
+                    registerSettled: { onOutcome in
+                        HomeAppSwitcher.waitForBuiltInOpen(id: id, onOutcome)
+                    }) {
                 return
             }
             commitToStage("built-in card open, no growth") {
                 HomeAppSwitcher.dismiss(animated: false) {
-                    HomeAppSwitcher.builtInOpener?(id, false)
+                    _ = HomeAppSwitcher.builtInOpener?(id, false)
                 }
             }
             return
@@ -2212,17 +2211,20 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // desktop, not the full screen, and growing its card to
         // the glass would promise a full screen it is not.
         if let decorated = card.decorated, decorated.isMaximized,
-           grow(card, contentGrace: 0.38, then: {
+           grow(card, then: {
                decorated.lc_nextZoomOpenUnanimated = true
-               _ = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: uuid, from: nil)
-           }, registerSettled: { onSettled in
+               // The bring's own verdict is the open's synchronous
+               // signal: false (dead, gone, no scene) fails the
+               // handoff in this breath instead of at a deadline.
+               return MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: uuid, from: nil)
+           }, registerSettled: { onOutcome in
                // Set before `openReal` runs (the handoff registers
-               // first): the zoom finish can land inside that call.
-               decorated.setZoomPresentationFinishedHandler(onSettled)
-               return { decorated.setZoomPresentationFinishedHandler(nil) }
-           }, settledNow: {
-               decorated.view.window != nil && !decorated.view.isHidden
-                   && decorated.view.alpha >= 0.1
+               // first): the settled report can land inside that
+               // call, from any terminal open path (zoom finish,
+               // plain restore, dismissal, exit -- see
+               // `lc_onOpenSettled`).
+               decorated.setOpenSettledHandler(onOutcome)
+               return { decorated.setOpenSettledHandler(nil) }
            }) {
             return
         }
@@ -2289,23 +2291,28 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// it grows, the real app mounting under the opaque
     /// ground in parallel (`standGroundForCardOpen`). The
     /// picture stands until the real window or screen reports
-    /// itself up (`registerSettled`: the guest's zoom-presentation
-    /// finish, a built-in's screen appearing; `settledNow` is
-    /// the one synchronous read beside it, for an open that
-    /// never goes through either signal), or the deadline, and
-    /// only then does this window go, unanimated, live picture
-    /// where the still one stood. Said plainly: the still can
-    /// stand a beat at the full screen while the guest resumes,
-    /// and a guest whose screen changed while it was away swaps
-    /// pictures at that one frame, as iOS's own snapshot does.
+    /// how its open settled (`registerSettled`: standing, from
+    /// the guest's zoom finish or plain restore or a built-in's
+    /// screen appearing; or ended without standing, from a
+    /// dismissal, a close, an exit, a disappearance -- every
+    /// terminal path reports at its source, and `openReal`'s
+    /// own false is the synchronous refusal beside them), and
+    /// only then, growth landed too, does this window go,
+    /// unanimated, live picture where the still one stood. No
+    /// deadline retries the open and no fixed grace holds the
+    /// still past those two signals: a path that cannot report
+    /// is fixed at that path, not papered over here. Said
+    /// plainly: the still can stand a beat at the full screen
+    /// while the guest resumes, and a guest whose screen
+    /// changed while it was away swaps pictures at that one
+    /// frame, as iOS's own snapshot does.
     /// False, nothing touched, with no picture to grow, a
     /// picture not the screen's shape, or Reduce Motion -- and
     /// where no ground can stand, the old order whole: the app
     /// raised only once the picture is the screen.
-    func grow(_ card: HomeAppSwitcherCard, contentGrace: TimeInterval,
-                      then openReal: @escaping () -> Void,
-                      registerSettled: @escaping (@escaping () -> Void) -> () -> Void,
-                      settledNow: @escaping () -> Bool) -> Bool {
+    func grow(_ card: HomeAppSwitcherCard,
+                      then openReal: @escaping () -> Bool,
+                      registerSettled: @escaping (@escaping (Bool, String) -> Void) -> () -> Void) -> Bool {
         guard !UIAccessibility.isReduceMotionEnabled,
               view.bounds.width > 8, view.bounds.height > 8,
               let copy = card.growthPictureCopy(screenSize: view.bounds.size)
@@ -2466,9 +2473,8 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 guard let self, self.isOpeningCard else { return }
                 self.handOffGrownCard(card, overlay: overlay,
                                       growthShadow: growthShadow,
-                                      contentGrace: contentGrace, tappedAt: tappedAt,
-                                      then: openReal, registerSettled: registerSettled,
-                                      settledNow: settledNow)
+                                      tappedAt: tappedAt,
+                                      then: openReal, registerSettled: registerSettled)
             }
         }
         UIView.animate(withDuration: 0.46, delay: 0,
@@ -2503,22 +2509,27 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// is never the dropped or half-gone one the old shield
     /// existed to prevent.
     func handOffGrownCard(_ card: HomeAppSwitcherCard, overlay: UIView,
-                                  growthShadow: UIView, contentGrace: TimeInterval,
+                                  growthShadow: UIView,
                                   tappedAt: Date,
-                                  then openReal: @escaping () -> Void,
-                                  registerSettled: @escaping (@escaping () -> Void) -> () -> Void,
-                                  settledNow: @escaping () -> Bool) {
+                                  then openReal: @escaping () -> Bool,
+                                  registerSettled: @escaping (@escaping (Bool, String) -> Void) -> () -> Void) {
         // The picture is the screen, and the cards stand
         // whole behind it until the real thing is proven up.
         // Tearing them down first and dropping the still at a
         // deadline was the failure on device: a presentation
         // SwiftUI delayed or dropped (a cover still settling
         // under the cards, a fixed 0.38s for a built-in)
-        // left nothing but the desktop. Now the open is
-        // retried twice, the still goes only once the real
-        // window or screen is on the glass (plus a beat for
-        // its first frame), and a real failure puts the
-        // switcher back exactly as it stood.
+        // left nothing but the desktop. The retry deadlines
+        // that answered that are gone in their turn: every
+        // terminal open path now reports how it settled at
+        // its source (standing, or ended without standing,
+        // with the reason logged there), `openReal`'s false
+        // is the synchronous refusal, and this handoff simply
+        // waits for that one signal -- the still goes once
+        // the real window or screen is on the glass and the
+        // growth has landed, and a reported failure puts the
+        // switcher back exactly as it stood, in the breath
+        // the failure is known rather than at 1.7s.
         // The live root back to full size unseen, under the
         // opaque still (whose picture keeps the shrink the
         // eye has): no cover is ever raised over a root we
@@ -2536,30 +2547,29 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                  openingGrowthDone ? "landed" : "running",
                  desktopStill != nil ? "opaque still+blur" : "NONE (old order)")
         let began = Date()
-        var retries = 0
         var dissolveStarted = false
         // The settled signal, once: registered before
-        // `openReal` below (a finish can land inside it),
-        // cancelled when it fires or the open fails, so no
-        // stale waiter outlives this handoff. A signal that
-        // lands before `openReal` has run is held, not acted
-        // on -- touches go live over an app that exists.
-        var settledHandled = false
-        var openRealCalled = false
-        var settledPending = false
+        // `openReal` below (a report can land inside it),
+        // cancelled when it fires, so no stale waiter
+        // outlives this handoff. A signal that lands before
+        // `openReal` has returned is held, not acted on --
+        // touches go live over an app that exists, and a
+        // failure restores the cards outside the open's own
+        // call stack, never inside the bring/opener that
+        // reported it.
+        var outcomeHandled = false
+        var openRealReturned = false
+        var pendingOutcome: (standing: Bool, reason: String)?
         var cancelSettled: (() -> Void)?
         // The still let go over the live app, once, whichever
-        // asks first: its grace running out untouched, or the
+        // asks first: settled-and-landed untouched, or the
         // hand's first touch on the app under it. Never a
-        // recheck, a retry or the cards restored from here --
-        // the app was proven live before either could be
-        // asked, and by now the hand may already be scrolling
-        // it or swiping it home, so a settled read gone false is
+        // recheck or the cards restored from here -- the app
+        // was proven live before either could be asked, and
+        // by now the hand may already be scrolling it or
+        // swiping it home, so a standing read gone false is
         // the person using their app, not an open failing.
-        // (The old recheck after the grace could only ever
-        // have seen that, touches having been shielded until
-        // the window went down; it is gone with the shield's
-        // wait.) Blur off while the still is still the whole
+        // Blur off while the still is still the whole
         // opaque screen, so the dissolve can only reveal the
         // sharp live app, wherever the pinned layer stood.
         // The black shadow view OUT, whole, while the still
@@ -2578,7 +2588,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // 0.12 eased out (2026-12-20, run #59: better, still
         // an occasional flash -- ease-out spent most of the
         // still in its first frames, so a decoder a beat
-        // later than the grace still cut through). Asked by
+        // behind the landing still cut through). Asked by
         // a touch it is 0.16: the hand is already moving the
         // app under the still, and a frozen ghost cross-faded
         // over scrolling content for the whole 0.22 reads as
@@ -2587,8 +2597,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // reports a remote video layer's first real frame, so
         // a hand that touches a guest inside its decoder's
         // black stretch can be shown that black -- its own
-        // ask for the live app now, where an untouched open
-        // still waits the whole grace out unseen.
+        // ask for the live app now. Untouched, the still
+        // stands until settled-and-landed (the growth's own
+        // 0.46 is most of that cover) and the 0.22 cross-fade
+        // is the rest; there is no fixed grace past the
+        // signals pretending to know the decoder's clock.
         func dissolveStill(_ reason: String, duration: TimeInterval) {
             guard !dissolveStarted, self.isOpeningCard else { return }
             dissolveStarted = true
@@ -2610,8 +2623,8 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             growthShadow.removeFromSuperview()
             self.teardownSoftener?.removeFromSuperview()
             self.teardownSoftener = nil
-            LCNavLog("[LCNav] card-handoff: grace=%.2fs elapsed=%.2fs reason=%@, dissolving still over live app",
-                     contentGrace, Date().timeIntervalSince(began), reason)
+            LCNavLog("[LCNav] card-handoff: elapsed=%.2fs reason=%@, dissolving still over live app",
+                     Date().timeIntervalSince(began), reason)
             UIView.animate(withDuration: duration, delay: 0,
                            options: [.curveEaseInOut, .beginFromCurrentState]) {
                 overlay.alpha = 0
@@ -2622,19 +2635,16 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 CATransaction.commit()
             }
         }
-        // The real app proven up, said by its own signal
-        // (`registerSettled`) or by the one synchronous read
-        // after `openReal` and at each deadline (`settledNow`,
-        // for an open that goes through no signal -- a guest
-        // simply unhidden, a screen already standing). Once,
-        // whichever says it first; the deadlines below are
-        // one-shot retries and the failure, never a poll.
-        func onSettled() {
-            if !openRealCalled { settledPending = true; return }
-            guard !settledHandled, self.isOpeningCard else { return }
-            settledHandled = true
+        // The real app proven up, said by its own settled
+        // signal (`registerSettled`, standing YES with the
+        // reporting path as the reason). Once.
+        func onSettled(_ reason: String) {
+            guard !outcomeHandled, self.isOpeningCard else { return }
+            outcomeHandled = true
             cancelSettled?()
             cancelSettled = nil
+            LCNavLog("[LCNav] card-handoff: settled standing %.2fs after tap, reason=%@",
+                     Date().timeIntervalSince(tappedAt), reason)
             let elapsed = Date().timeIntervalSince(began)
             // In a window is NOT rendered. Frame-proven
             // 2026-12-20 (the recording abe78f2 was
@@ -2643,17 +2653,25 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // whose video layer was BLACK, for three
             // recorded frames, then the picture came
             // back -- the decoder re-presenting after
-            // the foreground diff. abe78f2 polished
-            // corners and REMOVED 0.12s of wait, so it
-            // handed over earlier into that same black
-            // stretch: the flash could not change. So
-            // the still still stands over the whole
-            // resume, `contentGrace` past the live
-            // window standing (0.38s guest -- the black
-            // stretch measured ~0.25s from the window
-            // showing; 0.12s built-in, no remote
-            // decoder), and dissolves on the clock it
-            // always did -- untouched.
+            // the foreground diff, the black stretch
+            // measured ~0.25s from the window showing.
+            // No host signal reports that first real
+            // frame, and the fixed grace that used to
+            // cover it (0.38s guest, 0.12s built-in past
+            // the landing) is gone with the deadlines:
+            // what covers the stretch now is mechanism,
+            // not a clock -- the still stands until BOTH
+            // signals have landed (this settled report
+            // and the growth's own 0.46 landing, the
+            // mount having started at the tap), then
+            // cross-fades over 0.22 eased both ways, so
+            // a decoder still black at the landing is
+            // met by a picture mostly standing, not a
+            // cut. Said plainly, the residual: a guest
+            // whose decoder runs past landing+cross-fade
+            // can still dip -- no signal exists to wait
+            // on for it, and a longer fixed wait would
+            // only be the grace back under another name.
             //
             // Touches from this frame, growth running or
             // not: the live app proven standing under
@@ -2739,72 +2757,47 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 }
                 window.passesTouchesToLiveApp = true
             }
-            LCNavLog("[LCNav] card-handoff: touches live %.2fs after tap (mount %.2fs, growth %@), still stands its grace unless touched",
+            LCNavLog("[LCNav] card-handoff: touches live %.2fs after tap (mount %.2fs, growth %@), still stands until the landing unless touched",
                      Date().timeIntervalSince(tappedAt), elapsed,
                      self.openingGrowthDone ? "landed" : "running")
-            // Untouched: the OLD visual clock, whole --
-            // a grace after the landing, never the
-            // landing itself. #87 overlapped mount and
-            // growth and dissolved at the landing, so
-            // the still-to-live swap (a guest un-dimming
-            // its paused video, traffic lights arriving
-            // under the still, text sharpening) landed
-            // in the very frames the eye was still
-            // following the card home: frame-measured
-            // 2026-12-21, the video region travelling
-            // 20 to 50 in the four recorded frames after
-            // the corners squared, where the old order
-            // made that same swap a grace later, on a
-            // screen long settled, and was never called
-            // a flash. The hand loses nothing by it:
-            // touches went live above, at the mount, and
-            // a first touch dissolves at once whenever
-            // it lands -- only an untouched picture
-            // stands its grace, exactly as it did before
-            // the parallel mount. Settled after the
-            // landing (a slow mount), the grace runs
-            // from here, as it always did.
-            func dissolveAfterGrace(_ reason: String) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + contentGrace) {
-                    guard self.isOpeningCard, !dissolveStarted else { return }
-                    dissolveStill(reason, duration: 0.22)
-                }
-            }
+            // Untouched: the dissolve waits on the second of
+            // the two signals, never a clock. Settled after
+            // the landing (a slow mount), it dissolves from
+            // here; settled before it, the landing dissolves
+            // it. #87's frame measurement stands as the
+            // caution it was -- the still-to-live swap in the
+            // very frames the eye follows the card home read
+            // as a flash -- and the cross-fade's own 0.22
+            // eased both ways, starting only once the picture
+            // is the whole screen, is what now spreads that
+            // swap; the fixed grace past the landing that
+            // used to spread it further is gone. The hand
+            // loses nothing either way: touches went live
+            // above, at the mount, and a first touch dissolves
+            // at once whenever it lands.
             if self.openingGrowthDone {
-                dissolveAfterGrace("grace")
+                dissolveStill("settled and landed", duration: 0.22)
             } else if !self.openingFastForwarded {
                 self.openingGrowthDoneWork = {
-                    dissolveAfterGrace("grace after the landing")
+                    dissolveStill("settled, then landed", duration: 0.22)
                 }
             }
         }
-        cancelSettled = registerSettled { onSettled() }
-        openReal()
-        openRealCalled = true
-        if settledPending || settledNow() { onSettled() }
-        // The old poll's clocks, as one-shot deadlines: retry
-        // the open at 0.45 and 1.0 where nothing has reported
-        // up (the registration stands across retries), and at
-        // 1.7 put the cards back exactly as they stood. Each
-        // deadline reads `settledNow` once first -- a signal
-        // missed is not an open failed -- and once after a
-        // retry, whose mount may have landed synchronously.
-        for delay in [0.45, 1.0] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, self.isOpeningCard, !settledHandled else { return }
-                if settledNow() { onSettled(); return }
-                retries += 1
-                LCNavLog("[LCNav] switcher card growth: not up yet, retry %d", retries)
-                openReal()
-                if settledNow() { onSettled() }
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) { [weak self] in
-            guard let self, self.isOpeningCard, !settledHandled else { return }
-            if settledNow() { onSettled(); return }
+        // The open ended without the app standing, said by
+        // its own signal (standing NO, reason logged at the
+        // reporting path) or by `openReal` refusing in its
+        // own breath: the switcher back exactly as it stood,
+        // now -- not at a deadline that also retried an open
+        // whose refusal was already known. Once.
+        func onFailed(_ reason: String) {
+            guard !outcomeHandled, self.isOpeningCard else { return }
+            outcomeHandled = true
             cancelSettled?()
             cancelSettled = nil
-            LCNavLog("[LCNav] switcher card growth: open failed, cards restored")
+            self.openingGrowthDoneWork = nil
+            (self.view.window as? HomeAppSwitcherWindow)?.onLiveAppTouch = nil
+            LCNavLog("[LCNav] switcher card growth: open failed %.2fs after tap, reason=%@, cards restored",
+                     Date().timeIntervalSince(tappedAt), reason)
             // The cards stand again, so the bar the
             // growth brought back goes again, on the
             // stack's return below.
@@ -2837,6 +2830,64 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 // alphas the stack had it at.
                 self.layoutStack()
             }
+        }
+        // The one outcome, whichever terminal path reports
+        // it. Held while `openReal` is still on the stack (a
+        // report inside the bring/opener, or a built-in
+        // already on the glass at registration), acted on
+        // the moment it returns.
+        func onOutcome(standing: Bool, reason: String) {
+            guard !outcomeHandled else {
+                LCNavLog("[LCNav] card-handoff: late settled signal ignored standing=%@ reason=%@",
+                         standing ? "yes" : "NO", reason)
+                return
+            }
+            if !openRealReturned {
+                if pendingOutcome == nil {
+                    pendingOutcome = (standing, reason)
+                } else {
+                    LCNavLog("[LCNav] card-handoff: second settled signal before open returned ignored standing=%@ reason=%@",
+                             standing ? "yes" : "NO", reason)
+                }
+                return
+            }
+            if standing {
+                onSettled(reason)
+            } else {
+                onFailed(reason)
+            }
+        }
+        cancelSettled = registerSettled { standing, reason in
+            onOutcome(standing: standing, reason: reason)
+        }
+        let accepted = openReal()
+        openRealReturned = true
+        if let pending = pendingOutcome {
+            pendingOutcome = nil
+            // A standing report already in hand outranks a
+            // synchronous refusal beside it: the built-in
+            // already on the glass is refused by its opener
+            // precisely because it stands. A failure report
+            // in hand is the ending either way.
+            if !accepted && pending.standing {
+                LCNavLog("[LCNav] card-handoff: open refused beside a standing signal (%@); standing wins",
+                         pending.reason)
+            }
+            onOutcome(standing: pending.standing, reason: pending.reason)
+        } else if !accepted {
+            onFailed("open refused synchronously")
+        } else {
+            // Accepted, nothing reported yet: the still
+            // stands on the signal alone. Every terminal
+            // path reports (zoom finish/dismissal/watchdog,
+            // plain restore landing, PiP unminimize, close,
+            // exit, hide-in-dock; built-in appearance or
+            // disappearance) -- if this log is ever the last
+            // handoff line on device, the path that ended
+            // the open is the one missing its report, and
+            // the fix belongs there, not in a deadline here.
+            LCNavLog("[LCNav] card-handoff: open accepted %.2fs after tap, waiting on settled signal",
+                     Date().timeIntervalSince(tappedAt))
         }
     }
 

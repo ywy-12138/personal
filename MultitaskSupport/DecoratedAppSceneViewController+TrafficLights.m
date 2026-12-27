@@ -100,15 +100,21 @@
 /// press, or lifting the finger that opened the menu would
 /// expand the capsule under it.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    // The capsule's press and the strip's drag are the one
-    // pair that may run together, whichever of them the
-    // system asks about first; simultaneity with every
-    // other recognizer is refused from this side, as it
-    // was for the capsule's press alone.
-    return (gestureRecognizer == self.lightsMenuLongPress
-            && otherGestureRecognizer == self.topStripGesture)
-        || (gestureRecognizer == self.topStripGesture
-            && otherGestureRecognizer == self.lightsMenuLongPress);
+    // The capsule's press runs beside anything but the
+    // closed capsule's expand tap, as in #97: narrowing
+    // this to the strip's drag alone let whichever
+    // recognizer began first -- the window-level touch
+    // observer on touch-down, an edge strip's -- fail the
+    // menu press before its 0.4 seconds ran out, a long
+    // press that did nothing. The strip's pan is the
+    // opposite: beside the capsule's press only, never
+    // beside a desktop scroll or menu, so dragging the
+    // window cannot also page the desktop under it.
+    if (gestureRecognizer == self.lightsMenuLongPress) {
+        return otherGestureRecognizer != self.lightsTapGesture;
+    }
+    return gestureRecognizer == self.topStripGesture
+        && otherGestureRecognizer == self.lightsMenuLongPress;
 }
 
 /// The strip and the capsule own their ground. The desktop's
@@ -117,21 +123,28 @@
 /// the strip, and simultaneity granted from their side let
 /// the icon's menu win after its half second even though
 /// hit-testing had given the touch to the window. Every other
-/// recognizer therefore waits for the strip's drag (which
-/// begins on touch-down) or the capsule's menu press to fail;
+/// recognizer therefore waits for the strip's drag or the
+/// capsule's menu press to fail;
 /// either beginning fails it. No class filter: the menu
 /// recognizer is not a plain long-press subclass, which is
 /// why filtering on that class let it through. The
 /// window-level touch observer is exempt: it only reports
-/// the touch so other windows' controls can shrink.
+/// the touch so other windows' controls can shrink. And
+/// only recognizers outside this window wait: one inside
+/// it (a button's own, the scrim's tap, an edge strip's)
+/// is this window's own business and must never be held
+/// for the strip's pan to fail, which for a stationary
+/// finger is not until it lifts.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     if (gestureRecognizer != self.topStripGesture
         && gestureRecognizer != self.lightsMenuLongPress) {
         return NO;
     }
+    UIView *otherView = otherGestureRecognizer.view;
     if (otherGestureRecognizer == self.topStripGesture
         || otherGestureRecognizer == self.lightsMenuLongPress
-        || [otherGestureRecognizer.view isKindOfClass:UIWindow.class]) {
+        || [otherView isKindOfClass:UIWindow.class]
+        || (otherView && [otherView isDescendantOfView:self.view])) {
         return NO;
     }
     return YES;

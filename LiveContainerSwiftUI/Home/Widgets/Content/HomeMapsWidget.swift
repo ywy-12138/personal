@@ -99,6 +99,45 @@ private struct HomeMapApproximateArea: View {
     }
 }
 
+/// The continuations waiting on the location answer, in a locked
+/// box of their own: a cancellation can land on any thread, and it
+/// must be able to take its waiter back out from there.
+private final class AuthorizationWaiters: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    /// Ids cancelled before their waiter was added.
+    private var cancelled: Set<UUID> = []
+
+    func add(_ continuation: CheckedContinuation<Void, Never>, for id: UUID) {
+        lock.lock()
+        if cancelled.remove(id) != nil {
+            lock.unlock()
+            continuation.resume()
+            return
+        }
+        waiters[id] = continuation
+        lock.unlock()
+    }
+
+    func resume(_ id: UUID) {
+        lock.lock()
+        let waiter = waiters.removeValue(forKey: id)
+        if waiter == nil {
+            cancelled.insert(id)
+        }
+        lock.unlock()
+        waiter?.resume()
+    }
+
+    func resumeAll() {
+        lock.lock()
+        let all = waiters
+        waiters = [:]
+        lock.unlock()
+        for waiter in all.values { waiter.resume() }
+    }
+}
+
 /// Where you are, for the Maps widget, once Ncontainer may know: followed
 /// while a Maps widget is on screen, as you move.
 @MainActor
@@ -115,7 +154,7 @@ final class HomeMapLocation: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private let manager = CLLocationManager()
     /// How many Maps widgets are on screen.
     @ObservationIgnored private var showing = 0
-    @ObservationIgnored private var authorizationWaiters: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private let authorizationWaiters = AuthorizationWaiters()
 
     override init() {
         super.init()
@@ -165,9 +204,23 @@ final class HomeMapLocation: NSObject, CLLocationManagerDelegate {
     /// delegate callback -- no polling for the status to change.
     func requestAccessAndWait() async {
         guard canAsk else { return }
-        await withCheckedContinuation { continuation in
-            authorizationWaiters.append(continuation)
-            manager.requestWhenInUseAuthorization()
+        // Cancellation takes the waiter back out and resumes it:
+        // the access questions run one after another, so a waiter
+        // left behind by a cancelled question would hold every
+        // later one until the system happened to answer.
+        let id = UUID()
+        let waiters = authorizationWaiters
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume()
+                    return
+                }
+                waiters.add(continuation, for: id)
+                manager.requestWhenInUseAuthorization()
+            }
+        } onCancel: {
+            waiters.resume(id)
         }
     }
 
@@ -179,9 +232,7 @@ final class HomeMapLocation: NSObject, CLLocationManagerDelegate {
             }
             update()
             if !canAsk {
-                let waiters = authorizationWaiters
-                authorizationWaiters = []
-                for waiter in waiters { waiter.resume() }
+                authorizationWaiters.resumeAll()
             }
         }
     }

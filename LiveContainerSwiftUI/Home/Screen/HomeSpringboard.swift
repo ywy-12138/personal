@@ -148,25 +148,50 @@ struct HomeSpringboard: View {
         // and since 2026-12-21 that mount is the whole of the
         // wait before the hand can scroll the screen it tapped
         // into (the handoff passes touches through the frame
-        // the screen appears). Off the main thread, should a
-        // door ever ask from there, the hop stands.
-        let openBuiltIn: @MainActor (String, Bool) -> Void = { [weak model] id, unanimated in
-            guard let model else { return }
-            guard model.presentedScreen == nil,
-                  LCZoomCoverState.shared.cover == nil else {
-                LCNavLog("[LCNav] built-in card open dropped id=%@: a cover stands", id)
-                return
+        // the screen appears). The verdict is synchronous, so
+        // off the main thread the open is refused outright
+        // below rather than hopped: a handoff cannot wait on
+        // an appearance nobody has promised yet.
+        let openBuiltIn: @MainActor (String, Bool) -> Bool = { [weak model] id, unanimated in
+            guard let model else {
+                LCNavLog("[LCNav] built-in card open refused id=%@: no model", id)
+                return false
+            }
+            // Every presentation this view owns, read before the
+            // raise: SwiftUI presents one thing at a time from
+            // this hierarchy, and a screen raised into an occupied
+            // slot is dropped or queued behind a sheet the grown
+            // card's still then covers whole -- no appearance, no
+            // dismissal, no signal of any kind to wait on. Refused
+            // here, in the open's own breath, the handoff puts
+            // the cards back and the sheet/alert standing is the
+            // person's to answer. (The guest cover and the
+            // presented screen are the same slot's other tenants.)
+            let presentationStanding = model.presentedScreen != nil
+                || LCZoomCoverState.shared.cover != nil
+                || model.pendingRemoval != nil
+                || model.pendingWidgetRemoval != nil
+                || model.pendingFolderRemoval != nil
+                || model.isAddingWidget || model.isCustomizing
+                || model.isChoosingIPA || model.isEnteringInstallURL
+                || model.shortcutRequest != nil
+                || model.isAddingMultitaskApp
+            guard !presentationStanding else {
+                LCNavLog("[LCNav] built-in card open refused id=%@: a cover/presentation stands", id)
+                return false
             }
             LCNavLog("[LCNav] built-in card open id=%@ unanimated=%@",
                      id, unanimated ? "yes" : "no")
             // The same cover and the same kept screen the icon
             // opens; this only names the door in its log.
             HomeBuiltInScreenKeepAlive.noteEntry("card")
+            var accepted = false
             let raise = {
                 switch id {
-                case "settings": model.open(.settings)
-                case "sources": model.open(.sources)
-                default: break
+                case "settings": accepted = model.open(.settings)
+                case "sources": accepted = model.open(.sources)
+                default:
+                    LCNavLog("[LCNav] built-in card open refused id=%@: unknown id", id)
                 }
             }
             if unanimated {
@@ -182,13 +207,20 @@ struct HomeSpringboard: View {
             } else {
                 raise()
             }
+            return accepted
         }
         HomeAppSwitcher.builtInOpener = { id, unanimated in
             if Thread.isMainThread {
-                MainActor.assumeIsolated { openBuiltIn(id, unanimated) }
-            } else {
-                Task { @MainActor in openBuiltIn(id, unanimated) }
+                return MainActor.assumeIsolated { openBuiltIn(id, unanimated) }
             }
+            // Off the main thread there is no synchronous verdict
+            // to give, and pretending acceptance would strand a
+            // handoff on an appearance nobody promised: refused,
+            // logged. Every switcher door is main-thread by
+            // construction, so this is a door that does not exist
+            // yet answering honestly.
+            LCNavLog("[LCNav] built-in card open refused id=%@: off the main thread", id)
+            return false
         }
     }
 

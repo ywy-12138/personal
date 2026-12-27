@@ -93,7 +93,10 @@ static inline const char *lc_swizzle_normalize_type(const char *p, char *out, ch
         case '^': {
             // Pointer: the pointee does not change the calling convention.
             category = 'p'; p++;
-            char scratch[64];
+            // Sized for a struct pointee's whole normalised form: at
+            // 64 bytes a pointer to a wide struct failed to normalise
+            // and its swizzle was silently skipped.
+            char scratch[512];
             const char *next = lc_swizzle_normalize_type(p, scratch, scratch + sizeof(scratch));
             if(!next) return NULL;
             p = next;
@@ -137,7 +140,7 @@ static inline const char *lc_swizzle_normalize_type(const char *p, char *out, ch
         case '[': {
             category = 'a'; p++;
             while(*p >= '0' && *p <= '9') p++;
-            char scratch[64];
+            char scratch[512];
             const char *next = lc_swizzle_normalize_type(p, scratch, scratch + sizeof(scratch));
             if(!next || *next != ']') return NULL;
             p = next + 1;

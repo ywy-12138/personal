@@ -205,10 +205,11 @@ func lcCompareCandidates(_ a: (version: String, build: String?),
     }
 }
 
-/// Per-source app ordering, chosen from the sort menu in
-/// the source's section header (Ann 2026-11-26). Stored
-/// per source URL;
-/// unstored means the source's own order. "Recently
+/// App ordering, chosen from the sort menu in the sources
+/// page header (Ann 2026-11-26). One choice for the whole
+/// page, stored by the page (`LCSourceAppSortAll` in
+/// NCSourcesView); unstored means the source's own order.
+/// "Recently
 /// updated" keys on each app's latest version date —
 /// every app in a well-formed source carries one.
 enum LCSourceAppSort: String, CaseIterable {
