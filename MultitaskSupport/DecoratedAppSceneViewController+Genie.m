@@ -730,9 +730,8 @@
 }
 
 /// One switch between full screen and the small or split
-/// window, either way. Growing animates the live window's
-/// frame, as the reference window does, with the guest
-/// told its final size at the start. Shrinking out of the
+/// window, either way. Growing is the reference window's
+/// own maximize, in its order. Shrinking out of the
 /// zoom cover travels as a picture: the cover comes down
 /// under it in parallel, the live window is placed at its
 /// final frame hidden, and the guest is told its new
@@ -745,25 +744,27 @@
     CGRect finalFrame = maximized ? newFrame
         : (self.snapSlot == 0 ? [self lc_clampedFloatingFrame:newFrame] : newFrame);
     if (maximized && !self.zoomSnapshotVC && self.view.superview) {
-        // Growing goes the way the reference window does:
-        // the live window's own frame animates and the
-        // guest redraws at each intermediate size.
+        // Growing is the reference window's maximizeWindow,
+        // in its order: layout first, then one animation
+        // that flips isMaximized, re-pins the scene view
+        // (updateVerticalConstraints, which tells the
+        // guest its maximized frame and safe area),
+        // restyles the window, tells the guest again and
+        // lays out. The scene view is pinned to the
+        // window by constraints, so it grows with the
+        // window and the guest redraws at each size on
+        // the way. Nothing here writes the content view's
+        // frame, holds scene updates back or syncs again
+        // at the landing -- those were ours, and the
+        // window stopped and stretched under them.
         // Shrinking out of the zoom cover keeps the
         // picture below: the cover has to come down
         // under something.
         [self setLightsExpanded:NO animated:NO];
-        self.isMaximized = YES;
         self.isWindowFrameTransitioning = YES;
         self.topStripGesture.enabled = NO;
         self.lightsView.userInteractionEnabled = NO;
-        // No scene sync may land mid-trip: the layout the
-        // frame animation drives queues the debounced frame
-        // sync, which told the guest its final size 50ms
-        // into a 0.3s trip -- content stretched over the
-        // still-growing window, then snapped at the landing.
-        // The content view travels with the window below and
-        // the guest is told once, at the landing.
-        self.appSceneVC.shouldIgnoreSceneUpdates = YES;
+        self.view.transform = CGAffineTransformIdentity;
         LCNavLogF(@"[LCNav] maximize start frame=%.0f,%.0f %.0fx%.0f content=%.0fx%.0f final=%.0fx%.0f t=%.3f",
                   startFrame.origin.x, startFrame.origin.y,
                   startFrame.size.width, startFrame.size.height,
@@ -771,14 +772,16 @@
                   self.appSceneVC.contentView.frame.size.height,
                   finalFrame.size.width, finalFrame.size.height,
                   CACurrentMediaTime());
+        [self.view layoutIfNeeded];
         __weak typeof(self) weakSelf = self;
         [UIView animateWithDuration:0.3 delay:0
                             options:UIViewAnimationOptionCurveEaseInOut
                          animations:^{
             typeof(self) strongSelf = weakSelf;
             if (!strongSelf) return;
-            strongSelf.view.transform = CGAffineTransformIdentity;
-            strongSelf.view.frame = finalFrame;
+            strongSelf.isMaximized = YES;
+            [strongSelf updateVerticalConstraints];
+
             strongSelf.view.layer.borderWidth = 0;
             strongSelf.view.layer.cornerRadius = 0;
             strongSelf.resizeHandle.alpha = 0;
@@ -786,25 +789,18 @@
                 strongSelf.topStripView.hidden = YES;
             }
             [strongSelf updateWindowCornerMask];
-            strongSelf.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsZero;
-            // The guest's own view travels in the same
-            // animation: it has no autoresizing, so left
-            // alone it kept the small size inside the
-            // growing window until the debounced sync
-            // jumped it to full screen mid-trip.
-            strongSelf.appSceneVC.contentView.frame =
-                CGRectMake(0, 0, finalFrame.size.width, finalFrame.size.height);
+
+            [strongSelf.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+                [weakSelf updateMaximizedFrameWithSettings:settings];
+            }];
+
+            [strongSelf.view layoutIfNeeded];
         } completion:^(BOOL finished) {
             typeof(self) strongSelf = weakSelf;
             if (!strongSelf) return;
             strongSelf.isWindowFrameTransitioning = NO;
             strongSelf.topStripGesture.enabled = YES;
             strongSelf.lightsView.userInteractionEnabled = YES;
-            strongSelf.appSceneVC.shouldIgnoreSceneUpdates = NO;
-            strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
-            [strongSelf.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
-                [weakSelf updateMaximizedSafeAreaWithSettings:settings];
-            }];
             LCNavLogF(@"[LCNav] maximize landed frame=%.0f,%.0f %.0fx%.0f content=%.0fx%.0f finished=%@ t=%.3f",
                       strongSelf.view.frame.origin.x, strongSelf.view.frame.origin.y,
                       strongSelf.view.frame.size.width, strongSelf.view.frame.size.height,
