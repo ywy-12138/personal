@@ -637,6 +637,43 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)showStashTab;
 + (DecoratedAppSceneViewController *)windowInSnapSlot:(NSInteger)slot hostView:(UIView *)hostView excluding:(DecoratedAppSceneViewController *)excluded;
 + (CGFloat)clampedSplitRatio:(CGFloat)ratio length:(CGFloat)length;
+/// Declarations the fixed14 merge dropped, restored by systematic
+/// reconciliation of every category file against this header (the
+/// #246/#247 errors were only the first the compiler reached).
+/// The transparent drag strip over the content's top edge.
+@property(nonatomic) UIView *topStripView;
+- (UIButton *)trafficLightButtonWithColor:(UIColor *)color action:(SEL)action;
+- (void)trafficLightButtonTapped:(UIButton *)sender;
+- (void)trafficLightButtonPressed:(UIButton *)sender;
+- (void)trafficLightButtonReleased:(UIButton *)sender;
+- (void)clearTrafficLightPressHighlights;
+- (void)bounceTrafficLightAtIndex:(NSInteger)index;
+- (void)performTrafficLightActionAtIndex:(NSInteger)index;
+- (void)layoutTrafficLightsAnimated:(BOOL)animated;
+- (void)lc_layoutTrafficLightsAnimated:(BOOL)animated;
+- (void)setLightsExpanded:(BOOL)expanded animated:(BOOL)animated;
+- (void)updateLightsVisibility;
+- (void)dismissLights;
+- (void)scheduleLightsAutoDismissAfter:(NSTimeInterval)duration;
+- (void)cancelLightsAutoDismiss;
+- (CGRect)snapFrameForSlot:(NSInteger)slot;
+- (NSInteger)snapSlotForFingerLocation:(CGPoint)location;
+- (void)hideSnapPreview;
+- (void)lc_openFullScreenWithZoomAnimated:(BOOL)animated;
+- (void)lc_adoptIntoZoomPresentation;
+- (void)lc_returnToStageFromZoom;
+- (void)lc_detachFromParentViewController;
+- (UIViewController *)lc_viewControllerOwningView:(UIView *)view;
+- (UIViewController *)lc_stageViewControllerForHost:(UIView *)host;
++ (NSArray<DecoratedAppSceneViewController *> *)lc_allWindows;
+- (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion;
+- (void)lc_cleanupZoomGoesHome:(BOOL)goesHome;
+- (void)lc_settleZoomSwapShield:(UIView *)shield host:(UIView *)host deadline:(NSTimeInterval)deadline completion:(void (^)(void))completion;
+- (void)lc_syncZoomPresentationForFullScreen;
+- (void)lc_noteGuestDesiredOrientation:(UIInterfaceOrientation)orientation source:(NSString *)source;
+- (void)lc_listenForGuestOrientation;
+- (void)lc_readGuestOrientationState;
+- (void)lc_requestHostOrientationMask:(UIInterfaceOrientationMask)mask reason:(NSString *)reason;
 @end
 
 
