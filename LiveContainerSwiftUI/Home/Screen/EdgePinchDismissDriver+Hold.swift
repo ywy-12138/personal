@@ -333,8 +333,6 @@ extension EdgePinchDismissDriver {
     /// completion before it can be called.
     func releaseSystemPinchIfNeeded() {
         cancelDwell()
-        releaseDisplayLink?.invalidate()
-        releaseDisplayLink = nil
         releaseCompletion = nil
     }
 

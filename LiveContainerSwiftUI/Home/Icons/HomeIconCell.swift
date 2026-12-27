@@ -44,21 +44,6 @@ struct HomeIconCell: View {
     @Environment(AppLaunchCoordinator.self) private var installCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
-    /// Whether a finger is on a dock icon. The one moment its context
-    /// menu can be about to open, so this press is reported to the
-    /// shared dock-menu watch, which starts and ends with it; the
-    /// watch itself is the singleton's, never this cell's, so the
-    /// cell coming and going under a presented menu cannot stop it.
-    /// See HomeDockContextMenu.
-    @State private var isDockPressed = false
-
-    /// The key this dock slot's probe stands under in the shared
-    /// watch, and its press is reported by: the icon, and whether it
-    /// is the dock's recent copy of it, whose own icon may stand in
-    /// the same dock under the same id.
-    private var dockProbeKey: String {
-        item.id + (isRecent ? "/recent" : "/dock")
-    }
 
     /// The parallel-download queue job updating this exact app, while it
     /// downloads, waits or installs.
@@ -153,8 +138,9 @@ struct HomeIconCell: View {
         // jumped that much further up. Even bare, the clamp still lifts
         // a dock icon about 18 points out of its slot -- the grown
         // platter and the padding the system keeps around it do not fit
-        // in the 2.7 points left -- which HomeDockContextMenu
-        // undoes on the presented menu itself, below.
+        // in the 2.7 points left -- so the dock's menu is anchored by
+        // a targeted preview naming the slot's center instead; see
+        // HomeDockMenuAnchor.
         .frame(width: showsLabel ? metrics.cellWidth : metrics.iconSize,
                height: showsLabel ? metrics.cellHeight : metrics.iconSize,
                alignment: .top)
@@ -187,25 +173,20 @@ struct HomeIconCell: View {
                     // fixed; edit mode no longer swaps the modifier out.
                     .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
             } else {
-                // The dock, the only place an icon shows no name. The menu
-                // is the page icons' own, on the real icon, so the system
-                // lifts, grows and shadows it exactly as it does there;
-                // an invisible trigger with the icon grown by hand under
-                // it was tried and never looked like the system's platter.
-                // Only two things are added, neither of them drawn or
-                // touched: a button style that darkens as
-                // HomeIconButtonStyle does and also says when the finger
-                // lands, and a clear probe view filling the slot, which
-                // is how the shared watch knows where the slot is in the
-                // window when the press begins. The clamp that pushes
-                // the platter up out of the slot is undone on the
-                // presented menu; see HomeDockContextMenu.
+                // The dock, the only place an icon shows no name. Its
+                // menu is a UIKit context-menu interaction anchored
+                // at the slot's center (HomeDockMenuAnchor), because
+                // the SwiftUI menu's own placement is clamped inside
+                // the bottom safe area the dock sits against; the
+                // actions are the page icons' own. The button style
+                // only darkens as HomeIconButtonStyle does.
                 button
-                    .buttonStyle(HomeDockIconButtonStyle(isPressed: $isDockPressed))
-                    .background { HomeDockIconProbe(key: dockProbeKey) }
-                    .contentShape(.contextMenuPreview, previewShape)
+                    .buttonStyle(HomeDockIconButtonStyle())
+                    .background {
+                        HomeDockMenuAnchor(item: item, app: app, metrics: metrics,
+                                           darkModeIcon: darkModeIcon, isRecent: isRecent)
+                    }
                     .environment(\.colorScheme, .dark)
-                    .contextMenu { menuItems }
                     .homeChosenColorScheme()
                     .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
             }
@@ -215,31 +196,6 @@ struct HomeIconCell: View {
             if wasHeld && !isHeld {
                 model.iconReleased(item)
             }
-        }
-        // A finger landing on a dock icon is the one moment its menu can
-        // be about to open, so the press is reported to the shared
-        // watch, which starts and ends with it. Edit mode has no menu
-        // -- its items are empty, and its gesture above owns the
-        // finger anyway.
-        .onChange(of: isDockPressed) { _, pressed in
-            if pressed {
-                guard !showsLabel, !model.isEditing else { return }
-                HomeDockContextMenu.shared.pressBegan(key: dockProbeKey)
-            } else {
-                HomeDockContextMenu.shared.pressEnded(key: dockProbeKey)
-            }
-        }
-        // Dragging the icon out of its menu hands the platter to the
-        // finger: the watch stops holding it over the slot at once,
-        // leaving the shift it had as it was -- the menu is on its way
-        // out and the Home Screen's own lifted icon takes over -- and
-        // only watches for the menu to leave the window, to put its
-        // container back as it found it. Edit mode arriving any other
-        // way (Edit Home Screen in the menu) is left alone: the menu
-        // morphs back into the slot, and the shift walks itself back to
-        // nothing as it does.
-        .onChange(of: model.isMenuDragging) { _, dragging in
-            if dragging { HomeDockContextMenu.shared.freeze(reason: "menu drag") }
         }
         // The badge sits over the icon, outside the drag gesture, so a tap on
         // it isn't taken for the start of a drag.
@@ -268,7 +224,7 @@ struct HomeIconCell: View {
         // the part of the badge overlapping the icon read as the badge
         // slipped under the icon, then back on top as the platter left.
         // So it is held with the icon's wobble, on the same hand-back
-        // the closing menu's watch already reports (see
+        // the closing menu already reports (see
         // `beginEditingAfterMenu`) -- no second timer or poll -- and
         // fades in on top of the icon the system has just handed back,
         // which is the first moment anything here can be over it. Every
@@ -300,10 +256,6 @@ struct HomeIconCell: View {
         .animation(nil, value: isFormingGhost)
         .animation(nil, value: isOpenFolder)
         .onDisappear {
-            // No stop for the dock menu here: the shared watch owns
-            // it, and this cell churned away under a presented menu
-            // must leave the menu held over its slot.
-            isDockPressed = false
             if isHeld { model.iconReleased(item) }
         }
         .accessibilityHidden(isLifted || isFormingGhost)
