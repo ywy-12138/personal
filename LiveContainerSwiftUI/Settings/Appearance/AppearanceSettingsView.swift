@@ -14,6 +14,7 @@ import SwiftUI
 /// own icon on the iPhone's Home Screen, which a second Ncontainer doesn't
 /// offer, so it keeps the icon that tells it apart.
 struct AppearanceSettingsView: View {
+    @EnvironmentObject private var sharedModel: SharedModel
     @AppStorage(AppAppearance.storageKey, store: LCUtils.appGroupUserDefault) private var appearance = AppAppearance.automatic
 
     /// Whether apps show the Home button, which TweakLoader reads as
@@ -43,6 +44,20 @@ struct AppearanceSettingsView: View {
             } header: {
                 Text("nc.settings.appearance.theme".loc)
                     .settingsSectionHeader()
+            }
+
+            // A second Ncontainer keeps the icon that tells it apart.
+            if sharedModel.multiLCStatus != 2 {
+                Section {
+                    NavigationLink {
+                        AppIconPicker()
+                            .settingsPageMargins()
+                    } label: {
+                        SettingsRow(title: "nc.settings.appIcon".loc,
+                                    systemImage: "app.badge.fill",
+                                    color: .purple)
+                    }
+                }
             }
 
             Section {
