@@ -874,7 +874,7 @@
         } else {
             placeLiveWindow();
         }
-    }];
+    });
 }
 
 // The green button and the menu's 全屏: full screen from a small
