@@ -74,7 +74,14 @@
     if(![ownBundleID isEqualToString:@"com.kdt.livecontainer"] && ![ownBundleID hasPrefix:@"com.kdt.livecontainer."]) {
         return nil;
     }
-    NSString *bundleID = [NSString stringWithFormat:@"com.kdt.livecontainer.%@.LiveProcess", LCSharedUtils.teamIdentifier];
+    // Without a team identifier there is no LC1 extension name to guess:
+    // formatting nil in would look up a literal "(null)" bundle instead.
+    NSString *teamIdentifier = LCSharedUtils.teamIdentifier;
+    if(teamIdentifier.length == 0) {
+        return nil;
+    }
+    NSString *bundleID = [[@"com.kdt.livecontainer" stringByAppendingPathExtension:teamIdentifier]
+                          stringByAppendingPathExtension:@"LiveProcess"];
     if([NSExtension extensionWithIdentifier:bundleID error:nil]) {
         return bundleID;
     }
@@ -173,6 +180,31 @@
     return ans;
 }
 
+// fix #1794 (official CodeSigner fixMachO): a malformed Mach-O whose
+// LC_CODE_SIGNATURE does not point to the end of its slice makes codesign
+// fail; normalize datasize to the slice end before signing.
+static void LCFixMachOCodeSignatureSize(NSURL *file) {
+    LCParseMachO(file.fileSystemRepresentation, NO, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr, uint64_t sliceSize) {
+        struct load_command *command;
+        if (header->magic == MH_MAGIC) {
+            command = (struct load_command *)((uint8_t *)header + sizeof(struct mach_header));
+        } else {
+            command = (struct load_command *)((uint8_t *)header + sizeof(struct mach_header_64));
+        }
+        for (int i = 0; i < header->ncmds; i++) {
+            if (command->cmdsize == 0) break;
+            if (command->cmd == LC_CODE_SIGNATURE) {
+                struct linkedit_data_command *csCmd = (struct linkedit_data_command *)command;
+                if (csCmd->dataoff < sliceSize &&
+                    ((sliceSize > 7 && csCmd->dataoff + csCmd->datasize < sliceSize - 7) || csCmd->dataoff + csCmd->datasize > sliceSize)) {
+                    csCmd->datasize = (uint32_t)(sliceSize - csCmd->dataoff);
+                }
+            }
+            command = (struct load_command *)((void *)command + command->cmdsize);
+        }
+    });
+}
+
 + (NSProgress *)signFilesWithZSignWithURLs:(NSArray<NSURL*>*)urls completionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
     NSError *error;
     [self loadStoreFrameworksWithError2:&error];
@@ -182,6 +214,7 @@
     }
     NSMutableArray *paths = [NSMutableArray arrayWithCapacity:[urls count]];
     for (NSURL *url in urls) {
+        LCFixMachOCodeSignatureSize(url);
         [paths addObject:url.path];
     }
     
@@ -290,11 +323,6 @@
 
 
 #pragma mark - Multiple LiveContainers
-
-+ (BOOL)isAppGroupAltStoreLike {
-    NSString *groupID = LCSharedUtils.appGroupID;
-    return [groupID containsString:@"SideStore"] || [groupID containsString:@"AltStore"];
-}
 
 + (NCInstalledStore)installedStore {
     static NCInstalledStore ans;
@@ -423,7 +451,7 @@
     
     
     // We have to change executable's UUID so iOS won't consider 2 executables the same
-    NSString* errorChangeUUID = LCParseMachO([execFromPath.path UTF8String], false, ^(const char *path, struct mach_header_64 *header, int fd, void* filePtr) {
+    NSString* errorChangeUUID = LCParseMachO([execFromPath.path UTF8String], false, ^(const char *path, struct mach_header_64 *header, int fd, void* filePtr, uint64_t size) {
         LCChangeMachOUUID(header);
     });
     if (errorChangeUUID) {

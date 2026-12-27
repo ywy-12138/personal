@@ -98,6 +98,11 @@ static void TweakLoaderConstructor(void) {
 
     NSMutableArray *errors = [NSMutableArray new];
 
+    // The host loading its UI add-ons (Tweaks/UIAddOns, passed as the
+    // selected folder) without "load tweaks to self": only the add-ons
+    // load, not the global tweaks meant for guest apps.
+    BOOL addOnsOnly = [NSUserDefaults.guestAppInfo[@"LCAddOnsOnly"] boolValue];
+
     NSArray<NSURL *> *rootTweaks = [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:tweakFolderRoot]
     includingPropertiesForKeys:@[NSURLIsDirectoryKey] options:0 error:nil];
     NSString *globalTweakFolder = [tweakFolderRoot stringByAppendingPathComponent:@"global"];
@@ -116,7 +121,7 @@ static void TweakLoaderConstructor(void) {
             break;
         }
     }
-    if(!hasRootTweak && [globalTweaks count] == 0 && tweakFolderName.length == 0) {
+    if(!addOnsOnly && !hasRootTweak && [globalTweaks count] == 0 && tweakFolderName.length == 0) {
         // nothing to load
         return;
     }
@@ -138,6 +143,7 @@ static void TweakLoaderConstructor(void) {
 
     // Load global tweaks: the files in the tweaks root itself, then the
     // official "global" folder, recursively like a selected folder.
+    if (!addOnsOnly) {
     NSLog(@"Loading tweaks from the global folder");
 
     for (NSURL *fileURL in rootTweaks) {
@@ -162,6 +168,7 @@ static void TweakLoaderConstructor(void) {
         }
     }
     loadTweaksRecursively([NSURL fileURLWithPath:globalTweakFolder], errors);
+    }
 
     // Load selected tweak folder, recursively. "global" is already loaded
     // above, so an app still set to it does not load it twice.

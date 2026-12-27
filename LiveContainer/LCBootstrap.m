@@ -601,7 +601,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     BOOL is27up = false;
     if(@available(iOS 27, *)) { is27up = true; }
     if(is27up && [guestAppInfo[@"segCountMismatch"] boolValue]) {
-        bypass_seg_count_check(dlopenBlock);
+        bypass_linkedit_checks(dlopenBlock);
     } else {
         dlopenBlock();
     }
@@ -861,7 +861,18 @@ int LiveContainerMain(int argc, char *argv[]) {
     void *LiveContainerSwiftUIHandle = dlopen("@executable_path/Frameworks/LiveContainerSwiftUI.framework/LiveContainerSwiftUI", RTLD_LAZY);
     NSCAssert(LiveContainerSwiftUIHandle, @"%s", dlerror());
     
-    if ([lcUserDefaults boolForKey:@"LCLoadTweaksToSelf"]) {
+    // UI add-ons, as official LiveContainer loads them: dylibs and
+    // frameworks in Tweaks/UIAddOns are loaded into Ncontainer itself,
+    // through TweakLoader with UIAddOns as the selected folder.
+    // LCAddOnsEnabled is on unless it was turned off. Loading tweaks
+    // into Ncontainer itself stays the separate opt-in it was
+    // (LCLoadTweaksToSelf): with only add-ons on, TweakLoader is told
+    // LCAddOnsOnly so the global tweaks meant for guest apps are not
+    // loaded into the host along with them.
+    BOOL loadTweakToItself = [lcUserDefaults boolForKey:@"LCLoadTweaksToSelf"];
+    NSNumber *addOnsEnabledObj = [lcUserDefaults objectForKey:@"LCAddOnsEnabled"];
+    BOOL addOnsEnabled = (!addOnsEnabledObj || [addOnsEnabledObj boolValue]);
+    if (loadTweakToItself || addOnsEnabled) {
         NSString *tweakFolder = nil;
         if (isSharedBundle) {
             NSURL *appGroupPath = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[LCSharedUtils appGroupID]];
@@ -870,14 +881,37 @@ int LiveContainerMain(int argc, char *argv[]) {
             NSString *docPath = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject.path;
             tweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];
         }
-        setenv("LC_TWEAKS_FOLDER_ROOT", tweakFolder.UTF8String, 1);
         [fm createDirectoryAtPath:[tweakFolder stringByAppendingPathComponent:@"global"]
       withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *addOnFolder = [tweakFolder stringByAppendingPathComponent:@"UIAddOns"];
+        [fm createDirectoryAtPath:addOnFolder withIntermediateDirectories:YES attributes:nil error:nil];
+
+        BOOL loadTweakLoader = loadTweakToItself;
+        if (addOnsEnabled) {
+            NSArray<NSString *> *contents = [fm contentsOfDirectoryAtPath:addOnFolder error:nil];
+            BOOL hasAddOn = NO;
+            for (NSString *name in contents) {
+                if (![name hasSuffix:@".disabled"] &&
+                    ([name hasSuffix:@".dylib"] || [name hasSuffix:@".framework"])) {
+                    hasAddOn = YES;
+                    break;
+                }
+            }
+            if (hasAddOn) {
+                guestAppInfo = loadTweakToItself
+                    ? @{@"LCTweakFolder": @"UIAddOns"}
+                    : @{@"LCTweakFolder": @"UIAddOns", @"LCAddOnsOnly": @YES};
+                loadTweakLoader = YES;
+            }
+        }
+        if (loadTweakLoader) {
+            setenv("LC_TWEAKS_FOLDER_ROOT", tweakFolder.UTF8String, 1);
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
-        extern void DyldHookLoadableIntoProcess(void);
-        DyldHookLoadableIntoProcess();
+            extern void DyldHookLoadableIntoProcess(void);
+            DyldHookLoadableIntoProcess();
 #endif
-        dlopen("@executable_path/Frameworks/TweakLoader.dylib", RTLD_LAZY);
+            dlopen("@executable_path/Frameworks/TweakLoader.dylib", RTLD_LAZY);
+        }
     }
 
     int (*LiveContainerSwiftUIMain)(void) = dlsym(LiveContainerSwiftUIHandle, "main");
@@ -885,9 +919,3 @@ int LiveContainerMain(int argc, char *argv[]) {
 
 }
 
-#ifdef DEBUG
-int callAppMain(int argc, char *argv[], char *envp[]) {
-    assert(appMain != NULL);
-    __attribute__((musttail)) return appMain(argc, argv, envp);
-}
-#endif

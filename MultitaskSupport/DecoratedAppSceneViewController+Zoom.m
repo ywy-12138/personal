@@ -718,9 +718,12 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     LCNavLogF(@"[LCNav] reopen: holdCleared=%@ shellHidden=%@ inWindow=%@ bundleId=%@",
               cleared ? @"yes" : @"no", self.view.hidden ? @"yes" : @"no",
               self.view.window ? @"yes" : @"no", self.appSceneVC.bundleId);
-    if (cleared) {
-        [self.appSceneVC lc_pinSceneForeground];
-    }
+    // No foreground pin on reopen: unparking and unhiding earn
+    // the hosting controller's own activation, and the pin here
+    // was the run #100 crash attempt build 204 had already
+    // removed. ClearHold above already repaid any activation a
+    // background hold swallowed.
+    (void)cleared;
 }
 
 /// A close gesture has the finger: the guest pauses now, the way iOS

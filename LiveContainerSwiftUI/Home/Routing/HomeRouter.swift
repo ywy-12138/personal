@@ -57,6 +57,10 @@ final class HomeRouter {
     @discardableResult
     func dispatchURL(_ url: URL) -> HomeRoute? {
         guard let route = HomeRoute(url: url) else {
+            // Not a route Ncontainer handles: a UI add-on may have
+            // registered a handler for this URL's host, as official
+            // LiveContainer's dispatch falls through to them.
+            LCUITweakHelper.handle(url)
             return nil
         }
         switch route {

@@ -163,9 +163,12 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
             }
             var tweakFolderNames: [String] = []
             for tweakDir in (try? fm.contentsOfDirectory(atPath: LCPath.tweakPath.path)) ?? [] {
-                // "global" loads for every app; it is not a folder an
-                // app selects, so it stays out of the picker.
-                if tweakDir == "global" || tweakDir == "global.disabled" {
+                // "global" loads for every app and "UIAddOns" loads
+                // into Ncontainer itself; neither is a folder an app
+                // selects, so both stay out of the picker.
+                if tweakDir == "global" || tweakDir == "global.disabled"
+                    || tweakDir.caseInsensitiveCompare(LCAddOn.folderName) == .orderedSame
+                    || tweakDir.caseInsensitiveCompare(LCAddOn.folderName + ".disabled") == .orderedSame {
                     continue
                 }
                 if LCPath.tweakPath.appendingPathComponent(tweakDir).hasDirectoryPath {

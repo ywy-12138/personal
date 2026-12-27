@@ -54,6 +54,15 @@ class SharedModel: ObservableObject {
     // 0 = current liveContainer is the primary one,
     // 2 = current liveContainer is not the primary one
     @Published var multiLCStatus = 0
+    /// Badges UI add-ons set for their tabs this session, by tab tag
+    /// (official `setBadge:forTab:`). The desktop has no tab bar to
+    /// draw them on yet; they are kept here so the API holds.
+    @Published var tabBadges: [String: String] = [:]
+    /// The add-on tab last selected through `selectTab:`, if any.
+    /// Selecting one records it and posts
+    /// `LCUITabSelectionDidChangeNotification`; presenting an add-on's
+    /// page on the desktop is not wired up yet.
+    @Published var selectedAddOnTab: String?
     @Published var isJITModalOpen = false
 
     /// MultitaskSupport turns this on when a guest opens in its own window.
@@ -72,13 +81,9 @@ class SharedModel: ObservableObject {
         UIDevice.current.userInterfaceIdiom == .phone
     }()
     
-    static let isLiquidGlassEnabled = {
-        if #available(iOS 19.0, *), (dyld_get_program_sdk_version() >= 0x1a0000 || UserDefaults.standard.bool(forKey: "com.apple.SwiftUI.IgnoreSolariumLinkedOnCheck")) {
-            if let compatibilityEnabled = Bundle.main.infoDictionary?["UIDesignRequiresCompatibility"] as? Bool, compatibilityEnabled {
-                return false
-            }
-            
-            return true
+    static let isLiquidGlassEnabled: Bool = {
+        if let symbol = dlsym(UnsafeMutableRawPointer(bitPattern:-2), "_UISolariumEnabled") {
+            return unsafeBitCast(symbol, to: (@convention(c) () -> Bool).self)()
         }
         return false
     }()
@@ -287,4 +292,80 @@ enum BatchMoveError: LocalizedError {
         }
     }
 
+}
+
+extension SharedModel {
+    /// Moves an app between the visible and hidden lists after its
+    /// hidden state changed, and refreshes the indexes derived from
+    /// them. The Home Screen's own path is
+    /// `AppLaunchCoordinator.changeAppVisibility`; this is the same
+    /// move for add-ons calling `LCUITweakHelper.updateVisibility`.
+    @MainActor
+    func updateVisibility(of app: LCAppModel) {
+        guard apps.contains(app) || hiddenApps.contains(app) else { return }
+        if app.uiIsHidden {
+            apps.removeAll { $0 === app }
+            if !hiddenApps.contains(app) { hiddenApps.append(app) }
+        } else {
+            hiddenApps.removeAll { $0 === app }
+            if !apps.contains(app) { apps.append(app) }
+        }
+        refreshAppIndexes()
+    }
+
+    /// Recomputes what is derived from the app lists: the 32-bit
+    /// emulator list, the guest URL schemes other copies read, and
+    /// the app-list-changed notification add-ons observe.
+    @MainActor
+    func refreshAppIndexes() {
+        arm32EmuApps = (apps + hiddenApps).filter(\.uiIs32bitEmulator)
+        if multiLCStatus == 0 {
+            let schemes = Set(apps.flatMap { $0.appInfo.urlSchemes() as? [String] ?? [] })
+            let saved = Set(UserDefaults.lcShared().stringArray(forKey: "LCGuestURLSchemes") ?? [])
+            if saved != schemes {
+                UserDefaults.lcShared().set(Array(schemes), forKey: "LCGuestURLSchemes")
+            }
+        }
+        NotificationCenter.default.post(name: .LCUIAppListDidChange, object: nil)
+    }
+}
+
+extension Notification.Name {
+    static let LCUIAppListDidChange = Notification.Name("LCUIAppListDidChangeNotification")
+    static let LCUITabSelectionDidChange = Notification.Name("LCUITabSelectionDidChangeNotification")
+}
+
+/// The tab-selection half of the add-on API. Ncontainer's desktop is
+/// not a tab bar: the built-in tags official add-ons know ("apps",
+/// "tweaks", "settings") and registered add-on tags are accepted,
+/// recorded, and announced, but nothing here moves the desktop.
+/// Returns false for unregistered tags, as official does.
+extension LCUITweakHelper: LCUITabSelection {
+    public static var selectedTab: String {
+        DataManager.shared.model.selectedAddOnTab ?? "apps"
+    }
+
+    @discardableResult
+    public static func setBadge(_ text: String?, forTab tag: String) -> Bool {
+        let model = DataManager.shared.model
+        guard isKnownTab(tag) else { return false }
+        if model.tabBadges[tag] != text {
+            model.tabBadges[tag] = text
+        }
+        return true
+    }
+
+    @discardableResult
+    public static func selectTab(_ tag: String) -> Bool {
+        let model = DataManager.shared.model
+        guard isKnownTab(tag) else { return false }
+        model.selectedAddOnTab = tag
+        NotificationCenter.default.post(name: .LCUITabSelectionDidChange, object: tag)
+        return true
+    }
+
+    private static func isKnownTab(_ tag: String) -> Bool {
+        ["apps", "tweaks", "settings"].contains(tag)
+            || tabBarItems().contains { $0.tag == tag }
+    }
 }

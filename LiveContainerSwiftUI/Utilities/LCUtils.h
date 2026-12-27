@@ -50,7 +50,6 @@ uint32_t dyld_get_sdk_version(const struct mach_header* mh);
 + (NSString *)liveProcessBundleIdentifier;
 + (NSData*)bookmarkForURL:(NSURL*) url;
 
-+ (BOOL)isAppGroupAltStoreLike;
 + (NCInstalledStore)installedStore;
 + (NSURL *)archiveIPAWithBundleName:(NSString *)newBundleName includingExtraInfoDict:(NSDictionary *)extraInfoDict error:(NSError **)error;
 

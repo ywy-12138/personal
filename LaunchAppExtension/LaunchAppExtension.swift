@@ -14,7 +14,8 @@ private struct LaunchAppExtensionError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-struct LaunchAppExtension: AppIntent {
+struct LaunchAppIntent: AppIntent {
+    static let persistentIdentifier: String = "LaunchAppExtension"
     static var title: LocalizedStringResource { "Launch App" }
     static var description: IntentDescription { "This action directly launches an app in normal mode in LiveContainer. To get the launch URL, open LiveContainer, hold the app, tap \"Add to Home Screen\" -> \"Copy Launch URL\"" }
     @Parameter(title: "Launch URL")
@@ -62,11 +63,11 @@ struct LaunchAppExtension: AppIntent {
     }
 
     func openURL(launchOptions: [String: Any]) async throws {
-        var ext : NSExtension? = LaunchAppExtension.ext
+        var ext : NSExtension? = Self.ext
         if ext == nil {
             do {
                 ext = try NSExtension(identifier: ((Bundle.main.bundleIdentifier! as NSString).deletingPathExtension as NSString).appendingPathExtension("ShareExtension") )
-                LaunchAppExtension.ext = ext
+                Self.ext = ext
             } catch {
                 NSLog("Failed to start extension \(error)")
                 throw LaunchAppExtensionError("Failed to start extension \(error). To use the Launch App shortcut, reinstall LiveContainer with LaunchAppExtension and ShareExtension installed. If you use Impactor, choose \"Only Register Main Bundle\". For other sideloaders, select keep all extensions, i.e. DO NOT Remove any extension.")
@@ -106,6 +107,7 @@ struct LaunchAppExtension: AppIntent {
 
         var bundleId: String? = nil
         var containerName: String? = nil
+        var URLtoOpen: String? = nil
         var forceJIT: Bool = false
         guard var components = URLComponents(url: launchURL, resolvingAgainstBaseURL: false) else {
             throw LaunchAppExtensionError("URLComponents failed to initialize.")
@@ -122,6 +124,11 @@ struct LaunchAppExtension: AppIntent {
                 } else if forceJIT1 == "false" {
                     forceJIT = false
                 }
+            } else if queryItem.name == "open-url",
+                      let b64URL = queryItem.value,
+                      let URLStrData = Data(base64Encoded: b64URL),
+                      let URLtoOpen1 = String(data: URLStrData, encoding: .utf8) {
+                URLtoOpen = URLtoOpen1
             }
         }
         guard let bundleId else {
@@ -129,7 +136,7 @@ struct LaunchAppExtension: AppIntent {
         }
                 
         // resolve private Documents bookmark
-        if !LaunchAppExtension.bookmarkResolved, let bookmarkData = lcSharedDefaults.data(forKey: "LCLaunchExtensionPrivateDocBookmark") {
+        if !Self.bookmarkResolved, let bookmarkData = lcSharedDefaults.data(forKey: "LCLaunchExtensionPrivateDocBookmark") {
             var isStale = false
             do {
                 let url = try URL(resolvingBookmarkData: bookmarkData, bookmarkDataIsStale: &isStale)
@@ -144,7 +151,7 @@ struct LaunchAppExtension: AppIntent {
                 print("Failed to resolve bookmark")
                 lcSharedDefaults.set(nil, forKey: "LCLaunchExtensionPrivateDocBookmark")
             }
-            LaunchAppExtension.bookmarkResolved = true
+            Self.bookmarkResolved = true
 
         }
         
@@ -208,7 +215,7 @@ struct LaunchAppExtension: AppIntent {
             lcSharedDefaults.set(schemeToLaunch, forKey: "LCLaunchExtensionScheme")
             lcSharedDefaults.set(bundleId, forKey: "LCLaunchExtensionBundleID")
             lcSharedDefaults.set(containerName, forKey: "LCLaunchExtensionContainerName")
-            lcSharedDefaults.removeObject(forKey: "LCLaunchExtensionLaunchURL")
+            lcSharedDefaults.set(URLtoOpen, forKey: "LCLaunchExtensionLaunchURL")
             lcSharedDefaults.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
         }
 

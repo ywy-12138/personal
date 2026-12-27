@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 /// What an app needs from the screens around it: JIT launches, the question
 /// about stopping multitasking apps, and moving it when it is hidden or shown.
@@ -17,34 +18,43 @@ protocol LCAppModelDelegate: AnyObject {
     func showRunWhenMultitaskAlert() async -> Bool?
 }
 
-class LCAppModel: ObservableObject, Hashable {
+/// Exposed to UI add-ons under its Objective-C name, as official
+/// LiveContainer exposes it: add-ons look the class up at runtime
+/// and read these properties, KVO included (`dynamic`). The
+/// properties stay settable and the delegate stays Ncontainer's
+/// own, unlike official's private(set) and add-on delegate: the
+/// desktop's settings bind to them and its coordinator is the
+/// delegate.
+@objc(LCAppModel)
+@objcMembers
+public class LCAppModel: NSObject, ObservableObject {
     
-    @Published var appInfo : LCAppInfo
+    @Published dynamic var appInfo : LCAppInfo
     
-    @Published var isAppRunning = false
+    @Published dynamic var isAppRunning = false
     /// Goes up when the app's icons are cleared from the cache, so the views
     /// showing them draw them again.
-    @Published var iconGeneration = 0
-    @Published var isSigningInProgress = false
-    @Published var signProgress = 0.0
+    @Published dynamic var iconGeneration = 0
+    @Published dynamic var isSigningInProgress = false
+    @Published dynamic var signProgress = 0.0
     private var observer : NSKeyValueObservation?
     
-    @Published var uiIsJITNeeded : Bool {
+    @Published dynamic var uiIsJITNeeded : Bool {
         didSet {
             appInfo.isJITNeeded = uiIsJITNeeded
         }
     }
-    @Published var uiClassicMode : Bool {
+    @Published dynamic var uiClassicMode : Bool {
         didSet {
             appInfo.classicMode = uiClassicMode
         }
     }
-    @Published var uiHelperProcessesSupport: Bool {
+    @Published dynamic var uiHelperProcessesSupport: Bool {
         didSet {
             appInfo.helperProcessesSupport = uiHelperProcessesSupport
         }
     }
-    @Published var uiStatusBarFix : Bool {
+    @Published dynamic var uiStatusBarFix : Bool {
         didSet {
             appInfo.statusBarFix = uiStatusBarFix
             // If this app is frontmost in multitask right now, its host
@@ -54,110 +64,110 @@ class LCAppModel: ObservableObject, Hashable {
             }
         }
     }
-    @Published var uiIsHidden : Bool
-    @Published var uiIsLocked : Bool
-    @Published var uiIsShared : Bool
-    @Published var uiDefaultDataFolder : String?
-    @Published var uiContainers : [LCContainer]
-    @Published var uiSelectedContainer : LCContainer?
-    @Published var uiIs32bit : Bool
-    @Published var uiIs32bitEmulator : Bool
-    @Published var uiTweakFolder : String? {
+    @Published dynamic var uiIsHidden : Bool
+    @Published dynamic var uiIsLocked : Bool
+    @Published dynamic var uiIsShared : Bool
+    @Published dynamic var uiDefaultDataFolder : String?
+    @Published dynamic var uiContainers : [LCContainer]
+    @Published dynamic var uiSelectedContainer : LCContainer?
+    @Published dynamic var uiIs32bit : Bool
+    @Published dynamic var uiIs32bitEmulator : Bool
+    @Published dynamic var uiTweakFolder : String? {
         didSet {
             appInfo.tweakFolder = uiTweakFolder
         }
     }
-    @Published var uiDoSymlinkInbox : Bool {
+    @Published dynamic var uiDoSymlinkInbox : Bool {
         didSet {
             appInfo.doSymlinkInbox = uiDoSymlinkInbox
         }
     }
-    @Published var uiUseLCBundleId : Bool {
+    @Published dynamic var uiUseLCBundleId : Bool {
         didSet {
             appInfo.doUseLCBundleId = uiUseLCBundleId
         }
     }
     
-    @Published var uiFixFilePickerNew : Bool {
+    @Published dynamic var uiFixFilePickerNew : Bool {
         didSet {
             appInfo.fixFilePickerNew = uiFixFilePickerNew
         }
     }
-    @Published var uiFixLocalNotification : Bool {
+    @Published dynamic var uiFixLocalNotification : Bool {
         didSet {
             appInfo.fixLocalNotification = uiFixLocalNotification
         }
     }
-    @Published var uiFixBackgroundTaskIdentifiers : Bool {
+    @Published dynamic var uiFixBackgroundTaskIdentifiers : Bool {
         didSet {
             appInfo.fixBackgroundTaskIdentifiers = uiFixBackgroundTaskIdentifiers
         }
     }
     
-    @Published var uiHideLiveContainer : Bool {
+    @Published dynamic var uiHideLiveContainer : Bool {
         didSet {
             appInfo.hideLiveContainer = uiHideLiveContainer
         }
     }
     /// Whether the Home button floats over the app while it runs.
-    @Published var uiShowsHomeButton : Bool {
+    @Published dynamic var uiShowsHomeButton : Bool {
         didSet {
             appInfo.hideHomeButton = !uiShowsHomeButton
         }
     }
-    @Published var uiTweakLoaderInjectFailed : Bool
-    @Published var uiDontInjectTweakLoader : Bool {
+    @Published dynamic var uiTweakLoaderInjectFailed : Bool
+    @Published dynamic var uiDontInjectTweakLoader : Bool {
         didSet {
             appInfo.dontInjectTweakLoader = uiDontInjectTweakLoader
         }
     }
-    @Published var uiDontLoadTweakLoader : Bool {
+    @Published dynamic var uiDontLoadTweakLoader : Bool {
         didSet {
             appInfo.dontLoadTweakLoader = uiDontLoadTweakLoader
         }
     }
-    @Published var uiOrientationLock : LCOrientationLock {
+    @Published dynamic var uiOrientationLock : LCOrientationLock {
         didSet {
             appInfo.orientationLock = uiOrientationLock
         }
     }
-    @Published var uiSelectedLanguage : String {
+    @Published dynamic var uiSelectedLanguage : String {
         didSet {
             appInfo.selectedLanguage = uiSelectedLanguage
         }
     }
     
-    @Published var uiDontSign : Bool {
+    @Published dynamic var uiDontSign : Bool {
         didSet {
             appInfo.dontSign = uiDontSign
         }
     }
     
-    @Published var jitLaunchScriptJs: String? {
+    @Published dynamic var jitLaunchScriptJs: String? {
         didSet {
             appInfo.jitLaunchScriptJs = jitLaunchScriptJs
         }
     }
     
-    @Published var uiSelected32BitEmulator : String {
+    @Published dynamic var uiSelected32BitEmulator : String {
         didSet {
             appInfo.selected32BitEmulator = uiSelected32BitEmulator
         }
     }
     
-    @Published var uiSpoofSDKVersion : Bool {
+    @Published dynamic var uiSpoofSDKVersion : Bool {
         didSet {
             appInfo.spoofSDKVersion = uiSpoofSDKVersion
         }
     }
     
-    @Published var uiRemark : String {
+    @Published dynamic var uiRemark : String {
         didSet {
             appInfo.remark = uiRemark
         }
     }
     
-    @Published var uiIsMultitaskModeSpecificed : MultitaskSpecified {
+    @Published dynamic var uiIsMultitaskModeSpecificed : MultitaskSpecified {
         didSet {
             appInfo.multitaskSpecified = uiIsMultitaskModeSpecificed;
         }
@@ -199,10 +209,11 @@ class LCAppModel: ObservableObject, Hashable {
         }
     }
     
-    @Published var supportedLanguages : [String]?
+    @Published dynamic var supportedLanguages : [String]?
     
-    weak var delegate : LCAppModelDelegate?
+    @nonobjc weak var delegate : LCAppModelDelegate?
     
+    @objc
     init(appInfo : LCAppInfo, delegate: LCAppModelDelegate? = nil) {
         self.appInfo = appInfo
         self.delegate = delegate
@@ -241,6 +252,7 @@ class LCAppModel: ObservableObject, Hashable {
         self.uiRemark = appInfo.remark ?? ""
         self.uiIs32bit = appInfo.is32bit
         self.uiIs32bitEmulator = appInfo.is32bitEmulator
+        super.init()
         for container in uiContainers {
             if container.folderName == uiDefaultDataFolder {
                 self.uiSelectedContainer = container;
@@ -249,17 +261,12 @@ class LCAppModel: ObservableObject, Hashable {
         }
     }
     
-    static func == (lhs: LCAppModel, rhs: LCAppModel) -> Bool {
-        return lhs === rhs
-    }
-    
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(ObjectIdentifier(self))
-    }
+    // Identity equality and hashing come from NSObject, as in
+    // official LiveContainer since LCAppModel was exposed to add-ons.
     
     // You should let LCAppModel.runApp to decide whether to run in multitask mode, but you may override the multitask parameter if necessary.
     // `willLaunch` runs just before Ncontainer turns into the app the classic way, after signing, so the Home Screen can zoom into it.
-    func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil, willLaunch: (@MainActor () async -> Void)? = nil, sourceRect: CGRect? = nil) async throws{
+    @nonobjc func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil, willLaunch: (@MainActor () async -> Void)? = nil, sourceRect: CGRect? = nil) async throws{
         if isAppRunning {
             return
         }
@@ -536,6 +543,19 @@ class LCAppModel: ObservableObject, Hashable {
             Task{ await MainActor.run {
                 self.isSigningInProgress = true
             }}
+        }
+
+        // UI add-ons load into Ncontainer itself at launch, before
+        // anything could sign them, so they are signed here, with
+        // the tweaks, ready for the next launch. Official
+        // LiveContainer does not sign them at all; an unsigned
+        // add-on then fails to load.
+        if tweakRoot == LCPath.tweakPath {
+            try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent(LCAddOn.folderName), force: force) { p in
+                Task{ await MainActor.run {
+                    self.isSigningInProgress = true
+                }}
+            }
         }
     }
 

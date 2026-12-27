@@ -1254,20 +1254,6 @@ static id LCWrapSceneBlock(FBScene *scene, id block, NSString *via) {
     return wrapper ? [wrapper copy] : block;
 }
 
-/// The mirror of LCSceneSuppressActivation: a deactivation under a
-/// foreground hold is the hosting controller answering a window
-/// changing parents, and letting it land is the video pausing
-/// mid-switch. Nothing is owed back — the hold lifts with the
-/// window standing in front, and a real backgrounding of
-/// LiveContainer itself is written by the release.
-static BOOL LCSceneSuppressDeactivation(FBScene *scene, NSString *via) {
-    BOOL foreground = NO;
-    if(!LCSceneHoldInfo(scene, &foreground, NULL, NULL) || !foreground) return NO;
-    LCNavLogF(@"[LCNav] scene deactivation suppressed under foreground hold via=%@ scene=%p sceneClass=%@",
-              via, scene, NSStringFromClass([scene class]));
-    return YES;
-}
-
 /// The teardown replay is NOT answered here any more, and
 /// this is why, in full. d5c4888 (run #66) rerouted an
 /// outermost updateSettings: under a background hold through
@@ -1310,36 +1296,22 @@ static BOOL LCSceneSuppressDeactivation(FBScene *scene, NSString *via) {
 /// reopen syncs its frame anyway, and inventing arguments for a
 /// private block is how a hold becomes a crash.
 static NSArray *LCScenePrepareDoor(FBScene *scene, NSString *name, LCSceneDoorKind kind, NSArray *arguments) {
-    BOOL suppressed = (kind == LCSceneDoorActivate && LCSceneSuppressActivation(scene, name))
-        || (kind == LCSceneDoorDeactivate && LCSceneSuppressDeactivation(scene, name));
-    if(suppressed) {
-        id block = nil;
-        for(id argument in arguments) {
-            if(LCObjectIsBlock(argument)) { block = argument; break; }
-        }
-        if(block) {
-            const char *signature = LCBlockSignature(block);
-            NSArray<NSString *> *tokens = signature ? LCParseTypeEncoding(signature) : @[];
-            NSArray<NSString *> *blockArguments = tokens.count >= 2
-                ? [tokens subarrayWithRange:NSMakeRange(2, tokens.count - 2)] : @[];
-            BOOL objectsOnly = YES;
-            for(NSString *token in blockArguments) {
-                if(![token isEqualToString:@"@"] && ![token isEqualToString:@"@?"]) objectsOnly = NO;
-            }
-            if(tokens.count >= 2 && [tokens[0] isEqualToString:@"v"] && blockArguments.count == 2
-               && objectsOnly && [scene respondsToSelector:@selector(_performUpdateWithoutActivation:)]) {
-                LCNavLogF(@"[LCNav] scene door %@ suppressed; its update block run without activation scene=%p", name, scene);
-                [scene _performUpdateWithoutActivation:LCWrapSceneBlock(scene, block, name)];
-            } else if(tokens.count >= 2 && [tokens[0] isEqualToString:@"v"] && blockArguments.count == 0) {
-                void (^completion)(void) = (void (^)(void))block;
-                dispatch_async(dispatch_get_main_queue(), ^{ completion(); });
-            } else {
-                LCNavLogF(@"[LCNav] scene door %@ suppressed; block %s dropped scene=%p",
-                          name, signature ?: "(no signature)", scene);
-            }
-        }
-        return nil;
-    }
+    // No hold, no intervention: the original arguments go on
+    // exactly as they came -- no block wrapped, no object probed,
+    // nothing recorded. Scene birth and every ordinary launch
+    // update take this path, which is the shape build 204 shipped
+    // without crashing; the full-enumeration machinery that
+    // wrapped every block on every matching private method is
+    // what 205 added and what launch died on.
+    if(!LCSceneHasActiveHold(scene)) return arguments;
+    // A standing hold never swallows, reroutes or drops a call
+    // either: activation and deactivation pass through with their
+    // blocks wrapped (so the hold lands inside the update), and
+    // the door-exit reassert answers any flip UIKit makes after
+    // its own block. Rerouting an update block through
+    // _performUpdateWithoutActivation: is the run #66 operation
+    // that took the host down; it is not used in any direction.
+    (void)kind;
     NSMutableArray *prepared = [NSMutableArray arrayWithCapacity:arguments.count];
     for(id argument in arguments) {
         if(argument == NSNull.null) {
@@ -1366,6 +1338,10 @@ static IMP LCSceneGenericDoorIMP(NSString *name, LCSceneDoorKind kind, SEL hook,
     switch(argumentCount) {
         case 0:
             return imp_implementationWithBlock(^(FBScene *scene) {
+                if(!LCSceneHasActiveHold(scene)) {
+                    ((void (*)(id, SEL))objc_msgSend)(scene, hook);
+                    return;
+                }
                 LCSceneDoorEnter(scene);
                 if(LCScenePrepareDoor(scene, name, kind, @[])) {
                     ((void (*)(id, SEL))objc_msgSend)(scene, hook);
@@ -1374,6 +1350,10 @@ static IMP LCSceneGenericDoorIMP(NSString *name, LCSceneDoorKind kind, SEL hook,
             });
         case 1:
             return imp_implementationWithBlock(^(FBScene *scene, id a) {
+                if(!LCSceneHasActiveHold(scene)) {
+                    ((void (*)(id, SEL, id))objc_msgSend)(scene, hook, a);
+                    return;
+                }
                 LCSceneDoorEnter(scene);
                 NSArray *arguments = LCScenePrepareDoor(scene, name, kind, @[a ?: NSNull.null]);
                 if(arguments) ((void (*)(id, SEL, id))objc_msgSend)(scene, hook, LCDoorArgument(arguments, 0));
@@ -1381,6 +1361,10 @@ static IMP LCSceneGenericDoorIMP(NSString *name, LCSceneDoorKind kind, SEL hook,
             });
         case 2:
             return imp_implementationWithBlock(^(FBScene *scene, id a, id b) {
+                if(!LCSceneHasActiveHold(scene)) {
+                    ((void (*)(id, SEL, id, id))objc_msgSend)(scene, hook, a, b);
+                    return;
+                }
                 LCSceneDoorEnter(scene);
                 NSArray *arguments = LCScenePrepareDoor(scene, name, kind,
                     @[a ?: NSNull.null, b ?: NSNull.null]);
@@ -1392,6 +1376,10 @@ static IMP LCSceneGenericDoorIMP(NSString *name, LCSceneDoorKind kind, SEL hook,
             });
         case 3:
             return imp_implementationWithBlock(^(FBScene *scene, id a, id b, id c) {
+                if(!LCSceneHasActiveHold(scene)) {
+                    ((void (*)(id, SEL, id, id, id))objc_msgSend)(scene, hook, a, b, c);
+                    return;
+                }
                 LCSceneDoorEnter(scene);
                 NSArray *arguments = LCScenePrepareDoor(scene, name, kind,
                     @[a ?: NSNull.null, b ?: NSNull.null, c ?: NSNull.null]);
@@ -1404,6 +1392,10 @@ static IMP LCSceneGenericDoorIMP(NSString *name, LCSceneDoorKind kind, SEL hook,
             });
         default:
             return imp_implementationWithBlock(^(FBScene *scene, id a, id b, id c, id d) {
+                if(!LCSceneHasActiveHold(scene)) {
+                    ((void (*)(id, SEL, id, id, id, id))objc_msgSend)(scene, hook, a, b, c, d);
+                    return;
+                }
                 LCSceneDoorEnter(scene);
                 NSArray *arguments = LCScenePrepareDoor(scene, name, kind,
                     @[a ?: NSNull.null, b ?: NSNull.null, c ?: NSNull.null, d ?: NSNull.null]);
@@ -1524,156 +1516,68 @@ static void LCSwizzleSceneMethod(Class sceneClass, SEL original, SEL hook, IMP i
     LCSwizzleSceneMethodCore(sceneClass, original, hook, implementation, argumentCount, YES);
 }
 
-/// For a candidate whose encoding the installer itself already
-/// verified (the scalar setters, whose one argument is not an
-/// object and so cannot pass the named doors' shape check).
-static void LCSwizzleSceneMethodPreverified(Class sceneClass, SEL original, SEL hook, IMP implementation) {
-    LCSwizzleSceneMethodCore(sceneClass, original, hook, implementation, 1, NO);
-}
-
-/// Is this name a door, and which kind? Activations and
-/// deactivations by their verb, whatever prefix a framework put in
-/// front of it (activate:, pb_activate:, _activate…); settings
-/// writes by a writing verb beside "settings" (updateUISettings…,
-/// _setSettings…, transitionToSettings…), plus the bare update
-/// doors (pb_update:, performUpdate…). Client settings are the
-/// guest's own and carry no foreground; callbacks, observers and
-/// stored handlers are not doors and wrapping one would outlive
-/// the call it was found in.
-static BOOL LCSceneDoorKindForName(NSString *name, LCSceneDoorKind *kind) {
-    NSString *lower = name.lowercaseString;
-    if([lower hasPrefix:@"hook_"] || [lower hasPrefix:@"lc_hold_"]) return NO;
-    for(NSString *excluded in @[@"clientsettings", @"didupdate", @"willupdate", @"observer",
-                                @"handler", @"delegate", @"callback", @"snapshot", @"provider"]) {
-        if([lower containsString:excluded]) return NO;
-    }
-    if([lower hasPrefix:@"deactivate"] || [lower containsString:@"_deactivate"]) {
-        *kind = LCSceneDoorDeactivate;
-        return YES;
-    }
-    if([lower hasPrefix:@"activate"] || [lower containsString:@"_activate"]
-       || [lower hasPrefix:@"reactivate"] || [lower containsString:@"_reactivate"]) {
-        *kind = LCSceneDoorActivate;
-        return YES;
-    }
-    BOOL settings = [lower containsString:@"settings"];
-    BOOL verb = [lower containsString:@"update"] || [lower containsString:@"apply"]
-        || [lower containsString:@"perform"] || [lower containsString:@"transition"]
-        || [lower containsString:@"commit"] || [lower containsString:@"configure"];
-    if((settings && verb)
-       || [lower containsString:@"performupdate"]
-       || [lower hasPrefix:@"pb_update"] || [lower containsString:@"_pb_update"]
-       || [lower isEqualToString:@"update:"] || [lower isEqualToString:@"_update:"]
-       || [lower hasPrefix:@"updatewith"] || [lower hasPrefix:@"_updatewith"]
-       || [lower containsString:@"configureparameters"]
-       || [lower containsString:@"setsettings"] || [lower containsString:@"setscenesettings"]
-       || [lower containsString:@"tosettings"]) {
-        *kind = LCSceneDoorUpdate;
-        return YES;
-    }
-    return NO;
-}
-
-/// A scalar setter straight on the scene, if this system has one:
-/// the one door shape the object-only generic hooks refuse, and
-/// the shortest way past a hold there is. Swallowed only while it
-/// disagrees with a standing hold.
-static void LCInstallSceneScalarSetters(Class sceneClass) {
-    for(NSString *name in @[@"setForeground:", @"_setForeground:"]) {
-        Method method = class_getInstanceMethod(sceneClass, NSSelectorFromString(name));
-        NSArray<NSString *> *tokens = method ? LCParseTypeEncoding(method_getTypeEncoding(method)) : @[];
-        if(tokens.count != 4 || ![tokens[0] isEqualToString:@"v"]
-           || (![tokens[3] isEqualToString:@"B"] && ![tokens[3] isEqualToString:@"c"])) continue;
-        SEL hook = NSSelectorFromString([@"lc_hold_" stringByAppendingString:name]);
-        LCSwizzleSceneMethodPreverified(sceneClass, NSSelectorFromString(name), hook,
-            imp_implementationWithBlock(^(FBScene *scene, BOOL foreground) {
-                BOOL held = NO;
-                if(LCSceneHoldInfo(scene, &held, NULL, NULL) && foreground != held) {
-                    LCNavLogF(@"[LCNav] scene door %@ %d swallowed under hold scene=%p", name, foreground, scene);
-                    return;
-                }
-                ((void (*)(id, SEL, BOOL))objc_msgSend)(scene, hook, foreground);
-            }));
-    }
-    for(NSString *name in @[@"setDeactivationReasons:", @"_setDeactivationReasons:"]) {
-        Method method = class_getInstanceMethod(sceneClass, NSSelectorFromString(name));
-        NSArray<NSString *> *tokens = method ? LCParseTypeEncoding(method_getTypeEncoding(method)) : @[];
-        if(tokens.count != 4 || ![tokens[0] isEqualToString:@"v"]
-           || ![@[@"Q", @"q", @"L", @"l", @"I", @"i"] containsObject:tokens[3]]) continue;
-        SEL hook = NSSelectorFromString([@"lc_hold_" stringByAppendingString:name]);
-        LCSwizzleSceneMethodPreverified(sceneClass, NSSelectorFromString(name), hook,
-            imp_implementationWithBlock(^(FBScene *scene, NSUInteger reasons) {
-                BOOL hasDeactivation = NO;
-                NSUInteger held = 0;
-                if(LCSceneHoldInfo(scene, NULL, &hasDeactivation, &held)
-                   && hasDeactivation && reasons != held) {
-                    LCNavLogF(@"[LCNav] scene door %@ %lu swallowed under hold scene=%p",
-                              name, (unsigned long)reasons, scene);
-                    return;
-                }
-                ((void (*)(id, SEL, NSUInteger))objc_msgSend)(scene, hook, reasons);
-            }));
-    }
-}
-
-/// Every door the named list did not have, installed from the
-/// class as it really stands on this system. Collected whole
-/// before anything is swizzled, so no hook selector of ours is
-/// ever mistaken for a door; a candidate whose encoding is not
-/// void-and-objects is logged with that encoding instead of
-/// hooked on a hope.
+/// The doors beyond the named list that the hosting controller
+/// really writes through, by exact name only -- the four the
+/// device inventory proved (see the generic-machinery comment
+/// above). This used to be a runtime enumeration of every method
+/// whose name merely contained update/activate/settings, which
+/// hooked an unknown set of private methods, wrapped every block
+/// they carried even with no hold standing, and is the surface
+/// multitask launch started crashing on in build 205 (204, with
+/// only the six named doors, launched fine). An exact allowlist
+/// is enumerable in the log and in review; a renamed door on a
+/// future system is named by the inventory line and added here
+/// in so many words, never guessed by substring.
 static void LCInstallGenericSceneHooks(Class sceneClass) {
-    NSSet<NSString *> *named = [NSSet setWithArray:@[
-        @"_performUpdateWithoutActivation:", @"updateSettingsWithBlock:",
-        @"updateSettings:withTransitionContext:completion:",
-        @"updateSettings:withTransitionContext:", @"updateSettingsWithTransitionBlock:",
-        @"performUpdate:", @"configureParameters:", @"activate",
-        @"activateWithTransitionContext:",
-    ]];
-    NSMutableDictionary<NSString *, NSString *> *encodings = [NSMutableDictionary dictionary];
-    for(Class cls = sceneClass; cls && cls != NSObject.class; cls = class_getSuperclass(cls)) {
-        unsigned int count = 0;
-        Method *methods = class_copyMethodList(cls, &count);
-        for(unsigned int i = 0; i < count; i++) {
-            NSString *name = NSStringFromSelector(method_getName(methods[i]));
-            if(encodings[name]) continue; // the subclass's own stands
-            const char *encoding = method_getTypeEncoding(methods[i]);
-            encodings[name] = encoding ? @(encoding) : @"";
-        }
-        free(methods);
-    }
+    struct { NSString *name; LCSceneDoorKind kind; } doors[] = {
+        { @"updateUISettingsWithBlock:", LCSceneDoorUpdate },
+        { @"updateSettings:", LCSceneDoorUpdate },
+        { @"pb_update:", LCSceneDoorUpdate },
+        { @"activate:", LCSceneDoorActivate },
+    };
     NSMutableArray<NSString *> *installed = [NSMutableArray array];
     NSMutableArray<NSString *> *skipped = [NSMutableArray array];
-    for(NSString *name in [encodings.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
-        if([named containsObject:name]) continue;
-        LCSceneDoorKind kind;
-        if(!LCSceneDoorKindForName(name, &kind)) continue;
-        NSArray<NSString *> *tokens = LCParseTypeEncoding(encodings[name].UTF8String);
+    for(NSUInteger d = 0; d < sizeof(doors) / sizeof(doors[0]); d++) {
+        NSString *name = doors[d].name;
+        Method method = class_getInstanceMethod(sceneClass, NSSelectorFromString(name));
+        if(!method) {
+            [skipped addObject:[NSString stringWithFormat:@"%@(absent)", name]];
+            continue;
+        }
+        const char *encoding = method_getTypeEncoding(method);
+        NSArray<NSString *> *tokens = LCParseTypeEncoding(encoding);
+        // Strict shape: void return, self, _cmd, then 1-2 object
+        // or block arguments, and the selector's colon count must
+        // agree with the argument count (a variadic or otherwise
+        // differently-shaped private method is left alone).
+        NSUInteger colons = [[name componentsSeparatedByString:@":"] count] - 1;
         NSArray<NSString *> *arguments = tokens.count >= 3
             ? [tokens subarrayWithRange:NSMakeRange(3, tokens.count - 3)] : @[];
-        BOOL objectsOnly = tokens.count >= 3 && [tokens[0] isEqualToString:@"v"] && arguments.count <= 4;
+        BOOL shape = tokens.count >= 4 && [tokens[0] isEqualToString:@"v"]
+            && [tokens[1] isEqualToString:@"@"] && [tokens[2] isEqualToString:@":"]
+            && arguments.count >= 1 && arguments.count <= 2
+            && arguments.count == colons;
         for(NSString *token in arguments) {
-            if(![token isEqualToString:@"@"] && ![token isEqualToString:@"@?"]) objectsOnly = NO;
+            if(![token isEqualToString:@"@"] && ![token isEqualToString:@"@?"]) shape = NO;
         }
-        if(!objectsOnly) {
-            [skipped addObject:[NSString stringWithFormat:@"%@(%@)", name, encodings[name]]];
+        if(!shape) {
+            [skipped addObject:[NSString stringWithFormat:@"%@(%s)", name, encoding ?: "?"]];
             continue;
         }
         SEL hook = NSSelectorFromString([@"lc_hold_" stringByAppendingString:name]);
         LCSwizzleSceneMethod(sceneClass, NSSelectorFromString(name), hook,
-                             LCSceneGenericDoorIMP(name, kind, hook, arguments.count),
+                             LCSceneGenericDoorIMP(name, doors[d].kind, hook, arguments.count),
                              arguments.count);
         if(class_getInstanceMethod(sceneClass, hook)) {
-            [installed addObject:[NSString stringWithFormat:@"%@%@", name,
-                kind == LCSceneDoorActivate ? @"[activate]"
-                : kind == LCSceneDoorDeactivate ? @"[deactivate]" : @""]];
+            [installed addObject:name];
+        } else {
+            [skipped addObject:[NSString stringWithFormat:@"%@(install-failed)", name]];
         }
     }
-    LCInstallSceneScalarSetters(sceneClass);
     LCNavLogF(@"[LCNav] scene hold generic doors installed (%lu): %@",
               (unsigned long)installed.count, [installed componentsJoinedByString:@" "]);
     if(skipped.count) {
-        LCNavLogF(@"[LCNav] scene hold door candidates skipped, encoding not void-and-objects (%lu): %@",
+        LCNavLogF(@"[LCNav] scene hold door candidates skipped, absent or encoding not void-and-objects (%lu): %@",
                   (unsigned long)skipped.count, [skipped componentsJoinedByString:@" "]);
     }
 }
@@ -1705,15 +1609,14 @@ void UIKitFixesInit(void) {
         LCSwizzleSceneMethod(FBSceneClass, @selector(performUpdate:),
                              @selector(hook_performUpdate:),
                              (IMP)hook_FBScene_performUpdate, 1);
-        LCSwizzleSceneMethod(FBSceneClass, @selector(configureParameters:),
-                             @selector(hook_configureParameters:),
-                             (IMP)hook_FBScene_configureParameters, 1);
-        LCSwizzleSceneMethod(FBSceneClass, @selector(activate),
-                             @selector(hook_activate),
-                             (IMP)hook_FBScene_activate, 0);
-        LCSwizzleSceneMethod(FBSceneClass, @selector(activateWithTransitionContext:),
-                             @selector(hook_activateWithTransitionContext:),
-                             (IMP)hook_FBScene_activateWithTransitionContext, 1);
+        // configureParameters: and the bare activate doors are
+        // deliberately not hooked: configureParameters: is a
+        // scene-birth door, and neither it nor
+        // activateWithTransitionContext: is a proven hosting
+        // write door -- both were new in the build multitask
+        // launch started crashing on. The activation this system
+        // really has, activate: with its update block, is in the
+        // allowlist below.
         // Then every door that list never had — on this system
         // activate: itself, pb_activate:, pb_update:,
         // updateUISettingsWithBlock:, updateSettings: and whatever

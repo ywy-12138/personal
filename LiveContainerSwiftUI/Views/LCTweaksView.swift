@@ -413,8 +413,10 @@ struct LCTweakFolderView : View {
             return
         }
         tweakItems.append(LCTweakItem(fileUrl: dest, isFolder: true, isFramework: false, isTweak: false, isEnabled: true))
-        if isRoot && newName != "global" {
-            // "global" is the global folder, not a folder an app selects
+        if isRoot && newName != "global" && newName.caseInsensitiveCompare(LCAddOn.folderName) != .orderedSame {
+            // "global" is the global folder and "UIAddOns" holds the
+            // add-ons loaded into Ncontainer itself; neither is a
+            // folder an app selects.
             sharedModel.tweakFolderNames.append(newName)
         }
     }
@@ -422,7 +424,6 @@ struct LCTweakFolderView : View {
     func startInstallTweak(_ urls: [URL]) async {
         do {
             let fm = FileManager()
-            // we will sign later before app launch
             
             for fileUrl in urls {
                 // handle deb file
@@ -431,7 +432,7 @@ struct LCTweakFolderView : View {
                 }
                 let toPath = self.baseUrl.appendingPathComponent(fileUrl.lastPathComponent)
                 try fm.moveItem(at: fileUrl, to: toPath)
-                LCParseMachO((toPath.path as NSString).utf8String, false) { path, header, _, _ in
+                LCParseMachO((toPath.path as NSString).utf8String, false) { path, header, _, _, _ in
                     LCPatchAddRPath(path, header);
                 }
 

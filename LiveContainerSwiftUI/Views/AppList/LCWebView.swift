@@ -318,7 +318,7 @@ class WebViewDelegate : NSObject,WKNavigationDelegate {
     }
     
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        self.pageTitle.wrappedValue = webView.title!
+        self.pageTitle.wrappedValue = webView.title ?? ""
     }
     
     

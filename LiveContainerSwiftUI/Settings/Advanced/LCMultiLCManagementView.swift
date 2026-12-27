@@ -157,7 +157,7 @@ struct LCMultiLCManagementView: View {
     // MARK: Actions
 
     private func askToInstall(_ name: String) {
-        guard LCUtils.isAppGroupAltStoreLike() else {
+        guard LCSharedUtils.hasAppGroup() else {
             errorInfo = "lc.settings.unsupportedInstallMethod".loc
             showError = true
             return

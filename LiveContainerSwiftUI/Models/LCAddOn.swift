@@ -1,0 +1,55 @@
+import Foundation
+
+/// A UI add-on, as official LiveContainer keeps them: a dylib or
+/// framework in `Tweaks/UIAddOns`, loaded into Ncontainer itself at
+/// launch (see LCBootstrap) and registering itself through
+/// `LCUITweakHelper`. A `.disabled` suffix turns one off, the same
+/// convention as tweaks. There is no built-in add-on here: Sources
+/// is part of Ncontainer, not an add-on.
+final class LCAddOn {
+    static let folderName = "UIAddOns"
+
+    let name: String
+    let title: String
+    let fileURL: URL
+
+    private init(name: String, fileURL: URL) {
+        self.name = name
+        self.title = name
+        self.fileURL = fileURL
+    }
+
+    var identifier: String { "external." + name }
+
+    var isEnabled: Bool {
+        !fileURL.lastPathComponent.hasSuffix(LCTweakItem.disabledSuffix)
+    }
+
+    func setEnabled(_ enabled: Bool) throws {
+        guard enabled != isEnabled else { return }
+        let newName = enabled ? name : name + LCTweakItem.disabledSuffix
+        let destination = fileURL.deletingLastPathComponent().appendingPathComponent(newName)
+        try FileManager.default.moveItem(at: fileURL, to: destination)
+    }
+
+    static func externalAddOns() throws -> [LCAddOn] {
+        let fm = FileManager.default
+        let root = LCPath.tweakPath.appendingPathComponent(folderName, isDirectory: true)
+        for directory in [LCPath.tweakPath, root] {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            guard try fm.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
+                return []
+            }
+        }
+
+        let items = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.fileResourceTypeKey], options: .skipsHiddenFiles)
+        return items.compactMap { url -> LCAddOn? in
+            let name = url.lastPathComponent.hasSuffix(LCTweakItem.disabledSuffix)
+                ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
+            let type = try? url.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType
+            guard (name.hasSuffix(".dylib") && type == .regular) ||
+                  (name.hasSuffix(".framework") && type == .directory) else { return nil }
+            return LCAddOn(name: name, fileURL: url)
+        }.sorted { $0.name < $1.name }
+    }
+}

@@ -428,8 +428,10 @@ struct LCDataManagementView : View {
             var movedTweakFolderCount = 0
             let sharedTweakFolders = try fm.contentsOfDirectory(atPath: LCPath.lcGroupTweakPath.path)
             for tweakFolderInUse in sharedTweakFolders {
-                if tweakFoldersInUse.contains(tweakFolderInUse) || tweakFolderInUse == "TweakLoader.dylib" || tweakFolderInUse == "global" {
-                    // "global" holds the shared apps' global tweaks
+                if tweakFoldersInUse.contains(tweakFolderInUse) || tweakFolderInUse == "TweakLoader.dylib" || tweakFolderInUse == "global" || tweakFolderInUse == LCAddOn.folderName {
+                    // "global" holds the shared apps' global tweaks and
+                    // "UIAddOns" the add-ons loaded into Ncontainer
+                    // itself; neither is a dangling per-app folder.
                     continue
                 }
                 let movedTweakURL = LCPath.tweakPath.appendingPathComponent(tweakFolderInUse)
