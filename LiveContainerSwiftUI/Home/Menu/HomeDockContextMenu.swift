@@ -77,7 +77,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
 
     final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
         weak var anchorView: AnchorView?
-        private var item: HomeItem = .blank
+        private var item: HomeItem = .blank("")
         private var app: LCAppModel?
         private var metrics: HomeMetrics?
         private var darkModeIcon = false
