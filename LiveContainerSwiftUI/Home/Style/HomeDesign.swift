@@ -523,10 +523,8 @@ enum HomeDesign {
     /// still makes the page give way and an icon can be dropped between two.
     static let mergeHoldZone = 0.58
     /// How long a dragged icon hovers over another before they'd make or fill
-    /// a folder, and how much longer over a folder before the folder opens to
-    /// take it at a place of its choosing.
+    /// a folder.
     static let mergeDelay = Duration.milliseconds(320)
-    static let folderHoverOpenDelay = Duration.milliseconds(650)
     /// The glass a new folder would be, growing behind the icon it would
     /// hold, and how small that icon gets inside it.
     static let mergeTileScale = 1.25

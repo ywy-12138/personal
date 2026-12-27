@@ -116,11 +116,6 @@
     // again; no delayed refresh.
 }
 
-+ (BOOL)hasSplitPairInHostView:(UIView *)hostView {
-    return [self windowInSnapSlot:1 hostView:hostView excluding:nil] != nil
-        && [self windowInSnapSlot:2 hostView:hostView excluding:nil] != nil;
-}
-
 /// The ratio kept so both halves get at least the least room a
 /// half gets along the split.
 + (CGFloat)clampedSplitRatio:(CGFloat)ratio length:(CGFloat)length {

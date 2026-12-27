@@ -360,7 +360,6 @@ class AppInfoProvider {
         /// How an app's icon comes into the dock and goes out of it, and how
         /// long that takes, after which the dock's frame catches up.
         static let appsAnimation = Animation.spring(response: 0.35, dampingFraction: 0.85)
-        static let appsAnimationDuration: TimeInterval = 0.35
         /// How far a drag, or a throw, toward the dock's edge has to go to
         /// tuck it.
         static let tuckDragDistance: CGFloat = 30.0

@@ -41,10 +41,6 @@ static PiPManager* sharedInstance = nil;
     return self.pipController.isPictureInPictureActive && self.displayingVC == vc;
 }
 
-- (BOOL)isPiPWithDecoratedVC:(UIViewController*)vc {
-    return self.pipController.isPictureInPictureActive && self.displayingDecoratedVC == vc;
-}
-
 - (instancetype)init {
     NSError* error = nil;
     [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&error];

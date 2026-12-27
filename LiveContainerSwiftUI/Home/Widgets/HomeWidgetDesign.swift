@@ -82,8 +82,6 @@ struct HomeWidgetRim: View {
 /// own. Sizes are in points for the iPhone 17 Pro's 164.33 point small
 /// widgets; a widget scales them with its size.
 enum HomeWidgetDesign {
-    /// The side of the small widget the sizes are measured for.
-    static let referenceSide = 164.33
     /// The side iPadOS lays a small widget out at before making it the size
     /// of its places: the iPad's widgets show the same text as an iPhone's
     /// about 0.92 times as big, measured with the large Reminders widget on
@@ -98,8 +96,6 @@ enum HomeWidgetDesign {
             : .white
     })
 
-    /// The space between a widget's edges and what it shows.
-    static let contentInset = 18.0
 
     /// The gray bars News draws where stories go while it has none.
     static let placeholder = Color(uiColor: UIColor { traits in

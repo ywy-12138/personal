@@ -111,23 +111,6 @@ final class LCWindowSnapManager {
         }
     }
 
-    /// An already-running app was brought forward while a split half
-    /// was requested for it: its window moves into that half. The
-    /// second app arriving ends the wait.
-    func claimPendingSplitSlot(forDataUUID dataUUID: String) {
-        guard let slot = pendingSlot else { return }
-        pendingSlot = nil
-        MultitaskManager.cancelPendingSplitSlot()
-        if let window = window(forDataUUID: dataUUID) {
-            window.snap(toSlot: slot.rawValue, showPicker: false)
-        }
-        if slot == .second {
-            isAwaitingSecondPhoneSplitApp = false
-            firstPhoneSplitDataUUID = nil
-            postDidChange()
-        }
-    }
-
     /// The second app opened as a new window: the wait is over. The
     /// desktop calls this once the pick has opened.
     func secondPhoneSplitAppDidOpen() {

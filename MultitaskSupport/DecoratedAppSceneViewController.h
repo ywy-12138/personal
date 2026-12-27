@@ -87,9 +87,6 @@ API_AVAILABLE(ios(16.0))
 /// starts), and the gap between the halves where the divider sits.
 @property(class, nonatomic, readonly) CGFloat splitRatio;
 @property(class, nonatomic, readonly) CGFloat splitGap;
-/// Whether a visible window fills each half of `hostView`, so the
-/// divider and the black backdrop behind the pair show.
-+ (BOOL)hasSplitPairInHostView:(UIView *)hostView;
 /// Moves the split to `ratio` (clamped so neither half gets too
 /// small), resizing both snapped windows with it. With
 /// `updateInsets`, the guests are told their new safe areas too —

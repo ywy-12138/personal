@@ -65,11 +65,6 @@ final class PendingInstallQueue {
         items.filter { $0.state == .installed }.map(\.name)
     }
 
-    /// How many apps were installed, which goes up by one with each.
-    var installedCount: Int {
-        items.count(where: { $0.state == .installed })
-    }
-
     // MARK: Receiving
 
     /// Takes the IPA an install link points at: a web address, which starts
@@ -145,25 +140,10 @@ final class PendingInstallQueue {
 
     // MARK: Holding
 
-    /// Makes installs wait, and keeps failures for the list. Apps that
-    /// finished coming in aren't listed again.
-    func holdForOnboarding() {
-        holdsInstalls = true
-        reportsFailures = false
-        items.removeAll { $0.state.isFinished }
-    }
-
     /// Lets the apps install.
     func startInstalling() {
         holdsInstalls = false
         installNext()
-    }
-
-    /// Lets the apps still coming in carry on, with failures shown as
-    /// alerts from now on.
-    func onboardingDidClose() {
-        reportsFailures = true
-        startInstalling()
     }
 
     // MARK: Downloading
