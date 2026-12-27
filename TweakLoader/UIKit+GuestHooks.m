@@ -560,8 +560,23 @@ void handleLiveContainerLaunch(NSString* bundleName, NSString* containerFolderNa
             if([runningLC hasSuffix:@"liveprocess"]) {
                 runningLC = runningLC.stringByDeletingPathExtension;
             }
-            NSString* urlStr = [NSString stringWithFormat:@"%@://livecontainer-launch?bundle-name=%@&container-folder-name=%@", runningLC, bundleName, containerFolderName];
-            [UIApplication.sharedApplication openURL:[NSURL URLWithString:urlStr] options:@{} completionHandler:nil];
+            // The link goes to that LiveContainer as it arrived, only under
+            // its scheme, so what it asks for beyond the app and container
+            // -- opening with JIT (jit=true), a URL for the app to open --
+            // is still asked for there.
+            NSURLComponents* forwarded = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+            forwarded.scheme = runningLC;
+            BOOL namesContainer = NO;
+            for (NSURLQueryItem* queryItem in forwarded.queryItems) {
+                if ([queryItem.name isEqualToString:@"container-folder-name"]) {
+                    namesContainer = YES;
+                }
+            }
+            if (!namesContainer && containerFolderName) {
+                forwarded.queryItems = [forwarded.queryItems ?: @[] arrayByAddingObject:
+                    [NSURLQueryItem queryItemWithName:@"container-folder-name" value:containerFolderName]];
+            }
+            [UIApplication.sharedApplication openURL:forwarded.URL options:@{} completionHandler:nil];
             return;
         }
         

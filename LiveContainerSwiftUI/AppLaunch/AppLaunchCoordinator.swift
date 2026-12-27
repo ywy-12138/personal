@@ -1091,7 +1091,7 @@ extension AppLaunchCoordinator: LCAppModelDelegate {
                     errorMessage = "StosDebug is not found. Please install it first and switch it to shared app."
                     return
                 }
-                if let url = URL(string: "stosdebug://enableJIT?bundleId=\(bundleIdentifier)&appName=\(appName)&pid=\(pid)&relaunchApp=false& forcePID=true\(encoded)") {
+                if let url = URL(string: "stosdebug://enableJIT?bundleId=\(bundleIdentifier)&appName=\(appName)&pid=\(pid)&relaunchApp=false&forcePID=true\(encoded)") {
                     Task { await openWebView(urlString: url.absoluteString) }
                 }
             } else if let url = URL(string: "stosdebug://enableJIT?bundleId=\(bundleIdentifier)&appName=\(appName)&pid=\(pid)&forcePID=true\(encoded)") {

@@ -50,7 +50,7 @@ and so on). The app groups are the AltStore/SideStore ones
 (`group.com.rileytestut.AltStore`, `group.com.SideStore.SideStore`) for every
 build; installers append the team. LiveContainer picks between them in
 `LCSharedUtils.appGroupID`. The 128 keychain groups
-(`<team>.com.kdt.ncontainer.shared` and `.1` to `.127`) stay the same for every
+(`<team>.com.kdt.livecontainer.shared` and `.1` to `.127`) stay the same for every
 build too, as LiveContainer's do. So does the URL scheme, `livecontainer`, unless
 `NC_URL_SCHEME` names another: the app reads its scheme from its own Info.plist
 (`LCSharedUtils.hostAppUrlScheme`) for every link it makes or takes as its own.

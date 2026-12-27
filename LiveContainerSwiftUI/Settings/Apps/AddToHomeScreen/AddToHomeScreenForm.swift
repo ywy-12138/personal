@@ -9,6 +9,9 @@ import SwiftUI
 /// Safari's own Add to Home Screen: the icon and its name at the top, with
 /// what happens after Add under them, then whether the icon opens the app
 /// with JIT and, for an app with several containers, which one it opens in.
+/// Below that, the other way onto the Home Screen, as LiveContainer offers
+/// it: save the icon and copy the launch link, for a shortcut the person
+/// makes in Shortcuts and adds to the Home Screen with the saved icon.
 struct AddToHomeScreenForm: View {
     @ObservedObject var app: LCAppModel
     /// The icon's style, as Ncontainer's Home Screen shows it.
@@ -16,6 +19,14 @@ struct AddToHomeScreenForm: View {
     @Binding var options: AppShortcutOptions
     /// Makes the web clip, as Add does.
     let add: () -> Void
+    /// Saves the icon to a file the person picks, for a shortcut's icon.
+    let saveIcon: () -> Void
+    /// Copies the launch link, for a shortcut's Open URL. Says whether it
+    /// copied, so the button can show that it did.
+    let copyLaunchLink: () -> Bool
+
+    /// Whether the launch link was just copied, as the options now stand.
+    @State private var copiedLaunchLink = false
 
     @Environment(\.dismiss) private var dismiss
 
@@ -40,6 +51,25 @@ struct AddToHomeScreenForm: View {
                         }
                     }
                 }
+
+                Section {
+                    Button(action: saveIcon) {
+                        Label("lc.appBanner.saveAppIcon".loc, systemImage: "square.and.arrow.down")
+                    }
+                    Button(action: copyLink) {
+                        Label(
+                            (copiedLaunchLink ? "lc.common.copied" : "lc.appBanner.copyLaunchUrl").loc,
+                            systemImage: copiedLaunchLink ? "checkmark" : "link"
+                        )
+                    }
+                } header: {
+                    Text("nc.shortcut.viaShortcuts".loc)
+                } footer: {
+                    Text("nc.shortcut.viaShortcutsFooter".loc)
+                }
+            }
+            .onChange(of: options) {
+                copiedLaunchLink = false
             }
             .navigationTitle("lc.appBanner.addToHomeScreen".loc)
             .navigationBarTitleDisplayMode(.inline)
@@ -52,6 +82,10 @@ struct AddToHomeScreenForm: View {
                 }
             }
         }
+    }
+
+    private func copyLink() {
+        copiedLaunchLink = copyLaunchLink()
     }
 
     private func cancel() {

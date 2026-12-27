@@ -348,6 +348,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     NSString* launchBundleId = nil;
     NSString* openUrl = nil;
     NSString* containerFolderName = nil;
+    NSString* jit = nil;
     for (NSURLQueryItem* queryItem in components.queryItems) {
         if ([queryItem.name isEqualToString:@"bundle-name"]) {
             launchBundleId = queryItem.value;
@@ -356,16 +357,11 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
             openUrl = [[NSString alloc] initWithData:decodedData encoding:NSUTF8StringEncoding];
         } else if ([queryItem.name isEqualToString:@"container-folder-name"]) {
             containerFolderName = queryItem.value;
+        } else if ([queryItem.name isEqualToString:@"jit"]) {
+            jit = queryItem.value;
         }
     }
     if(launchBundleId) {
-        if (openUrl) {
-            [lcUserDefaults setObject:openUrl forKey:@"launchAppUrlScheme"];
-        }
-        
-        // Attempt to restart LiveContainer with the selected guest app
-        [lcUserDefaults setObject:launchBundleId forKey:@"selected"];
-        [lcUserDefaults setObject:containerFolderName forKey:@"selectedContainer"];
         bool isSharedApp = false;
         NSBundle *appBundle = [self findBundleWithBundleId:launchBundleId isSharedAppOut:&isSharedApp];
         NSDictionary *appInfo = [NSDictionary dictionaryWithContentsOfFile:
@@ -373,6 +369,44 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
         NSUInteger classicMode = [appInfo[@"classicMode"] boolValue]
             ? [appInfo[@"LCClassicModeCache"][@"defaultClassicMode"] unsignedIntegerValue]
             : 0;
+
+        // The app opens with JIT when it always does, or when the link says
+        // so with jit=true, as an icon Add to Home Screen made can; jit=false
+        // says it doesn't, whatever the app's own setting. This is the same
+        // reading AppLink gives the link when Ncontainer's own screens are
+        // running. Here a guest app is running instead, and restarting
+        // straight into the next app would skip JIT entirely: the tool set
+        // in Settings > Advanced > JIT is asked from the Swift side
+        // (LCAppModel.runApp, through LCUtils.askForJIT), which this process
+        // can't reach. So a launch that needs JIT restarts into Ncontainer's
+        // screens with the link left for them to carry out, the way
+        // setWebPageUrlForNextLaunch leaves a page; HomeRouter picks it up
+        // and the app opens with JIT as Open with JIT does. The one launch
+        // that needs no detour is a TrollStore install without a signing
+        // certificate, where launchToGuestAppWithClassicMode already asks
+        // the Magnifier for JIT on the way.
+        BOOL needsJIT = [appInfo[@"isJITNeeded"] boolValue] || [appInfo[@"is32bit"] boolValue];
+        if ([jit isEqualToString:@"true"]) {
+            needsJIT = YES;
+        } else if ([jit isEqualToString:@"false"]) {
+            needsJIT = NO;
+        }
+        NSString *tsPath = [NSString stringWithFormat:@"%@/../_TrollStore", NSBundle.mainBundle.bundlePath];
+        BOOL magnifierAsksForJIT = !self.certificatePassword && !access(tsPath.UTF8String, F_OK);
+        if (needsJIT && !magnifierAsksForJIT) {
+            [lcUserDefaults setObject:url.absoluteString forKey:@"launchLinkForNextLaunch"];
+            [lcUserDefaults setObject:@"ui" forKey:@"selected"];
+            [lcUserDefaults removeObjectForKey:@"selectedContainer"];
+            return [self launchToGuestAppWithClassicMode:0];
+        }
+
+        if (openUrl) {
+            [lcUserDefaults setObject:openUrl forKey:@"launchAppUrlScheme"];
+        }
+
+        // Attempt to restart LiveContainer with the selected guest app
+        [lcUserDefaults setObject:launchBundleId forKey:@"selected"];
+        [lcUserDefaults setObject:containerFolderName forKey:@"selectedContainer"];
         return [self launchToGuestAppWithClassicMode:classicMode];
     }
     

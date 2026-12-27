@@ -492,6 +492,24 @@
         }
       }
     },
+    "lc.appBanner.copyLaunchUrl": {
+      "comment": "In Add to Home Screen's sheet, copies the link a shortcut opens the app with.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Launch URL"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制启动链接"
+          }
+        }
+      }
+    },
     "lc.appBanner.jitLaunchNow": {
       "extractionState": "manual",
       "localizations": {
@@ -910,6 +928,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "小窗打开"
+          }
+        }
+      }
+    },
+    "lc.appBanner.saveAppIcon": {
+      "comment": "In Add to Home Screen's sheet, saves the icon for a shortcut to use.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save App Icon"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存App图标"
           }
         }
       }
@@ -31257,6 +31293,42 @@
           "stringUnit": {
             "state": "translated",
             "value": "此 App 已开启“始终以 JIT 打开”，因此该图标也会以 JIT 打开它。"
+          }
+        }
+      }
+    },
+    "nc.shortcut.viaShortcuts": {
+      "comment": "Section in Add to Home Screen's sheet for the way through a shortcut in Shortcuts.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Or Use a Shortcut"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "或使用快捷指令"
+          }
+        }
+      }
+    },
+    "nc.shortcut.viaShortcutsFooter": {
+      "comment": "Footer under the shortcut way in Add to Home Screen's sheet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save the icon and copy the launch link, then in Shortcuts make a shortcut that opens the link with Open URL, add it to the Home Screen, and choose the saved icon."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存图标并复制启动链接，然后在“快捷指令”中新建一个用“打开 URL”打开该链接的快捷指令，将其添加到主屏幕，并选择保存的图标。"
           }
         }
       }

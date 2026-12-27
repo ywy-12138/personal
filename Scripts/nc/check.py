@@ -32,7 +32,7 @@ What it checks:
 - Ncontainer's identity: the build's URL scheme (NC_URL_SCHEME, ncontainer by
   default) comes first and no livecontainer scheme is declared or queried, the
   name is Ncontainer (the share extension's too, which the share sheet shows),
-  the keychain groups are <team>.com.kdt.ncontainer.shared and .1 to .127 and
+  the keychain groups are <team>.com.kdt.livecontainer.shared and .1 to .127 and
   the app groups are the AltStore/SideStore ones (installers add the team),
   and no user-facing string (string tables, InfoPlist.strings,
   Info.plist values, the Shortcuts action) says LiveContainer, except the About
@@ -97,7 +97,7 @@ LICENSE_FILE = re.compile(r'fileName:\s*"([^"]+)"')
 # team. The URL scheme is NC_URL_SCHEME (--url-scheme).
 OTHER_QUERIED_SCHEMES = []
 NAME = 'Ncontainer'
-KEYCHAIN_GROUP = 'com.kdt.ncontainer.shared'
+KEYCHAIN_GROUP = 'com.kdt.livecontainer.shared'
 KEYCHAIN_GROUP_COUNT = 128
 APP_GROUPS = ['group.com.SideStore.SideStore', 'group.com.rileytestut.AltStore']
 # The old name, outside URLs and links to LiveContainer's own pages, which may

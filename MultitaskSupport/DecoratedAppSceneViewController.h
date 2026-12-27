@@ -42,17 +42,18 @@ API_AVAILABLE(ios(16.0))
 /// retry behind it, so a path that ends an open without
 /// reporting strands that still. Set before the open; cleared
 /// behind the call; nil takes a standing handler back.
-@property(nonatomic, copy, nullable) void (^lc_onOpenSettled)(BOOL standing, NSString *reason);
+@property(nonatomic, copy, nullable) void (^lc_onOpenSettled)(BOOL standing, NSString * _Nonnull reason);
 /// Reports the open settled, once, to whoever waits on
 /// `lc_onOpenSettled`; nothing where nobody waits. The reason is
 /// logged at the report, so a device log names the exact path
-/// that settled (or failed) a grown card's handoff.
-- (void)lc_reportOpenSettled:(BOOL)standing reason:(NSString *)reason;
+/// that settled (or failed) a grown card's handoff. It is never
+/// nil: every reporting path names itself.
+- (void)lc_reportOpenSettled:(BOOL)standing reason:(NSString * _Nonnull)reason;
 /// The same report, standing read off the glass as it stands
 /// this instant (in a window, unhidden, alpha up): for the open
 /// paths that end by simply showing the window plain, where
 /// standing is a fact to read, not a promise to make.
-- (void)lc_reportOpenStandingOrFailed:(NSString *)reason;
+- (void)lc_reportOpenStandingOrFailed:(NSString * _Nonnull)reason;
 /// Opens a full-screen window through the system's zoom transition, growing
 /// out of `rect`: a snapshot of the window is presented by iOS itself, and the
 /// live window is shown the moment that entrance finishes.

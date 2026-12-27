@@ -83,8 +83,9 @@ final class HomeRouter {
     }
 
     /// Runs when the main window opens: closes it when the main window is
-    /// already open in another one, runs the launch checks, and opens the
-    /// web page an app asked to show on its next launch.
+    /// already open in another one, runs the launch checks, opens the
+    /// web page an app asked to show on its next launch, and carries out a
+    /// launch link a guest app left for this launch.
     ///
     /// On iPad, a window that closes again, or the main window running this a
     /// second time, skips the checks, so what they found doesn't show twice.
@@ -99,6 +100,7 @@ final class HomeRouter {
         checkGetTaskAllow()
         checkPrivateContainerBookmark()
         openWebPageForThisLaunch()
+        openLaunchLinkForThisLaunch()
     }
 
     /// Notes that a window closed. When it was the main window, the next one
@@ -144,5 +146,24 @@ final class HomeRouter {
         }
         UserDefaults.standard.removeObject(forKey: "webPageToOpen")
         Task { await coordinator.openWebView(urlString: webPage) }
+    }
+
+    /// Carries out the launch link a guest app left for this launch, through
+    /// `LCSharedUtils.launchToGuestAppWithURL`: a link that opens its app
+    /// with JIT (`jit=true`, or an app that always opens with JIT) can't be
+    /// carried out from inside another guest app, where restarting straight
+    /// into it would skip asking the JIT tool set in Settings, so that
+    /// process restarted into these screens and left the link here. It goes
+    /// through the coordinator as any launch link does, JIT included.
+    private func openLaunchLinkForThisLaunch() {
+        guard let linkString = UserDefaults.standard.string(forKey: "launchLinkForNextLaunch") else {
+            return
+        }
+        UserDefaults.standard.removeObject(forKey: "launchLinkForNextLaunch")
+        guard let url = URL(string: linkString), let link = AppLink(url: url),
+              case .launch = link else {
+            return
+        }
+        send(link)
     }
 }
