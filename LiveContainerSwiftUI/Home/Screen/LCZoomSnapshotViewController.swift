@@ -397,7 +397,18 @@ final class LCZoomSnapshotViewController: UIViewController {
         // device frames put the picture exactly there. The
         // presentation layers answered the full screen and the
         // card shrank from full size — never asked again.
-        if let rect, rect.width > 8, rect.height > 8 { lastHeldRect = rect }
+        // A nil or degenerate rect clears the note whole: it is
+        // this pause saying it has no geometry, and keeping the
+        // previous pause's rect would start this card from that
+        // pause's side of the screen -- the opposite-side shrink
+        // when the two pauses came from opposite edges. The
+        // centred fallback at the commit is the honest start
+        // then, never a stale one.
+        if let rect, rect.width > 8, rect.height > 8 {
+            lastHeldRect = rect
+        } else {
+            lastHeldRect = nil
+        }
     }
 
     private func edgeInteractionHeld(driverScale: CGFloat, edge: LCEdgeSide?) -> Bool {

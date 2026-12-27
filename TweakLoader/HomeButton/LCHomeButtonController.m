@@ -160,7 +160,7 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
 // confirmation; a locked app still asks for Face ID / the passcode first,
 // as a launch link to it does.
 - (void)switchToApp:(LCSidebarApp *)app {
-    if (self.isLeaving || app.isCurrentApp) {
+    if (!app || self.isLeaving || app.isCurrentApp) {
         return;
     }
     NSLog(@"[LCSidebar] switch requested: %@ locked=%d", app.relativeBundlePath, app.isLocked);
@@ -179,6 +179,10 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
 
 - (void)leaveToApp:(LCSidebarApp *)app {
     NSString *scheme = NSUserDefaults.lcAppUrlScheme;
+    if (scheme.length == 0 || app.relativeBundlePath.length == 0) {
+        NSLog(@"[LCSidebar] no launch scheme or bundle name for %@", app.relativeBundlePath);
+        return;
+    }
     NSURLComponents *components = [[NSURLComponents alloc] init];
     components.scheme = scheme;
     components.host = @"ncontainer-launch";
@@ -194,6 +198,10 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
         NSLog(@"[LCSidebar] couldn't build a launch link for %@", app.relativeBundlePath);
         return;
     }
+    if (![NSClassFromString(@"LCSharedUtils") respondsToSelector:@selector(launchToGuestAppWithURL:)]) {
+        NSLog(@"[LCSidebar] LCSharedUtils can't open a launch link");
+        return;
+    }
     [self leaveWithOpenBlock:^{
         BOOL launched = [NSClassFromString(@"LCSharedUtils") launchToGuestAppWithURL:url];
         NSLog(@"[LCSidebar] launchToGuestAppWithURL %@ -> %d", url, launched);
@@ -201,6 +209,9 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
 }
 
 - (void)authenticateWithCompletion:(void (^)(BOOL success))completion {
+    if (!completion) {
+        return;
+    }
     LAContext *context = [[LAContext alloc] init];
     NSError *error = nil;
     if ([context canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:&error]) {
@@ -208,6 +219,10 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
         [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication
                 localizedReason:reason
                           reply:^(BOOL success, NSError *evaluationError) {
+            // The reply keeps the context alive until the system answers;
+            // a context released while its evaluation is standing can
+            // take the reply (and the switch) with it.
+            (void)context;
             dispatch_async(dispatch_get_main_queue(), ^{
                 completion(success);
             });
@@ -278,8 +293,10 @@ static void LCHomeButtonInit(void) {
         return;
     }
     BOOL showsSidebar = [NSUserDefaults.lcUserDefaults boolForKey:@"LCShowSidebarInApps"];
+    id hideHomeButton = NSUserDefaults.guestAppInfo[@"hideHomeButton"];
     BOOL showsHomeButton = [NSUserDefaults.lcUserDefaults boolForKey:@"LCShowHomeButtonInApps"] &&
-        ![NSUserDefaults.guestAppInfo[@"hideHomeButton"] boolValue];
+        !(([hideHomeButton isKindOfClass:NSNumber.class] ||
+           [hideHomeButton isKindOfClass:NSString.class]) && [hideHomeButton boolValue]);
     if (!showsHomeButton && !showsSidebar) {
         return;
     }

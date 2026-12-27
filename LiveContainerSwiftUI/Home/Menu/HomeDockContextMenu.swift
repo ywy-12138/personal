@@ -18,6 +18,19 @@ import UIKit
 /// HomeIconMenu's, calling the same model methods, so a dock icon
 /// offers exactly what a page icon does; only the anchoring differs,
 /// because only the dock sits against the safe area's edge.
+///
+/// The interaction itself belongs to the view SwiftUI puts the
+/// anchors in -- one interaction for that host, shared by every
+/// dock icon in it, dispatching a press to the anchor whose slot
+/// it landed in. An interaction per icon on that same host left
+/// the icons' long presses competing with each other (and with
+/// the stale interactions of icons already gone, which nothing
+/// removed), so no dock menu opened at all; the page icons were
+/// unaffected because SwiftUI owns their interaction. The slot
+/// a press is tested against, and the preview's center, are the
+/// anchor's bounds converted into the host's coordinates: the
+/// cell is placed by offset, so the anchor's own frame does not
+/// say where on screen the slot stands.
 struct HomeDockMenuAnchor: UIViewRepresentable {
     let item: HomeItem
     let app: LCAppModel?
@@ -43,39 +56,139 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         context.coordinator.configure(item: item, app: app, metrics: metrics,
                                       darkModeIcon: darkModeIcon, isRecent: isRecent,
                                       model: model)
-        view.attachInteractionIfNeeded()
+        view.registerWithHost()
+    }
+
+    static func dismantleUIView(_ uiView: AnchorView, coordinator: Coordinator) {
+        uiView.unregisterFromHost()
     }
 
     /// The clear view filling the dock slot. It takes no touches
-    /// itself; it hangs the context-menu interaction on its
-    /// superview, the cell's container, whose gesture recognizers
-    /// hear touches landing on the icon inside it, and it marks
-    /// where the slot stands for the preview's anchor.
+    /// itself; it registers with the shared interaction on its
+    /// superview -- the host SwiftUI puts it in, whose gesture
+    /// recognizers hear touches landing on the icon -- and it
+    /// marks where the slot stands for the preview's anchor.
+    /// Leaving that host, or being dismantled, unregisters it,
+    /// so a gone icon leaves no interaction behind.
     final class AnchorView: UIView {
         weak var coordinator: Coordinator?
-        private var interaction: UIContextMenuInteraction?
-        private weak var host: UIView?
+        private var host: DockMenuHost?
+
+        override func willMove(toSuperview newSuperview: UIView?) {
+            super.willMove(toSuperview: newSuperview)
+            if newSuperview !== superview {
+                unregisterFromHost()
+            }
+        }
 
         override func didMoveToSuperview() {
             super.didMoveToSuperview()
-            attachInteractionIfNeeded()
+            registerWithHost()
         }
 
-        func attachInteractionIfNeeded() {
-            guard let superview, let coordinator else { return }
-            if host === superview, interaction != nil { return }
-            if let interaction, let host {
-                host.removeInteraction(interaction)
-            }
-            let interaction = UIContextMenuInteraction(delegate: coordinator)
-            superview.addInteraction(interaction)
-            self.interaction = interaction
-            host = superview
-            coordinator.anchorView = self
+        deinit {
+            host?.unregister(self)
+        }
+
+        func registerWithHost() {
+            guard let superview else { return }
+            coordinator?.anchorView = self
+            if let host, host.view === superview { return }
+            unregisterFromHost()
+            host = DockMenuHost.register(self, in: superview)
+        }
+
+        func unregisterFromHost() {
+            host?.unregister(self)
+            host = nil
         }
     }
 
-    final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
+    /// The one context-menu interaction on a host view, and the
+    /// dock anchors registered in that host. A press is handed
+    /// to the anchor whose slot it landed in; a press anywhere
+    /// else in the host is no dock icon's and opens nothing.
+    /// The last anchor leaving takes the interaction with it.
+    final class DockMenuHost: NSObject, UIContextMenuInteractionDelegate {
+        private static var hosts: [ObjectIdentifier: DockMenuHost] = [:]
+
+        private let key: ObjectIdentifier
+        private(set) weak var view: UIView?
+        private var interaction: UIContextMenuInteraction?
+        private var anchors: [WeakAnchor] = []
+        /// The icon whose menu is opening or open, kept until it
+        /// ends so its preview and actions stay alive with it.
+        private var active: Coordinator?
+
+        private struct WeakAnchor {
+            weak var anchor: AnchorView?
+        }
+
+        private init(view: UIView) {
+            key = ObjectIdentifier(view)
+            self.view = view
+            super.init()
+            let interaction = UIContextMenuInteraction(delegate: self)
+            view.addInteraction(interaction)
+            self.interaction = interaction
+        }
+
+        static func register(_ anchor: AnchorView, in view: UIView) -> DockMenuHost {
+            let key = ObjectIdentifier(view)
+            let host = hosts[key] ?? DockMenuHost(view: view)
+            hosts[key] = host
+            host.anchors.removeAll { $0.anchor == nil || $0.anchor === anchor }
+            host.anchors.append(WeakAnchor(anchor: anchor))
+            return host
+        }
+
+        func unregister(_ anchor: AnchorView) {
+            anchors.removeAll { $0.anchor == nil || $0.anchor === anchor }
+            guard anchors.isEmpty else { return }
+            if let interaction {
+                view?.removeInteraction(interaction)
+            }
+            interaction = nil
+            Self.hosts[key] = nil
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configurationForMenuAtLocation location: CGPoint
+        ) -> UIContextMenuConfiguration? {
+            guard let view = interaction.view else { return nil }
+            anchors.removeAll { $0.anchor == nil }
+            active = anchors.lazy
+                .compactMap { $0.anchor?.coordinator }
+                .first { $0.canOpen(at: location, in: view) }
+            return active?.makeConfiguration()
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
+        ) -> UITargetedPreview? {
+            interaction.view.flatMap { active?.targetedPreview(in: $0) }
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration
+        ) -> UITargetedPreview? {
+            interaction.view.flatMap { active?.targetedPreview(in: $0) }
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            willEndFor configuration: UIContextMenuConfiguration,
+            animator: UIContextMenuInteractionAnimating?
+        ) {
+            active?.menuWillEnd(animator: animator)
+            active = nil
+        }
+    }
+
+    final class Coordinator: NSObject {
         weak var anchorView: AnchorView?
         private var item: HomeItem = .blank("")
         private var app: LCAppModel?
@@ -97,58 +210,40 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             self.model = model
         }
 
-        func contextMenuInteraction(
-            _ interaction: UIContextMenuInteraction,
-            configurationForMenuAtLocation location: CGPoint
-        ) -> UIContextMenuConfiguration? {
-            guard let model, let anchorView, let host = anchorView.superview else { return nil }
-            // The interaction hangs on the cell's container, which
-            // can reach past the slot; only a press on the icon
-            // itself opens its menu.
-            guard anchorView.frame.contains(location) else { return nil }
-            _ = host
-            // In edit mode a long press picks the icon up instead,
-            // as the page icons' empty menu leaves it to their drag.
-            guard !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions else {
-                return nil
+        /// Whether a press at `location` in the host is this
+        /// icon's menu opening: on its slot -- the anchor's
+        /// bounds converted into the host's coordinates, since
+        /// the cell's offset placement is not in the anchor's
+        /// frame -- with the dock itself showing. In edit mode
+        /// a long press picks the icon up instead, as the page
+        /// icons' empty menu leaves it to their drag.
+        func canOpen(at location: CGPoint, in host: UIView) -> Bool {
+            guard let model, let anchorView, !item.isBlank else { return false }
+            guard anchorView.convert(anchorView.bounds, to: host).contains(location) else {
+                return false
             }
-            guard !item.isBlank else { return nil }
-            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            guard !model.isFolderShown, !model.isSearching else { return false }
+            return !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions
+        }
+
+        func makeConfiguration() -> UIContextMenuConfiguration {
+            UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
                 self?.makeMenu()
             }
         }
 
-        func contextMenuInteraction(
-            _ interaction: UIContextMenuInteraction,
-            previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
-        ) -> UITargetedPreview? {
-            targetedPreview()
-        }
-
-        func contextMenuInteraction(
-            _ interaction: UIContextMenuInteraction,
-            previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration
-        ) -> UITargetedPreview? {
-            targetedPreview()
-        }
-
-        func contextMenuInteraction(
-            _ interaction: UIContextMenuInteraction,
-            willEndFor configuration: UIContextMenuConfiguration,
-            animator: UIContextMenuInteractionAnimating?
-        ) {
+        func menuWillEnd(animator: UIContextMenuInteractionAnimating?) {
             animator?.addCompletion { [weak self] in
                 self?.previewController = nil
             }
         }
 
         /// The icon as the system lifts it, anchored at the slot's
-        /// center in the cell's container, so the menu grows from
-        /// where the icon stands instead of where the safe area
-        /// would clamp it.
-        private func targetedPreview() -> UITargetedPreview? {
-            guard let model, let metrics, let anchorView,
-                  let host = anchorView.superview else { return nil }
+        /// center in the host, so the menu grows from where the
+        /// icon stands instead of where the safe area would
+        /// clamp it.
+        func targetedPreview(in host: UIView) -> UITargetedPreview? {
+            guard let model, let metrics, let anchorView else { return nil }
             let size = metrics.iconSize
             let content = HomeIconContent(item: item, app: app, metrics: metrics,
                                           showsLabel: false, darkModeIcon: darkModeIcon,
@@ -164,7 +259,8 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             parameters.visiblePath = UIBezierPath(
                 roundedRect: CGRect(x: 0, y: 0, width: size, height: size),
                 cornerRadius: metrics.iconCornerRadius)
-            let center = CGPoint(x: anchorView.frame.midX, y: anchorView.frame.midY)
+            let center = anchorView.convert(
+                CGPoint(x: anchorView.bounds.midX, y: anchorView.bounds.midY), to: host)
             let target = UIPreviewTarget(container: host, center: center)
             return UITargetedPreview(view: controller.view, parameters: parameters, target: target)
         }
@@ -190,7 +286,8 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
                 children.append(action("nc.home.renameFolder".loc, "pencil") {
                     model.renameFolderFromMenu(id)
                 })
-                children.append(action("nc.home.dissolveFolder".loc, "rectangle.split.2x2") {
+                children.append(action("nc.home.dissolveFolder".loc, "rectangle.split.2x2",
+                                       attributes: .destructive) {
                     model.requestRemoval(of: self.item)
                 })
                 children.append(editHomeScreenAction(model: model))

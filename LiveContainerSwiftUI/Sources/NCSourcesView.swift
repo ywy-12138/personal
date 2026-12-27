@@ -85,12 +85,17 @@ final class SourcesNavigationStore {
     /// push the transition could strip of its animation.
     @ObservationIgnored private var isArriving = false
     @ObservationIgnored private var queuedPath: [NCSourcesRoute]?
-    /// Settings' replay and push-busy terms, for this screen:
-    /// one scheduled replay per queued detail, and when a push
+    /// Settings' push-busy terms, for this screen: when a push
     /// last really ran, so the card picture never lands inside
     /// a slide.
-    @ObservationIgnored private var replayScheduled = false
     @ObservationIgnored private var lastPushAt: Date?
+
+    /// Settings' logical-push answer, for this screen: the
+    /// edge driver reads where Sources logically stands --
+    /// queued detail included -- never the UIKit mirror's
+    /// depth alone, which still reads root while a queued or
+    /// just-replayed push is standing itself up.
+    var hasLogicalPush: Bool { !path.isEmpty || queuedPath != nil }
 
     var isPushBusy: Bool {
         queuedPath != nil
@@ -106,18 +111,16 @@ final class SourcesNavigationStore {
     /// the hand backs out of the detail, edge swipe included.
     func setPath(_ newPath: [NCSourcesRoute]) {
         guard newPath != path else { return }
-        // Deeper, and either unsettled or inside the first
-        // arrival's not-ready beat (Settings' queue, same
-        // terms -- this screen's direct path write still
-        // flashing on device is what proved the settling
-        // signal alone too early).
-        let hold = HomeBuiltInScreenKeepAlive.pushHoldRemaining(id: "sources")
-        if newPath.count > path.count, (isFrozen && isArriving) || (!isFrozen && hold > 0) {
+        // Deeper, and the cover has not settled (Settings'
+        // queue, same terms): queued whole until the cover is
+        // verifiably at rest, and no timed hold past that --
+        // readiness is the settling's actual-rest answer, not
+        // a clock (see SettingsNavigationStore.setPath).
+        if newPath.count > path.count, isFrozen && isArriving {
             queuedPath = newPath
-            LCNavLog("[LCNav] sources push QUEUED at=+%.2fs frozen=%@ hold=%.2fs depth=%d",
+            LCNavLog("[LCNav] sources push QUEUED at=+%.2fs frozen=yes depth=%d",
                      HomeBuiltInScreenKeepAlive.secondsSinceArrivalStart(id: "sources"),
-                     isFrozen ? "yes" : "no", hold, newPath.count)
-            if !isFrozen { scheduleQueuedReplay(after: hold) }
+                     newPath.count)
             return
         }
         guard !isFrozen else {
@@ -182,28 +185,10 @@ final class SourcesNavigationStore {
         queuedPath = nil
         LCNavLog("[LCNav] sources place live again at %@ queued=%@",
                  describedPlace, queued != nil ? "yes" : "no")
-        if let queued { setPath(queued) }
-    }
-
-    /// The queued detail's one replay (Settings' own, same
-    /// terms): re-asked at the due instant, dropped whole if
-    /// the cover left first, bounded by the keepalive's cap.
-    private func scheduleQueuedReplay(after delay: TimeInterval) {
-        guard !replayScheduled else { return }
-        replayScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.01) { [weak self] in
-            guard let self else { return }
-            self.replayScheduled = false
-            guard !self.isFrozen, let queued = self.queuedPath else { return }
-            let hold = HomeBuiltInScreenKeepAlive.pushHoldRemaining(id: "sources")
-            if hold > 0 {
-                self.scheduleQueuedReplay(after: hold)
-                return
-            }
-            self.queuedPath = nil
+        if let queued {
             LCNavLog("[LCNav] sources queued push REPLAYED at=+%.2fs",
                      HomeBuiltInScreenKeepAlive.secondsSinceArrivalStart(id: "sources"))
-            self.setPath(queued)
+            setPath(queued)
         }
     }
 

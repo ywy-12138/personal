@@ -700,8 +700,35 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
 }
 
+/// A small window's own bounds need not change when the host
+/// turns, so its layout may never run for the rotation that
+/// should stand its capsule down (or bring it back). The trait
+/// change reaches every controller in the hierarchy either way;
+/// the same flip check as layout's, so whichever arrives first
+/// applies it and the other finds nothing to do.
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (self.lightsView
+        && [self lc_lightsSuppressedForLandscape]
+            != self.lc_lightsLandscapeSuppressedApplied) {
+        [self updateLightsVisibility];
+    }
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    // Rotation is a layout pass with a new orientation standing:
+    // the capsule's landscape suppression (hidden and not
+    // answering in landscape, back closed in portrait) is
+    // re-applied on the flip alone, never on every pass. A
+    // window off stage lays out on its return, and the state
+    // transitions already re-apply visibility there, so no
+    // orientation observer stands resident for this.
+    if (self.lightsView
+        && [self lc_lightsSuppressedForLandscape]
+            != self.lc_lightsLandscapeSuppressedApplied) {
+        [self updateLightsVisibility];
+    }
     // The capsule's place depends on the safe area and on whether
     // the window reaches the top of the screen, both of which
     // rotation changes.

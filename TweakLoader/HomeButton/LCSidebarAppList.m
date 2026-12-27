@@ -1,5 +1,6 @@
 #import "LCSidebarAppList.h"
 #import "../../LiveContainer/utils.h"
+@import ImageIO;
 #include <stdlib.h>
 
 @interface LCSidebarApp ()
@@ -16,6 +17,37 @@
 
 @implementation LCSidebarApp
 @end
+
+// One plist file as a dictionary, or nil when it isn't there, can't be
+// read, or doesn't hold a dictionary. Read through
+// NSPropertyListSerialization rather than NSDictionary's
+// dictionaryWithContentsOfFile:, whose failure is silent and whose result
+// still has to be type-checked value by value: the folders read here hold
+// every app ever installed, including half-installed and hand-edited ones,
+// and one bad entry must cost that entry, not the process showing the
+// sidebar over a running app.
+static NSDictionary *LCSidebarPlistDictionary(NSString *path) {
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data) {
+        return nil;
+    }
+    id plist = [NSPropertyListSerialization propertyListWithData:data
+                                                           options:NSPropertyListImmutable
+                                                            format:NULL
+                                                             error:NULL];
+    return [plist isKindOfClass:NSDictionary.class] ? plist : nil;
+}
+
+// A plist value as a BOOL, only from the types a plist writes for one.
+// Anything else (a stray array or dictionary in a hand-edited
+// LCAppInfo.plist) reads as NO instead of being sent boolValue, which it
+// doesn't answer.
+static BOOL LCSidebarBoolValue(id value) {
+    if ([value isKindOfClass:NSNumber.class] || [value isKindOfClass:NSString.class]) {
+        return [value boolValue];
+    }
+    return NO;
+}
 
 // The icon file an app bundle names for itself, largest first, for an app
 // the host has not drawn an LCAppIcon for yet (installed and never shown on
@@ -60,19 +92,47 @@ static NSString *LCSidebarBundleIconPath(NSString *bundlePath, NSDictionary *inf
     return nil;
 }
 
+// One icon file decoded at the size the strip draws it, through ImageIO's
+// thumbnail path. The strip shows every installed app at once, so decoding
+// each icon at its full size (a bundle icon can be 1024 points) on the
+// load queue is a memory spike inside a running app for pixels that are
+// never shown; a file ImageIO can't decode gives nil and the row falls
+// back to the name's first letter.
+static UIImage *LCSidebarIconAtPath(NSString *path) {
+    CGImageSourceRef source = CGImageSourceCreateWithURL(
+        (__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+    if (!source) {
+        return nil;
+    }
+    NSDictionary *options = @{
+        (NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (NSString *)kCGImageSourceThumbnailMaxPixelSize: @192,
+        (NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+    };
+    CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0,
+                                                           (__bridge CFDictionaryRef)options);
+    CFRelease(source);
+    if (!image) {
+        return nil;
+    }
+    UIImage *icon = [UIImage imageWithCGImage:image];
+    CGImageRelease(image);
+    return icon;
+}
+
 static UIImage *LCSidebarIcon(NSString *bundlePath, NSDictionary *infoPlist, BOOL dark) {
     // The host's own drawn icon first, in the appearance the app is shown
     // in, then the other one, then whatever the bundle carries.
     NSArray<NSString *> *drawn = dark ? @[@"LCAppIconDark.png", @"LCAppIconLight.png"]
                                       : @[@"LCAppIconLight.png", @"LCAppIconDark.png"];
     for (NSString *name in drawn) {
-        UIImage *icon = [UIImage imageWithContentsOfFile:[bundlePath stringByAppendingPathComponent:name]];
+        UIImage *icon = LCSidebarIconAtPath([bundlePath stringByAppendingPathComponent:name]);
         if (icon) {
             return icon;
         }
     }
     NSString *path = LCSidebarBundleIconPath(bundlePath, infoPlist);
-    return path ? [UIImage imageWithContentsOfFile:path] : nil;
+    return path ? LCSidebarIconAtPath(path) : nil;
 }
 
 // The apps in one Applications folder, by folder name. `dark` picks the
@@ -82,21 +142,24 @@ static void LCSidebarReadFolder(NSString *applicationsPath, BOOL dark,
     NSArray<NSString *> *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:applicationsPath error:nil];
     NSString *currentPath = NSBundle.mainBundle.bundlePath.lastPathComponent;
     for (NSString *entry in entries) {
-        if (![entry.pathExtension isEqualToString:@"app"] || appsByPath[entry]) {
+        if (![entry isKindOfClass:NSString.class] ||
+            ![entry.pathExtension isEqualToString:@"app"] || appsByPath[entry]) {
             continue;
         }
         NSString *bundlePath = [applicationsPath stringByAppendingPathComponent:entry];
-        NSDictionary *infoPlist = [NSDictionary dictionaryWithContentsOfFile:
-            [bundlePath stringByAppendingPathComponent:@"Info.plist"]];
-        if (![infoPlist isKindOfClass:NSDictionary.class]) {
+        BOOL isDirectory = NO;
+        if (![NSFileManager.defaultManager fileExistsAtPath:bundlePath isDirectory:&isDirectory] ||
+            !isDirectory) {
             continue;
         }
-        NSDictionary *appInfo = [NSDictionary dictionaryWithContentsOfFile:
-            [bundlePath stringByAppendingPathComponent:@"LCAppInfo.plist"]];
-        if (![appInfo isKindOfClass:NSDictionary.class]) {
-            appInfo = @{};
+        NSDictionary *infoPlist = LCSidebarPlistDictionary(
+            [bundlePath stringByAppendingPathComponent:@"Info.plist"]);
+        if (!infoPlist) {
+            continue;
         }
-        if ([appInfo[@"isHidden"] boolValue]) {
+        NSDictionary *appInfo = LCSidebarPlistDictionary(
+            [bundlePath stringByAppendingPathComponent:@"LCAppInfo.plist"]) ?: @{};
+        if (LCSidebarBoolValue(appInfo[@"isHidden"])) {
             continue;
         }
         NSString *name = nil;
@@ -113,10 +176,14 @@ static void LCSidebarReadFolder(NSString *applicationsPath, BOOL dark,
         id container = appInfo[@"LCDataUUID"];
         app.containerFolderName = [container isKindOfClass:NSString.class] && [container length] > 0
             ? container : nil;
-        app.isLocked = [appInfo[@"isLocked"] boolValue];
+        app.isLocked = LCSidebarBoolValue(appInfo[@"isLocked"]);
         app.isCurrentApp = [entry isEqualToString:currentPath];
         id lastLaunched = appInfo[@"lastLaunched"];
-        app.lastLaunched = [lastLaunched isKindOfClass:NSDate.class] ? lastLaunched : nil;
+        if ([lastLaunched isKindOfClass:NSDate.class]) {
+            app.lastLaunched = lastLaunched;
+        } else if ([lastLaunched isKindOfClass:NSNumber.class]) {
+            app.lastLaunched = [NSDate dateWithTimeIntervalSince1970:[lastLaunched doubleValue]];
+        }
         app.icon = LCSidebarIcon(bundlePath, infoPlist, dark);
         appsByPath[entry] = app;
     }
@@ -125,6 +192,10 @@ static void LCSidebarReadFolder(NSString *applicationsPath, BOOL dark,
 @implementation LCSidebarAppList
 
 + (void)loadWithCompletion:(void (^)(NSArray<LCSidebarApp *> *apps))completion {
+    if (!completion) {
+        return;
+    }
+    NSLog(@"[LCSidebar] reading installed apps");
     BOOL dark = UITraitCollection.currentTraitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSMutableDictionary<NSString *, LCSidebarApp *> *appsByPath = [NSMutableDictionary dictionary];

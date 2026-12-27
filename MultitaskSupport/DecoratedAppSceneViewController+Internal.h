@@ -389,6 +389,13 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// first frame.
 @property(nonatomic) NSMutableIndexSet *trafficPressFadeIndexes;
 @property(nonatomic) BOOL lightsExpanded;
+/// The landscape suppression last applied to the capsule by
+/// updateLightsVisibility (see lc_lightsSuppressedForLandscape):
+/// layout compares the host's standing orientation against this
+/// and re-applies visibility only on the flip, so rotation
+/// hides the capsule and turning back restores it without a
+/// visibility pass on every layout.
+@property(nonatomic) BOOL lc_lightsLandscapeSuppressedApplied;
 /// Counts timed collapses/hides, so only the latest one's timer
 /// acts; any interaction with the controls cancels the pending one
 /// by bumping the count.
@@ -653,6 +660,14 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_layoutTrafficLightsAnimated:(BOOL)animated;
 - (void)setLightsExpanded:(BOOL)expanded animated:(BOOL)animated;
 - (void)updateLightsVisibility;
+/// Landscape stands the capsule down whole: not shown, not
+/// answering -- no expand, no dots, no menu, no clock tap, so
+/// no maximize/small-window switch is reachable while the host
+/// is landscape (a guest's video turned it, or the phone did).
+/// Portrait restores it exactly as it stood, closed. The one
+/// predicate every lights door asks; updateLightsVisibility is
+/// the one place that applies it to the glass.
+- (BOOL)lc_lightsSuppressedForLandscape;
 - (void)dismissLights;
 - (void)scheduleLightsAutoDismissAfter:(NSTimeInterval)duration;
 - (void)cancelLightsAutoDismiss;

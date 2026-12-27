@@ -85,6 +85,27 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// was never offered the screen.
     var holdSupported = false
     var diagnosticLabel = "settings"
+    /// A built-in screen logically stands on a pushed page --
+    /// queued push included -- so its left edge is the back
+    /// swipe's, never this driver's. Asked of the store that
+    /// owns where the screen stands, not the UIKit mirror's
+    /// depth: between a row tap inside the arrival and
+    /// SwiftUI standing the page up the mirror still reads
+    /// root (device log: queued push replayed, first push
+    /// +131ms navDepth=1, and a left touch at x=12 was
+    /// claimed, began at scale=0.926 and armed the hold at
+    /// travel=78 -- the whole cover shrinking sideways over
+    /// the push the hand had just asked for). An app's
+    /// settings and a guest keep their own answers whole:
+    /// no store stands for them here.
+    var logicalPushBlocksLeftEdge: Bool {
+        guard !claimsOnlyStrips else { return false }
+        switch diagnosticLabel {
+        case "settings": return SettingsNavigationStore.shared.hasLogicalPush
+        case "sources": return SourcesNavigationStore.shared.hasLogicalPush
+        default: return false
+        }
+    }
     /// The system's pinch targets are on this driver — logged at every
     /// claimed touch and every began, so a device log separates "no
     /// system interaction was ever copied" from "copied, and it did not
@@ -462,6 +483,19 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// pause back. Written in `fireHold`, read only while
     /// `holdArmed` stands, so no exit has to clear it.
     var armedTravel: CGFloat = 0
+    /// Which edge the pause armed on, kept apart from
+    /// `startEdge` for the same reason `armedScale` is kept
+    /// apart from `currentScale`: UIKit may reset this
+    /// recognizer under the finger, and `reset` clears
+    /// `startEdge` before its own fallback commits the pause
+    /// a runloop later. That commit then handed the switcher
+    /// no edge at all, which the switcher read as the left
+    /// edge's rest place -- a right-edge pause's front card
+    /// springing across the screen to the right, shrinking
+    /// toward the opposite side as it entered, only on the
+    /// releases that arrived through the reset. Written in
+    /// `fireHold`, read only while `holdArmed` stands.
+    var armedEdge: LCEdgeSide?
     /// The ordinary release's closing line, named once because
     /// two readers must never drift apart: the release itself,
     /// and the armed pause asking whether the hand that carried
@@ -610,6 +644,12 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             let width = window.bounds.width
             let edgeWidth: CGFloat = 34
             if point.x <= edgeWidth {
+                if logicalPushBlocksLeftEdge {
+                    LCNavLog("[LCNav] driver left edge refused label=%@ x=%.0f: logical push standing (queued or pushed), mirror depth=%d",
+                             diagnosticLabel, point.x,
+                             HomeNativeZoomMirror.navigationDepth(in: window))
+                    return
+                }
                 if HomeNativeZoomMirror.hasPushedNavigation(in: window) { return }
                 // 左缘手指刚落下就再绑一次系统左缘 pan，防止它晚到抢手势。
                 onBindSystemPans?(window)
@@ -800,6 +840,20 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             }
             if let systemPinch, systemPinch.numberOfTouches > 1
                 || systemPinch.state == .began || systemPinch.state == .changed {
+                abandonBeforeDriving()
+                return
+            }
+            // The claim is re-asked where it is made, not only
+            // where the finger landed: a push queued or run
+            // under this still-unbegun touch (the other hand's
+            // row tap, a replay landing) makes the left edge
+            // the back swipe's from that instant, and beginning
+            // the shrink over it is the sideways slide. Right
+            // edge and guest are untouched -- theirs is the
+            // home/multitask edge at every level.
+            if edge == .left, logicalPushBlocksLeftEdge {
+                LCNavLog("[LCNav] driver left claim abandoned label=%@: logical push stood up under the touch",
+                         diagnosticLabel)
                 abandonBeforeDriving()
                 return
             }

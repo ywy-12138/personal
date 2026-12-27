@@ -89,7 +89,7 @@ static UIVisualEffectView *LCSidebarGlass(CGFloat radius) {
 }
 
 - (void)setApps:(NSArray<LCSidebarApp *> *)apps {
-    self.apps = apps;
+    self.apps = apps ?: @[];
     self.builtSize = CGSizeZero;
     [self rebuildItems];
 }
@@ -125,9 +125,9 @@ static UIVisualEffectView *LCSidebarGlass(CGFloat radius) {
         ring.userInteractionEnabled = NO;
         [row addSubview:ring];
     }
-    if (locked) {
-        UIImageView *lock = [[UIImageView alloc] initWithImage:
-            [UIImage systemImageNamed:@"lock.fill"]];
+    UIImage *lockImage = locked ? [UIImage systemImageNamed:@"lock.fill"] : nil;
+    if (lockImage) {
+        UIImageView *lock = [[UIImageView alloc] initWithImage:lockImage];
         lock.tintColor = UIColor.whiteColor;
         lock.frame = CGRectMake(CGRectGetMaxX(icon.frame) - 14, CGRectGetMaxY(icon.frame) - 14, 14, 14);
         lock.layer.shadowColor = UIColor.blackColor.CGColor;
@@ -173,6 +173,7 @@ static UIVisualEffectView *LCSidebarGlass(CGFloat radius) {
     [self.scrollView addSubview:divider];
     y += 6;
 
+    NSUInteger index = 0;
     for (LCSidebarApp *app in self.apps) {
         UIView *icon;
         if (app.icon) {
@@ -185,8 +186,13 @@ static UIVisualEffectView *LCSidebarGlass(CGFloat radius) {
             // No icon anywhere: the name's first letter on a dark tile, as
             // the desktop draws an app whose icon hasn't been drawn yet.
             UILabel *tile = [[UILabel alloc] init];
+            // The first composed character, whole: a name starting with an
+            // emoji or a combining mark cut at one UTF-16 unit is a lone
+            // surrogate, which no label should be handed.
             tile.text = app.displayName.length > 0
-                ? [app.displayName substringToIndex:1].uppercaseString : @"?";
+                ? [app.displayName substringWithRange:
+                      [app.displayName rangeOfComposedCharacterSequenceAtIndex:0]].uppercaseString
+                : @"?";
             tile.font = [UIFont systemFontOfSize:24 weight:UIFontWeightSemibold];
             tile.textColor = UIColor.whiteColor;
             tile.textAlignment = NSTextAlignmentCenter;
@@ -199,7 +205,8 @@ static UIVisualEffectView *LCSidebarGlass(CGFloat radius) {
                                   current:app.isCurrentApp locked:app.isLocked
                                    action:@selector(appTapped:)];
         row.frame = CGRectMake(0, y, LCSidebarStripWidth, LCSidebarRowHeight);
-        row.tag = [self.apps indexOfObject:app];
+        row.tag = (NSInteger)index;
+        index += 1;
         if (app.isCurrentApp) {
             row.accessibilityHint = @"nc.guestTweak.sidebarCurrentApp".loc;
         }
@@ -207,6 +214,7 @@ static UIVisualEffectView *LCSidebarGlass(CGFloat radius) {
         y += LCSidebarRowHeight;
     }
     self.scrollView.contentSize = CGSizeMake(LCSidebarStripWidth, y + 10);
+    NSLog(@"[LCSidebar] strip built with %lu apps", (unsigned long)self.apps.count);
 }
 
 - (void)homeTapped {

@@ -132,36 +132,27 @@ enum HomeBuiltInScreenKeepAlive {
     /// first build eating the animation whole).
     private static var arrivedAt: [String: Date] = [:]
     private static var firstPushLogged: Set<String> = []
-    /// The first arrival after a screen's birth, and when its
-    /// first push may really run. The settling the container
-    /// reports (`viewDidAppear` and the coordinator finished)
-    /// is NOT the stack being ready to animate a push, and the
-    /// device proved it the one way that cannot be argued with
-    /// (2026-12-21, run #79, the queue already standing): a
-    /// Sources card writes the store's path directly, no
-    /// NavigationLink in between, so a tap inside the frozen
-    /// window cannot reach the stack at all -- yet the first
-    /// detail still flashed in. Either the tap landed after
-    /// the unfreeze, or the replay at the settling was itself
-    /// still inside the bad window; both say the same thing,
-    /// that the settling signal fires before a first push can
-    /// animate (the zoom spring's tail and the graph's first
-    /// whole draw outlive the coordinator), and waiting a beat
-    /// by hand was what made it slide. So the wait is the
-    /// screen's, not the hand's: on the first arrival after
-    /// birth only, a deeper path queues until this instant --
-    /// the later of a floor from the arrival's start and a
-    /// beat past the settling -- and until the cover is
-    /// verifiably at rest (no coordinator on any ancestor, no
-    /// layer animation or transform left on the way up),
-    /// capped so a wrapper that never reads as rest can never
-    /// hold a push for good. Later opens, which slide as they
-    /// stand, are never held at all. Dates only, checked when
-    /// a push is asked for and once when a queued one comes
-    /// due: no timer standing, no polling, nothing resident.
+    /// When this arrival started, for the push log. There is
+    /// deliberately no timed first-push hold beside it any
+    /// more: the floor that stood here (arrival +1.05s,
+    /// settling +0.32s, then at-rest re-asked in 50ms beats)
+    /// queued taps made over a cover already standing whole
+    /// and replayed them a beat late (device log: QUEUED
+    /// at=+1.19s frozen=no hold=0.13s), which is the dead
+    /// beat the sideways slide lived in. What the device had
+    /// actually proved (2026-12-21) is that the settling
+    /// SIGNAL -- viewDidAppear plus coordinator finished --
+    /// can fire before the cover is at rest, the zoom
+    /// spring's tail outliving its coordinator. So readiness
+    /// is answered where it is owned: the container's
+    /// settling does not unfreeze (or replay a queued push)
+    /// until `coverAtRest` reads true, bounded by a cap so a
+    /// wrapper that never reads as rest can never hold a
+    /// screen frozen for good. A tap after that pushes at
+    /// once; a tap before it queues in the store and replays
+    /// at the same instant the hand would have seen the
+    /// cover land. No clock stands in for the cover's state.
     private static var arrivalStartedAt: [String: Date] = [:]
-    private static var firstArrivalPending: Set<String> = []
-    private static var pushReadyAt: [String: Date] = [:]
     /// How far down each page was left, by screen id then page
     /// key (see `scrollPages`): the distance from the page's
     /// top, `contentOffset.y + adjustedContentInset.top`, so a
@@ -243,8 +234,6 @@ enum HomeBuiltInScreenKeepAlive {
         made.view.layoutIfNeeded()
         controllers[id] = made
         firstPushLogged.remove(id)
-        firstArrivalPending.insert(id)
-        pushReadyAt[id] = nil
         LCNavLog("[LCNav] keepalive created id=%@ entry=%@ primed=%.0fx%.0f navDepth=%d",
                  id, entry, made.view.frame.width, made.view.frame.height,
                  navigationController(of: made)?.viewControllers.count ?? -1)
@@ -268,8 +257,6 @@ enum HomeBuiltInScreenKeepAlive {
         // (SourcesNavigationStore: the detail, segment, source and
         // search), and goes with its card the same way.
         if id == "sources" { SourcesNavigationStore.shared.reset() }
-        firstArrivalPending.remove(id)
-        pushReadyAt[id] = nil
         arrivalStartedAt[id] = nil
         // The scroll goes with the card too, before the guard
         // for the stores' reason: a screen started over stands
@@ -373,26 +360,6 @@ enum HomeBuiltInScreenKeepAlive {
         arrivalStartedAt[id] = Date()
     }
 
-    /// How long a deeper path must still queue before the stack
-    /// can animate it: nothing, on every arrival but the first
-    /// after birth and once that one's instant has passed with
-    /// the cover at rest (see `pushReadyAt`). Asked only when a
-    /// push is written or a queued one comes due.
-    static func pushHoldRemaining(id: String) -> TimeInterval {
-        guard let ready = pushReadyAt[id] else { return 0 }
-        let now = Date()
-        if now < ready { return ready.timeIntervalSince(now) }
-        // Past the instant, the cover itself must also read as
-        // at rest -- but only for a bounded beat: a wrapper
-        // that keeps a transform or an animation of its own
-        // must never be able to hold a push for good.
-        if now < ready.addingTimeInterval(0.8), !coverAtRest(id: id) {
-            return 0.05
-        }
-        pushReadyAt[id] = nil
-        return 0
-    }
-
     /// Seconds since this arrival started, for the push log:
     /// which side of the settling a fast tap really landed on.
     static func secondsSinceArrivalStart(id: String) -> TimeInterval {
@@ -400,12 +367,17 @@ enum HomeBuiltInScreenKeepAlive {
     }
 
     /// No transition coordinator on the kept screen or any
-    /// ancestor, and no layer animation or transform left on
-    /// the views between it and the window: the zoom spring
-    /// really finished, not merely reported finished. A screen
-    /// in no window is not at rest either -- its push waits for
-    /// the cap above rather than sliding over nothing.
-    private static func coverAtRest(id: String) -> Bool {
+    /// ancestor, and no layer animation, transform, or
+    /// presentation-layer drift left on the views between it
+    /// and the window: the zoom spring really finished, not
+    /// merely reported finished. The presentation layer is
+    /// asked as well as the animation keys, because a spring
+    /// in its tail can have shed its key while the picture is
+    /// still travelling the last points -- and a push slid
+    /// over that tail is the sideways sway the hand saw. A
+    /// screen in no window is not at rest either; the
+    /// settling's cap bounds the wait either way.
+    static func coverAtRest(id: String) -> Bool {
         guard let kept = controllers[id],
               kept.viewIfLoaded?.window != nil else { return false }
         var controller: UIViewController? = kept
@@ -419,6 +391,17 @@ enum HomeBuiltInScreenKeepAlive {
             if let keys = current.layer.animationKeys(), !keys.isEmpty {
                 return false
             }
+            if let shown = current.layer.presentation() {
+                let model = current.layer
+                if abs(shown.transform.m11 - model.transform.m11) > 0.001
+                    || abs(shown.transform.m22 - model.transform.m22) > 0.001
+                    || abs(shown.position.x - model.position.x) > 0.5
+                    || abs(shown.position.y - model.position.y) > 0.5
+                    || abs(shown.bounds.width - model.bounds.width) > 0.5
+                    || abs(shown.bounds.height - model.bounds.height) > 0.5 {
+                    return false
+                }
+            }
             view = current.superview
         }
         return true
@@ -427,25 +410,13 @@ enum HomeBuiltInScreenKeepAlive {
     static func noteArrival(id: String, in container: UIViewController) {
         guard let kept = controllers[id] else { return }
         arrivedAt[id] = Date()
-        if firstArrivalPending.remove(id) != nil {
-            // The wait the hand used to pay by eye, said once:
-            // a floor from the arrival's start (a settling that
-            // fired early cannot shorten it) and a beat past
-            // the settling itself, whichever is later.
-            let floor = (arrivalStartedAt[id] ?? Date()).addingTimeInterval(1.05)
-            let ready = max(floor, Date().addingTimeInterval(0.32))
-            pushReadyAt[id] = ready
-            LCNavLog("[LCNav] keepalive first arrival id=%@ settledAt=+%.2fs pushReadyIn=%.2fs atRest=%@",
-                     id, secondsSinceArrivalStart(id: id),
-                     ready.timeIntervalSinceNow,
-                     coverAtRest(id: id) ? "yes" : "NO")
-        }
         let nav = navigationController(of: kept)
-        LCNavLog("[LCNav] keepalive settled id=%@ navDepth=%d navInWindow=%@ coordinator=%@ animations=%@ size=%.0fx%.0f",
-                 id,
+        LCNavLog("[LCNav] keepalive settled id=%@ at=+%.2fs navDepth=%d navInWindow=%@ coordinator=%@ atRest=%@ animations=%@ size=%.0fx%.0f",
+                 id, secondsSinceArrivalStart(id: id),
                  nav?.viewControllers.count ?? -1,
                  nav?.viewIfLoaded?.window != nil ? "yes" : "NO",
                  container.transitionCoordinator != nil ? "standing" : "none",
+                 coverAtRest(id: id) ? "yes" : "NO",
                  UIView.areAnimationsEnabled ? "on" : "OFF",
                  kept.view.frame.width, kept.view.frame.height)
     }
@@ -948,20 +919,55 @@ private final class HomeBuiltInContainerViewController: UIViewController {
               viewIfLoaded?.window != nil else { return }
         hasSettled = true
         let generation = arrivalGeneration
-        // One runloop turn, not a delay: the landing's own SwiftUI
-        // update and layout flush first, then the path goes back
-        // and a queued push slides over the finished stack.
+        // One runloop turn first, not a delay: the landing's own
+        // SwiftUI update and layout flush, then the cover itself
+        // is asked whether it is at rest.
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.arrivalGeneration == generation,
-                  self.viewIfLoaded?.window != nil else { return }
-            self.view.layoutIfNeeded()
-            // The scroll's last answer, before the unfreeze below
-            // can replay a queued push over it.
-            HomeBuiltInScreenKeepAlive.finishScrollRestore(id: self.id)
-            HomeBuiltInScreenKeepAlive.noteArrival(id: self.id, in: self)
-            if self.id == "settings" { SettingsNavigationStore.shared.unfreeze() }
-            if self.id == "sources" { SourcesNavigationStore.shared.unfreeze() }
+            self?.finishSettling(generation: generation,
+                                 waitStartedAt: Date())
         }
+    }
+
+    /// The settling's last word, and the one the timed
+    /// first-push hold used to fake: `viewDidAppear` plus the
+    /// coordinator finished is the transition REPORTED done,
+    /// and the device proved the zoom spring's tail outlives
+    /// that report -- a push replayed on the report alone
+    /// slid over a cover still travelling sideways. So the
+    /// path goes back, and a queued push replays, only when
+    /// the cover verifiably stands still (`coverAtRest`: no
+    /// coordinator, no layer animation, no presentation
+    /// drift on the way to the window). Re-asked once a frame
+    /// while it travels, capped at 0.8s past the report so a
+    /// wrapper that never reads as rest can never hold the
+    /// screen frozen -- the cap logs itself, it is not
+    /// silent. A cover already still pays one check and
+    /// nothing else; no tap ever waits past the landing the
+    /// hand can see, and none is queued by a clock after it.
+    private func finishSettling(generation: Int, waitStartedAt: Date) {
+        guard arrivalGeneration == generation,
+              viewIfLoaded?.window != nil else { return }
+        let waited = Date().timeIntervalSince(waitStartedAt)
+        if !HomeBuiltInScreenKeepAlive.coverAtRest(id: id), waited < 0.8 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { [weak self] in
+                self?.finishSettling(generation: generation,
+                                     waitStartedAt: waitStartedAt)
+            }
+            return
+        }
+        if waited > 0.02 {
+            LCNavLog("[LCNav] keepalive settle waited id=%@ %.0fms atRest=%@%@",
+                     id, waited * 1000,
+                     HomeBuiltInScreenKeepAlive.coverAtRest(id: id) ? "yes" : "NO",
+                     waited >= 0.8 ? " CAP" : "")
+        }
+        view.layoutIfNeeded()
+        // The scroll's last answer, before the unfreeze below
+        // can replay a queued push over it.
+        HomeBuiltInScreenKeepAlive.finishScrollRestore(id: id)
+        HomeBuiltInScreenKeepAlive.noteArrival(id: id, in: self)
+        if id == "settings" { SettingsNavigationStore.shared.unfreeze() }
+        if id == "sources" { SourcesNavigationStore.shared.unfreeze() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {

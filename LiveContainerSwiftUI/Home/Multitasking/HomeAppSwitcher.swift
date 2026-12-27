@@ -538,7 +538,11 @@ enum HomeAppSwitcher {
                             centredIndex: centred)
         LCNavLog("[LCNav] switcher hold show: cards=%d centred=%d edge=%@ shown=%@ coverStanding=yes",
                  entries.count, min(centred, entries.count - 1),
-                 edge == .right ? "right" : "left", shown ? "yes" : "no")
+                 // "none" said as itself, never as left: a nil edge
+                 // here is a door that lost it, and logging it as
+                 // the left edge hid exactly that loss.
+                 edge == .right ? "right" : edge == .left ? "left" : "none",
+                 shown ? "yes" : "no")
         return shown
     }
 
@@ -573,7 +577,11 @@ enum HomeAppSwitcher {
                             centredIndex: centred)
         LCNavLog("[LCNav] switcher built-in hold show: cards=%d centred=%d edge=%@ shown=%@ coverStanding=yes",
                  entries.count, min(centred, entries.count - 1),
-                 edge == .right ? "right" : "left", shown ? "yes" : "no")
+                 // "none" said as itself, never as left: a nil edge
+                 // here is a door that lost it, and logging it as
+                 // the left edge hid exactly that loss.
+                 edge == .right ? "right" : edge == .left ? "left" : "none",
+                 shown ? "yes" : "no")
         return shown
     }
 

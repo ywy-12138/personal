@@ -160,6 +160,7 @@ extension EdgePinchDismissDriver {
         holdArmed = true
         armedScale = currentScale
         armedTravel = travel
+        armedEdge = startEdge
         onHoldArmedMoved?(currentScale, heldRect())
         HomeAppSwitcher.pauseArmedHaptic()
         // The ground blurs from the haptic itself, not from the
@@ -289,8 +290,17 @@ extension EdgePinchDismissDriver {
         // which shape the release arrived in.
         guard holdArmed, !holdConsumed, onHold != nil else { return false }
         holdArmed = false
-        LCNavLog("[LCNav] %@ hold commit source=%@ state=%d begun=%@ armedScale=%.3f",
-                 diagnosticLabel, source, state.rawValue,
+        // The edge the pause armed on, never `startEdge` read
+        // back here: the reset fallback commits a runloop after
+        // `reset` cleared `startEdge`, and a nil edge was read
+        // downstream as the left edge's rest place -- the
+        // right-edge pause whose card sprang to the opposite
+        // side. Logged beside the source, so one device log
+        // separates the doors and proves which edge each took.
+        LCNavLog("[LCNav] %@ hold commit source=%@ edge=%@ state=%d begun=%@ armedScale=%.3f",
+                 diagnosticLabel, source,
+                 armedEdge == .right ? "right" : armedEdge == .left ? "left" : "none",
+                 state.rawValue,
                  hasBegun ? "yes" : "no", armedScale)
         holdConsumed = true
         // No frozen glass, no snapshot of the window: that
@@ -304,7 +314,7 @@ extension EdgePinchDismissDriver {
         // spring-back cannot run ahead of them; the owner hides
         // the cover in the same transaction the cards appear in,
         // so it cannot show behind them either.
-        guard onHold?(armedScale, startEdge) == true else {
+        guard onHold?(armedScale, armedEdge) == true else {
             holdConsumed = false
             HomeWallpaperLayer.restoreDesktopBlurForCover()
             HomeAppSwitcher.cancelPrewarmedWindow()

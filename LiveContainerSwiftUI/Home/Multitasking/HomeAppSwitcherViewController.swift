@@ -133,6 +133,48 @@ struct HomeAppSwitcherBuiltIn {
     let picture: UIImage?
 }
 
+/// The stack's ground, hit-tested where the cards stand on the
+/// glass rather than where their model frames already are.
+/// UIKit hit-tests the model: during the entrance (and a snap)
+/// every card's model already stands at its settled place while
+/// its picture is still travelling there, so a quick tap on the
+/// card the eye sees landed on the ground the model had already
+/// vacated -- the ground tap took it and the whole switcher
+/// went home, the tapped card simply disappearing -- and a tap
+/// on empty-looking ground where a model card already stood
+/// opened an app nobody had touched. While any card is
+/// travelling, the presentation rects decide, topmost first
+/// (the cards arrive newest first, which is the stacking
+/// order); at rest the model and the glass agree and the plain
+/// hit test stands untouched, so nothing here runs per touch
+/// in the settled stack.
+final class HomeAppSwitcherStackView: UIView {
+    var cardsProvider: (() -> [HomeAppSwitcherCard])?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let cards = cardsProvider?() ?? []
+        guard isUserInteractionEnabled, !isHidden, alpha >= 0.01,
+              let window,
+              cards.contains(where: {
+                  !($0.layer.animationKeys()?.isEmpty ?? true)
+              })
+        else { return super.hitTest(point, with: event) }
+        let windowPoint = convert(point, to: window)
+        for card in cards
+        where !card.isHidden && card.alpha >= 0.01
+            && card.isUserInteractionEnabled {
+            if let rect = HomeAppSwitcher.presentationRect(of: card,
+                                                           in: window),
+               rect.contains(windowPoint) {
+                return card
+            }
+        }
+        // No card stands under this finger on the glass: the
+        // ground, even where a model card already stands.
+        return pointInside(point, with: event) ? self : nil
+    }
+}
+
 /// The switcher itself: the screen blurred dark, and the cards in
 /// iOS's overlapping stack, moved by one hand-drawn pan — no scroll
 /// view, because no scroll offset lays cards over each other on an
@@ -204,7 +246,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// their apps closed when they land, or at once if the switcher
     /// goes first.
     var departing: [HomeAppSwitcherCard] = []
-    let stackView = UIView()
+    let stackView = HomeAppSwitcherStackView()
     let stackPan = UIPanGestureRecognizer()
     let groundTap = UITapGestureRecognizer()
     /// Where the front app's picture stood at the pause, in window
@@ -1352,6 +1394,9 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // is the model tree at full screen), so the chain is gone.
         stackView.frame = view.bounds
         stackView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // The travelling cards, for the ground's presentation
+        // hit test (see HomeAppSwitcherStackView).
+        stackView.cardsProvider = { [weak self] in self?.cards ?? [] }
         view.addSubview(stackView)
 
         // A tap on the ground goes home. On the stack view, which is
@@ -2192,6 +2237,15 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// there, its icon the way in, as after any dead window's tap here.
     func open(_ card: HomeAppSwitcherCard) {
         guard !isOpeningCard, !handCommitted else { return }
+        // One line per card tap, naming the door it then takes
+        // (the grow, no-growth and small-restore lines below):
+        // a tap whose cards simply vanished reads here as the
+        // path that took them, not as a guess.
+        LCNavLog("[LCNav] switcher card tapped: builtIn=%@ maximized=%@ coverStanding=%@ entrance=%@",
+                 card.builtInID ?? "no",
+                 card.decorated?.isMaximized == true ? "yes" : "no",
+                 coverStillStanding ? "yes" : "no",
+                 entranceBegun ? "begun" : "not begun")
         // Opened by this tap, so the newest card from here: the
         // desktop's cards centre it, and a pause inside it
         // centres the app this one was chosen over.
@@ -2338,9 +2392,24 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         guard !UIAccessibility.isReduceMotionEnabled,
               view.bounds.width > 8, view.bounds.height > 8,
               let copy = card.growthPictureCopy(screenSize: view.bounds.size)
-        else { return false }
+        else {
+            // No growth to show: the caller dismisses unanimated
+            // and opens by the ordinary door, which on the glass
+            // is the cards simply disappearing. Said out loud,
+            // with the reason, so that path is never mistaken
+            // for a tap the stack misrouted.
+            LCNavLog("[LCNav] switcher card grow refused: reduceMotion=%@ picture=%@",
+                     UIAccessibility.isReduceMotionEnabled ? "yes" : "no",
+                     card.picture == nil ? "none" : "wrong shape")
+            return false
+        }
         let start = card.pictureRect(in: view)
-        guard start.width > 24, start.height > 24 else { return false }
+        guard start.width > 24, start.height > 24 else {
+            LCNavLog("[LCNav] switcher card grow refused: start rect %.0f,%.0f %.0fx%.0f too small",
+                     start.origin.x, start.origin.y,
+                     start.width, start.height)
+            return false
+        }
         isOpeningCard = true
         openingGrowthDone = false
         openingFastForwarded = false

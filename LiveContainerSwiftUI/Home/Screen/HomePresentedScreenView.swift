@@ -396,7 +396,14 @@ final class HomeBuiltInCardSession {
     func noteHeldRect(_ rect: CGRect?) {
         // The driver's own geometry, as the guest's: the
         // presentation layers answered the full screen.
-        if let rect, rect.width > 8, rect.height > 8 { lastHeldRect = rect }
+        // Nil clears, as the guest's: this pause has no
+        // geometry, and the previous pause's rect -- perhaps
+        // from the opposite edge -- must not start this card.
+        if let rect, rect.width > 8, rect.height > 8 {
+            lastHeldRect = rect
+        } else {
+            lastHeldRect = nil
+        }
     }
 
     func hold(driverScale: CGFloat, edge: LCEdgeSide?) -> Bool {

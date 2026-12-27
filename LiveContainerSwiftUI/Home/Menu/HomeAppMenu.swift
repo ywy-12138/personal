@@ -60,14 +60,19 @@ struct HomeAppMenu: View {
                     // the screen, or a half of the split screen.
                     Button("nc.home.openInSplitScreen".loc, systemImage: "rectangle.split.1x2", action: openInSplitScreen)
                         .disabled(!model.canOpenInSplitScreen(app))
+                        .tint(.primary)
                 }
                 Button("nc.home.openWithJIT".loc, systemImage: "bolt", action: openWithJIT)
+                    .tint(.primary)
                 // A 32-bit app always opens with JIT.
                 Toggle("nc.home.alwaysOpenWithJIT".loc, systemImage: "bolt.badge.automatic", isOn: $app.uiIsJITNeeded)
                     .disabled(app.uiIs32bit)
+                    .tint(.primary)
                 Divider()
                 Button("nc.home.openInNewContainer".loc, systemImage: "plus.square.on.square", action: openInNewContainer)
+                    .tint(.primary)
                 Button("lc.appBanner.addToHomeScreen".loc, systemImage: "plus.app", action: addToHomeScreen)
+                    .tint(.primary)
                 Divider()
                 HomeLockMenu(app: app)
             } label: {

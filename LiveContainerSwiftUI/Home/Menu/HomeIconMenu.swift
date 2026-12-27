@@ -11,7 +11,11 @@ import SwiftUI
 /// Home Screen. In edit mode the menu is empty, so a long press picks the
 /// icon up instead. A drag out of the menu starts edit mode while the menu is
 /// still closing, and changing a closing menu crashes UIKit, so the menus keep
-/// their actions until that drag ends.
+/// their actions until that drag ends. Every item's symbol takes its
+/// title's color -- the primary tint, following Light and Dark Mode as
+/// the menu does, and red for the destructive ones -- as the app menu's
+/// and the dock menu's do, so no entry shows a tinted symbol beside
+/// plain text.
 struct HomeIconMenu: View {
     /// The icon the menu belongs to.
     let item: HomeItem
@@ -36,32 +40,40 @@ struct HomeIconMenu: View {
                     Button("nc.home.styleFour".loc, systemImage: "square.grid.2x2") {
                         model.setFolderStyle(.four, for: item)
                     }
+                    .tint(.primary)
                     Button("nc.home.styleNine".loc, systemImage: "square.grid.3x3") {
                         model.setFolderStyle(.nine, for: item)
                     }
+                    .tint(.primary)
                 }
                 Button("nc.home.renameFolder".loc, systemImage: "pencil") {
                     model.renameFolderFromMenu(id)
                 }
-                Button("nc.home.dissolveFolder".loc, systemImage: "rectangle.split.2x2") {
+                .tint(.primary)
+                Button("nc.home.dissolveFolder".loc, systemImage: "rectangle.split.2x2", role: .destructive) {
                     model.requestRemoval(of: item)
                 }
+                .tint(.red)
                 Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
                     model.beginEditingAfterMenu(item: item, isRecent: isRecent)
                 }
+                .tint(.primary)
             case .settings, .sources:
                 Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
                     model.beginEditingAfterMenu(item: item, isRecent: isRecent)
                 }
+                .tint(.primary)
             case .blank:
                 EmptyView()
             case .widget:
                 Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
                     model.beginEditingAfterMenu(item: item, isRecent: isRecent)
                 }
+                .tint(.primary)
                 Button("nc.widget.remove".loc, systemImage: "minus.circle", role: .destructive) {
                     model.requestRemoval(of: item)
                 }
+                .tint(.red)
             }
         }
     }
