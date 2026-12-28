@@ -58,6 +58,11 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
 // lands after the strip closed and opened again doesn't rebuild the strip
 // with the stale list under the person's finger.
 @property (nonatomic) NSUInteger sidebarLoadGeneration;
+// The app-list read standing for the current opening, if any. Closing
+// cancels it where it stands instead of leaving it walking every
+// bundle folder for a strip nobody is looking at; a reopen's read
+// then never runs beside the previous opening's.
+@property (nonatomic, nullable) LCSidebarListLoad *sidebarListLoad;
 // The view size the sidebar was last placed for. Layout passes happen for
 // many reasons while the strip is sliding; only a size change (turning the
 // device) should move the strip, the slide animation owns its frame
@@ -344,7 +349,8 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
     LCSidebarLogF(@"[LCSidebar] filling settled strip: reading app list");
     LCSidebarLogFootprint(@"fill start");
     __weak LCHomeButtonViewController *weakSelf = self;
-    [LCSidebarAppList loadWithCompletion:^(NSArray<LCSidebarApp *> *apps) {
+    [self.sidebarListLoad cancel];
+    self.sidebarListLoad = [LCSidebarAppList loadWithCompletion:^(NSArray<LCSidebarApp *> *apps) {
         LCHomeButtonViewController *controller = weakSelf;
         if (!controller || controller.sidebarLoadGeneration != generation) {
             LCSidebarLogF(@"[LCSidebar] app list dropped: superseded");
@@ -357,6 +363,7 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
             LCSidebarLogF(@"[LCSidebar] app list dropped: strip already closed");
             return;
         }
+        controller.sidebarListLoad = nil;
         [controller applySidebarApps:apps];
     }];
 }
@@ -366,8 +373,11 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
         return;
     }
     self.sidebarIsOpen = NO;
-    // Any fill still resting or reading is dropped by generation.
+    // Any fill still resting is dropped by generation, and a read
+    // already walking the bundle folders is stopped where it stands.
     self.sidebarLoadGeneration += 1;
+    [self.sidebarListLoad cancel];
+    self.sidebarListLoad = nil;
     NSUInteger slide = ++self.sidebarSlideGeneration;
     LCSidebarLogF(@"[LCSidebar] closing animated=%d", animated);
     LCSidebarLogFootprint(@"close start");

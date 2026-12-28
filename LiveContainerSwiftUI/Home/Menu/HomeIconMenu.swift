@@ -19,8 +19,9 @@ import SwiftUI
 /// their actions until that drag ends. Every item's symbol takes its
 /// title's color -- the primary tint, following Light and Dark Mode as
 /// the menu does, and red for the destructive ones -- as the app menu's
-/// and the dock menu's do, so no entry shows a tinted symbol beside
-/// plain text.
+/// does, so no entry shows a tinted symbol beside plain text. A dock
+/// icon's long press opens this same menu, through the same SwiftUI
+/// context menu a page icon's does (HomeIconCell).
 struct HomeIconMenu: View {
     /// The icon the menu belongs to.
     let item: HomeItem

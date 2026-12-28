@@ -25,12 +25,20 @@ static const CGFloat LCHomeButtonPressedScale = 0.9;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
+    return [self initWithFrame:frame solidMaterial:NO];
+}
+
+- (instancetype)initWithFrame:(CGRect)frame solidMaterial:(BOOL)solidMaterial {
     self = [super initWithFrame:CGRectMake(frame.origin.x, frame.origin.y, LCHomeButtonDiameter, LCHomeButtonDiameter)];
     if (self) {
         _face = [[UIView alloc] initWithFrame:self.bounds];
         _face.userInteractionEnabled = NO;
         [self addSubview:_face];
-        [self addMaterial];
+        if (solidMaterial) {
+            [self addSolidMaterial];
+        } else {
+            [self addMaterial];
+        }
         [self addRings];
 
         self.isAccessibilityElement = YES;
@@ -64,6 +72,25 @@ static const CGFloat LCHomeButtonPressedScale = 0.9;
     tint.backgroundColor = [UIColor colorWithWhite:0 alpha:LCHomeButtonTint];
     [materialView.contentView addSubview:tint];
 
+    self.face.layer.shadowColor = UIColor.blackColor.CGColor;
+    self.face.layer.shadowOpacity = 0.2;
+    self.face.layer.shadowRadius = 8;
+    self.face.layer.shadowOffset = CGSizeMake(0, 2);
+    self.face.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:self.face.bounds].CGPath;
+    [self.face addSubview:materialView];
+}
+
+// The sidebar strip's material (LCSidebarMaterial) at the button's
+// size: solid dark fill, light rim, the face's soft shadow. Samples
+// nothing, so the strip's slide renders it identically in every guest.
+- (void)addSolidMaterial {
+    UIView *materialView = [[UIView alloc] initWithFrame:self.face.bounds];
+    materialView.userInteractionEnabled = NO;
+    materialView.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.88];
+    materialView.layer.cornerRadius = LCHomeButtonDiameter / 2;
+    materialView.clipsToBounds = YES;
+    materialView.layer.borderWidth = 1;
+    materialView.layer.borderColor = [UIColor colorWithWhite:1 alpha:LCHomeButtonRim].CGColor;
     self.face.layer.shadowColor = UIColor.blackColor.CGColor;
     self.face.layer.shadowOpacity = 0.2;
     self.face.layer.shadowRadius = 8;

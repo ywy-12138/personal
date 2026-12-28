@@ -52,6 +52,9 @@ struct SettingsPageView: View {
         case .addOns:
             LCAddOnsView()
                 .settingsPageMargins()
+        case .tweaks:
+            LCTweakFolderView(baseUrl: LCPath.tweakPath, isRoot: true)
+                .settingsPageMargins()
         case .sourceManagement:
             NCSourceManagementView()
                 .settingsPageMargins()

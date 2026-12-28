@@ -30,9 +30,8 @@ extension EdgePinchDismissDriver {
             // now; pulling back inside the disarming line takes
             // the pause back here, and a hand carrying on across
             // is judged once, where it lets go — not mid-drag,
-            // where taking the blur and the bar back and then
-            // dwelling again could flicker both and tap twice
-            // for one hand. No new dwell while armed, so no
+            // where dwelling again could tap twice for one
+            // hand. No new dwell while armed, so no
             // second tap in the hand for one pause either way.
             // 10, not 24: only a hand plainly back on the rim it
             // came from takes the pause back. 24 was inside the
@@ -42,6 +41,12 @@ extension EdgePinchDismissDriver {
             // disarmed by the lift itself.
             if travel < 10 {
                 holdArmed = false
+                // The pause claimed neither blur nor bar, so
+                // taking it back switches nothing visible: the
+                // ground returns to whatever the cover asks for
+                // (the zoom blur standing from began, or the
+                // warmed clear layer cleared), and the warmed
+                // window goes.
                 HomeWallpaperLayer.restoreDesktopBlurForCover()
                 HomeAppSwitcher.cancelPrewarmedWindow()
                 LCNavLog("[LCNav] %@ hold disarmed: pulled back to the rim travel=%.0f", diagnosticLabel, travel)
@@ -159,20 +164,19 @@ extension EdgePinchDismissDriver {
         armedEdge = startEdge
         onHoldArmedMoved?(currentScale, heldRect())
         HomeAppSwitcher.pauseArmedHaptic()
-        // The ground blurs from the haptic itself, not from the
-        // release: the same one live layer the cards will stand
-        // on, faded in under the held screen (already standing
-        // where the zoom-blur setting put it there, in which
-        // case this changes nothing). Taken back whole if the
-        // pause is — rim, refusal or a close.
-        // Gradual, on the search pull's clock, where the zoom
-        // setting had left the desktop sharp; already standing
-        // where it had not, and then this changes nothing.
-        // 0.55, the search pull's pace, and it truly
-        // travels now: the fraction is the layer's own and
-        // the release's pin takes it over mid-travel instead
-        // of the reparent snapping it whole (run #59).
-        HomeWallpaperLayer.setDesktopBlur(true, duration: 0.55)
+        // No ground blur from the haptic, and no status-bar
+        // claim (pauseArmedHaptic): the pause is the hand still
+        // deciding, and raising both here meant a hand that
+        // slid back in or let go into a spring-back watched
+        // the ground blur and clear and the bar fade out and
+        // back around a picture that ended where it started
+        // -- the flash on sliding in and back out. Where the
+        // zoom-blur setting already blurred the ground at
+        // began, that stands untouched either way. The cards'
+        // entrance pins the one live layer and fades it on
+        // its own clock where the release actually commits
+        // to them (pinDesktopBlurForSwitcher), so a committed
+        // pause loses nothing but the early start.
         LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f; picture still the finger's",
                  diagnosticLabel, startEdge == .left ? "left" : "right",
                  travel, currentScale)
@@ -216,9 +220,8 @@ extension EdgePinchDismissDriver {
     /// for: armed at 180 and let go from rest, delta nothing,
     /// the cards, although every absolute line says deep.
     /// Judged at the lift alone, on purpose: nothing per frame,
-    /// no timer, no link, and the blur and status bar the
-    /// haptic moved are never flickered mid-drag or dwelt over
-    /// twice. A cancelled touch or a reset never asks this —
+    /// no timer, no link. A cancelled touch or a reset never
+    /// asks this —
     /// the system taking the finger is not a hand meaning home,
     /// and those doors keep the cards exactly as before.
     /// One line per armed lift, cards or home, so one device

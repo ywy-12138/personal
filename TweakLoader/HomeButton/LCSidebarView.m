@@ -31,8 +31,10 @@ static const NSTimeInterval LCSidebarRowChunkDelay = 0.016;
 // The handle's 6pt pill and the 52pt Home button rendering fine does not
 // clear that surface; they are two orders of magnitude smaller and never
 // slide. A solid fill renders identically in every guest on every iOS,
-// samples nothing, and costs one layer. The Home row's icon keeps the
-// Home button's own small blur, the size that already renders over apps.
+// samples nothing, and costs one layer. The Home row's icon is the
+// same solid material at the button's size (LCHomeButtonView's
+// solidMaterial), rings and rim kept: no backdrop anywhere in the
+// strip, the Home row included.
 static UIView *LCSidebarMaterial(CGFloat radius) {
     UIView *materialView = [[UIView alloc] initWithFrame:CGRectZero];
     materialView.userInteractionEnabled = NO;
@@ -126,7 +128,14 @@ static UIImage *LCSidebarLockImage(void) {
 // without touching these.
 - (void)buildChrome {
     CGFloat y = 10;
-    LCHomeButtonView *homeIcon = [[LCHomeButtonView alloc] initWithFrame:CGRectZero];
+    // Solid material, never the button's blur: the strip's own rule
+    // (LCSidebarMaterial) is that nothing in it samples the guest's
+    // windows through a backdrop, and the Home row is inside the
+    // strip that slides -- its first slide-out would be that
+    // backdrop's first full-size render while moving. The rings and
+    // rim are the button's; only the material under them is solid.
+    LCHomeButtonView *homeIcon = [[LCHomeButtonView alloc]
+        initWithFrame:CGRectZero solidMaterial:YES];
     UIButton *homeRow = [self rowWithIcon:homeIcon name:@"nc.home.homeButton".loc
                                   current:NO locked:NO action:@selector(homeTapped)];
     homeRow.frame = CGRectMake(0, y, LCSidebarStripWidth, LCSidebarRowHeight);
@@ -191,6 +200,7 @@ static UIImage *LCSidebarLockImage(void) {
     LCSidebarLogFootprint(@"icon load start (rows done)");
     __weak LCSidebarView *weakSelf = self;
     self.iconLoad = [LCSidebarAppList loadIconsForApps:self.apps
+        displayScale:self.traitCollection.displayScale
         progress:^(NSUInteger index, UIImage *icon) {
             LCSidebarView *strip = weakSelf;
             if (!strip || strip.generation != generation) {
@@ -238,10 +248,18 @@ static UIImage *LCSidebarLockImage(void) {
         LCSidebarLogF(@"[LCSidebar] row chunk dropped, list replaced");
         return;
     }
-    // Both callers guarantee rows remain: setApps: starts a
-    // non-empty list at 0, and a chunk schedules the next only
-    // while end < count.
     NSUInteger start = self.appRows.count;
+    if (start >= self.apps.count) {
+        // Rows already whole (a chunk that landed after the last
+        // one built them): the list is finished, not a range to
+        // build backwards from.
+        LCSidebarLogF(@"[LCSidebar] row chunk found %lu rows for %lu apps, finishing",
+              (unsigned long)start, (unsigned long)self.apps.count);
+        if (self.apps.count > 0) {
+            [self startIconLoadForGeneration:generation];
+        }
+        return;
+    }
     NSUInteger end = MIN(start + LCSidebarRowChunk, self.apps.count);
     LCSidebarLogF(@"[LCSidebar] building rows %lu-%lu of %lu",
           (unsigned long)(start + 1), (unsigned long)end,

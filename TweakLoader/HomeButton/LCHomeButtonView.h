@@ -13,6 +13,12 @@ NS_ASSUME_NONNULL_BEGIN
 // The button's width and height, HomeDesign.homeButtonSize in the SwiftUI app.
 @property (class, nonatomic, readonly) CGFloat diameter;
 
+// The same rings and rim over a plain solid dark fill instead of the
+// blur, for a place that must not sample another window's content
+// through a backdrop -- the sidebar strip's Home row, which slides
+// over the guest (see LCSidebarView).
+- (instancetype)initWithFrame:(CGRect)frame solidMaterial:(BOOL)solidMaterial;
+
 @end
 
 NS_ASSUME_NONNULL_END

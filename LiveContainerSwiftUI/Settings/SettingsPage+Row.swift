@@ -27,6 +27,8 @@ extension SettingsPage {
             "nc.settings.advanced".loc
         case .addOns:
             "nc.addOns.title".loc
+        case .tweaks:
+            "lc.tabView.tweaks".loc
         case .sourceManagement:
             "lc.settings.sourceManagement".loc
         }
@@ -72,7 +74,12 @@ extension SettingsPage {
             // type can answer with a blank image and leave the row
             // iconless (see SettingsIcon), so the puzzle piece is
             // drawn on its tile.
-            ("puzzlepiece.extension.fill", .purple, nil)
+            ("puzzlepiece.extension.fill", .blue, nil)
+        case .tweaks:
+            // A module is a box a guest app loads: an orange cube
+            // on its tile, no graphic icon asked for, as Add-Ons
+            // above draws its own.
+            ("cube.box.fill", .orange, nil)
         case .sourceManagement:
             ("sparkles", .blue, SettingsIcon.bundledSourcesIcon)
         }

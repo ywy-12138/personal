@@ -26,15 +26,6 @@ NS_ASSUME_NONNULL_BEGIN
 // Whether this is the app running now, which the sidebar marks and does
 // not switch to.
 @property (nonatomic, readonly) BOOL isCurrentApp;
-// The icon the host last drew for the app (LCAppIconLight/Dark.png in its
-// bundle), or an icon file from the bundle itself, downsampled to the size
-// the strip draws. Nil until loadIconsForApps: reaches this app, and nil
-// for good when no icon file can be read; the strip draws the name's first
-// letter meanwhile instead. Icons are deliberately not read with the list:
-// decoding every installed app's icon in one burst, inside a running guest
-// app, at the moment the strip first renders is the memory and main-thread
-// spike this split exists to remove.
-@property (nonatomic, readonly, nullable) UIImage *icon;
 
 @end
 
@@ -42,6 +33,15 @@ NS_ASSUME_NONNULL_BEGIN
 // list replaces the one being loaded. Cancelling is checked between icons;
 // an icon already decoding finishes and is dropped.
 @interface LCSidebarIconLoad : NSObject
+- (void)cancel;
+@end
+
+// A running app-list read, so closing or reopening the strip stops the
+// read it no longer wants instead of leaving it walking every bundle
+// folder (and a second read walking them again beside it) inside the
+// guest. Cancelling is checked between entries; a cancelled read
+// delivers nothing.
+@interface LCSidebarListLoad : NSObject
 - (void)cancel;
 @end
 
@@ -55,15 +55,18 @@ NS_ASSUME_NONNULL_BEGIN
 // them behind authentication, and a strip over another app is no place to
 // name them. Metadata only (folders and plists, no icon decoding), read
 // off the main thread; `completion` runs on the main queue.
-+ (void)loadWithCompletion:(void (^)(NSArray<LCSidebarApp *> *apps))completion;
++ (LCSidebarListLoad *)loadWithCompletion:(void (^)(NSArray<LCSidebarApp *> *apps))completion;
 
 // Decodes each app's icon one at a time on a serial utility queue, in list
-// order, downsampled to the strip's icon size before it reaches the main
-// thread, and hands each finished icon to `progress` on the main queue
-// with the app's index (also setting the app's icon). An app with no
-// readable icon reports nil and keeps its letter tile. `completion` runs
-// on the main queue when the load ends or is cancelled.
+// order, downsampled to the strip's icon size at `displayScale` (the
+// strip's own, so a 2x screen never retains 3x bitmaps for every
+// installed app) before it reaches the main thread, and hands each
+// finished icon to `progress` on the main queue with the app's index;
+// the strip keeps it in the row it lands in. An app with no readable
+// icon reports nil and keeps its letter tile. `completion` runs on the
+// main queue when the load ends or is cancelled.
 + (LCSidebarIconLoad *)loadIconsForApps:(NSArray<LCSidebarApp *> *)apps
+                           displayScale:(CGFloat)displayScale
                                progress:(void (^)(NSUInteger index,
                                                   UIImage * _Nullable icon))progress
                              completion:(void (^)(NSUInteger loaded,
@@ -78,12 +81,15 @@ NS_ASSUME_NONNULL_BEGIN
 // is the guest process's own, which the strip shares.
 void LCSidebarLogFootprint(NSString *stage);
 
-// One sidebar stage line, written durably before it returns: appended to
+// One sidebar stage line, written before it returns: appended to
 // Documents/LCSidebar.log under LC_HOME_PATH (the same Documents LCNav.log
-// lives in) with a synchronous write and fsync, and mirrored to NSLog.
-// NSLog alone dies with the guest process, which is exactly when the last
-// stage matters: the strip opens over a running app and a crash there
-// leaves no console to read. Every line carries a millisecond timestamp,
+// lives in) with one synchronous O_APPEND write. No fsync and no NSLog
+// mirror: a write that has returned survives the process dying, which
+// is the failure these lines exist for, and fsync only buys survival
+// of the device losing power -- at a per-line cost paid on the main
+// thread for every row and icon the strip builds, inside a running
+// guest, which is itself a way to get the process killed. Every line
+// carries a millisecond timestamp,
 // the pid, whether it ran on the main thread, and the process footprint,
 // so the file's last line after a crash names the stage that was running,
 // when, and how much memory the process held. Stage lines are logged

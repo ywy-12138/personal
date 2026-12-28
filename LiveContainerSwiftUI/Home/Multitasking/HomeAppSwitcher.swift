@@ -128,9 +128,9 @@ enum HomeAppSwitcher {
 
     static var isShown: Bool { window != nil }
 
-    /// The status bar, iOS's way: faded away from the pause
-    /// haptic -- the same breath the blur rises in, the finger
-    /// still down -- gone for the whole of the cards, and faded
+    /// The status bar, iOS's way: faded away where the cards
+    /// actually rise (present, commitPeek -- the release that
+    /// commits to them), gone for the whole of the cards, and faded
     /// back on the clock of whichever exit takes them (the unified
     /// exit's 0.46, a card growing's 0.46, a peek retreating's
     /// 0.24). Not this window's view controller saying so: the
@@ -337,12 +337,18 @@ enum HomeAppSwitcher {
     /// rising on the release add no second tap.
     static func pauseArmedHaptic() {
         prewarmWindow()
-        // The bar goes with the blur this haptic raises (0.50 from
-        // the desktop, 0.55 in an app), a touch ahead of it, as
-        // iOS lets it dissolve while the hand is still deciding.
-        // A pause taken back gives it back at the same doors the
-        // blur and the prewarmed window go at.
-        setStatusBarHidden(true, duration: 0.42)
+        // No status-bar claim here, and no blur either (the
+        // driver's fireHold): the pause is still the hand
+        // deciding, and a hand that slides back in or lets go
+        // into a spring-back was given the bar's fade out and
+        // back (hidden over 0.42, shown over 0.24) and the
+        // ground's blur in and out for a gesture that ended
+        // where it started -- the flash on sliding in and back
+        // out. Both are claimed where the cards rise instead:
+        // present/commitPeek fade the bar, the entrance pins
+        // the blur, on the cards' own clock. The prewarmed
+        // window above is clear and touchless, so warming it
+        // here switches nothing anybody can see.
         let generator = UIImpactFeedbackGenerator(style: .light)
         generator.prepare()
         generator.impactOccurred(intensity: 0.4)
@@ -764,8 +770,12 @@ enum HomeAppSwitcher {
         prewarmedWindow?.rootViewController = nil
         prewarmedWindow = nil
         // The pause this window was warmed for is taken back or
-        // refused, and no cards stand: the bar its haptic faded
-        // comes back on the blur's 0.24. Cards standing keep it
+        // refused, and no cards stand. The pause claimed no bar
+        // (pauseArmedHaptic), so this ask is ordinarily nothing
+        // -- asking for what stands restarts no fade and logs
+        // nothing; it only gives the bar back where a door that
+        // did claim it (a committed peek refused whole) left it
+        // hidden with no cards standing. Cards standing keep it
         // gone -- this is also asked where a peek's window is the
         // switcher's own, and that door answers for itself.
         if window == nil { setStatusBarHidden(false, duration: 0.24) }
@@ -816,10 +826,11 @@ enum HomeAppSwitcher {
         window.rootViewController = controller
         self.controller = controller
         self.window = window
-        // Gone for the cards, whichever door raised them: a pause
-        // already faded it at its haptic and this asks for what
-        // stands, so no fade restarts; a door that never paused
-        // fades it on the entrance's clock. After the prewarmed
+        // Gone for the cards, whichever door raised them, faded
+        // here on the entrance's clock: the pause claimed nothing
+        // while the hand was still deciding, so this is the one
+        // claim, and a pause taken back never switches the bar
+        // at all. After the prewarmed
         // window is taken or refused above, whose refusal gives
         // the bar back where no cards stand.
         // A peek stands under a finger that may take it

@@ -36,11 +36,15 @@ enum SettingsSearch {
     /// Everything search can find.
     @MainActor
     private static func items(apps: [LCAppModel]) -> [SettingsSearchItem] {
-        var pages: [SettingsPage] = [.certificate, .general, .appearance, .wallpaper, .notifications, .multitasking, .apps, .advanced, .addOns]
-        // Source management is a primary-container page, searched
-        // before Advanced as it was before Add-Ons joined the end.
+        var pages: [SettingsPage] = [.certificate, .general, .appearance, .wallpaper, .notifications, .multitasking, .addOns, .apps, .advanced]
+        // Tweaks and source management are primary-container
+        // pages, in the root list's own order: Tweaks below
+        // Add-Ons, source management below Apps. A secondary
+        // container uses the first one's tweaks and has no
+        // source row, so neither is searched there.
         if DataManager.shared.model.multiLCStatus != 2 {
-            pages.insert(.sourceManagement, at: pages.count - 2)
+            pages.insert(.tweaks, at: pages.firstIndex(of: .apps)!)
+            pages.insert(.sourceManagement, at: pages.firstIndex(of: .advanced)!)
         }
         var items = pages.map { page in
             SettingsSearchItem(id: "page.\(page.title)", title: page.title, location: nil, page: page)
@@ -110,7 +114,6 @@ enum SettingsSearch {
             ]
         case .advanced:
             [
-                "lc.tabView.tweaks",
                 "nc.settings.advanced.jit",
                 "nc.settings.advanced.emulator",
                 "lc.settings.dontSign",
@@ -125,6 +128,8 @@ enum SettingsSearch {
                 "nc.addOns.enable",
                 "nc.addOns.import",
             ]
+        case .tweaks:
+            []
         case .sourceManagement:
             [
                 "lc.settings.enableDownloadsPage",

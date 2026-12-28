@@ -7,7 +7,7 @@ import SwiftUI
 import UIKit
 
 /// Settings > Advanced: LiveContainer's power-user settings, with the pages
-/// it already had. Tweaks; the JIT enabler and the 32-bit
+/// it already had. The JIT enabler and the 32-bit
 /// emulator; Don't Sign New Apps; whether guest apps switch apps and open
 /// links without asking; the sidebar over an app opened directly; the frame
 /// on icons made by Add to Home Screen; and
@@ -42,18 +42,6 @@ struct AdvancedSettingsView: View {
 
     var body: some View {
         List {
-            // A second Ncontainer uses the first one's tweaks.
-            if sharedModel.multiLCStatus != 2 {
-                Section {
-                    NavigationLink {
-                        LCTweakFolderView(baseUrl: LCPath.tweakPath, isRoot: true)
-                            .settingsPageMargins()
-                    } label: {
-                        Text("lc.tabView.tweaks".loc)
-                    }
-                }
-            }
-
             Section {
                 NavigationLink {
                     LCKeepAliveSettingsView()

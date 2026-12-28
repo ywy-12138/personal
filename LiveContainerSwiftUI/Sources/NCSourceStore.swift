@@ -41,9 +41,30 @@ final class NCSourceStore {
     /// no caller has to remember to ask.
     static let builtInSettingKey = "NCSourcesAddOnEnabled"
 
-    /// Whether the built-in App Sources add-on is on.
+    /// The defaults key of the add-ons master switch, Settings >
+    /// Add-Ons' first row and the Settings.bundle switch, which
+    /// LCBootstrap reads at launch for the external add-ons. The
+    /// built-in App Sources add-on stands under it like every
+    /// other add-on: master off, App Sources is off with them,
+    /// whatever its own switch says, and comes back exactly as
+    /// its own switch left it when the master returns.
+    static let masterSettingKey = "LCAddOnsEnabled"
+
+    /// Whether add-ons are enabled at all, the master switch.
+    static var isMasterEnabled: Bool {
+        UserDefaults.standard.object(forKey: masterSettingKey) as? Bool ?? true
+    }
+
+    /// Whether the built-in App Sources add-on is on: its own
+    /// switch and the add-ons master switch over it, so flipping
+    /// either one off stops the whole feature the same way, in
+    /// the same breath, and every boundary that already asked
+    /// here -- the store, the update monitor, the download
+    /// queue, the notification manager, the root view -- follows
+    /// both switches by asking the one question.
     static var isBuiltInEnabled: Bool {
-        UserDefaults.standard.object(forKey: builtInSettingKey) as? Bool ?? true
+        isMasterEnabled
+            && (UserDefaults.standard.object(forKey: builtInSettingKey) as? Bool ?? true)
     }
 
     /// One source, by the address it was added with.

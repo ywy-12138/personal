@@ -7,8 +7,8 @@ import SwiftUI
 
 /// The rows Settings opens on: the top is the plain NContainer brand
 /// card, and
-/// the functional pages (general, appearance, wallpaper, apps, sources,
-/// tweaks, signing, advanced and add-ons) are filled in from the
+/// the functional pages (general, appearance, wallpaper, multitasking,
+/// add-ons, tweaks, apps, sources, signing and advanced) are filled in from the
 /// LiveContainer side.
 /// Each row opens a page of its own. Adding an app is not a row here: it is
 /// the plus at the top right of Apps, and Sources sits under Apps in its
@@ -50,12 +50,26 @@ struct SettingsRootSections: View {
             }
         }
 
-        // Its own section, between Wallpaper and Apps, as asked:
-        // multitasking is a top-level page now, not a row of
-        // Advanced.
+        // Between Wallpaper and Apps, as asked: multitasking is a
+        // top-level page now, not a row of Advanced, with Add-Ons
+        // below it and Tweaks -- out of Advanced -- below that.
+        // A secondary container keeps the Add-Ons row -- its
+        // UIAddOns is its own Documents', and the add-ons there
+        // load into it, not into the primary -- but has no Tweaks
+        // row: a second Ncontainer uses the first one's tweaks.
         Section {
             SettingsPageLink(page: .multitasking) {
                 SettingsRow(page: .multitasking)
+            }
+
+            SettingsPageLink(page: .addOns) {
+                SettingsRow(page: .addOns)
+            }
+
+            if !isSecondaryContainer {
+                SettingsPageLink(page: .tweaks) {
+                    SettingsRow(page: .tweaks)
+                }
             }
         }
 
@@ -77,16 +91,6 @@ struct SettingsRootSections: View {
         Section {
             SettingsPageLink(page: .advanced) {
                 SettingsRow(page: .advanced)
-            }
-        }
-
-        // Below Advanced, its own section: the add-ons loaded into
-        // Ncontainer itself. A secondary container keeps this row —
-        // its UIAddOns is its own Documents', and the add-ons there
-        // load into it, not into the primary.
-        Section {
-            SettingsPageLink(page: .addOns) {
-                SettingsRow(page: .addOns)
             }
         }
     }

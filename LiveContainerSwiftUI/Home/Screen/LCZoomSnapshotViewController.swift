@@ -254,6 +254,15 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// `hideSnapshotAfterLiveRestore`): showing the
     /// picture again, by any door, retires it.
     private var snapshotHideGeneration = 0
+    /// The display link counting compositor frames before the
+    /// still hides under a restored live window (see
+    /// `hideSnapshotAfterLiveRestore`), and the generation and
+    /// frame count it is counting for. Bounded: it invalidates
+    /// itself at zero and is cancelled wherever the picture is
+    /// shown again, so nothing resident stands past the landing.
+    private var snapshotHideLink: CADisplayLink?
+    private var snapshotHideLinkGeneration = 0
+    private var snapshotHideFramesRemaining = 0
     /// The standing gesture was let go past the commit line: it is
     /// closing, whatever the system makes of it. From the decision
     /// itself (the driver's commit, before its synthetic drive
@@ -791,6 +800,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// snapshot exists at a time, and it is of the screen being closed.
     @objc func updateSnapshot(_ picture: UIView?) {
         snapshotHideGeneration += 1
+        cancelSnapshotHide()
         // A capture is only handed over when the picture is about to be
         // what the system animates, so it shows — including when the
         // capture failed and the last picture stands in.
@@ -819,6 +829,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// around it; now no swipe does it at all.
     @objc func prepareSnapshot(_ picture: UIView?) {
         snapshotHideGeneration += 1
+        cancelSnapshotHide()
         guard let picture else { return }
         if picture !== snapshot {
             snapshot?.removeFromSuperview()
@@ -851,34 +862,62 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// beginning) show it again before it is ever seen.
     @objc func setSnapshotHidden(_ hidden: Bool) {
         if !hidden { snapshotHideGeneration += 1 }
+        cancelSnapshotHide()
         snapshot?.isHidden = hidden
+    }
+
+    private func cancelSnapshotHide() {
+        snapshotHideLink?.invalidate()
+        snapshotHideLink = nil
+        snapshotHideFramesRemaining = 0
     }
 
     /// The live window is back above the picture (a
     /// spring-back settling, an entrance landing): the
-    /// picture leaves the render tree a few frames
-    /// later, not in the same transaction. Unhiding the
-    /// remote scene and hiding the still under it in one
-    /// breath left a frame where the scene's layer had
-    /// not composited yet and nothing stood under it but
-    /// the cover's system background -- the white flash
-    /// at the end of sliding in and back out. The still
+    /// picture leaves the render tree only after the live
+    /// scene has actually presented frames over it, never
+    /// in the same transaction and never on a fixed clock.
+    /// Unhiding the remote scene and hiding the still
+    /// under it in one breath left a frame where the
+    /// scene's layer had not composited yet and nothing
+    /// stood under it but the cover's system background
+    /// -- the white flash at the end of sliding in and
+    /// back out; a fixed 50ms was the same guess with a
+    /// number on it, and a guest resuming from its pause
+    /// (first active frame, player controls, status-bar
+    /// style) does not promise to composite inside it.
+    /// Counting display frames instead ties the hide to
+    /// the compositor the live picture rides: eight
+    /// frames standing over the still is the scene
+    /// presenting, at either refresh rate. The still
     /// stands under the live window meanwhile, exactly
     /// where a transparent region of the guest would
-    /// show it anyway, and goes once the live picture
-    /// has had its frames. A new touch showing the
-    /// picture again (prepare/update, or an unhide)
-    /// retires the pending hide by generation, and an
-    /// armed or unsettled gesture is never hidden under.
+    /// show it anyway. A new touch showing the picture
+    /// again (prepare/update, or an unhide) retires the
+    /// pending hide by generation and cancels the link,
+    /// and an armed or unsettled gesture is never hidden
+    /// under.
     @objc func hideSnapshotAfterLiveRestore() {
         snapshotHideGeneration += 1
-        let generation = snapshotHideGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self, generation == self.snapshotHideGeneration,
-                  !self.interactionArmed, !self.interactionUnsettled
-            else { return }
-            self.snapshot?.isHidden = true
-        }
+        cancelSnapshotHide()
+        guard let snapshot, !snapshot.isHidden else { return }
+        snapshotHideLinkGeneration = snapshotHideGeneration
+        snapshotHideFramesRemaining = 8
+        let link = CADisplayLink(target: self,
+                                 selector: #selector(snapshotHideTick))
+        link.add(to: .main, forMode: .common)
+        snapshotHideLink = link
+    }
+
+    @objc private func snapshotHideTick() {
+        snapshotHideFramesRemaining -= 1
+        guard snapshotHideFramesRemaining <= 0 else { return }
+        let generation = snapshotHideLinkGeneration
+        cancelSnapshotHide()
+        guard generation == snapshotHideGeneration,
+              !interactionArmed, !interactionUnsettled
+        else { return }
+        snapshot?.isHidden = true
     }
 
     /// The strips' tint off while the system scales this cover, back on
@@ -1177,6 +1216,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// the user's hand, and firing both ran the window's teardown twice.
     @objc(dismissZoomAnimated:completion:)
     func dismissZoom(animated: Bool, completion: (() -> Void)?) {
+        cancelSnapshotHide()
         guard !isDismissing else {
             completion?()
             return
@@ -1211,6 +1251,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// The SwiftUI cover is fully gone, whichever way it went. Exactly one
     /// report runs: a code dismissal's completion, or the user's hand.
     func coverDidDismiss() {
+        cancelSnapshotHide()
         dismissalReported = true
         interactionUnsettled = false
         interactionArmed = false

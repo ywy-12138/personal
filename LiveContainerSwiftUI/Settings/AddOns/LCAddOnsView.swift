@@ -2,7 +2,7 @@
 //  LCAddOnsView.swift
 //  LiveContainerSwiftUI
 //
-//  Settings > Add-Ons, below Advanced: the add-on management page
+//  Settings > Add-Ons, below Multitasking: the add-on management page
 //  official LiveContainer keeps in its settings, in Ncontainer's
 //  settings dress, in official's own order -- the master switch,
 //  the built-in add-ons, then the external ones. The one built-in
@@ -14,7 +14,11 @@
 //  official's source manager, a separate add-on, is simply not
 //  loaded while off; on again, the icon returns where it stood
 //  and the feature resumes (HomeScreenModel and the source
-//  store follow the same key). Each source's own switch is not
+//  store follow the same key). The master switch over them all
+//  does the same to App Sources at once: off, the whole
+//  feature stops exactly as its own switch off stops it, and
+//  its own switch is left as it stood for the master's return.
+//  Each source's own switch is not
 //  here: managing sources
 //  belongs to the Sources page, whose + opens Manage Sources, as
 //  it always has. The external add-ons are the ones already
@@ -37,11 +41,12 @@ struct LCAddOnsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     /// The master switch, the same key and default LCBootstrap and
-    /// the Settings.bundle switch read: off, no add-on loads at the
-    /// next launch, whatever each one's own switch says. The rows
-    /// below stay usable while it is off, so the set can be put in
-    /// order before it is turned back on.
-    @AppStorage("LCAddOnsEnabled") private var enabled = true
+    /// the Settings.bundle switch read: off, no external add-on
+    /// loads at the next launch and the built-in App Sources
+    /// feature stops at once, whatever each one's own switch
+    /// says. The rows below stay usable while it is off, so the
+    /// set can be put in order before it is turned back on.
+    @AppStorage(NCSourceStore.masterSettingKey) private var enabled = true
 
     /// The built-in App Sources add-on's switch, the same key the
     /// Home Screen and the source feature itself follow: off, the
@@ -119,21 +124,6 @@ struct LCAddOnsView: View {
             } footer: {
                 Text("nc.addOns.importFooter".loc)
             }
-
-            Section {
-                Button {
-                    choosingAddOn = true
-                } label: {
-                    if isImporting {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        Label("nc.addOns.import".loc, systemImage: "square.and.arrow.down")
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .disabled(isImporting)
-            }
         }
         .navigationTitle("nc.addOns.title".loc)
         .navigationBarTitleDisplayMode(.inline)
@@ -145,8 +135,12 @@ struct LCAddOnsView: View {
                     Button {
                         choosingAddOn = true
                     } label: {
+                        // The normal toolbar color, not the brand
+                        // tint the root view hands every button.
                         Label("nc.addOns.import".loc, systemImage: "plus")
+                            .foregroundStyle(.primary)
                     }
+                    .tint(.primary)
                 }
             }
         }
