@@ -342,16 +342,20 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             let x = touch.location(in: view).x
             let atEdge = pan.isLeft ? x <= 24 : x >= view.bounds.width - 24
             guard atEdge, isEligible else { return false }
-            // Last chance before this touch is arbitrated: a pan
-            // rebuilt since the throttled walk (the pages above
-            // all) gets its requirement now, on an edge touch only.
-            // Throttled as install's walk is: unthrottled, this
-            // walked the whole window tree -- every page, icon
-            // and parked cover -- at every edge touch-down,
-            // inside the first frames of the very swipe it
-            // arbitrates, to re-find pans already bound.
-            if CFAbsoluteTimeGetCurrent() - lastBindAt > 1,
-               let window = view as? UIWindow { bindRequirements(in: window) }
+            // No binding walk on the touch's own path. The
+            // throttled walk here still ran at nearly every
+            // edge touch-down -- a second is nothing between
+            // swipes -- walking the whole visible window
+            // tree inside the first frames of the swipe it
+            // arbitrates, to re-find pans already bound:
+            // the edge that stutters as the finger lands.
+            // A pan rebuilt since install's walk is covered
+            // for this touch by the delegate's live
+            // `shouldBeRequiredToFailBy` answer below, which
+            // needs no list, and gets its standing
+            // requirement at the next install walk -- the
+            // SwiftUI update that rebuilt it asks install
+            // again, off the touch's path.
             return true
         }
 

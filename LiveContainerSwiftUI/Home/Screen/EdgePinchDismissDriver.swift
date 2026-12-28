@@ -544,6 +544,8 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         armedScale = 1
         armedTravel = 0
         armedEdge = nil
+        armedRect = nil
+        lastArmedRectSent = nil
         startEdge = nil
         startOverSectionIndex = false
         startTimestamp = 0
@@ -661,6 +663,21 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// The last held rect handed to the owner while armed, so
     /// `updateDwell` only re-reports a picture that moved.
     var lastArmedRectSent: CGRect?
+    /// Where the picture stood under the hand while armed,
+    /// kept whole beside `armedScale`/`armedEdge` for the
+    /// same reason they are kept: `heldRect()` recomputed
+    /// it from `startEdge`, `startPoint`, `currentScale`
+    /// and `currentTranslation`, every one of which
+    /// `reset` may clear or restore under the finger --
+    /// the reset-fallback commit then read no rect at all
+    /// (or a full-screen one at scale 1), the owner fell
+    /// back to a centred guess at the armed scale, and
+    /// the front card sprang from geometry no hand had
+    /// held. Written wherever the armed picture is
+    /// reported, read by `heldRect()` while the pause
+    /// stands, cleared where the touch lands and where a
+    /// new presentation prepares the driver.
+    var armedRect: CGRect?
     /// The ordinary release's closing line, named once because
     /// two readers must never drift apart: the release itself,
     /// and the armed pause asking whether the hand that carried
@@ -894,6 +911,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         armedScale = 1
         armedTravel = 0
         armedEdge = nil
+        armedRect = nil
         // One line per claimed edge swipe, so a device log says which edge
         // the driver actually took, whether the window driver was offered
         // the strip's touch at all, and whether the system's targets are
@@ -1569,7 +1587,8 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 if switcherDoor, deep, !goesHome, !openingAtRelease, !pauseTakenBackThisTouch {
                     armedScale = currentScale
                     armedEdge = edge
-                    onHoldArmedMoved?(currentScale, heldRect())
+                    armedRect = heldRect()
+                    onHoldArmedMoved?(currentScale, armedRect)
                     LC37ALog.log("distance commit label=\(diagnosticLabel) travel=\(Int(travel)) line=\(Int(width * zoomTuning.deepCloseShare)) v=\(currentVelocity) scale=\(currentScale); deep from rest, cards")
                     if commitSwitcherOnRelease(source: "distance") {
                         hasBegun = false

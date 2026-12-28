@@ -65,11 +65,13 @@ extension EdgePinchDismissDriver {
                 LCNavLog("[LCNav] %@ hold disarmed: pulled back to the rim travel=%.0f", diagnosticLabel, travel)
             } else {
                 armedScale = currentScale
+                armedEdge = startEdge
                 // Only when the held picture actually moved: this
                 // ran on every move event of an armed pause, and
                 // the owner's answer (prewarm, card geometry) is
                 // per-rect work the finger pays for.
-                let rect = heldRect()
+                let rect = liveHeldRect()
+                if let rect { armedRect = rect }
                 if let rect, let last = lastArmedRectSent,
                    abs(rect.origin.x - last.origin.x) < 0.5,
                    abs(rect.origin.y - last.origin.y) < 0.5,
@@ -165,7 +167,22 @@ extension EdgePinchDismissDriver {
     /// window flashing full-screen for one frame ahead of it.
     /// Neither is consulted any more.
     func heldRect() -> CGRect? {
-        guard let window, let edge = startEdge else { return nil }
+        // The armed picture as last reported, whole: while
+        // the pause stands this is the geometry the hand
+        // holds, and it survives the reset that clears
+        // every input the computation below reads. Only a
+        // picture still being driven -- no pause armed, or
+        // the hand carried on past it -- is recomputed
+        // from the live frame. The armed updates
+        // themselves read `liveHeldRect()` directly, so a
+        // hand still moving while armed keeps reporting
+        // the picture it is actually holding now.
+        if holdArmed, let armedRect { return armedRect }
+        return liveHeldRect()
+    }
+
+    func liveHeldRect() -> CGRect? {
+        guard let window, let edge = startEdge ?? armedEdge else { return nil }
         let width = window.bounds.width
         let height = window.bounds.height
         guard width > 8, height > 8 else { return nil }
@@ -212,11 +229,12 @@ extension EdgePinchDismissDriver {
         let travel = startEdge == .right
             ? startPoint.x - latestPoint.x : latestPoint.x - startPoint.x
         holdArmed = true
-        lastArmedRectSent = heldRect()
+        armedRect = liveHeldRect()
+        lastArmedRectSent = armedRect
         armedScale = currentScale
         armedTravel = travel
         armedEdge = startEdge
-        onHoldArmedMoved?(currentScale, heldRect())
+        onHoldArmedMoved?(currentScale, armedRect)
         HomeAppSwitcher.pauseArmedHaptic()
         // No ground blur from the haptic, and no status-bar
         // claim (pauseArmedHaptic): the pause is the hand still
@@ -403,6 +421,19 @@ extension EdgePinchDismissDriver {
                  armedEdge == .right ? "right" : armedEdge == .left ? "left" : "none",
                  state.rawValue,
                  hasBegun ? "yes" : "no", armedScale)
+        // The held geometry, said once more at the commit
+        // itself: the owner's copy is whatever the last
+        // moved frame reported, and a release that arrived
+        // through reset -- no moved frame since the pause
+        // armed, its inputs already cleared -- left that
+        // copy nil or stale, so the card started from a
+        // centred guess instead of the hand's picture.
+        // `armedRect` is the hand's; only it may start
+        // the card.
+        if let armedRect {
+            lastArmedRectSent = armedRect
+            onHoldArmedMoved?(armedScale, armedRect)
+        }
         holdConsumed = true
         // No frozen glass, no snapshot of the window: that
         // snapshot was the model tree — the app full-screen,

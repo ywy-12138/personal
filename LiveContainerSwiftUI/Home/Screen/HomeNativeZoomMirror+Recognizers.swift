@@ -27,7 +27,18 @@ extension HomeNativeZoomMirror {
     }
 
     static func collect(in view: UIView, into result: inout [UIGestureRecognizer],
-                                seen: inout Set<ObjectIdentifier>) {
+                                seen: inout Set<ObjectIdentifier>,
+                                isRoot: Bool = true) {
+        // A hidden subtree arbitrates no touch and holds no
+        // standing dismissal: the desktop keeps whole pages
+        // and covers parked hidden under a presentation,
+        // and the quarantined previous cover -- its spent
+        // dismissal included -- stands hidden in this same
+        // window. Walking them was the bulk of a wide scan,
+        // inside the first frames of the swipe that asked.
+        // The root itself is never pruned: a window asked
+        // about directly answers for its own recognizers.
+        if !isRoot, view.isHidden || view.alpha == 0 { return }
         if let recognizers = view.gestureRecognizers {
             // A set, not `result.contains`: the desktop under the cover
             // makes this list long, and the quadratic check was part of
@@ -37,14 +48,19 @@ extension HomeNativeZoomMirror {
             }
         }
         for subview in view.subviews {
-            collect(in: subview, into: &result, seen: &seen)
+            collect(in: subview, into: &result, seen: &seen, isRoot: false)
         }
     }
 
     /// Where the dismissal is looked for, nearest first: the presented
     /// view and its ancestors up to the window (the presentation container
     /// the system hangs its dismissal on is one of them), then the rest of
-    /// this window, then every other window. Through the SwiftUI cover the
+    /// this window. Never another window: this presentation's dismissal
+    /// hangs in its own window by construction, so a recognizer found in
+    /// the switcher's or any other window is another presentation's --
+    /// the stale one, exactly -- and walking every window to find it was
+    /// both the misidentification and a whole-hierarchy scan inside the
+    /// swipe that asked. Through the SwiftUI cover the
     /// desktop stays in the window under the presentation, so a flat
     /// hierarchy walk meets the desktop's recognizers first — which is how
     /// a loose match copies a bystander. Tiers keep the loose passes, but
@@ -85,7 +101,7 @@ extension HomeNativeZoomMirror {
                     Self.collect(in: window, into: &inWindow, seen: &collected)
                     computed.append(fresh(inWindow))
                 default:
-                    computed.append(fresh(Self.allRecognizers(in: window)))
+                    computed.append([])
                 }
             }
             return computed[index]
@@ -116,17 +132,81 @@ extension HomeNativeZoomMirror {
         // chain, and no desktop bystander is ever in it, so the
         // bystander this gate existed for still cannot be copied.
         let looseTiers: ClosedRange<Int> =
-            (strips.isEmpty || presentationHasSettled) ? 0...2 : 0...0
+            (strips.isEmpty || presentationHasSettled) ? 0...1 : 0...0
+        // The exact passes keep the same gate, for the
+        // same reason the loose ones do: an exact name is
+        // not proof of ownership -- the previous
+        // presentation's dismissal has the exact name too,
+        // and before this cover's own stands, a wide scan
+        // can only meet that one or a bystander. In the
+        // ancestor chain the exact question runs from the
+        // first ask, entrance included; wide, it waits
+        // for settled, when this cover's own dismissal is
+        // in the window to be found. Settings, with no
+        // settled report, keeps the wide exact scan from
+        // the start, as accepted.
+        // Refused candidates are skipped inside the scan,
+        // never returned to be refused whole: the stale
+        // dismissal stands earlier in the chain than this
+        // cover's own, so a scan that returned it and
+        // stopped would refuse every retry on the same
+        // object and never reach the fresh one behind it
+        // -- installed flag never standing, every swipe
+        // rescanning, and the release fallback closing
+        // what the finger could not drive. Spent or
+        // claimed by identity, standing in another window,
+        // or standing on another branch: each is skipped
+        // and the search goes on to this presentation's
+        // own.
+        let presentedView = presentedController?.viewIfLoaded
         return SystemZoomDismissal.locate(
-            tier: recognizerTierProvider(in: window), looseTiers: looseTiers)
+            tier: recognizerTierProvider(in: window),
+            exactTiers: looseTiers, looseTiers: looseTiers,
+            refusing: { source in
+                if Self.isSpentOrClaimed(
+                    source, pairs: SystemZoomDismissal.targets(of: source)) {
+                    return true
+                }
+                guard let sourceView = source.view else { return false }
+                if sourceView !== window, sourceView.window !== window {
+                    return true
+                }
+                if let presentedView, sourceView !== window,
+                   !presentedView.isDescendant(of: sourceView),
+                   !sourceView.isDescendant(of: presentedView) {
+                    return true
+                }
+                return false
+            })
     }
 
     /// 原生左缘关闭 pan：`_UIParallaxTransitionPanGestureRecognizer` → `_UIEdgePanDismissSubInteraction.handlePan:`。
     /// Settings/Sources only, baseline verbatim — the guest's exact rule is
     /// `bindZoomEdgePans` below, and says why this one never
     /// bound the system pan through a cover.
-    static func findNativeLeftEdgePan(in window: UIWindow) -> UIGestureRecognizer? {
-        for recognizer in allRecognizers(in: window) where !(recognizer is EdgePinchDismissDriver) {
+    func findNativeLeftEdgePan(in window: UIWindow) -> UIGestureRecognizer? {
+        // The ancestor chain and the window, where the
+        // system hangs this presentation's dismissal --
+        // never every window and the whole desktop under
+        // the cover. The wide walk ran at a left
+        // touch-down, reflecting every recognizer in every
+        // window inside the swipe's first frames, and the
+        // first bare edge pan it met could be another
+        // presentation's. In the chain there is no desktop
+        // pop and no other window's anything, the same
+        // ground `bindZoomEdgePans` stands on.
+        var seen: Set<ObjectIdentifier> = []
+        let candidates = (ancestorRecognizers() + (window.gestureRecognizers ?? []))
+            .filter { seen.insert(ObjectIdentifier($0)).inserted }
+        // Already-bound pans are skipped whole, stale ones
+        // included: returning the first match and stopping
+        // there let a previous presentation's pan, bound
+        // at install before this cover's own stood, answer
+        // every later ask while the fresh pan behind it
+        // stayed unbound and drove alongside the driver.
+        for recognizer in candidates
+        where !(recognizer is EdgePinchDismissDriver)
+            && !boundSystemPans.contains(recognizer) {
             // The nc dock's own window-level edge pans are bare
             // UIScreenEdgePanGestureRecognizers on the key window, so they
             // come first in this walk: without this skip the bare rule
@@ -165,7 +245,7 @@ extension HomeNativeZoomMirror {
     /// installed its pan late, or replaced it.
     func bindNativeLeftEdgePans(in window: UIWindow) {
         guard let driver,
-              let pan = Self.findNativeLeftEdgePan(in: window),
+              let pan = findNativeLeftEdgePan(in: window),
               !boundSystemPans.contains(pan) else { return }
         boundSystemPans.add(pan)
         pan.require(toFail: driver)
@@ -342,7 +422,10 @@ enum SystemZoomDismissal {
     /// 捏合关闭驱动：实际类名是私有的 `_UITransformGestureRecognizer`，
     /// target 是 `_UIPinchDismissSubInteraction`、selector 是 `handlePinch:`。
     static func locate(tier: (Int) -> [UIGestureRecognizer],
-                       looseTiers: ClosedRange<Int>) -> UIGestureRecognizer? {
+                       exactTiers: ClosedRange<Int> = 0...1,
+                       looseTiers: ClosedRange<Int>,
+                       refusing: (UIGestureRecognizer) -> Bool = { _ in false })
+        -> UIGestureRecognizer? {
         // Memoised for the scan: four passes ask every recognizer its
         // names, and each answer is ivar reflection — once each is enough.
         var namesCache: [ObjectIdentifier: (className: String, pairs: [(selector: String, targetClass: String)])] = [:]
@@ -363,10 +446,11 @@ enum SystemZoomDismissal {
         // with. Every pass walks the tiers nearest-first, and every hit is
         // logged whole, so a device log says exactly what was copied and
         // from where if a bystander ever wins.
-        func firstMatch(pass: String, tiers: ClosedRange<Int> = 0...2,
+        func firstMatch(pass: String, tiers: ClosedRange<Int> = 0...1,
                         where matches: (UIGestureRecognizer) -> Bool) -> UIGestureRecognizer? {
             for index in tiers {
-                for recognizer in tier(index) where matches(recognizer) {
+                for recognizer in tier(index)
+                where matches(recognizer) && !refusing(recognizer) {
                     let found = names(recognizer)
                     LCNavLog("[LCNav] pinch scan hit pass=%@ tier=%d class=%@ targets=%@ view=%@ enabled=%@",
                           pass, index, NSStringFromClass(type(of: recognizer)),
@@ -378,28 +462,69 @@ enum SystemZoomDismissal {
             }
             return nil
         }
-        if let hit = firstMatch(pass: "exact-target", where: {
-            names($0).pairs.contains(where: { $0.targetClass.contains("pinchdismiss") })
-        }) { return hit }
-        if let hit = firstMatch(pass: "exact-selector", where: {
-            names($0).pairs.contains(where: { $0.selector.contains("handlepinch") && $0.targetClass.contains("dismiss") })
-        }) { return hit }
-        // Baseline, word for word: any pair whose selector names a pinch,
-        // whose target is the pinch dismissal, or whose recognizer is the
-        // private transform recognizer.
-        if let hit = firstMatch(pass: "baseline-loose", tiers: looseTiers, where: { recognizer in
+        // The ancestor tier is asked whole; the wide tier
+        // only through a class-name prefilter. Reflecting
+        // every recognizer in the window -- ivar walks for
+        // the desktop's hundreds of taps, pans and drags --
+        // to learn none of them feeds a pinch dismissal
+        // was a scan the asking swipe paid for in its
+        // first frames, at install, at settled and again
+        // at touch-down whenever the dismissal had not
+        // stood yet. The system's dismissal recognizer
+        // names its shape (`_UITransformGestureRecognizer`,
+        // a pinch by class or by name); a recognizer that
+        // names none of those, standing outside this
+        // cover's own chain, is not this cover's dismissal
+        // whatever its targets say. Inside the chain the
+        // full question still runs, so a renamed
+        // interaction on the container is found exactly
+        // as before.
+        func shapedLikePinch(_ recognizer: UIGestureRecognizer) -> Bool {
+            if recognizer is UIPinchGestureRecognizer { return true }
+            let className = NSStringFromClass(type(of: recognizer)).lowercased()
+            return className.contains("transformgesture")
+                || className.contains("pinch")
+        }
+        func exactTarget(_ recognizer: UIGestureRecognizer) -> Bool {
+            names(recognizer).pairs.contains(where: { $0.targetClass.contains("pinchdismiss") })
+        }
+        func exactSelector(_ recognizer: UIGestureRecognizer) -> Bool {
+            names(recognizer).pairs.contains(where: { $0.selector.contains("handlepinch") && $0.targetClass.contains("dismiss") })
+        }
+        func baselineLoose(_ recognizer: UIGestureRecognizer) -> Bool {
             let found = names(recognizer)
             return found.pairs.contains { pair in
                 pair.selector.contains("pinch")
                     || pair.targetClass.contains("pinchdismiss")
                     || found.className.contains("transformgesturerecognizer")
             }
-        }) { return hit }
+        }
+        let exactAncestor = exactTiers.lowerBound...min(exactTiers.upperBound, 0)
+        if let hit = firstMatch(pass: "exact-target", tiers: exactAncestor, where: exactTarget)
+            ?? (exactTiers.upperBound >= 1
+                ? firstMatch(pass: "exact-target", tiers: 1...1,
+                             where: { shapedLikePinch($0) && exactTarget($0) })
+                : nil) { return hit }
+        if let hit = firstMatch(pass: "exact-selector", tiers: exactAncestor, where: exactSelector)
+            ?? (exactTiers.upperBound >= 1
+                ? firstMatch(pass: "exact-selector", tiers: 1...1,
+                             where: { shapedLikePinch($0) && exactSelector($0) })
+                : nil) { return hit }
+        let looseAncestor = looseTiers.lowerBound...min(looseTiers.upperBound, 0)
+        if let hit = firstMatch(pass: "baseline-loose", tiers: looseAncestor, where: baselineLoose)
+            ?? (looseTiers.upperBound >= 1
+                ? firstMatch(pass: "baseline-loose", tiers: 1...1,
+                             where: { shapedLikePinch($0) && baselineLoose($0) })
+                : nil) { return hit }
         if let hit = firstMatch(pass: "baseline-pinch", tiers: looseTiers, where: {
             $0 is UIPinchGestureRecognizer && !names($0).pairs.isEmpty
         }) { return hit }
+        // Only the tiers actually searched are counted:
+        // counting a wider one walked it, whole, to write
+        // a log line about finding nothing.
         LCNavLog("[LCNav] pinch scan: nothing among %d recognizers",
-              (0...2).reduce(0) { $0 + tier($1).count })
+              (0...max(exactTiers.upperBound, looseTiers.upperBound))
+                .reduce(0) { $0 + tier($1).count })
         return nil
     }
 

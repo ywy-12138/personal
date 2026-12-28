@@ -35,10 +35,14 @@ enum HomeDockMenuLog {
 // UIContextMenuInteraction anchor that stood here -- its own
 // preview view, targeted by hand at the slot, with the slot's
 // icon hidden and returned by hand -- is gone, and with it the
-// lifted ghost and the menu that could be another icon's. What
-// stands in HomeIconCell beside that one mechanism is only the
-// calibrator that undoes the safe-area clamp lifting the
-// system's platter out of a dock slot: it presents nothing,
-// draws nothing and takes no touch. This file stays only for
+// lifted ghost and the menu that could be another icon's.
+// Nothing stands beside that one mechanism in HomeIconCell
+// either: the calibrator that shifted the presented menu back
+// over its slot from a display link is gone, because working
+// on the menu while the system presented it left the previous
+// icon's menu standing first, this icon's swapping in late,
+// and the icon jumping as the shift followed the morph. The
+// safe-area lift of a dock icon under its menu stands as the
+// system makes it. This file stays only for
 // the log above, because a snapshot push cannot delete it;
 // nothing in it draws, presents or handles a touch.
