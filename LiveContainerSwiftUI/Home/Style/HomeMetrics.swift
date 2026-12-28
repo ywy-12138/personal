@@ -27,9 +27,27 @@ struct HomeMetrics: Equatable {
     private(set) var columns: Int
     /// How many rows a page has.
     private(set) var rows: Int
+    /// How much Customize's large-icons, no-labels mode grows everything
+    /// measured from an icon: 76 points where the layout's icon is 64, as
+    /// iOS draws them, and the same share on every screen. Icons, the
+    /// dock's icons, a folder tile in each of its four shapes and its
+    /// small icons, an open folder's panel, and a widget's frame all
+    /// take this one factor, so their proportions to each other don't
+    /// change when the mode is on.
+    static let largeIconScale = 76.0 / 64.0
+
     /// An icon's width and height, as drawn: the layout's size, or that
-    /// size grown by 76/64 in Customize's large-icons, no-labels mode.
+    /// size grown by `largeIconScale` in large-icons mode.
     private(set) var iconSize: Double
+
+    /// The factor the drawn icon bears to the layout's: 1 ordinarily,
+    /// `largeIconScale` in large-icons mode. Everything measured from
+    /// an icon multiplies by this rather than adding the icon's growth,
+    /// so a folder tile or a widget grows in the same proportion as
+    /// the icons beside it.
+    var iconScale: Double {
+        baseIconSize > 0 ? iconSize / baseIconSize : 1
+    }
     /// The layout's own icon size, before large-icons growth. The grid's
     /// places, the dock's frame and a folder panel's inset are measured
     /// from it, so growing the icons moves nothing else.
@@ -277,14 +295,16 @@ struct HomeMetrics: Equatable {
         }
 
         // Large icons, Customize's no-labels mode on an iPhone standing
-        // upright, as iOS grows them: the drawn icon -- and with it the
-        // dock's icons, a folder's tile and icons, and a widget's frame,
-        // which are all measured from it -- grows by 76/64 around the
-        // centre the layout gave it, while the places, pitches and frames
-        // the layout set stay where they were.
+        // upright, as iOS grows them: the drawn icon grows by
+        // `largeIconScale` around the centre the layout gave it, while
+        // the places and pitches the layout set stay where they were.
+        // The dock's icons, a folder's tile and small icons, an open
+        // folder's panel and a widget's frame are all measured from
+        // the drawn icon or multiplied by `iconScale`, so each grows
+        // by the same factor instead of by the icon's added points.
         baseIconSize = iconSize
         if largeIcons, isPhone, !isDockVertical {
-            iconSize *= 76.0 / 64.0
+            iconSize *= Self.largeIconScale
         }
 
         iconCornerRadius = iconSize * HomeDesign.iconCornerFraction
@@ -292,7 +312,7 @@ struct HomeMetrics: Equatable {
         // An iPad's columns are wide, and iPadOS cuts long names off near
         // their icon rather than letting them run across the column.
         cellWidth = isPhone ? nameWidth : min(nameWidth, iconSize + HomeDesign.padNameOverhang * 2 * scale)
-        cellHeight = iconSize + labelBlock
+        cellHeight = (baseIconSize + labelBlock) * iconScale
         dockCornerRadius = if isDockFlush {
             0
         } else if isPhone {
@@ -400,16 +420,37 @@ struct HomeMetrics: Equatable {
             let center = CGPoint(x: (first.x + last.x) / 2, y: (first.y + last.y) / 2)
             return CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
         }
-        let side = smallWidgetSide
-        let left = first.x + pitch.width / 2 - side / 2
-        let right = last.x - pitch.width / 2 + side / 2
-        return CGRect(x: left, y: first.y - iconSize / 2, width: right - left, height: last.y - first.y + iconSize)
+        // The frame at the layout's icon size, grown by `iconScale`
+        // around its centre: a small widget and a folder tile in any
+        // of its four shapes -- which take this same frame for their
+        // span -- grow in the icons' proportion, and so does a larger
+        // widget, except that one already nearly as wide as the
+        // screen stops at the screen's margins instead of running
+        // off both sides, keeping its shape as it stops.
+        let baseSide = pitch.height + baseIconSize
+        let left = first.x + pitch.width / 2 - baseSide / 2
+        let right = last.x - pitch.width / 2 + baseSide / 2
+        let base = CGRect(
+            x: left,
+            y: first.y - baseIconSize / 2,
+            width: right - left,
+            height: last.y - first.y + baseIconSize
+        )
+        let widest = max(size.width - 32, base.width)
+        let factor = min(iconScale, widest / max(base.width, 1))
+        let grown = CGSize(width: base.width * factor, height: base.height * factor)
+        return CGRect(
+            x: base.midX - grown.width / 2,
+            y: base.midY - grown.height / 2,
+            width: grown.width,
+            height: grown.height
+        )
     }
 
     /// The width and height of a small widget: two rows of icons tall on
     /// iPhone, and twice an icon's size on iPad.
     var smallWidgetSide: Double {
-        SharedModel.isPhone ? pitch.height + iconSize : iconSize * 2
+        SharedModel.isPhone ? (pitch.height + baseIconSize) * iconScale : iconSize * 2
     }
 
     /// How much smaller than an iPhone's a widget's content is drawn: on

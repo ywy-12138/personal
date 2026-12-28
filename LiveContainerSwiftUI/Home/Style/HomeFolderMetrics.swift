@@ -33,11 +33,17 @@ struct HomeFolderMetrics: Equatable {
     init(_ metrics: HomeMetrics) {
         iconSize = metrics.iconSize
         cellHeight = metrics.cellHeight
-        pitch = metrics.pitch
-        // From the layout's icon size, not the drawn one: in large-icons
-        // mode the folder's icons grow and the panel grows around them,
-        // instead of the inset shrinking by the growth.
-        inset = max(metrics.pitch.width - metrics.baseIconSize, 0)
+        // The panel's own spacing grows by the icons' factor, so in
+        // large-icons mode the whole panel -- pitch, inset, icons and
+        // the room under its last row -- is the ordinary panel scaled
+        // by `iconScale`, not the ordinary panel with bigger icons
+        // squeezed into it. The page's pitch the icons came from
+        // doesn't move; only the folder's copy of it does.
+        pitch = CGSize(
+            width: metrics.pitch.width * metrics.iconScale,
+            height: metrics.pitch.height * metrics.iconScale
+        )
+        inset = max(metrics.pitch.width - metrics.baseIconSize, 0) * metrics.iconScale
         cornerRadius = metrics.iconSize * HomeDesign.folderCornerRatio
         let columns = Double(HomeFolderMetrics.columns)
         let width = 2 * inset + (columns - 1) * pitch.width + iconSize
@@ -48,9 +54,9 @@ struct HomeFolderMetrics: Equatable {
         let titleRoom = HomeDesign.folderTitleGap + HomeDesign.folderTitleSize + HomeDesign.folderNameFieldVerticalPadding
         let room = metrics.size.height - titleRoom - HomeDesign.folderShortScreenMargin
         // Never so close that the page dots would reach the last row's names.
-        let leastInset = HomeDesign.folderPageDotsInset + HomeDesign.folderPageDotSize
+        let leastInset = (HomeDesign.folderPageDotsInset + HomeDesign.folderPageDotSize) * metrics.iconScale
         verticalInset = min(inset, max((room - rowsHeight) / 2, leastInset))
-        let height = 2 * verticalInset + rowsHeight + HomeDesign.folderPageDotsRoom
+        let height = 2 * verticalInset + rowsHeight + HomeDesign.folderPageDotsRoom * metrics.iconScale
         panel = CGRect(
             x: (metrics.size.width - width) / 2,
             y: max((metrics.size.height - height) / 2, titleRoom),
