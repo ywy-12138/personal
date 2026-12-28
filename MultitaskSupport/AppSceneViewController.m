@@ -473,6 +473,15 @@
     [self.delegate appSceneVC:self didUpdateFromSettings:baseSettings transitionContext:newContext lifecycleActionType:actionType];
 }
 
+- (BOOL)lc_rotationNarrowingInFlight {
+    // Read off the standing bounds' own class, not a width
+    // comparison against the content: after the alongside
+    // write the two widths stand equal in either direction,
+    // and a widening diff arriving then must still answer.
+    return self.lcRotationTransitionInFlight
+        && self.view.bounds.size.width <= self.view.bounds.size.height;
+}
+
 - (void)viewWillLayoutSubviews {
     // For native windows iPadOS handles the resize itself
     // (live resize). Every other window syncs from here: the
@@ -602,12 +611,8 @@
                 frame.size.width /= self.scaleRatio;
                 frame.size.height /= self.scaleRatio;
             }
-            if(UIInterfaceOrientationIsLandscape(settings.interfaceOrientation)) {
-                CGSize size = frame.size;
-                frame.size.width = size.height;
-                frame.size.height = size.width;
-            }
-            settings.frame = frame;
+            settings.frame = LCFrameTransposedForOrientation(
+                frame, settings.interfaceOrientation);
             if(block) {
                 block(settings);
             }
@@ -673,14 +678,7 @@
         // fullscreen never committed. A widening diff
         // writes the turned bounds here at once, exactly
         // as it did before the gate existed.
-        // Read off the standing bounds' own class, not a
-        // width comparison against the content: after the
-        // alongside write the two widths stand equal in
-        // either direction, and a widening diff arriving
-        // then must still answer.
-        if (self.lcRotationTransitionInFlight
-            && self.view.bounds.size.width
-                <= self.view.bounds.size.height) {
+        if ([self lc_rotationNarrowingInFlight]) {
             return;
         }
         // On the hosting path this frame is the guest's size:
@@ -757,9 +755,8 @@
     // portrait (a full-screen player's geometry request in
     // flight), where swapping by the guest's orientation put a
     // landscape-sized content view in a portrait window.
-    if(UIInterfaceOrientationIsLandscape(self.view.window.windowScene.interfaceOrientation)) {
-        frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
-    }
+    frame = LCFrameTransposedForOrientation(
+        frame, self.view.window.windowScene.interfaceOrientation);
     if (self.contentView) {
         // Discard position. An unchanged frame writes
         // nothing, for the same reason as the hosting

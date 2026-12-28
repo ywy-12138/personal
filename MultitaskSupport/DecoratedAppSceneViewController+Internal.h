@@ -450,23 +450,12 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) BOOL lastLightsLayoutExpanded;
 @property(nonatomic) BOOL hasLaidOutLights;
 @property(nonatomic) BOOL isWindowFrameTransitioning;
-/// A host rotation transition is in flight for this
-/// maximized window and its coordinator owns the frame:
-/// viewWillTransitionToSize animates the window, the
-/// scene view and the content view to the turned size
-/// alongside the rotation, and every other frame writer
-/// (the layout/trait repin, the settings-diff answer)
-/// stands down until the coordinator completes and the
-/// landing re-pins and re-syncs once. The writers used
-/// to land the turned size instantly, anchored top-left,
-/// mid-turn: landscape back to portrait the picture
-/// shrank to the left first and the right side flashed
-/// whatever stood under the window.
-@property(nonatomic) BOOL lcRotationTransitionInFlight;
 /// Which rotation transition stands, so the completion
 /// of a turn superseded by a second turn cannot clear
-/// the flag (and resume the instant frame writers) while
-/// its successor is still flying.
+/// the flag (appSceneVC.lcRotationTransitionInFlight,
+/// the single storage -- this window writes it, the
+/// scene sync reads it) and resume the instant frame
+/// writers while its successor is still flying.
 @property(nonatomic) NSUInteger lcRotationTransitionGeneration;
 @property(nonatomic) CGPoint lastResizeLocation;
 
@@ -562,12 +551,14 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// change and not on every hit test.
 @property(nonatomic) uint64_t lastGuestNavState;
 @property(nonatomic) BOOL hasLastGuestNavState;
-/// The interface orientation the guest last asked for, published
-/// on its Darwin channel with the scene settings diff as the
-/// fallback for a guest whose hooks never publish (a video
-/// player going landscape, then back
-/// to portrait), and whether this window is the one that turned
-/// the host landscape for it. Portrait lock stops the host
+/// Whether this window is the one that turned the host
+/// landscape for the guest's standing ask. The ask itself
+/// (published on its Darwin channel, the settings diff as
+/// fallback for a guest whose hooks never publish -- a
+/// video player going landscape, then back to portrait)
+/// stands in the one storage, appSceneVC.
+/// lcGuestDesiredOrientation, noted and read there.
+/// Portrait lock stops the host
 /// rotating on its own, so a full-screen guest's landscape ask
 /// has to be turned into a host geometry request by hand -- and
 /// turned back by the same hand on every way out of full screen,
@@ -575,9 +566,17 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// way back. Only a landscape this window asked for is ever
 /// undone: a host already landscape because the phone was turned
 /// with the lock off is the user's, and stays.
-@property(nonatomic) UIInterfaceOrientation lc_guestDesiredOrientation;
 @property(nonatomic) BOOL lc_forcedHostLandscape;
 @property(nonatomic) NSTimeInterval lc_lastOrientationRequestTime;
+/// Which host geometry request stands, so the refusal of a
+/// request a newer one superseded cannot rewrite
+/// lc_forcedHostLandscape under it: a stale landscape
+/// refusal landing after a restore and a fresh landscape
+/// ask cleared the flag the fresh ask had set, and the
+/// desktop then stood landscape with nothing left to undo
+/// it. Bumped by the one request door; its error handler
+/// acts only while its generation still stands.
+@property(nonatomic) NSUInteger lc_orientationRequestGeneration;
 /// The Darwin registration for the guest's desired orientation (see
 /// LC_GUEST_ORIENTATION_STATE_NOTIFICATION_PREFIX), and whether that
 /// channel has ever spoken for this window: once it has, it outranks

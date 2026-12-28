@@ -14,6 +14,25 @@
 
 @class AppSceneViewController;
 
+/// The one frame swap every rotation door shares. A scene
+/// frame stands in unrotated display coordinates and a
+/// window/content frame in the host's; the two differ by a
+/// width/height transpose exactly when the orientation
+/// handed over stands landscape. The settings-diff answer,
+/// the frame sync and the legacy content-frame fallthrough
+/// each used to spell this swap out (and the rotation's
+/// alongside block a fourth time), so a fix to one door's
+/// axes left the others transposing by their own rule.
+/// Origin stands: callers that want it zeroed zero it.
+#ifndef __swift__
+static inline CGRect LCFrameTransposedForOrientation(CGRect frame,
+                                                     UIInterfaceOrientation orientation) {
+    if (!UIInterfaceOrientationIsLandscape(orientation)) return frame;
+    return CGRectMake(frame.origin.x, frame.origin.y,
+                      frame.size.height, frame.size.width);
+}
+#endif
+
 API_AVAILABLE(ios(16.0))
 @protocol AppSceneViewControllerDelegate <NSObject>
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc;
@@ -41,9 +60,20 @@ API_AVAILABLE(ios(16.0))
 /// turned size instantly, anchored top-left, while the
 /// screen was still turning -- landscape back to portrait
 /// the picture shrank to the left first and the desktop
-/// flashed on the right. Set and cleared by the decorated
-/// window around the transition coordinator.
+/// flashed on the right. The single storage for the turn:
+/// the decorated window is the one writer (around the
+/// transition coordinator, settled by generation there),
+/// this controller and the window both read it here. A
+/// mirrored copy on the window stood beside this one and
+/// every door had to write both to keep them agreeing.
 @property(nonatomic) BOOL lcRotationTransitionInFlight;
+/// The narrowing half of a turn in flight: the standing
+/// bounds already name portrait while the screen still
+/// stands landscape, so no door may hand the guest the
+/// narrow size until the settle. The one predicate the
+/// settings-diff answer and the settings update both ask;
+/// the widening half answers whole and never asks it.
+- (BOOL)lc_rotationNarrowingInFlight;
 /// The orientation the guest last asked for itself (its
 /// published ask, relayed by the decorated window), or
 /// Unknown where it never asked. The frame sync reads it
@@ -53,7 +83,11 @@ API_AVAILABLE(ios(16.0))
 /// bounds' class, on the side the guest asked for, or a
 /// player that sends no diff after the turn is left with a
 /// landscape frame under a portrait orientation and never
-/// commits its fullscreen.
+/// commits its fullscreen. Likewise the single storage:
+/// the decorated window notes the guest's ask here (its
+/// Darwin channel, the settings diff as fallback) and
+/// every reader -- the window's host-geometry requests
+/// included -- reads it back from here, never a mirror.
 @property(nonatomic) UIInterfaceOrientation lcGuestDesiredOrientation;
 @property(nonatomic) CGFloat scaleRatio;
 @property(nonatomic) UIView* contentView;

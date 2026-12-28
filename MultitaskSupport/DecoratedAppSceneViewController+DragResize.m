@@ -10,7 +10,6 @@
     [self lc_restoreHostOrientationIfForced:@"guest exited"];
     // The ask died with the guest: a relaunch in this window starts
     // from unknown, not from the dead run's landscape.
-    self.lc_guestDesiredOrientation = UIInterfaceOrientationUnknown;
     self.appSceneVC.lcGuestDesiredOrientation = UIInterfaceOrientationUnknown;
     self.hasGuestOrientationState = NO;
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
@@ -118,10 +117,15 @@
                   (unsigned long)mask, (long)scene.interfaceOrientation, reason, self.appSceneVC.bundleId);
         UIWindowSceneGeometryPreferencesIOS *preferences =
             [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask];
+        NSUInteger generation = ++self.lc_orientationRequestGeneration;
         __weak typeof(self) weakSelf = self;
         [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
             LCNavLogF(@"[LCNav] orientation request refused mask=%lu reason=%@ error=%@",
                       (unsigned long)mask, reason, error);
+            // A newer request superseded this one: its own
+            // outcome owns the flag, and this refusal must
+            // not rewrite it under the newer ask.
+            if (generation != weakSelf.lc_orientationRequestGeneration) return;
             // A refused landscape was never forced; a refused
             // portrait still stands forced, so the next way out
             // (or the guest's next portrait diff) asks again
@@ -133,11 +137,11 @@
 
 - (void)lc_noteGuestDesiredOrientation:(UIInterfaceOrientation)orientation source:(NSString *)source {
     if (orientation == UIInterfaceOrientationUnknown) return;
-    BOOL changed = orientation != self.lc_guestDesiredOrientation;
-    self.lc_guestDesiredOrientation = orientation;
-    // The scene sync reads the same ask where the host's
-    // standing orientation lags the turned bounds (see
-    // AppSceneViewController's frame sync).
+    BOOL changed = orientation != self.appSceneVC.lcGuestDesiredOrientation;
+    // The one storage: the scene sync reads the same ask
+    // where the host's standing orientation lags the
+    // turned bounds (see AppSceneViewController's frame
+    // sync), and this window reads it back from there.
     self.appSceneVC.lcGuestDesiredOrientation = orientation;
     if (changed) {
         LCNavLogF(@"[LCNav] guest desired orientation=%ld maximized=%@ host=%ld source=%@ bundleId=%@",
@@ -170,12 +174,12 @@
     // fresh post left to hear.
     [self lc_listenForGuestOrientation];
     if (!self.isMaximized || self.view.hidden) return;
-    if (UIInterfaceOrientationIsLandscape(self.lc_guestDesiredOrientation)) {
+    if (UIInterfaceOrientationIsLandscape(self.appSceneVC.lcGuestDesiredOrientation)) {
         // The standing ask, re-issued: a reopen earns no fresh
         // diff naming it, and the restore on the way home turned
         // the host back under the guest still wanting landscape.
         self.lc_lastOrientationRequestTime = 0;
-        [self lc_noteGuestDesiredOrientation:self.lc_guestDesiredOrientation source:@"reapply"];
+        [self lc_noteGuestDesiredOrientation:self.appSceneVC.lcGuestDesiredOrientation source:@"reapply"];
     }
 }
 
@@ -240,7 +244,7 @@
     BOOL retry = UIInterfaceOrientationIsLandscape(orientation)
         && self.isMaximized && !self.lc_forcedHostLandscape
         && !UIInterfaceOrientationIsLandscape(self.view.window.windowScene.interfaceOrientation);
-    if (orientation != self.lc_guestDesiredOrientation || retry) {
+    if (orientation != self.appSceneVC.lcGuestDesiredOrientation || retry) {
         [self lc_noteGuestDesiredOrientation:orientation source:@"guest-darwin"];
     }
 }
@@ -335,8 +339,8 @@
         if (self.isMaximized
             && boundsSize.width > boundsSize.height
             && UIInterfaceOrientationIsLandscape(
-                   self.lc_guestDesiredOrientation)) {
-            hostOrientation = self.lc_guestDesiredOrientation;
+                   self.appSceneVC.lcGuestDesiredOrientation)) {
+            hostOrientation = self.appSceneVC.lcGuestDesiredOrientation;
         }
         // Mid-rotation, by direction (see
         // viewWillTransitionToSize). Narrowing: this
@@ -365,27 +369,24 @@
         // content would read equal after the alongside
         // write and gate the widening diffs that follow it.
         BOOL rotationNarrowing = self.isMaximized
-            && self.lcRotationTransitionInFlight
-            && boundsSize.width <= boundsSize.height;
+            && [self.appSceneVC lc_rotationNarrowingInFlight];
         if (rotationNarrowing) {
         } else {
             settings.interfaceOrientation = hostOrientation;
-            if (UIInterfaceOrientationIsLandscape(hostOrientation)) {
-                settings.frame = CGRectMake(0, 0, boundsSize.height, boundsSize.width);
-            } else {
-                settings.frame = CGRectMake(0, 0, boundsSize.width, boundsSize.height);
-            }
+            settings.frame = LCFrameTransposedForOrientation(
+                CGRectMake(0, 0, boundsSize.width, boundsSize.height),
+                hostOrientation);
         }
         if (UIInterfaceOrientationIsLandscape(hostOrientation)
             || UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)
-            || self.lcRotationTransitionInFlight) {
+            || self.appSceneVC.lcRotationTransitionInFlight) {
             LCNavLogF(@"[LCNav] frame-sync diff guest=%ld host=%ld bounds=%@ settingsFrame=%@ maximized=%@ rotation=%@ bundleId=%@",
                       (long)baseSettings.interfaceOrientation,
                       (long)hostOrientation,
                       NSStringFromCGSize(boundsSize),
                       NSStringFromCGRect(settings.frame),
                       self.isMaximized ? @"YES" : @"NO",
-                      self.lcRotationTransitionInFlight ? @"YES" : @"NO",
+                      self.appSceneVC.lcRotationTransitionInFlight ? @"YES" : @"NO",
                       self.appSceneVC.bundleId);
         }
     }];
@@ -1044,7 +1045,7 @@
     // unchanged frame writes nothing either: re-writing
     // the model value a presentation animation is flying
     // to can cut the flight short.
-    if (self.lcRotationTransitionInFlight) return;
+    if (self.appSceneVC.lcRotationTransitionInFlight) return;
     CGRect hostBounds = self.view.superview ? self.view.superview.bounds : CGRectZero;
     CGRect frame = CGRectIsEmpty(hostBounds) ? self.view.window.frame : hostBounds;
     if (!CGRectEqualToRect(self.view.frame, frame)) {

@@ -724,7 +724,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // screen was still turning. The coordinator's
     // completion clears the flag and re-pins to settle.
     if (!self.isMaximized || self.isWindowFrameTransitioning
-        || self.lcRotationTransitionInFlight
+        || self.appSceneVC.lcRotationTransitionInFlight
         || self.isMinimizing || self.isStashed || self.view.hidden
         || !CGAffineTransformIsIdentity(self.view.transform)) return;
     CGRect hostBounds = self.view.superview.bounds;
@@ -872,7 +872,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // portrait in a landscape host. Portrait targets are
     // the witnesses' to name, as below.
     BOOL desiredLandscape = UIInterfaceOrientationIsLandscape(
-        self.lc_guestDesiredOrientation);
+        self.appSceneVC.lcGuestDesiredOrientation);
     BOOL targetLandscape = desiredLandscape
         ? YES
         : self.view.frame.size.width > self.view.frame.size.height;
@@ -908,7 +908,6 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // Registering either way also keeps the other frame
     // writers down for the turn, so the worst case is the
     // completion's settle, never the mid-turn snap.
-    self.lcRotationTransitionInFlight = YES;
     self.appSceneVC.lcRotationTransitionInFlight = YES;
     NSUInteger generation = ++self.lcRotationTransitionGeneration;
     __weak typeof(self) weakSelf = self;
@@ -930,8 +929,8 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // guest back the old class for the whole turn.
         if (desiredLandscape
             && (frame.size.width > frame.size.height) != targetLandscape) {
-            frame = CGRectMake(frame.origin.x, frame.origin.y,
-                               frame.size.height, frame.size.width);
+            frame = LCFrameTransposedForOrientation(
+                frame, UIInterfaceOrientationLandscapeRight);
         }
         strongSelf.view.frame = frame;
         // The scene view is pinned to the window by
@@ -1032,8 +1031,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                           cancelled:(BOOL)cancelled
                              source:(NSString *)source {
     if (generation != self.lcRotationTransitionGeneration
-        || !self.lcRotationTransitionInFlight) return;
-    self.lcRotationTransitionInFlight = NO;
+        || !self.appSceneVC.lcRotationTransitionInFlight) return;
     self.appSceneVC.lcRotationTransitionInFlight = NO;
     // The narrowing squeeze off before the sync writes
     // the landed frame, in this same turn, so no frame
@@ -1064,7 +1062,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // No loop: this runs only where a turn settled, and a
     // refusal that never turns settles nothing again.
     if (!cancelled
-        && UIInterfaceOrientationIsLandscape(self.lc_guestDesiredOrientation)
+        && UIInterfaceOrientationIsLandscape(self.appSceneVC.lcGuestDesiredOrientation)
         && !UIInterfaceOrientationIsLandscape(
                self.view.window.windowScene.interfaceOrientation)) {
         [self lc_reapplyGuestOrientationIfNeeded];
