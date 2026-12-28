@@ -236,6 +236,58 @@ extension HomeScreenModel {
     /// icon and covers the screen, and so it does on iPad on iOS 17, so the
     /// status bar follows it from then on.
     func present(_ screen: HomePresentedScreen) {
+        // The card presenter first, for a built-in: the screen
+        // asked for may already stand as its hosting, or be
+        // on its way out as one. Standing healthy, this tap
+        // is answered by the screen on the glass -- no
+        // generation advance, which would make that hosting's
+        // own dismissal read as a previous presentation's and
+        // leave the state naming a screen nothing stands, and
+        // no state move beyond naming it where the state had
+        // already left it. Dismissing, the ask is a fresh
+        // presentation of the same screen: its generation
+        // advances now, so the dismissal landing cannot nil
+        // the state or report this ask closed (the presenter's
+        // `onDismissed` reads the generation its hosting was
+        // born under), the reopen is registered with the
+        // presenter to be consumed by that dismissal, and
+        // the state names the screen through it, so the
+        // cover -- standing aside while the presenter owns
+        // the id, re-reading the moment that ownership
+        // clears -- presents it as the old hosting leaves.
+        // Without this the tap flashed and opened nothing:
+        // the cover stood aside for the dying hosting, whose
+        // dismissal then cleared the fresh ask whole, and
+        // only a second tap, ownership by then gone, opened.
+        switch screen {
+        case .settings, .sources:
+            HomeCardScreenPresenter.noteOwnershipModel(self)
+            if HomeCardScreenPresenter.isStanding(id: screen.id) {
+                LCCardLog.log("icon present id=\(screen.id): card hosting already standing, nothing raised")
+                if presentedScreen?.id != screen.id {
+                    HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
+                    if HomeScreenPresentation.coversHomeScreen {
+                        isCoveredByScreen = true
+                    }
+                    presentedScreen = screen
+                }
+                return
+            }
+            if HomeCardScreenPresenter.isDismissing(id: screen.id) {
+                HomeBuiltInCardSession.advancePresentationGeneration(
+                    id: screen.id, reason: "icon present over dismissing card hosting")
+                HomeCardScreenPresenter.registerPendingReopen(id: screen.id)
+                LCCardLog.log("icon present id=\(screen.id): card hosting dismissing, reopen pending generation=\(HomeBuiltInCardSession.currentGeneration(id: screen.id))")
+                HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
+                if HomeScreenPresentation.coversHomeScreen {
+                    isCoveredByScreen = true
+                }
+                presentedScreen = screen
+                return
+            }
+        case .appSettings:
+            break
+        }
         // The icon door's ask, said before the state moves:
         // a built-in's presentation generation advances here,
         // at the ask, so a settle poll armed by its previous

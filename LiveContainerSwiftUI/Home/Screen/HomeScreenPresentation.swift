@@ -50,10 +50,21 @@ struct HomeScreenPresentation: ViewModifier {
     /// one on the glass. The state itself is never split --
     /// `model.presentedScreen` names the screen either way.
     private var coverScreen: Binding<HomePresentedScreen?> {
-        Binding(
+        // Read here, in the body's own evaluation, from the
+        // model where the presenter's ownership is observable
+        // (`cardPresenterOwnedScreenID`): ownership clearing
+        // re-runs the body and re-reads this binding in the
+        // same breath, so a screen the state names -- a fresh
+        // icon ask made while the card hosting was dismissing
+        // -- is presented by the cover as that hosting leaves,
+        // instead of the cover standing aside for ownership
+        // it never heard clear. The presenter's static alone
+        // was read only inside the binding's get, which no
+        // change ever re-asked.
+        let owned = model.cardPresenterOwnedScreenID
+        return Binding(
             get: {
-                if let owned = HomeCardScreenPresenter.presentedScreenID,
-                   owned == model.presentedScreen?.id {
+                if let owned, owned == model.presentedScreen?.id {
                     return nil
                 }
                 return model.presentedScreen
@@ -71,7 +82,7 @@ struct HomeScreenPresentation: ViewModifier {
                 // the desktop: state nil, the onChange below
                 // dismissing the card screen in the same
                 // breath it stood.
-                if let owned = HomeCardScreenPresenter.presentedScreenID,
+                if let owned,
                    owned == model.presentedScreen?.id,
                    newValue?.id != owned {
                     LC35CDebugLog.log("cover binding write ignored: presenter owns \(owned), write=\(newValue?.id ?? "nil")")
@@ -81,7 +92,7 @@ struct HomeScreenPresentation: ViewModifier {
                 // refused one: a nil landing here after a card
                 // tap is a whole road back to the desktop, and
                 // the log must say it arrived and was taken.
-                LCCardLog.log("cover binding write accepted: write=\(newValue?.id ?? "nil") state=\(model.presentedScreen?.id ?? "nil") presenterOwns=\(HomeCardScreenPresenter.presentedScreenID ?? "none")")
+                LCCardLog.log("cover binding write accepted: write=\(newValue?.id ?? "nil") state=\(model.presentedScreen?.id ?? "nil") presenterOwns=\(owned ?? "none")")
                 model.presentedScreen = newValue
             })
     }
@@ -215,9 +226,29 @@ struct HomeCardScreenEnvironment {
 enum HomeCardScreenPresenter {
     /// The screen this presenter owns, by id; nil where the
     /// cover owns the presented screen or none stands. Read by
-    /// the cover modifier so the two never present one screen.
-    private(set) static var presentedScreenID: String?
+    /// the cover modifier so the two never present one screen
+    /// -- through the model's observable copy below, which
+    /// every change here is written to in the same breath, so
+    /// the cover re-reads its binding when ownership clears
+    /// instead of standing aside for a hosting already gone.
+    private(set) static var presentedScreenID: String? {
+        didSet { ownershipModel?.cardPresenterOwnedScreenID = presentedScreenID }
+    }
+    /// The model the ownership above is published to. Weak:
+    /// the desktop owns the model, the presenter only writes
+    /// its one field. Named at every door that can move
+    /// ownership -- the card ask, the presentation itself,
+    /// the icon ask -- before ownership moves there.
+    private static weak var ownershipModel: HomeScreenModel?
     private static weak var presented: HomeCardScreenHostingController?
+
+    /// Names the model ownership is published to, and
+    /// publishes what stands now, so a model named after
+    /// ownership was taken still hears it clear.
+    static func noteOwnershipModel(_ model: HomeScreenModel) {
+        ownershipModel = model
+        model.cardPresenterOwnedScreenID = presentedScreenID
+    }
     /// A presentation chained behind a running transition or
     /// behind dismissing a doomed chain (below), by id and
     /// generation: the state leaving the screen cancels it
@@ -227,6 +258,35 @@ enum HomeCardScreenPresenter {
     /// whole, never both presenting.
     private static var pendingID: String?
     private static var pendingGeneration = 0
+    /// An icon ask for the very screen whose card hosting is
+    /// dismissing (`HomeScreenModel.present`): the screen by
+    /// id and the generation that ask advanced to. The
+    /// dismissal landing consumes it -- the state still
+    /// naming the screen is kept whole and the cover, its
+    /// ownership now clear and observable, presents it --
+    /// where the dismissal report used to nil that state and
+    /// close the ask it had never heard of. The state
+    /// leaving the screen cancels it (`dismissIfStanding`),
+    /// as it cancels a chained ask.
+    private static var pendingReopenID: String?
+    private static var pendingReopenGeneration = 0
+
+    /// Whether this presenter's hosting for `id` is on its
+    /// way out: owned, and being dismissed. The icon door
+    /// asks, so a tap in that window registers its reopen
+    /// instead of being cleared by the dismissal landing.
+    static func isDismissing(id: String) -> Bool {
+        presentedScreenID == id && presented?.isBeingDismissed == true
+    }
+
+    /// Registers the icon door's reopen of `id` over its
+    /// dismissing hosting, under the generation that ask
+    /// just advanced to, for the dismissal to consume.
+    static func registerPendingReopen(id: String) {
+        pendingReopenID = id
+        pendingReopenGeneration = HomeBuiltInCardSession.currentGeneration(id: id)
+        LCCardLog.log("pending reopen registered id=\(id) generation=\(pendingReopenGeneration)")
+    }
 
     /// Whether this hosting really stands on the glass: in a
     /// window, presented by somebody, not on its way out and
@@ -314,6 +374,7 @@ enum HomeCardScreenPresenter {
     static func present(screen: HomePresentedScreen, item: HomeItem,
                         animated: Bool,
                         environment: HomeCardScreenEnvironment) -> Bool {
+        noteOwnershipModel(environment.model)
         if presentedScreenID == screen.id, let presented,
            isHealthy(presented) {
             LCNavLog("[LCNav] built-in card present id=%@: already standing, nothing raised",
@@ -327,6 +388,13 @@ enum HomeCardScreenPresenter {
             // just kept (see `HomeBuiltInCardSession`).
             HomeBuiltInCardSession.advancePresentationGeneration(
                 id: screen.id, reason: "card present, already standing")
+            // The standing hosting is this ask's presentation
+            // still, so its dismissal must read as the current
+            // generation's, not a previous one's: re-stamp it
+            // with the generation just advanced, or that
+            // dismissal would keep a state nothing stands for.
+            presented.presentationGeneration =
+                HomeBuiltInCardSession.currentGeneration(id: screen.id)
             // Standing on the glass is the open; the state
             // must say so too, or the cover modifier's next
             // change reads a screen nobody owns and dismisses
@@ -416,8 +484,14 @@ enum HomeCardScreenPresenter {
                                    animated: Bool,
                                    environment: HomeCardScreenEnvironment,
                                    doomedRetries: Int = 0) {
+        noteOwnershipModel(environment.model)
         if presentedScreenID == screen.id, let presented,
            isHealthy(presented) {
+            // As at the ask: the standing hosting carries the
+            // generation this ask advanced to, so its own
+            // dismissal reports as the current one's.
+            presented.presentationGeneration =
+                HomeBuiltInCardSession.currentGeneration(id: screen.id)
             LC35CDebugLog.log("presentNow id=\(screen.id): already standing, answering waiter")
             HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id, source: "presentNow already standing")
             return
@@ -519,6 +593,14 @@ enum HomeCardScreenPresenter {
                 .environment(\.homeButtonEdge, environment.homeButtonEdge)
                 .tint(AppAccent.color)))
         hosting.builtInScreenID = screen.id
+        // The generation this presentation was born under,
+        // carried by the hosting itself: its dismissal report
+        // is answered against it, so a dismissal landing
+        // after a newer ask advanced the generation can tell
+        // it is the previous presentation leaving and must
+        // not nil the state or report the new ask closed.
+        hosting.presentationGeneration =
+            HomeBuiltInCardSession.currentGeneration(id: screen.id)
         hosting.modalPresentationStyle =
             HomeScreenPresentation.coversHomeScreen ? .fullScreen : .pageSheet
         hosting.onAppeared = { hosting in
@@ -555,10 +637,30 @@ enum HomeCardScreenPresenter {
                 LC35CDebugLog.log("stale hosting dismissed id=\(screen.id) ignored: presenter owns \(presentedScreenID ?? "none")")
                 return
             }
+            // Ownership clears first, and observably: the
+            // model's copy is what the cover modifier reads,
+            // so clearing it here re-reads the cover in this
+            // breath, whatever the generation says below.
             presentedScreenID = nil
             presented = nil
             LCNavLog("[LCNav] built-in card screen dismissed id=%@", screen.id)
-            LC35CDebugLog.log("hosting dismissed id=\(screen.id), state=\(model?.presentedScreen?.id ?? "nil") pending=\(pendingDescription) generation=\(HomeBuiltInCardSession.currentGeneration(id: screen.id))")
+            // The generation this hosting was born under,
+            // against the one standing now. A newer ask -- an
+            // icon tap while this hosting was dismissing, a
+            // card ask chained behind it -- advanced the
+            // generation past this hosting, and this dismissal
+            // is then the previous presentation leaving: it
+            // must not nil the state that ask named, nor
+            // report that ask closed. Only a dismissal of the
+            // current generation closes the screen whole.
+            // Answered by identity alone, as before, this
+            // report cleared the fresh ask: card into
+            // Settings, edge home, tap Settings -- a flash,
+            // the desktop, and only the second tap opened it.
+            let currentGeneration =
+                HomeBuiltInCardSession.currentGeneration(id: screen.id)
+            let superseded = hosting.presentationGeneration != currentGeneration
+            LC35CDebugLog.log("hosting dismissed id=\(screen.id) hostingGeneration=\(hosting.presentationGeneration) generation=\(currentGeneration) superseded=\(superseded), state=\(model?.presentedScreen?.id ?? "nil") pending=\(pendingDescription) pendingReopen=\(pendingReopenID ?? "none")")
             // A fresh presentation of this same screen is
             // already chained behind this dismissal (the
             // doomed-chain door above): the state still
@@ -566,9 +668,52 @@ enum HomeCardScreenPresenter {
             // is not closed here -- nil-ing it would fire
             // the cover modifier's change, cancel the
             // pending ask, and leave the waiter with no
-            // appearance ever coming.
+            // appearance ever coming. The close report
+            // follows the generation: a chained ask that
+            // advanced past this hosting owns the close
+            // when its own presentation ends, and this
+            // dismissal reports nothing; a pending ask of
+            // this very generation ends here, and its close
+            // is reported now, the state kept for the
+            // presentation still to land.
             if pendingID == screen.id {
-                LCCardLog.log("hosting dismissed id=\(screen.id) with fresh present pending; state kept")
+                if superseded {
+                    LCCardLog.log("hosting dismissed id=\(screen.id) with fresh present pending; state kept, no close report")
+                    return
+                }
+                LCCardLog.log("hosting dismissed id=\(screen.id) with present pending at its own generation; close reported, state kept")
+                model?.presentedScreenDidClose()
+                HomeAppSwitcher.noteBuiltInOffScreen(
+                    id: screen.id, source: "hosting dismissed, pending same generation")
+                return
+            }
+            // The icon door's reopen, registered over this
+            // hosting while it dismissed, is consumed here:
+            // the state still naming the screen is that
+            // ask, kept whole, and the cover -- ownership
+            // cleared above, observably -- presents it now.
+            // A reopen a newer ask has already passed, or
+            // one whose state has since left the screen, is
+            // dropped and answered by the generation below.
+            if pendingReopenID == screen.id {
+                let reopenGeneration = pendingReopenGeneration
+                pendingReopenID = nil
+                if reopenGeneration == currentGeneration,
+                   model?.presentedScreen?.id == screen.id {
+                    LCCardLog.log("hosting dismissed id=\(screen.id): pending reopen consumed generation=\(reopenGeneration), state kept for the cover")
+                    return
+                }
+                LCCardLog.log("hosting dismissed id=\(screen.id): pending reopen dropped reopenGeneration=\(reopenGeneration) generation=\(currentGeneration) state=\(model?.presentedScreen?.id ?? "nil")")
+            }
+            // Superseded, with the state still naming this
+            // screen, is a newer ask standing in the state
+            // and nowhere else yet -- the cover, re-read as
+            // ownership cleared, is presenting it. Keep the
+            // state, report no close. Superseded with the
+            // state already gone is a close whose cleanup
+            // is still owed, and falls through to it.
+            if superseded, model?.presentedScreen?.id == screen.id {
+                LCCardLog.log("hosting dismissed id=\(screen.id) superseded; state kept for the newer ask, no close report")
                 return
             }
             if model?.presentedScreen?.id == screen.id {
@@ -714,6 +859,7 @@ enum HomeCardScreenPresenter {
                              hosting: HomeCardScreenHostingController? = nil,
                              environment: HomeCardScreenEnvironment,
                              reason: String) {
+        noteOwnershipModel(environment.model)
         LCNavLog("[LCNav] built-in card present id=%@ failed: %@",
                  screen.id, reason)
         LC35CDebugLog.log("present FAILED id=\(screen.id) reason=\(reason) current=\(hosting == nil || presented === hosting) state=\(environment.model.presentedScreen?.id ?? "nil")")
@@ -757,13 +903,49 @@ enum HomeCardScreenPresenter {
     /// already shrunk it under the hand. The dismissal itself
     /// reports the close (`onDismissed`), once.
     static func dismissIfStanding() {
+        dismissIfStanding(supersededByGeneration: nil, id: nil)
+    }
+
+    /// The settle poll's stale landing (`closeCover`): its
+    /// generation no longer stands, so it may not nil the
+    /// state -- a newer ask owns that -- but the hosting it
+    /// was armed over may still stand, the state having
+    /// moved from the screen to the same screen with no
+    /// change for the cover modifier to answer, and only
+    /// taking that hosting down lets the cover present the
+    /// newer ask. So the dismissal still happens, of that
+    /// hosting alone: one born under a generation the poll's
+    /// has passed or met, never a fresh hosting a newer ask
+    /// already stood, and no chained ask or pending reopen
+    /// of a newer generation is cancelled under it.
+    static func dismissIfStanding(supersededByGeneration generation: Int?,
+                                  id: String?) {
+        if let generation, let id {
+            guard presentedScreenID == id, let presented,
+                  presented.presentationGeneration <= generation else {
+                LCCardLog.log("dismissIfStanding stale poll id=\(id) generation=\(generation): no superseded hosting stands, owns=\(presentedScreenID ?? "none")")
+                return
+            }
+            LCCardLog.log("dismissIfStanding stale poll id=\(id) generation=\(generation): dismissing superseded hosting generation=\(presented.presentationGeneration), state kept")
+            if let presenter = presented.presentingViewController {
+                presenter.dismiss(animated: false)
+            } else {
+                presented.dismiss(animated: false)
+            }
+            return
+        }
         // A chained ask is cancelled with the standing one:
         // the state left this screen, so nothing may land
-        // for it afterwards.
+        // for it afterwards. A pending reopen with it, for
+        // the same reason.
         if pendingID != nil {
             LCCardLog.log("dismissIfStanding: cancelling pending present id=\(pendingID ?? "none")")
             pendingID = nil
             pendingGeneration += 1
+        }
+        if pendingReopenID != nil {
+            LCCardLog.log("dismissIfStanding: cancelling pending reopen id=\(pendingReopenID ?? "none")")
+            pendingReopenID = nil
         }
         guard let presented else {
             // Ownership without a hosting is a stale claim:
@@ -948,6 +1130,13 @@ private final class HomeCardScreenHostingController: UIHostingController<AnyView
     /// a chain link who it is, and a hosting that cannot say
     /// would be judged by geometry alone.
     var builtInScreenID: String?
+    /// The presentation generation this hosting was born
+    /// under, named at creation and re-stamped where a
+    /// newer ask finds it already standing: its dismissal
+    /// report is answered against it, so a dismissal
+    /// landing after a newer ask is told apart from the
+    /// current presentation's own close.
+    var presentationGeneration = 0
     /// The zoom transition's source stand-in, standing in
     /// the presenting hierarchy for this presentation's
     /// whole life (see `installZoomStandIn`): held here so

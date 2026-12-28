@@ -45,11 +45,14 @@ struct HomeIconCell: View {
     /// each plus the item's id -- distinct from the same item's
     /// cell anywhere else and from every other icon's cell. The
     /// caller names it and also puts it on the cell itself
-    /// (`.id`), and it is the explicit identity of this cell's
-    /// whole interaction subtree -- button, SwiftUI `contextMenu`
-    /// and drag alike -- and of the menu that subtree presents,
-    /// so SwiftUI never reuses another icon's view, interaction
-    /// or menu for this one, and a cell is never reused for a
+    /// (`.id`) -- there, and nowhere inside the cell: a second
+    /// `.id` on the interaction subtree or on the menu made
+    /// SwiftUI rebuild that subtree under the system while a
+    /// menu stood, and the menu presented could lag or stack
+    /// beside the previous icon's. The one identity on the
+    /// cell is what keeps SwiftUI from reusing another icon's
+    /// view, interaction or menu for this one, and a cell is
+    /// never reused for a
     /// different icon under an identity that stayed the same:
     /// Settings in the dock presents Settings' menu, Sources
     /// presents Sources', and neither is ever answered with an
@@ -70,17 +73,6 @@ struct HomeIconCell: View {
     @Environment(AppLaunchCoordinator.self) private var installCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
-
-    /// This cell's menu identity, which is its identity: it
-    /// binds the interaction subtree and the menu it presents
-    /// to this icon alone (see `identity`). The dock's icons
-    /// are the pages' icons in every mechanism -- same button,
-    /// same SwiftUI `contextMenu`, same drag out of the menu,
-    /// same edit-mode pick-up -- as SpringBoard's dock and
-    /// pages share the one SBIconView; only the name, the
-    /// identity's namespace and the folder/search gate below
-    /// tell a dock cell apart.
-    private var menuIdentity: String { identity }
 
     /// Whether a folder or search stands over the Home Screen.
     /// The dock stays reachable under both, where the pages do
@@ -177,9 +169,9 @@ struct HomeIconCell: View {
         // name on a page, the bare icon in the dock, as a folder's
         // and a widget's menus lift only their tile (their names
         // are overlays, outside the tile's bounds). In the dock
-        // these bounds are the slot itself -- placed in real layout
-        // by HomeDock's `dockPlaced`, so this frame's center is the
-        // slot's -- and the system's context-menu preview is taken
+        // these bounds are the slot itself -- the cell stands in
+        // HomeDock's one stack, its layout frame its slot alone
+        // -- and the system's context-menu preview is taken
         // from the slot and anchored to it, never from a
         // screen-sized frame. The system lays the lifted platter
         // out inside the safe area, which stands a dock icon
@@ -216,9 +208,10 @@ struct HomeIconCell: View {
         // dismissal lands -- no second preview view is built,
         // targeted or hidden by hand, so no ghost can rise over an
         // icon that never moved, and the menu is anchored to the
-        // view that was pressed. The subtree's explicit identity
-        // is this icon's alone (`menuIdentity`), so no other
-        // icon's interaction or menu is ever reused for it.
+        // view that was pressed. The cell's explicit identity
+        // is this icon's alone, put on the cell by its caller, so
+        // no other icon's interaction or menu is ever reused for
+        // it; nothing inside the cell carries an `.id` of its own.
         //
         // A dock cell adds nothing to this mechanism: no press
         // reporting, no probe view, no interaction shape of its
@@ -247,7 +240,6 @@ struct HomeIconCell: View {
             .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
             .highPriorityGesture(editGesture,
                                  including: model.isEditing && !isRecent && !isDockGated ? .all : .subviews)
-            .id(menuIdentity)
             .onChange(of: isHeld) { wasHeld, isHeld in
                 if wasHeld && !isHeld {
                     model.iconReleased(item)
@@ -321,10 +313,12 @@ struct HomeIconCell: View {
     /// being dragged out of its menu, for the reason where it is attached,
     /// and empty for a dock icon while a folder or search stands over the
     /// Home Screen (`isDockGated`), so the reachable dock opens no menu
-    /// then. The menu's identity is this cell's alone (`identity`,
-    /// namespaced by the place it stands in), and its content is
-    /// built from this cell's item and app, so the menu presented is the
-    /// pressed icon's -- Settings' and Sources' in the dock included.
+    /// then. The menu carries no `.id` of its own (see
+    /// `identity`): its content is built from this cell's item
+    /// and app, under the cell's one identity, so the menu
+    /// presented is the pressed icon's -- Settings' and
+    /// Sources' in the dock included. The log line stays, so
+    /// a menu that still answers for the wrong icon says so.
     @ViewBuilder
     private var menuItems: some View {
         if !isDockGated,
@@ -332,10 +326,9 @@ struct HomeIconCell: View {
             HomeIconMenu(item: item, app: app, isRecent: isRecent)
                 .environment(model)
                 .environment(\.prefersDarkAppIcons, darkModeIcon)
-                .id(menuIdentity)
                 .onAppear {
                     if isDock {
-                        HomeDockMenuLog.log("menu identity=\(menuIdentity) item=\(item.id) isRecent=\(isRecent)")
+                        HomeDockMenuLog.log("menu identity=\(identity) item=\(item.id) isRecent=\(isRecent)")
                     }
                 }
         }

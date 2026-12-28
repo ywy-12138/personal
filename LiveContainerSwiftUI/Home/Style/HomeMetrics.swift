@@ -97,8 +97,10 @@ struct HomeMetrics: Equatable {
     private(set) var pitch: CGSize
     /// The distance between neighboring icons in an iPhone's dock, which has
     /// a fixed size and spaces its icons the same whatever their number.
-    /// Unused on an iPad, whose dock HomePadDock lays out.
-    private let dockPitch: Double
+    /// Unused on an iPad, whose dock HomePadDock lays out. Read by
+    /// HomeDock, which stands the icons in one stack spaced a
+    /// pitch apart, center to center.
+    private(set) var dockPitch: Double
     /// Whether the dock floats as iPadOS's does, laid out by HomePadDock.
     private let hasPadDock: Bool
 

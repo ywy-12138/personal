@@ -73,17 +73,32 @@ struct HomeDock: View {
             .position(x: glass.midX, y: glass.midY)
             .accessibilityHidden(true)
 
-            // Each dock icon is identified by its dock-namespaced
-            // identity, never the bare item id its page or folder
-            // cell carries: SwiftUI must not reuse one icon's view
-            // -- or its context-menu interaction -- for another,
-            // in the dock or across to the pages.
-            ForEach(model.dockPlacements, id: \.dockIdentity) { placement in
-                let center = phoneCenter(of: placement.slot, contents: contents)
-                cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics)
-                    .id(placement.dockIdentity)
-                    .dockPlaced(at: center)
-            }
+            // The icons stand in one stack at the dock's pitch,
+            // centered on the dock frame: each icon's layout
+            // frame is its own slot and nothing more, so the
+            // context-menu preview the system lifts and the
+            // menu it anchors belong to the icon pressed. The
+            // placement this replaces gave every icon a frame
+            // twice its center in each axis -- huge frames, all
+            // overlapping every other icon -- and with no
+            // content shape of their own the press and the
+            // preview were answered by whichever overlapping
+            // frame the system picked, which is how one icon's
+            // menu stood over another, and two menus stacked.
+            // Each icon is identified by its dock-namespaced
+            // identity, never the bare item id its page or
+            // folder cell carries, so SwiftUI must not reuse
+            // one icon's view -- or its context-menu
+            // interaction -- for another, in the dock or across
+            // to the pages; the identity also carries an icon
+            // through an edit-mode reorder, which the stack
+            // animates as the placements change. A lifted icon
+            // keeps its place in the stack, invisible (the
+            // cell's own opacity), so the others do not close
+            // up around the drag.
+            phoneIcons(iconMetrics: iconMetrics)
+                .frame(width: metrics.dockFrame.width, height: metrics.dockFrame.height)
+                .position(x: metrics.dockFrame.midX, y: metrics.dockFrame.midY)
         }
         .frame(width: metrics.size.width, height: metrics.size.height, alignment: .topLeading)
     }
@@ -92,20 +107,36 @@ struct HomeDock: View {
     /// before it's cut to the dock, which takes the glass's rim off.
     private static let flushOverhang = 8.0
 
-    private func phoneCenter(of slot: HomeSlot, contents: HomeDockContents) -> CGPoint {
-        guard case .dock(let index) = slot else {
-            return CGPoint(x: metrics.dockFrame.midX, y: metrics.dockFrame.midY)
+    /// The iPhone dock's icons in a row -- a column where the
+    /// dock stands on the side in landscape -- spaced so
+    /// neighbouring centers stand one dock pitch apart, as
+    /// `dockIconCenter` places them.
+    @ViewBuilder
+    private func phoneIcons(iconMetrics: HomeMetrics) -> some View {
+        let spacing = metrics.dockPitch - iconMetrics.iconSize
+        if metrics.isDockVertical {
+            VStack(spacing: spacing) {
+                ForEach(model.dockPlacements, id: \.dockIdentity) { placement in
+                    cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics)
+                        .id(placement.dockIdentity)
+                }
+            }
+        } else {
+            HStack(spacing: spacing) {
+                ForEach(model.dockPlacements, id: \.dockIdentity) { placement in
+                    cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics)
+                        .id(placement.dockIdentity)
+                }
+            }
         }
-        return metrics.dockIconCenter(at: index, in: contents)
     }
 
     // MARK: iPad
 
     /// The iPad's dock. As SpringBoard resizes its dock, the glass and
     /// the divider change over 0.3 seconds, easing in and out, while
-    /// the icons move to their places -- row origin included, since
-    /// each icon carries its absolute center in layout (`dockPlaced`)
-    /// -- with its spring. Recent apps come and go from a hundredth of their
+    /// the icons move to their places in the one row below
+    /// with its spring. Recent apps come and go from a hundredth of their
     /// size, fading, over half a second, the dock resizing along with them.
     /// When it can't take what's held over it, it bounces.
     private func padDock(_ dock: HomePadDock, contents: HomeDockContents) -> some View {
@@ -132,65 +163,46 @@ struct HomeDock: View {
                 }
                 .accessibilityHidden(true)
 
-            Rectangle()
-                .fill(.white.opacity(HomeDesign.padDockDividerOpacity))
-                .padDockResizing { line in
-                    line
-                        .opacity(dock.showsDivider ? 1 : 0)
-                        .frame(width: dock.divider.width, height: dock.divider.height)
-                        .position(x: dock.divider.midX, y: dock.divider.midY)
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-
-            row {
+            // One row, as on the iPhone: the person's icons,
+            // the divider, the recent apps, each icon's layout
+            // frame its own slot alone, centered on the glass.
+            // The absolute-center frames this replaces
+            // overlapped every icon over every other and the
+            // menu answered for the wrong one (see phoneDock).
+            // Identities are namespaced as before -- a recent
+            // app apart from its own icon in the dock proper
+            // and on the pages -- and carry the icons through
+            // a reorder or a resize, which the row animates
+            // under the reflow spring; a lifted icon keeps
+            // its place, invisible, as on the iPhone.
+            HStack(spacing: dock.spacing) {
                 ForEach(model.dockPlacements, id: \.dockIdentity) { placement in
                     cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics, contentScale: contentScale)
                         .id(placement.dockIdentity)
-                        .padDockReflowing { icon in
-                            let center = place(at: placement.slot.dockIndex, in: dock)
-                            icon.dockPlaced(at: CGPoint(x: dock.iconsOrigin.x + center.x,
-                                                         y: dock.iconsOrigin.y + center.y))
-                        }
                 }
-            }
 
-            row {
-                // A recent app is the same item as its own icon on
-                // the pages or in the dock proper, so its identity
-                // is namespaced apart from both.
-                ForEach(Array(recents.enumerated()), id: \.element.dockRecentIdentity) { index, item in
+                if dock.showsDivider {
+                    Rectangle()
+                        .fill(.white.opacity(HomeDesign.padDockDividerOpacity))
+                        .padDockResizing { line in
+                            line.frame(width: dock.divider.width, height: dock.divider.height)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+
+                ForEach(Array(recents.enumerated()), id: \.element.dockRecentIdentity) { _, item in
                     cell(item, isLifted: false, metrics: iconMetrics, contentScale: contentScale, isRecent: true)
                         .id(item.dockRecentIdentity)
                         .transition(.scale(scale: HomeDesign.padDockRecentHiddenScale).combined(with: .opacity))
-                        .padDockReflowing { icon in
-                            let center = place(at: index, in: dock)
-                            icon.dockPlaced(at: CGPoint(x: dock.recentsOrigin.x + center.x,
-                                                         y: dock.recentsOrigin.y + center.y))
-                        }
                 }
             }
+            .padDockReflowing { row in row }
+            .frame(width: dock.platter.width, height: dock.platter.height)
+            .position(x: dock.platter.midX, y: dock.platter.midY)
         }
         .frame(width: metrics.size.width, height: metrics.size.height, alignment: .topLeading)
         .modifier(HomeDockBounce(bounces: Double(model.dockBounces), anchor: center))
-    }
-
-    /// A row of the dock's icons, the person's or the recent apps. The
-    /// icons carry their own absolute centers (`dockPlaced`), so the row
-    /// itself is never offset: an offset here would move every icon's
-    /// rendering without moving its layout frame, which is the frame the
-    /// context-menu preview is anchored to.
-    private func row(@ViewBuilder icons: () -> some View) -> some View {
-        ZStack(alignment: .topLeading) {
-            icons()
-        }
-        .frame(width: metrics.size.width, height: metrics.size.height, alignment: .topLeading)
-    }
-
-    /// The center of the icon at `index` in a row of the dock's icons, from
-    /// where the row starts.
-    private func place(at index: Int, in dock: HomePadDock) -> CGPoint {
-        CGPoint(x: Double(index) * (dock.iconSize + dock.spacing) + dock.iconSize / 2, y: dock.iconSize / 2)
     }
 
     // MARK: Icons
@@ -224,8 +236,8 @@ private extension HomeItem {
     /// The icon's identity in the dock, namespaced apart from the
     /// bare item id its page or folder cell is identified by, so
     /// no view, context-menu interaction or menu is ever shared
-    /// between them. HomeIconCell binds its whole interaction
-    /// subtree and the menu it presents to this identity.
+    /// between them. It is put on the cell itself (`.id`)
+    /// where it stands in the row, and nowhere inside it.
     var dockIdentity: String {
         "dock:\(id)"
     }
@@ -245,42 +257,7 @@ private extension HomePlacement {
     }
 }
 
-private extension HomeSlot {
-    /// The slot's place in the dock, or 0 for a slot elsewhere.
-    var dockIndex: Int {
-        if case .dock(let index) = self {
-            index
-        } else {
-            0
-        }
-    }
-}
-
 private extension View {
-    /// Places a dock icon with its center at `center` in real layout:
-    /// a frame twice the center in each axis, anchored top-leading in
-    /// the dock's full-screen stack, puts the icon at that frame's own
-    /// center, so the icon's layout frame -- the frame SwiftUI takes
-    /// the context-menu preview from and anchors the menu to -- is
-    /// exactly where the icon stands on the glass.
-    ///
-    /// Not `.offset`: an offset is a rendering transform, not layout,
-    /// so the preview was anchored to the pre-offset frame and the
-    /// lifted icon stood raised off its slot (with the menu's
-    /// direction chosen for that wrong anchor). Not `.position`
-    /// either: that hands the icon a screen-sized frame, whose center
-    /// is the screen's, so a recent app's scale transition would grow
-    /// it around the middle of the glass instead of its own slot.
-    /// Here the frame's center is the icon's center, so preview,
-    /// menu, zoom source and transition anchor all name the slot
-    /// itself. The frame's empty half takes no touches (no content
-    /// shape of its own), so the glass between icons still answers
-    /// as empty Home Screen, and a center change animates as the
-    /// frame resizing under whatever transaction the caller sets.
-    func dockPlaced(at center: CGPoint) -> some View {
-        frame(width: max(center.x, 0) * 2, height: max(center.y, 0) * 2)
-    }
-
     /// Applies `body`'s modifiers as the iPad's dock resizes, as SpringBoard
     /// resizes its dock: what animates takes 0.3 seconds, easing in and out,
     /// unless a recent app coming or going sets the pace, as SpringBoard's

@@ -125,7 +125,24 @@ struct HomePresentedScreenView: View {
                 // whole, whoever's closure this now is.
                 guard let model, let session, session.isCurrent,
                       generation == session.presentationGeneration else {
-                    LCCardLog.log("closeCover ignored: stale generation id=\(screen.id) poll=\(generation) current=\(session?.presentationGeneration ?? -1) sessionCurrent=\(session?.isCurrent == true) state=\(model?.presentedScreen?.id ?? "nil")")
+                    // Stale, so the state is not this poll's to
+                    // nil -- a newer ask owns it, and nil-ing it
+                    // here was the flash that closed that ask.
+                    // But the hosting this poll was armed over
+                    // may still stand: the state can move from
+                    // this screen to this same screen (an icon
+                    // tap over the dismissing hosting) with no
+                    // change for the cover modifier to answer,
+                    // and while that hosting stands the cover
+                    // stands aside and the newer ask opens
+                    // nothing. So the superseded hosting is
+                    // still dismissed, by generation, and only
+                    // the nil-ing is skipped; its dismissal
+                    // then clears ownership observably and the
+                    // cover presents the newer ask.
+                    LCCardLog.log("closeCover stale generation id=\(screen.id) poll=\(generation) current=\(session?.presentationGeneration ?? -1) sessionCurrent=\(session?.isCurrent == true) state=\(model?.presentedScreen?.id ?? "nil"): dismissing superseded hosting, state kept")
+                    HomeCardScreenPresenter.dismissIfStanding(
+                        supersededByGeneration: generation, id: screen.id)
                     return
                 }
                 LCCardLog.log("closeCover accepted: id=\(screen.id) generation=\(generation) state=\(model.presentedScreen?.id ?? "nil")")
