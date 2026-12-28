@@ -215,17 +215,25 @@ struct HomeIconStyleTreatment: ViewModifier {
 /// clear for Clear and tinted for Tinted; before that, and with Liquid
 /// Glass off, a thin material under the same rim, deepened by the tint
 /// where there is one. Its corners follow the tile's radius as it
-/// changes, as a folder's glass does.
+/// changes, as a folder's glass does. Edge-only glass is the same
+/// glass laid over an opaque tile for its edge alone (a Default or
+/// Dark widget's, see `HomeWidgetGlassEdge`): with no system glass
+/// there is nothing to lay over the content -- a material fill would
+/// wash the tile out -- so it draws nothing instead of the fallback.
 struct HomeStyleGlass: View {
     var cornerRadius: Double
     /// Whether the glass stands in Dark Mode.
     let isDark: Bool
     /// The tint the glass is coloured with, or nil for clear glass.
     let tint: UIColor?
+    /// Whether only the glass's edge is wanted, over an opaque tile.
+    var isEdgeOnly = false
 
     var body: some View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
             HomeStyleGlassView(cornerRadius: cornerRadius, isDark: isDark, tint: tint)
+        } else if isEdgeOnly {
+            Color.clear
         } else if let tint {
             ZStack {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)

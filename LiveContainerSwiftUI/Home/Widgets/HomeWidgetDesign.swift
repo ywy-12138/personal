@@ -44,63 +44,32 @@ struct HomeWidgetBackground: View {
     }
 }
 
-/// The light along a widget's left and right edges, as iOS 26.5 draws one
-/// on every widget: a hairline of white at the very edge, and a fainter one
-/// inside it, fading out where the edges round into the corners, and none
-/// along the top and bottom.
-struct HomeWidgetRim: View {
-    let size: CGSize
+/// A widget's edge, drawn by the system glass itself rather than a
+/// stroke laid over the tile. Clear and Tinted already stand on glass
+/// (`HomeWidgetStyleTreatment` puts `HomeStyleGlass` under the whole
+/// widget), and that glass's own edge -- its refraction and specular
+/// highlight along the corners -- is the outline, so nothing is drawn
+/// here for them: a second glass over the content would double the
+/// tint and blur. Default and Dark stand on an opaque ground with no
+/// glass under them, so clear glass goes over the tile instead, the
+/// one layer whose edge the system draws; it is not interactive and
+/// takes no touches, so a stack still scrolls and the menu still
+/// lifts under it. Before iOS 26, and with Liquid Glass off, there
+/// is no system glass edge to take, and the tile's rounded clip is
+/// its outline -- no drawn stroke stands in for it.
+struct HomeWidgetGlassEdge: View {
     let cornerRadius: Double
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.homeIconStyle) private var style
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let isDark = colorScheme == .dark
-        // On glass the rim is what keeps the widget's outline in sight
-        // over a bright wallpaper, so Clear's stands stronger than an
-        // opaque widget's, and Tinted's is in the tint, as its
-        // content is.
-        let outer = switch style.kind {
-        case .clear: HomeWidgetDesign.clearRimOpacity
-        case .tinted: HomeWidgetDesign.tintedRimOpacity
-        case .standard, .dark: isDark ? 0.58 : 0.85
+        if style.kind == .standard || style.kind == .dark {
+            HomeStyleGlass(cornerRadius: cornerRadius,
+                           isDark: style.isDarkArtwork, tint: nil,
+                           isEdgeOnly: true)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
-        let inner = switch style.kind {
-        case .clear: HomeWidgetDesign.clearRimInnerOpacity
-        case .tinted: HomeWidgetDesign.tintedRimInnerOpacity
-        case .standard, .dark: isDark ? 0.33 : 0.25
-        }
-
-        ZStack {
-            shape
-                .strokeBorder(sides, lineWidth: HomeWidgetDesign.rimLine)
-                .opacity(outer)
-            shape
-                .inset(by: HomeWidgetDesign.rimLine)
-                .strokeBorder(sides, lineWidth: HomeWidgetDesign.rimLine)
-                .opacity(inner)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    /// The rim's colour at the left and right edges, clear before the
-    /// corners round off: white, or the tint under Tinted.
-    private var sides: LinearGradient {
-        let fade = min(cornerRadius * 0.3 / max(size.width, 1), 0.5)
-        let edge = style.kind == .tinted ? HomeIconEffectiveStyle.tint : Color.white
-        return LinearGradient(
-            stops: [
-                .init(color: edge, location: 0),
-                .init(color: edge.opacity(0), location: fade),
-                .init(color: edge.opacity(0), location: 1 - fade),
-                .init(color: edge, location: 1),
-            ],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
     }
 }
 
@@ -206,9 +175,6 @@ enum HomeWidgetDesign {
     static let folderResizeTracking = Animation.spring(response: 0.30, dampingFraction: 0.84)
     static let folderResizeSettle = Animation.spring(response: 0.44, dampingFraction: 0.82)
 
-    /// The width of each of the rim's two hairlines.
-    static let rimLine = 0.5
-
     /// Customize's Clear and Tinted on a widget, matched to the icons'
     /// treatment of the same names but for a tile of text rather than
     /// a glyph: Clear's content ghosts less than an icon's half, so
@@ -217,18 +183,13 @@ enum HomeWidgetDesign {
     /// appearance it resolved in. Tinted's content keeps a little
     /// contrast under the tint, and its glass is the tint at a little
     /// over half, shaded toward the dark ground tinted widgets stand
-    /// on where the glass is a material instead. The rims on glass
-    /// stand stronger than an opaque widget's, outer and inner.
+    /// on where the glass is a material instead.
     static let clearContentOpacity = 0.75
     static let clearContentContrast = 1.08
     static let clearContentBrightness = 0.03
     static let tintedContentContrast = 1.05
     static let tintedGlassTintOpacity = 0.55
     static let tintedGlassShadeOpacity = 0.18
-    static let clearRimOpacity = 0.9
-    static let clearRimInnerOpacity = 0.45
-    static let tintedRimOpacity = 0.85
-    static let tintedRimInnerOpacity = 0.4
 
     /// Your location on the Maps widget: the white ring and the blue dot in
     /// it.

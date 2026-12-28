@@ -22,9 +22,9 @@ struct HomeWidgetView: View {
     /// iPadOS draws a widget laid out at an iPhone's size, made smaller to
     /// fit its smaller places. 1 on iPhone.
     var contentScale = 1.0
-    /// Whether it draws the light along its edges, which a view drawing the
-    /// widget at another size draws itself.
-    var showsRim = true
+    /// Whether it draws the system glass edge along its outline, which a
+    /// view drawing the widget at another size draws itself.
+    var showsGlassEdge = true
     /// Whether the widget is in sight. One that isn't -- on a neighbouring
     /// page, or under a screen over the Home Screen -- keeps the picture it
     /// last drew instead of ticking (see `HomeWidgetTimelineSchedule`).
@@ -50,8 +50,8 @@ struct HomeWidgetView: View {
         .frame(width: size.width, height: size.height)
         .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
         .overlay {
-            if showsRim {
-                HomeWidgetRim(size: size, cornerRadius: cornerRadius)
+            if showsGlassEdge {
+                HomeWidgetGlassEdge(cornerRadius: cornerRadius)
             }
         }
         // The Home Screen's window stays dark for the status bar; a

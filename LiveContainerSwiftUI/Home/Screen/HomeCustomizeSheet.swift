@@ -6,9 +6,11 @@
 import SwiftUI
 
 /// Customize, from edit mode's Edit menu, as iOS's glass panel over the
-/// Home Screen: the title between a brightness button, which picks the app
-/// theme as Customize always has here, and the no-labels button; the four
-/// icon styles with a preview of each -- Default in colour, Dark on black,
+/// Home Screen -- the sheet's own system glass, one layer, with nothing
+/// drawn behind the content: the title between a brightness button, which
+/// picks the app theme as Customize always has here, and the no-labels
+/// button; the four icon styles with a preview of each -- Default in
+/// colour, Dark on black,
 /// Clear as glass, Tinted in grey-blue -- and Always/Automatic in a capsule
 /// under them. Every choice saves as it is made and the icons behind the
 /// panel take it at once, as on iOS; swiping the panel away or tapping the
@@ -29,16 +31,15 @@ struct HomeCustomizeSheet: View {
         .padding(.horizontal, 20)
         .padding(.top, 16)
         .padding(.bottom, 20)
-        .homeGlass(.rounded(36))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        // The panel is the glass; the sheet behind it stays clear, so the
-        // Home Screen and its icons show around and above it and take each
-        // choice as it is made.
-        .presentationBackground(.clear)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // No glass of our own and no presentation background: a
+        // partial-height sheet already stands on the system's inset
+        // Liquid Glass, so the panel is that one layer, as iOS's is.
+        // Drawing a glass panel inside the sheet stacked a second layer
+        // over it. The Home Screen above the sheet still shows and takes
+        // each choice as it is made.
         .presentationDragIndicator(.hidden)
-        .presentationDetents([.height(284)])
+        .presentationDetents([.height(264)])
     }
 
     /// The brightness button, the title and the no-labels button, as iOS
