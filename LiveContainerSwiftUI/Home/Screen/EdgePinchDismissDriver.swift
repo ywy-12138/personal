@@ -1084,14 +1084,26 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
     /// Translation that keeps the scaled screen inside the display:
     /// horizontally with a small margin, vertically the finger's own
-    /// `dy`, whole, until the shrunken screen's top or bottom would
-    /// leave the display. That is the system's own pinch behaviour —
-    /// the content under the centroid travels with the hand — with
-    /// the room to travel growing exactly as the screen shrinks, and
-    /// no extra attenuation: `translation(in:)` already converts
-    /// this window-space vector through `coordinateView`, the same
-    /// conversion the accepted horizontal following rides, so up and
-    /// down match across in sign and size by construction.
+    /// `dy` weighted by the scale the picture currently stands at,
+    /// until the shrunken screen's top or bottom would leave the
+    /// display. The weighting is the corner fix: an edge swipe is a
+    /// horizontal gesture whose thumb travels an arc, and `dy`
+    /// followed whole carried that arc's whole downward drift into
+    /// the picture while the horizontal fit parked it flush against
+    /// the far rim -- a long left-edge swipe ending with the small
+    /// picture in the bottom-right corner (and its mirror from the
+    /// right), the held rect and the switcher's source card
+    /// faithfully starting from that corner. Weighted by scale, the
+    /// vertical following is whole while the picture is near full
+    /// size and eases off exactly as the picture gets small enough
+    /// for a corner to read as one; a deliberate vertical drag
+    /// still moves it plainly at every scale, and the sign and the
+    /// conversion through `coordinateView` are untouched, so up
+    /// and down still match across by construction. The far rim's
+    /// margin grows with the shrink for the same reason: a picture
+    /// a third of the screen wide parked five points off the rim
+    /// is in the corner whatever its height, so the parked place
+    /// steps inboard as the picture shrinks.
     ///
     /// `anchorY` must be the fixed pivot the interaction anchored on
     /// at began (`startPoint.y`), never the finger's current height.
@@ -1114,6 +1126,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let dx = dx * zoomTuning.followRatio
         let dy = dy * zoomTuning.followRatio
         let marginX = zoomTuning.margin(width: width)
+            + (1 - scale) * width * 0.05
         let minX = marginX - anchorX * (1 - scale)
         let maxX = (width - anchorX) * (1 - scale) - marginX
         let x: CGFloat
@@ -1129,7 +1142,11 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         let minY = -anchorY * (1 - scale)
         let maxY = (height - anchorY) * (1 - scale)
-        let y = min(max(dy, minY), maxY)
+        // Scale-weighted, floored so a deliberate drag at the
+        // smallest scale still answers: at the 0.30 floor a
+        // 250-point arc drift reports 88, not 250, and the
+        // picture ends low on its far side, never in the corner.
+        let y = min(max(dy * max(scale, 0.35), minY), maxY)
         return CGPoint(x: x, y: y)
     }
 
@@ -1138,6 +1155,17 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // committed edge swipe) lifting must not finish the gesture.
         guard let touch = touches.first(where: { $0 === trackedTouch }) else { return }
         cancelDwell(reason: "finger lifted")
+        // The pause was armed and the hand then carried on
+        // across meaning home, judged whole in
+        // `holdTakenBackBySwipe` below: the ordinary release
+        // owes that hand its close outright, at whatever
+        // travel the pause's own gate accepted -- which is
+        // inside the deep line now, so the deep/flick reading
+        // alone would spring a judged home back. Distinct
+        // from `pauseTakenBackThisTouch`, which a pull back
+        // to the rim also sets and which only suppresses the
+        // distance commit to the cards.
+        var pauseCarriedHome = false
         if holdConsumed {
             // Let go over the cards: cleared, and nothing reported.
             // An ended here would settle the cover as a spring-back
@@ -1171,6 +1199,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                                                timestamp: touch.timestamp,
                                                travel: travel) {
                     pauseTakenBackThisTouch = true
+                    pauseCarriedHome = true
                     // Home, through the ordinary release below,
                     // whole — its close is guaranteed by the gate
                     // that just read its own line. The warmed
@@ -1263,31 +1292,66 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // up to a quarter second while the system watched a
                 // parked recognizer, and fast swipes sprang back.
                 let deep = travel >= width * zoomTuning.deepCloseShare
-                // Distance alone commits to the switcher, where
-                // a switcher door stands for this cover (a
-                // maximized guest, Settings/Sources): past the
-                // deep line the cards rise through the pause's
-                // own door, at whatever speed the hand let go,
-                // and the system zoom is cancelled at rest
-                // under them -- it is never handed an ended it
-                // could judge a rebound from scale or velocity.
-                // Short of the line the release springs back,
-                // however fast it was travelling: velocity no
-                // longer commits anything on this door. The two
-                // exceptions keep their old reading whole: a
-                // pause plainly taken back meaning home (above),
-                // and a cover with no switcher door (an app's
-                // settings, an iPad), whose deep/flick line
-                // still closes home exactly as before. A
-                // switcher that refuses falls through to that
-                // same close, so a refusal costs the hand
-                // nothing.
+                let flick = travel >= zoomTuning.flickTravelPoints
+                    && decisionVelocity(currentVelocity) <= -zoomTuning.flickVelocity
+                // Home and the cards, read the way iOS reads its
+                // own swipe: let go while the hand is plainly
+                // going somewhere and it goes home; stop well in
+                // -- the pause above, or a deep pull let go from
+                // rest -- and the cards rise. Distance alone used
+                // to commit to the switcher here, velocity
+                // ignored on both sides of the deep line, which
+                // left home one narrow door (pause, then haul
+                // far past the pause and past the deep line
+                // besides): on device a fast swipe and a slow
+                // one alike shrank the picture small and landed
+                // in the cards, and home was the hard thing to
+                // reach. Three home lanes now, each a hand
+                // meaning the desktop in a different tempo:
+                // - a flick, the tuning's own travel and speed,
+                //   short of the deep line included: a thrown
+                //   swipe is home, never the cards;
+                // - a deep pull still travelling outward at the
+                //   lift: the carried line sits just under the
+                //   speed the dwell reads as stopped (its
+                //   16-point radius over the hold duration), so
+                //   a steady drag at any tempo either arms the
+                //   pause on its way -- and hauling on from
+                //   there is home by the pause's own gate -- or
+                //   is still plainly moving here. No dead band
+                //   between the two readings for a slow hand
+                //   to fall into;
+                // - a haul past half the width, at whatever
+                //   speed it decelerated to: dragging the
+                //   picture that small and letting go is home,
+                //   and only stopping there long enough to feel
+                //   the pause's tap makes it the cards.
+                // What is left for the cards by distance is the
+                // deep pull let go from near rest, short of the
+                // haul line -- the throw-and-catch, which is a
+                // pause that did not wait for the tap. Short of
+                // deep and no flick springs back, as before. A
+                // cover with no switcher door (an app's
+                // settings, an iPad) keeps its deep/flick close
+                // whole, and a switcher that refuses the cards
+                // falls through to that same close, so a refusal
+                // costs the hand nothing.
                 let switcherDoor = holdEnabled
-                if switcherDoor, deep, !pauseTakenBackThisTouch {
+                let homeShare = min(max(zoomTuning.deepCloseShare + 0.20, 0.50), 0.62)
+                let hauledHome = travel >= width * homeShare
+                let dwellCrawl = 16 / (CGFloat(zoomTuning.holdDuration) * width)
+                let carriedLine = max(0.18, min(0.30, dwellCrawl * 0.9))
+                let carriedHome = deep
+                    && decisionVelocity(currentVelocity) <= -carriedLine
+                let goesHome = pauseCarriedHome
+                    || (!switcherDoor && (deep || flick))
+                    || (switcherDoor && (flick || hauledHome || carriedHome))
+                var switcherRefused = false
+                if switcherDoor, deep, !goesHome, !pauseTakenBackThisTouch {
                     armedScale = currentScale
                     armedEdge = edge
                     onHoldArmedMoved?(currentScale, heldRect())
-                    LC37ALog.log("distance commit label=\(diagnosticLabel) travel=\(Int(travel)) line=\(Int(width * zoomTuning.deepCloseShare)) v=\(currentVelocity) scale=\(currentScale)")
+                    LC37ALog.log("distance commit label=\(diagnosticLabel) travel=\(Int(travel)) line=\(Int(width * zoomTuning.deepCloseShare)) v=\(currentVelocity) scale=\(currentScale); deep from rest, cards")
                     if commitSwitcherOnRelease(source: "distance") {
                         hasBegun = false
                         diagFlush("distance-commit")
@@ -1295,17 +1359,15 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                         releaseSystemPinchIfNeeded()
                         return
                     }
+                    switcherRefused = true
                     LC37ALog.log("distance commit refused label=\(diagnosticLabel); ordinary close runs")
                 }
-                let flick = travel >= zoomTuning.flickTravelPoints
-                    && decisionVelocity(currentVelocity) <= -zoomTuning.flickVelocity
-                let committed = deep
-                    || (flick && (!switcherDoor || pauseTakenBackThisTouch))
-                if switcherDoor, !deep, flick, !pauseTakenBackThisTouch {
-                    LC37ALog.log("below distance line label=\(diagnosticLabel) travel=\(Int(travel)) line=\(Int(width * zoomTuning.deepCloseShare)) v=\(currentVelocity); spring-back, velocity ignored")
+                let committed = goesHome || switcherRefused
+                if switcherDoor, committed, !pauseCarriedHome {
+                    LC37ALog.log("home lane label=\(diagnosticLabel) travel=\(Int(travel)) v=\(currentVelocity) lane=\(flick && !deep ? "flick" : hauledHome ? "haul" : carriedHome ? "carried" : "refused-cards")")
                 }
                 if committed {
-                    outcome = deep ? .deepClose : .flickClose
+                    outcome = flick && !deep ? .flickClose : .deepClose
                     // Home for good: the blurred desktop clears
                     // on the dismissal's own clock, so the icon
                     // lands on the sharp desktop. A spring-back

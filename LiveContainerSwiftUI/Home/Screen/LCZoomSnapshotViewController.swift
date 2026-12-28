@@ -449,6 +449,14 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// the guest's transparent regions. Mid-entrance that
     /// picture is the opening snapshot itself and stays.
     private func edgeTouchAbandoned() {
+        // This touch's held geometry dies with it: a pause
+        // armed, noted its rect, then was taken back or
+        // abandoned must not leave that rect standing for a
+        // later commit that notes none of its own to start
+        // its source card from -- the previous pause's corner
+        // of the screen, a card shrunk into the bottom-right
+        // over the blur with no hand ever having held it there.
+        lastHeldRect = nil
         guard !interactionUnsettled else { return }
         if interactionArmed {
             interactionArmed = false
@@ -1194,6 +1202,13 @@ final class LCZoomSnapshotViewController: UIViewController {
     }
 
     private func interactionEnded(outcome: HomeEdgeReleaseOutcome, velocity: CGFloat) {
+        // As in `edgeTouchAbandoned`: an ordinary release --
+        // home, or a spring-back after a pause taken back --
+        // spends this touch's held rect whole. A cards commit
+        // never reaches here with one standing (it is consumed
+        // where the cards rise), so clearing unconditionally
+        // can only retire a stale one.
+        lastHeldRect = nil
         guard interactionUnsettled, !switcherTeardownPending else { return }
         // The driver's decision, never re-judged here. This used
         // to re-derive "meant to close" from a progress number

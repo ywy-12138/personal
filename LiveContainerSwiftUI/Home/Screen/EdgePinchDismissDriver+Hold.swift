@@ -211,30 +211,41 @@ extension EdgePinchDismissDriver {
     /// haptic, which is what the device refused (2026-12-21).
     ///
     /// Measured from `armedTravel`, never the rim, and gated
-    /// whole by the ordinary closing line:
-    /// - a flick: at least 24 points past the pause AND the
+    /// whole by a closing line of its own:
+    /// - a flick: at least 16 points past the pause AND the
     ///   ordinary flick velocity itself (the tuning's),
-    ///   about 520 points a second on a 402 phone). 24 is past
-    ///   the dwell's own 16-point still radius and a lifting
-    ///   finger's roll, so letting go briskly from the pause
-    ///   cannot read as swiping on; a real flick across is
-    ///   several times it at several times the speed.
-    /// - a haul: 16% of the width past the pause (about 64
-    ///   points on that phone, twice the arming travel), at
-    ///   any speed — a hand that dragged that much further and
-    ///   let go meant the desktop, however slowly it got there,
-    ///   while the slow tens of points of settling after a
-    ///   haptic stay the cards.
-    /// - and either way the release must stand where the
-    ///   ordinary line already closes (deep, or flick travel at
-    ///   flick velocity), read with the ordinary release's own
-    ///   numbers: the same width, the same last-60ms samples
-    ///   with the release point in, the same formula. The
-    ///   samples are copied, not touched, so the ordinary
-    ///   release below re-reads them and finds exactly this
-    ///   velocity — a pause taken back here can only land in
-    ///   its close (icon, or the cross-page shrink where the
-    ///   icon is not on this page), never a spring-back.
+    ///   about 520 points a second on a 402 phone). 16 at that
+    ///   speed is a hand already thrown, not a lifting
+    ///   finger's roll -- a roll covers those points over the
+    ///   whole lift, an order slower -- and the velocity is
+    ///   read over the last 60ms with the release point in,
+    ///   so a brisk let-go from rest still cannot read as
+    ///   swiping on.
+    /// - a haul: 40 points past the pause, at any speed — a
+    ///   hand that dragged that much further after feeling
+    ///   the tap and let go meant the desktop, however slowly
+    ///   it got there, while the slow settling inside it
+    ///   stays the cards. It was 16% of the width (about 64
+    ///   points) with the deep line demanded besides, and
+    ///   that pair is what made home hard to reach on
+    ///   device: a crawl arms the pause early, hauls on at
+    ///   its own tempo to a plainly deliberate travel, and
+    ///   was read as the cards for stopping short of either
+    ///   number.
+    /// - and either way the release must stand past 22% of
+    ///   the width (or at flick travel and velocity), read
+    ///   with the ordinary release's own numbers: the same
+    ///   width, the same last-60ms samples with the release
+    ///   point in, the same formula. Inside the deep line on
+    ///   purpose: the pause and the haul after it are the
+    ///   deliberation the deep line exists to measure, so
+    ///   demanding both counted the same intent twice. The
+    ///   samples are copied, not touched, and the release
+    ///   below owes a hand judged home here its close
+    ///   outright (`pauseCarriedHome`) — a pause taken back
+    ///   can only land in its close (icon, or the cross-page
+    ///   shrink where the icon is not on this page), never a
+    ///   spring-back.
     /// A pause taken deep is the case the relative mark exists
     /// for: armed at 180 and let go from rest, delta nothing,
     /// the cards, although every absolute line says deep.
@@ -262,11 +273,11 @@ extension EdgePinchDismissDriver {
                 * shrinkPerWidth
         }
         let delta = travel - armedTravel
-        let closes = travel >= width * zoomTuning.deepCloseShare
+        let closes = travel >= width * min(zoomTuning.deepCloseShare, 0.22)
             || (travel >= zoomTuning.flickTravelPoints
                 && decisionVelocity(velocity) <= -zoomTuning.flickVelocity)
-        let flick = delta >= 24 && decisionVelocity(velocity) <= -zoomTuning.flickVelocity
-        let haul = delta >= width * 0.16
+        let flick = delta >= 16 && decisionVelocity(velocity) <= -zoomTuning.flickVelocity
+        let haul = delta >= 40
         let goesHome = closes && (flick || haul)
         LCNavLog("[LCNav] %@ hold release edge=%@ armedTravel=%.0f travel=%.0f delta=%.0f v=%.2f closes=%@ decision=%@",
                  diagnosticLabel, edge == .left ? "left" : "right",
