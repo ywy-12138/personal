@@ -52,6 +52,16 @@ struct HomeIconCell: View {
     @Environment(AppLaunchCoordinator.self) private var installCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
+    /// A dock icon whose long-press preview the system has lifted:
+    /// the preview is this same icon, raised and grown by the
+    /// system as a page icon's SwiftUI `contextMenu` preview is,
+    /// so the icon in the slot hides while the preview stands,
+    /// exactly as the system hides a page icon under its platter.
+    /// The dock's menu anchor drives this one cell's state alone
+    /// (HomeDockMenuAnchor); a page or folder cell of the same
+    /// item has its own, untouched. It returns when the dismissal
+    /// lands the preview back on the slot.
+    @State private var isDockPreviewLifted = false
 
     /// The parallel-download queue job updating this exact app, while it
     /// downloads, waits or installs.
@@ -177,20 +187,28 @@ struct HomeIconCell: View {
                 // Its long press is its own UIKit context-menu
                 // interaction, anchored at its slot under its own
                 // dock-namespaced identity (HomeDockMenuAnchor):
-                // the SwiftUI menu shared with the pages clamped
-                // its lifted preview inside the bottom safe area,
-                // jumping the icon up out of the glass and growing
-                // it, and a dock press could be answered with
-                // another icon's menu. The anchor is the slot's
-                // hit view, over the button, owning the tap, the
-                // menu, the drag out of it and edit mode's pick-up
-                // drag alike -- leaving any of them on the button
-                // would put two long presses on the slot. The
-                // button draws the icon under the anchor, at its
-                // own size in its slot for as long as the menu
-                // stands, and keeps its accessibility.
+                // the SwiftUI menu shared with the pages could
+                // answer a dock press with another icon's menu.
+                // The anchor is the slot's hit view, over the
+                // button, owning the tap, the menu, the drag out
+                // of it and edit mode's pick-up drag alike --
+                // leaving any of them on the button would put two
+                // long presses on the slot. Its preview is this
+                // same icon, which the system lifts and grows as
+                // it does a page icon's `contextMenu` preview;
+                // while that preview stands, the button's icon
+                // hides under it, as a page icon hides under its
+                // platter, and returns as the dismissal lands.
+                // The button keeps its accessibility throughout.
                 button
                     .buttonStyle(HomeDockIconButtonStyle())
+                    // Hidden at once, with no fade: the preview
+                    // stands in this icon's exact place at the
+                    // moment it lifts, and lands back on it as it
+                    // returns, so a fade either way would show
+                    // the icon twice, once at each size.
+                    .opacity(isDockPreviewLifted ? 0 : 1)
+                    .animation(nil, value: isDockPreviewLifted)
                     // The button itself takes no touches past the
                     // anchor over it, so a tap is forwarded once,
                     // by the anchor, and never also by the button.
@@ -200,6 +218,7 @@ struct HomeIconCell: View {
                             identity: dockIdentity ?? (isRecent ? "dock-recent:\(item.id)" : "dock:\(item.id)"),
                             item: item, app: app, metrics: metrics,
                             darkModeIcon: darkModeIcon, isRecent: isRecent,
+                            previewLifted: $isDockPreviewLifted,
                             onTap: dockTapped,
                             onEditDragChanged: { finger, start in
                                 model.dragChanged(item, finger: finger, start: start)
@@ -276,6 +295,10 @@ struct HomeIconCell: View {
         .animation(nil, value: isOpenFolder)
         .onDisappear {
             if isHeld { model.iconReleased(item) }
+            // The cell leaving the screen takes any menu with
+            // it; the slot's icon must not stay hidden behind a
+            // preview that is no longer standing.
+            isDockPreviewLifted = false
         }
         .accessibilityHidden(isLifted || isFormingGhost)
     }

@@ -182,6 +182,7 @@ struct HomeSpringboard: View {
             }
             LCNavLog("[LCNav] built-in card open id=%@ unanimated=%@",
                      id, unanimated ? "yes" : "no")
+            LC35CDebugLog.log("opener id=\(id) unanimated=\(unanimated) state=\(model.presentedScreen?.id ?? "nil") presenterOwns=\(HomeCardScreenPresenter.presentedScreenID ?? "none")")
             // The same kept screen the icon opens; this only
             // names the door in its log.
             HomeBuiltInScreenKeepAlive.noteEntry("card")
@@ -202,11 +203,13 @@ struct HomeSpringboard: View {
             // it arrives on UIKit's own animation, the icon
             // zoom being the cover's to play and this door not
             // being the icon's.
-            return HomeCardScreenPresenter.present(
+            let accepted = HomeCardScreenPresenter.present(
                 screen: screen, item: item,
                 animated: !unanimated
                     && !UIAccessibility.isReduceMotionEnabled,
                 environment: environment)
+            LC35CDebugLog.log("opener verdict id=\(id) accepted=\(accepted)")
+            return accepted
         }
         HomeAppSwitcher.builtInOpener = { id, unanimated in
             if Thread.isMainThread {

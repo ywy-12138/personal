@@ -2254,6 +2254,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         if let id = card.builtInID {
             LCNavLog("[LCNav] switcher built-in card tapped: %@ opener=%@",
                      id, HomeAppSwitcher.builtInOpener != nil ? "set" : "MISSING")
+            LC35CDebugLog.log("built-in card tapped id=\(id) opener=\(HomeAppSwitcher.builtInOpener != nil) coverStanding=\(coverStillStanding) picture=\(card.picture != nil)")
+            // Before any waiter registers inside the growth:
+            // a previous session's on-screen entry must not
+            // answer this tap standing at registration.
+            HomeAppSwitcher.beginBuiltInOpen(id: id)
             // Grown from the card where a picture can grow; the
             // screen itself arrives unanimated under the full
             // screen picture, never by way of the desktop or its
@@ -2266,9 +2271,24 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                     }) {
                 return
             }
-            commitToStage("built-in card open, no growth") {
-                HomeAppSwitcher.dismiss(animated: false) {
-                    _ = HomeAppSwitcher.builtInOpener?(id, false)
+            // No picture to grow is not a reason to take the
+            // cards down on a promise: the screen is asked
+            // for first, under the cards exactly as a grown
+            // card asks, and only an accepted open takes the
+            // switcher down. A refused one leaves the cards
+            // standing and answering -- dismissing first and
+            // asking after was the road where a refusal (no
+            // window, a chain that could not present) left
+            // nothing but the desktop, with no card to tap
+            // again and no failure ever shown.
+            commitToStage("built-in card open, no growth") { [weak self] in
+                let accepted = HomeAppSwitcher.builtInOpener?(id, false) ?? false
+                LC35CDebugLog.log("built-in no-growth open id=\(id) accepted=\(accepted)")
+                if accepted {
+                    HomeAppSwitcher.dismiss(animated: false)
+                } else {
+                    self?.handCommitted = false
+                    self?.updateStackInteraction()
                 }
             }
             return
@@ -2401,6 +2421,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             LCNavLog("[LCNav] switcher card grow refused: reduceMotion=%@ picture=%@",
                      UIAccessibility.isReduceMotionEnabled ? "yes" : "no",
                      card.picture == nil ? "none" : "wrong shape")
+            LC35CDebugLog.log("grow refused builtIn=\(card.builtInID ?? "no") reduceMotion=\(UIAccessibility.isReduceMotionEnabled) picture=\(card.picture == nil ? "none" : "wrong shape")")
             return false
         }
         let start = card.pictureRect(in: view)
@@ -2438,6 +2459,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // no ground stands, `askHandoff` below waits for the
         // growth's landing, the old order whole.
         let groundStood = standGroundForCardOpen()
+        LC35CDebugLog.log("grow accepted builtIn=\(card.builtInID ?? "no") groundStood=\(groundStood) coverStanding=\(coverStillStanding)")
         // The bar back while the card grows, on the growth's own
         // 0.46, as iOS brings it in over the app arriving -- not
         // at the handoff, where it would land whole on a screen
@@ -2714,6 +2736,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // still stands until the picture changes or the hand
         // touches; no host read can tell those two apart.
         func dissolveStill(_ reason: String, duration: TimeInterval) {
+            LC35CDebugLog.log("dissolveStill builtIn=\(card.builtInID ?? "no") reason=\(reason) alreadyStarted=\(dissolveStarted) opening=\(self.isOpeningCard)")
             guard !dissolveStarted, self.isOpeningCard else { return }
             dissolveStarted = true
             contentGate?.stop()
@@ -2986,6 +3009,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // now -- not at a deadline that also retried an open
         // whose refusal was already known. Once.
         func onFailed(_ reason: String) {
+            LC35CDebugLog.log("handoff FAILED builtIn=\(card.builtInID ?? "no") reason=\(reason) handled=\(outcomeHandled) opening=\(self.isOpeningCard)")
             guard !outcomeHandled, self.isOpeningCard else { return }
             outcomeHandled = true
             cancelSettled?()
@@ -3056,9 +3080,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             }
         }
         cancelSettled = registerSettled { standing, reason in
+            LC35CDebugLog.log("handoff settled signal builtIn=\(card.builtInID ?? "no") standing=\(standing) reason=\(reason)")
             onOutcome(standing: standing, reason: reason)
         }
         let accepted = openReal()
+        LC35CDebugLog.log("handoff openReal builtIn=\(card.builtInID ?? "no") accepted=\(accepted) pending=\(pendingOutcome.map { "\($0.standing)/\($0.reason)" } ?? "none")")
         openRealReturned = true
         if let pending = pendingOutcome {
             pendingOutcome = nil

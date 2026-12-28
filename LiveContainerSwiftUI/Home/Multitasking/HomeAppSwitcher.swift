@@ -248,9 +248,25 @@ enum HomeAppSwitcher {
     /// past the handoff.
     static var builtInOpenWaiters: [String: [UUID: (Bool, String) -> Void]] = [:]
 
+    /// A fresh card open of `id` is being presented: the
+    /// on-screen set starts empty for it, so the appearance
+    /// that answers a grown card's waiter is this
+    /// presentation's, never a previous session's entry a
+    /// missed disappearance left behind -- a stale entry
+    /// answered standing at registration, the still
+    /// dissolved, and whatever then took the screen down
+    /// left the desktop with the outcome already spent.
+    /// Waiters are not touched: the one registered for this
+    /// open is waiting on exactly the appearance to come.
+    static func beginBuiltInOpen(id: String) {
+        let stale = builtInOnScreen.remove(id) != nil
+        LC35CDebugLog.log("beginBuiltInOpen id=\(id) staleOnScreen=\(stale) waiters=\(builtInOpenWaiters[id]?.count ?? 0)")
+    }
+
     /// A built-in's screen appeared (`screenDidAppear`): on
     /// the glass, and every waiter for it told in this breath.
     static func noteBuiltInOnScreen(id: String) {
+        LC35CDebugLog.log("noteBuiltInOnScreen id=\(id) already=\(builtInOnScreen.contains(id)) waiters=\(builtInOpenWaiters[id]?.count ?? 0)")
         builtInOnScreen.insert(id)
         let waiters = builtInOpenWaiters.removeValue(forKey: id) ?? [:]
         if !waiters.isEmpty {
@@ -268,6 +284,25 @@ enum HomeAppSwitcher {
     /// guess. A disappearance after the appearance finds no
     /// waiter (the appearance took it) and says nothing.
     static func noteBuiltInOffScreen(id: String) {
+        // Every door here is main-thread by construction
+        // (a screen appearing or disappearing), so the
+        // presenter's main-actor fact is assumed, not hopped.
+        let presenterStanding = MainActor.assumeIsolated {
+            HomeCardScreenPresenter.isStanding(id: id)
+        }
+        LC35CDebugLog.log("noteBuiltInOffScreen id=\(id) wasOnScreen=\(builtInOnScreen.contains(id)) waiters=\(builtInOpenWaiters[id]?.count ?? 0) presenterStanding=\(presenterStanding)")
+        // A disappearance said while the card presenter's
+        // hosting for this id stands in its window is not
+        // this screen leaving: it is a previous session's
+        // report landing late, or a sheet covering the
+        // SwiftUI graph. It must neither clear the standing
+        // entry nor answer a waiter NO over a screen on the
+        // glass. The hosting's own dismissal, when it comes,
+        // is the report that closes it.
+        if presenterStanding {
+            LC35CDebugLog.log("noteBuiltInOffScreen id=\(id) ignored: presenter hosting standing")
+            return
+        }
         builtInOnScreen.remove(id)
         let waiters = builtInOpenWaiters.removeValue(forKey: id) ?? [:]
         if !waiters.isEmpty {
@@ -283,6 +318,7 @@ enum HomeAppSwitcher {
     /// cancel removes only this waiter.
     static func waitForBuiltInOpen(id: String,
                                    _ waiter: @escaping (Bool, String) -> Void) -> () -> Void {
+        LC35CDebugLog.log("waitForBuiltInOpen id=\(id) onScreen=\(builtInOnScreen.contains(id))")
         if builtInOnScreen.contains(id) {
             LCNavLog("[LCNav] built-in open settled signal: standing=yes id=%@ reason=screen already on glass", id)
             waiter(true, "screen already on glass")

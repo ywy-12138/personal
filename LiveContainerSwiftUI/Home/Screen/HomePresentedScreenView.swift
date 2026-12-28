@@ -252,6 +252,7 @@ final class HomeBuiltInCardSession {
     }
 
     func screenDidAppear() {
+        LC35CDebugLog.log("screen session didAppear id=\(id) gone=\(isGone) pending=\(switcherPending)")
         // No teardown from an appearance report: appearing is
         // not proof a cancelled dismissal landed, and tearing
         // down here would arm the desktop shrink while the
@@ -270,6 +271,7 @@ final class HomeBuiltInCardSession {
     }
 
     func screenDidDisappear() {
+        LC35CDebugLog.log("screen session didDisappear id=\(id) pending=\(switcherPending)")
         // Cards take touches only once the cover-gone poll
         // proves this cover out of its window (or its deadline
         // lands), never on this report alone.

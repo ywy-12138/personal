@@ -6,6 +6,22 @@
 import SwiftUI
 import UIKit
 
+/// Built-in card grow/open diagnostics, in one place on
+/// purpose: every line this investigation adds goes through
+/// here under the one [LC35C] prefix, and this one switch
+/// silences the whole set. Once the card open is proven on
+/// device, flip `enabled` off here -- or delete this enum
+/// and its call sites, which the prefix finds in one search.
+/// Nothing else in the app may log through it.
+enum LC35CDebugLog {
+    static let enabled = true
+
+    static func log(_ message: String) {
+        guard enabled else { return }
+        LCNavLog("[LC35C] %@", message)
+    }
+}
+
 /// Opens Settings or an app's settings over the Home Screen. On iOS 18 and
 /// later the screen zooms out of its icon and covers the Home Screen, the way
 /// an app opens, and swiping down closes it again. iOS 17 opens it as a sheet
@@ -32,7 +48,27 @@ struct HomeScreenPresentation: ViewModifier {
                 }
                 return model.presentedScreen
             },
-            set: { model.presentedScreen = $0 })
+            set: { newValue in
+                // The cover does not own a screen the card
+                // presenter raised, so a write from this
+                // binding while it owns one is not a close:
+                // SwiftUI answering its own item reading nil
+                // (the get above, standing aside) must never
+                // write the state out from under the UIKit
+                // presentation, whose dismissal is the one
+                // report that closes it (`onDismissed`).
+                // Writing nil here was a whole road back to
+                // the desktop: state nil, the onChange below
+                // dismissing the card screen in the same
+                // breath it stood.
+                if let owned = HomeCardScreenPresenter.presentedScreenID,
+                   owned == model.presentedScreen?.id,
+                   newValue?.id != owned {
+                    LC35CDebugLog.log("cover binding write ignored: presenter owns \(owned), write=\(newValue?.id ?? "nil")")
+                    return
+                }
+                model.presentedScreen = newValue
+            })
     }
 
     func body(content: Content) -> some View {
@@ -101,6 +137,7 @@ struct HomeScreenPresentation: ViewModifier {
         // a close; a state naming any other screen leaves the
         // presenter nothing to stand for.
         .onChange(of: model.presentedScreen?.id) { _, screenID in
+            LC35CDebugLog.log("presentedScreen changed to \(screenID ?? "nil"), presenter owns \(HomeCardScreenPresenter.presentedScreenID ?? "none")")
             if screenID != HomeCardScreenPresenter.presentedScreenID {
                 HomeCardScreenPresenter.dismissIfStanding()
             }
@@ -160,6 +197,13 @@ enum HomeCardScreenPresenter {
     private(set) static var presentedScreenID: String?
     private static weak var presented: HomeCardScreenHostingController?
 
+    /// Whether this presenter's screen for `id` stands in a
+    /// window now -- the fact a disappearance report from
+    /// some other session must not overrule.
+    static func isStanding(id: String) -> Bool {
+        presentedScreenID == id && presented?.viewIfLoaded?.window != nil
+    }
+
     /// Raises `screen` over whatever stands. True where the
     /// presentation was issued or chained behind a transition
     /// already running -- its outcome then arrives as the
@@ -173,14 +217,30 @@ enum HomeCardScreenPresenter {
            presented.view.window != nil {
             LCNavLog("[LCNav] built-in card present id=%@: already standing, nothing raised",
                      screen.id)
+            LC35CDebugLog.log("present id=\(screen.id): already standing, state=\(environment.model.presentedScreen?.id ?? "nil")")
+            // Standing on the glass is the open; the state
+            // must say so too, or the cover modifier's next
+            // change reads a screen nobody owns and dismisses
+            // the one standing. Re-asserted here, at the door
+            // that found it standing, never guessed elsewhere.
+            if environment.model.presentedScreen?.id != screen.id {
+                environment.model.presentFromCard(screen, item: item)
+            }
+            // Proven standing by its window: answer a waiter
+            // registered for this tap, whose registration the
+            // stale-entry clear at the tap may have left
+            // waiting on an appearance that already happened.
+            HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id)
             return true
         }
         guard let root = MainWindow.window?.rootViewController else {
             LCNavLog("[LCNav] built-in card present id=%@ refused: no main window root",
                      screen.id)
+            LC35CDebugLog.log("present id=\(screen.id) REFUSED: no main window root, window=\(MainWindow.window == nil ? "nil" : "standing")")
             return false
         }
-        let top = topmost(from: root)
+        let top = presentingController(from: root)
+        LC35CDebugLog.log("present id=\(screen.id) animated=\(animated) root=\(type(of: root)) top=\(type(of: top)) topInWindow=\(top.viewIfLoaded?.window != nil) topBeingDismissed=\(top.isBeingDismissed) topBeingPresented=\(top.isBeingPresented) coordinator=\(top.transitionCoordinator != nil) state=\(environment.model.presentedScreen?.id ?? "nil") presenterOwns=\(presentedScreenID ?? "none")")
         if let coordinator = top.transitionCoordinator {
             // A presentation or dismissal is mid-flight at the
             // top of the chain. Presenting into it is the one
@@ -190,6 +250,7 @@ enum HomeCardScreenPresenter {
             // re-reads the chain when it lands.
             LCNavLog("[LCNav] built-in card present id=%@: chained behind a running transition",
                      screen.id)
+            LC35CDebugLog.log("present id=\(screen.id): chained behind transition on \(type(of: top))")
             coordinator.animate(alongsideTransition: nil) { _ in
                 presentNow(screen: screen, item: item,
                            animated: animated, environment: environment)
@@ -206,6 +267,8 @@ enum HomeCardScreenPresenter {
                                    environment: HomeCardScreenEnvironment) {
         if presentedScreenID == screen.id, let presented,
            presented.view.window != nil {
+            LC35CDebugLog.log("presentNow id=\(screen.id): already standing, answering waiter")
+            HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id)
             return
         }
         guard let root = MainWindow.window?.rootViewController else {
@@ -213,6 +276,13 @@ enum HomeCardScreenPresenter {
                  reason: "no main window root at presentation")
             return
         }
+        // A fresh presentation is a fresh open: whatever a
+        // previous session left in the on-screen set is not
+        // this open's appearance, and a grown card's waiter
+        // (registered before this door was asked) must be
+        // answered by this hosting appearing, never by a
+        // stale entry dissolving its still over the desktop.
+        HomeAppSwitcher.beginBuiltInOpen(id: screen.id)
         let model = environment.model
         let hosting = HomeCardScreenHostingController(rootView: AnyView(
             HomePresentedScreenView(screen: screen)
@@ -227,11 +297,32 @@ enum HomeCardScreenPresenter {
                 .tint(AppAccent.color)))
         hosting.modalPresentationStyle =
             HomeScreenPresentation.coversHomeScreen ? .fullScreen : .pageSheet
-        hosting.onDismissed = { [weak model] in
-            guard presentedScreenID == screen.id else { return }
+        hosting.onAppeared = { hosting in
+            // The presentation's own appearance is the open's
+            // settled signal, said by the hosting UIKit
+            // presented -- not only by the SwiftUI graph
+            // inside it, whose onAppear a kept graph can
+            // coalesce or a dismantled one never send. Either
+            // report answers the waiter once; the set makes
+            // the second a no-op.
+            LC35CDebugLog.log("hosting didAppear id=\(screen.id) inWindow=\(hosting.viewIfLoaded?.window != nil) presenting=\(hosting.presentingViewController != nil)")
+            HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id)
+        }
+        hosting.onDismissed = { [weak model] hosting in
+            // Identity, not the id alone: a previous hosting
+            // of this same screen finishing its dismissal
+            // after a newer one stands must not clear the
+            // presenter's ownership, nil the state, or close
+            // the screen now on the glass -- that stale
+            // report was a whole road back to the desktop.
+            guard presented === hosting else {
+                LC35CDebugLog.log("stale hosting dismissed id=\(screen.id) ignored: presenter owns \(presentedScreenID ?? "none")")
+                return
+            }
             presentedScreenID = nil
             presented = nil
             LCNavLog("[LCNav] built-in card screen dismissed id=%@", screen.id)
+            LC35CDebugLog.log("hosting dismissed id=\(screen.id), state=\(model?.presentedScreen?.id ?? "nil")")
             if model?.presentedScreen?.id == screen.id {
                 model?.presentedScreen = nil
             }
@@ -242,16 +333,19 @@ enum HomeCardScreenPresenter {
         presented = hosting
         presentedScreenID = screen.id
         model.presentFromCard(screen, item: item)
-        let top = topmost(from: root)
+        let top = presentingController(from: root)
         LCNavLog("[LCNav] built-in card present id=%@ animated=%@ over %@",
                  screen.id, animated ? "yes" : "no",
                  String(describing: type(of: top)))
+        LC35CDebugLog.log("presentNow id=\(screen.id) animated=\(animated) over=\(type(of: top)) topInWindow=\(top.viewIfLoaded?.window != nil) topBeingDismissed=\(top.isBeingDismissed) state=\(model.presentedScreen?.id ?? "nil")")
         top.present(hosting, animated: animated) {
+            LC35CDebugLog.log("present completion id=\(screen.id) inWindow=\(hosting.viewIfLoaded?.window != nil) presenting=\(hosting.presentingViewController != nil) current=\(presented === hosting) state=\(model.presentedScreen?.id ?? "nil")")
             if hosting.view.window != nil {
                 LCNavLog("[LCNav] built-in card present id=%@: presentation completed",
                          screen.id)
-            } else {
-                fail(screen: screen, environment: environment,
+            } else if presented === hosting {
+                fail(screen: screen, hosting: hosting,
+                     environment: environment,
                      reason: "presentation completed without a window")
             }
         }
@@ -262,13 +356,22 @@ enum HomeCardScreenPresenter {
     /// a grown card's handoff puts its cards back on a signal,
     /// never on a deadline guessing at a swallowed cover.
     private static func fail(screen: HomePresentedScreen,
+                             hosting: HomeCardScreenHostingController? = nil,
                              environment: HomeCardScreenEnvironment,
                              reason: String) {
         LCNavLog("[LCNav] built-in card present id=%@ failed: %@",
                  screen.id, reason)
-        if presentedScreenID == screen.id {
-            presentedScreenID = nil
-            presented = nil
+        LC35CDebugLog.log("present FAILED id=\(screen.id) reason=\(reason) current=\(hosting == nil || presented === hosting) state=\(environment.model.presentedScreen?.id ?? "nil")")
+        // Only the hosting that failed may clear ownership:
+        // a stale failure beside a newer standing screen
+        // answers nothing.
+        if hosting == nil || presented === hosting {
+            if presentedScreenID == screen.id {
+                presentedScreenID = nil
+                presented = nil
+            }
+        } else {
+            return
         }
         let model = environment.model
         if model.presentedScreen?.id == screen.id {
@@ -285,16 +388,63 @@ enum HomeCardScreenPresenter {
     /// already shrunk it under the hand. The dismissal itself
     /// reports the close (`onDismissed`), once.
     static func dismissIfStanding() {
-        guard let presented else { return }
+        guard let presented else {
+            // Ownership without a hosting is a stale claim:
+            // left standing, the cover modifier stands aside
+            // for a screen that is not there and even the
+            // icon door opens nothing. Cleared here, where
+            // the state leaving the screen is answered.
+            if presentedScreenID != nil {
+                LC35CDebugLog.log("dismissIfStanding: clearing stale ownership id=\(presentedScreenID ?? "none"), no hosting")
+                presentedScreenID = nil
+            }
+            return
+        }
+        LC35CDebugLog.log("dismissIfStanding id=\(presentedScreenID ?? "none") inWindow=\(presented.viewIfLoaded?.window != nil)")
         presented.dismiss(animated: false)
     }
 
-    private static func topmost(from root: UIViewController) -> UIViewController {
-        var top = root
-        while let next = top.presentedViewController {
-            top = next
+    /// Who may present: the top of the chain that will still
+    /// be standing when the presentation lands. A controller
+    /// being dismissed, or whose view is in no window (a
+    /// cover already torn down under the cards, a sheet
+    /// SwiftUI has let go), cannot present -- UIKit drops
+    /// the ask with only a console warning, and the card's
+    /// screen simply never stands. Such a link is stepped
+    /// over to the controller that presented it, which is
+    /// the one that remains; a chain top in its window and
+    /// not leaving is presented over whole, sheet, alert or
+    /// screen alike, exactly as before.
+    private static func presentingController(from root: UIViewController) -> UIViewController {
+        var chain: [UIViewController] = [root]
+        while let next = chain.last?.presentedViewController {
+            chain.append(next)
         }
-        return top
+        // A dismissal still in flight is not stepped over:
+        // its coordinator is the signal `present` chains
+        // behind, and presenting from underneath it mid-
+        // transition is the other ask UIKit drops. Once it
+        // lands, `presentNow` re-reads the chain and the
+        // leaving link is simply gone.
+        if let top = chain.last, top.isBeingDismissed,
+           top.transitionCoordinator != nil {
+            return top
+        }
+        for controller in chain.reversed() {
+            if !controller.isBeingDismissed,
+               controller.viewIfLoaded?.window != nil {
+                if controller !== chain.last, let leaving = chain.last {
+                    LC35CDebugLog.log("presenter stepped over leaving chain top \(type(of: leaving)) to \(type(of: controller))")
+                }
+                return controller
+            }
+        }
+        // Nothing in the chain stands in a window yet (the
+        // root itself mid-move): the root is still the one
+        // door UIKit answers from, and the completion's
+        // window check reports the outcome either way.
+        LC35CDebugLog.log("presenter: no chain link in a window, root \(type(of: root)) answers")
+        return root
     }
 }
 
@@ -305,14 +455,25 @@ enum HomeCardScreenPresenter {
 /// that really stood, not the one that was asked for. A sheet
 /// presented over it is not a dismissal and says nothing.
 private final class HomeCardScreenHostingController: UIHostingController<AnyView> {
-    var onDismissed: (() -> Void)?
+    var onDismissed: ((HomeCardScreenHostingController) -> Void)?
+    /// The presentation stood on the glass (`viewDidAppear`),
+    /// the open's settled signal at its source. Handed the
+    /// hosting itself, so no closure captures it weakly or
+    /// strongly and identity is the argument, not a guess.
+    var onAppeared: ((HomeCardScreenHostingController) -> Void)?
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        onAppeared?(self)
+    }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed || presentingViewController == nil {
             let report = onDismissed
             onDismissed = nil
-            report?()
+            onAppeared = nil
+            report?(self)
         }
     }
 }

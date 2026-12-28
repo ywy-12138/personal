@@ -28,6 +28,22 @@ import Combine
 import SwiftUI
 import UIKit
 
+/// Edge spring-back flash diagnostics: the ONE switch and
+/// prefix for this hunt. Every `[LCEdgeFlash]` line in the
+/// tree is asked for through here (the window's restore in
+/// DecoratedAppSceneViewController+Zoom.m included), so
+/// cleaning up after the fix is: flip `enabled` off, or
+/// delete this class and grep the prefix. Nothing else in
+/// the gesture path logs for this.
+@objc(LCEdgeFlashLog)
+final class LCEdgeFlashLog: NSObject {
+    @objc static let enabled = true
+    @objc static func log(_ message: String) {
+        guard enabled else { return }
+        LCNavLog("[LCEdgeFlash] %@", message)
+    }
+}
+
 /// The app whose desktop icon a system zoom presentation is currently
 /// standing in for, or nil. The zoom's source is a transparent stand-in
 /// at the icon's frame (the real icon is SwiftUI's and cannot be handed
@@ -318,13 +334,13 @@ final class LCZoomSnapshotViewController: UIViewController {
     @objc var leftEdgeShouldClaim: (() -> Bool)?
     /// The SwiftUI cover's entrance finished: show the live window.
     @objc var onPresented: (() -> Void)?
-    /// The still under the restored live window has left
-    /// the render tree (`hideSnapshotAfterLiveRestore`
-    /// landed): the window's opaque ground may stand
-    /// again. Until this, that ground stays clear, so a
-    /// remote scene not yet composited shows the still
-    /// it was paused on, never a bare system background.
-    @objc var onSnapshotDidHide: (() -> Void)?
+    // No snapshot-did-hide report: the ground under the
+    // live window stays clear for the cover's whole life
+    // (the cover's own system background is under it), so
+    // the still leaving the render tree changes nothing
+    // anybody can see and nobody needs telling. The
+    // opaque-ground flip that report drove was a second
+    // visible step a few frames after every landing.
 
     /// `initWithSnapshotView:` from Objective-C. No source view and no
     /// UIKit transition: SwiftUI's zoom, named by the real icon's item id
@@ -907,10 +923,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     @objc func hideSnapshotAfterLiveRestore() {
         snapshotHideGeneration += 1
         cancelSnapshotHide()
-        guard let snapshot, !snapshot.isHidden else {
-            onSnapshotDidHide?()
-            return
-        }
+        guard let snapshot, !snapshot.isHidden else { return }
         snapshotHideLinkGeneration = snapshotHideGeneration
         snapshotHideFramesRemaining = 8
         let link = CADisplayLink(target: self,
@@ -928,7 +941,7 @@ final class LCZoomSnapshotViewController: UIViewController {
               !interactionArmed, !interactionUnsettled
         else { return }
         snapshot?.isHidden = true
-        onSnapshotDidHide?()
+        LCEdgeFlashLog.log("snapshot hidden under live window")
     }
 
     /// The strips' tint off while the system scales this cover, back on
@@ -955,6 +968,21 @@ final class LCZoomSnapshotViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // A spring-back's reappearance is not an entrance:
+        // the mirror, the blur placement and the presented
+        // report all stand from the opening, and re-asking
+        // any of them here put a scan, a blur reparent and
+        // an appearance update inside the spring the system
+        // was still flying. The one thing this door owes a
+        // rebound is the coordinator completion that owns
+        // its settle (registered below, once), so the live
+        // window is restored after the transition cleanup,
+        // never in an appearance callback ahead of it.
+        if didPresent, interactionUnsettled {
+            LCEdgeFlashLog.log("cover will reappear (spring-back); coordinator owns settle, coordinator=\((transitionCoordinator ?? coverAncestor.transitionCoordinator) != nil)")
+            _ = readSystemDismissal(requireDismissing: false)
+            return
+        }
         // The scan starts with the entrance, not after it, as the Settings
         // cover's host view does from `didMoveToWindow`: whenever in the
         // presentation the system installs its dismissal interaction, a
@@ -976,10 +1004,8 @@ final class LCZoomSnapshotViewController: UIViewController {
         // needs no placement; the blur is under this cover
         // either way, and the next swipe's began places it
         // again before anything shrinks.
-        if !(didPresent && interactionUnsettled) {
-            HomeWallpaperLayer.noteCoverTransition(
-                transitionCoordinator ?? coverAncestor.transitionCoordinator)
-        }
+        HomeWallpaperLayer.noteCoverTransition(
+            transitionCoordinator ?? coverAncestor.transitionCoordinator)
         // The coordinator's completion beside the appearance
         // report; a cancelled entrance reports nothing, and
         // a spring-back's answers to `didPresent` already true.
@@ -1004,24 +1030,42 @@ final class LCZoomSnapshotViewController: UIViewController {
             LCNavLog("[LCNav] guest cover reappeared under the cards; teardown owns it")
             return
         }
-        // Appearing again after a close gesture is the system saying it sprang
-        // back — the surest cancel signal there is. Unless the gesture
-        // began during the entrance: this appearance is that entrance
-        // landing under the finger, and settling it here would cancel
-        // the very swipe that interrupted the opening.
-        if interactionUnsettled, !gestureBeganDuringEntrance, view.window != nil {
-            // A rebound is terminal at EVERY depth. abe78f2
-            // exempted `deepClose` here and in the poll, and
-            // "deep" is only 30% of the width (~120pt, scale
-            // ~0.58) -- an ordinary not-very-far swipe -- so
-            // the system sprang it back, this appearance was
-            // waved through for the fallback, and 0.7s later
-            // the unconditional close shrank the rebounded
-            // app home. That is the whole bug, untouched by
-            // that version for any swipe past 30%.
-            LCNavLog("[LCNav] edge-outcome: cover reappeared, rebound terminal (outcome=%@)",
-                     releaseOutcome.map { String(describing: $0) } ?? "none")
-            settleInteraction(closed: false)
+        // Appearing again after a close gesture is the
+        // system springing back, but appearance is not the
+        // transition finishing: settling here restored the
+        // live scene, the siblings, the lights and the
+        // status-bar fix inside the appearance callback,
+        // ahead of the system's own cleanup (transition
+        // container out, presenting root and status bar
+        // restored) -- two visible steps at the landing,
+        // the flash on sliding in and back out, however
+        // each step was cushioned on its own. One owner
+        // now: the coordinator's cancelled completion,
+        // registered at began, at the release and at
+        // will-appear, settles the rebound whole after
+        // that cleanup. A rebound is still terminal at
+        // every depth -- the completion's cancelled says
+        // so, and no deadline closes behind it.
+        // The one fallback kept: the finger already lifted,
+        // no coordinator standing and nothing being
+        // dismissed -- the transition is provably over (or
+        // never stood), so this appearance is the last
+        // signal there will be and it settles here.
+        if didPresent, interactionUnsettled, view.window != nil {
+            let coordinator = coverAncestor.transitionCoordinator ?? transitionCoordinator
+            LCEdgeFlashLog.log("cover reappeared outcome=\(releaseOutcome.map { String(describing: $0) } ?? "none") coordinator=\(coordinator != nil) dismissing=\(coverAncestor.isBeingDismissed || isBeingDismissed)")
+            if coordinator != nil {
+                _ = readSystemDismissal(requireDismissing: false)
+                return
+            }
+            if releaseOutcome != nil, !coverAncestor.isBeingDismissed, !isBeingDismissed {
+                LCEdgeFlashLog.log("cover reappeared, no coordinator after release; fallback settle")
+                settleInteraction(closed: false)
+                return
+            }
+            // Finger still down (an entrance interrupted):
+            // nothing settles under it.
+            return
         }
         // Install before the window is told the entrance landed:
         // `onPresented` adopts the live window into this cover and can
@@ -1129,8 +1173,7 @@ final class LCZoomSnapshotViewController: UIViewController {
             dismissalCompletionRegistered = true
             coordinator.animate(alongsideTransition: nil) { [weak self] context in
                 guard let self else { return }
-                LCNavLog("[LCNav] edge-outcome: system finished cancelled=%@",
-                         context.isCancelled ? "yes, rebound stands" : "no")
+                LCEdgeFlashLog.log("coordinator finished cancelled=\(context.isCancelled) outcome=\(self.releaseOutcome.map { String(describing: $0) } ?? "none")")
                 if context.isCancelled { self.settleInteraction(closed: false) }
             }
         }
@@ -1150,8 +1193,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         _ = velocity
         releaseOutcome = outcome
         let meantToClose = outcome != .springBack
-        LCNavLog("[LCNav] edge-outcome: release=%@ (system answer is final; no force-close behind a coordinator)",
-                 String(describing: outcome))
+        LCEdgeFlashLog.log("release outcome=\(outcome) systemTook=\(systemTookGesture) coordinator=\((coverAncestor.transitionCoordinator ?? transitionCoordinator) != nil) dismissing=\(coverAncestor.isBeingDismissed || isBeingDismissed)")
         // Said before the decision below, not after it: the driver's
         // commit already said this for an ordinary swipe, and this
         // covers a release that reached the line any other way.
@@ -1192,6 +1234,7 @@ final class LCZoomSnapshotViewController: UIViewController {
 
     private func settleInteraction(closed: Bool) {
         guard interactionUnsettled, !switcherTeardownPending else { return }
+        LCEdgeFlashLog.log("settle closed=\(closed) outcome=\(releaseOutcome.map { String(describing: $0) } ?? "none")")
         // A flick cleared the zoom blur on its way home and then
         // rebounded: the cover stands, so its ground does too.
         if !closed, let outcome = releaseOutcome, outcome != .springBack {
@@ -1202,11 +1245,15 @@ final class LCZoomSnapshotViewController: UIViewController {
         interactionCommittedToClose = false
         releaseOutcome = nil
         systemTookGesture = false
-        gestureBeganDuringEntrance = false
         if !closed {
             onInteractionCancelled?()
+            // After the restore, and reading the entrance
+            // flag before it is cleared: an entrance that
+            // landed under this gesture owes its settled
+            // report here whichever door reported it.
             flushSettledReportIfNeeded()
         }
+        gestureBeganDuringEntrance = false
     }
 
     /// The entrance landed under a gesture that has now sprung back:
@@ -1215,7 +1262,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// already have run it through `notePresentationSettled`; running
     /// it again is a cached scan and a guarded attempt).
     private func flushSettledReportIfNeeded() {
-        guard settledReportPending else { return }
+        guard settledReportPending || gestureBeganDuringEntrance else { return }
         settledReportPending = false
         gestureBeganDuringEntrance = false
         mirror.presentationSettled(in: viewIfLoaded?.window)

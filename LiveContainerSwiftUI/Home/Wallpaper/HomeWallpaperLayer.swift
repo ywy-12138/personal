@@ -836,13 +836,14 @@ final class HomeWallpaperLayer {
         desktopBlurAnimator?.fractionComplete = desktopBlurFraction
     }
 
-    func setDesktopBlur(_ shown: Bool, duration: TimeInterval = 0.32) {
+    func setDesktopBlur(_ shown: Bool, duration: TimeInterval = 0.32,
+                        followPlacement: Bool = true) {
         if shown {
             let already = desktopBlurWanted
             desktopBlurWanted = true
             if !already { desktopBlurGeneration += 1 }
             placeDesktopBlur()
-            followDesktopBlurPlacement()
+            if followPlacement { followDesktopBlurPlacement() }
             guard desktopBlurView.superview != nil else { return }
             // Asked for where it already stands or is already
             // travelling -- the pause over a zoom blur, the
@@ -974,11 +975,19 @@ final class HomeWallpaperLayer {
         }
     }
 
-    /// A pause taken back, or refused: the ground returns to
-    /// whatever a cover standing over it asks for — blurred
-    /// where the setting allows, the plain desktop where not.
+    /// A rebound settled, the cover standing again: the
+    /// ground returns to whatever that cover asks for --
+    /// blurred where the setting allows, the plain desktop
+    /// where not. No placement follow: the root is already
+    /// back where the system put it, and the bounded
+    /// follow this used to re-arm (60/200/500ms after the
+    /// landing) only reparented the effect view round a
+    /// settled cover, rebuilding its animator for a frame.
+    /// The next swipe's began places and follows it again
+    /// before anything shrinks.
     func restoreDesktopBlurForCover() {
-        setDesktopBlur(Self.zoomBlurEnabled, duration: 0.24)
+        setDesktopBlur(Self.zoomBlurEnabled, duration: 0.24,
+                       followPlacement: false)
     }
 
     /// Before the state that raises a cover, never after it: the

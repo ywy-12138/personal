@@ -500,25 +500,21 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     // system scaled the cover). Every return passes here — spring-back,
     // entrance, cleanup — and a nil controller simply has no strips.
     [self.zoomSnapshotVC setEdgeSensorTintVisible:YES];
-    // The ground under the scene, clear while the still
-    // stands under this window, opaque only where no
-    // still does (a trip home, no cover). Restoring the
-    // opaque system background in the unhide's own
-    // transaction -- the window's and the scene view's
-    // alike -- covered the still whole, so a remote
-    // scene whose layer had not composited yet (the
-    // guest still deactivated, its pin and first active
-    // frame a beat behind this restore) showed bare
-    // system background for a frame: the flash at the
-    // end of sliding in and back out, however long the
-    // still was kept under it. Clear, that frame shows
-    // the still the guest was paused on, which is the
-    // same picture; `onSnapshotDidHide` stands the
-    // opaque ground back once the still leaves. Only a
-    // real change writes, either way.
-    BOOL stillUnderLive = !keepingSceneHidden && self.zoomSnapshotVC != nil;
-    UIColor *ground = stillUnderLive ? UIColor.clearColor
-                                     : UIColor.systemBackgroundColor;
+    // The ground under the scene, clear for the cover's
+    // whole life, opaque only off it (a trip home, no
+    // cover). The cover's own view already stands on the
+    // system background, so an opaque ground here bought
+    // nothing the cover was not already showing -- and
+    // flipping clear-to-opaque when the still hid a few
+    // frames after the landing was a second visible step
+    // wherever the guest is transparent, on top of the
+    // restore itself. One ground, no flip: a remote
+    // scene not yet composited shows the still under it,
+    // then the cover's background where the guest is
+    // transparent, which is the same colour the opaque
+    // ground used to flip to. Only a real change writes.
+    UIColor *ground = (!keepingSceneHidden && self.zoomSnapshotVC)
+        ? UIColor.clearColor : UIColor.systemBackgroundColor;
     if (![self.view.backgroundColor isEqual:ground]) {
         self.view.backgroundColor = ground;
     }
@@ -978,20 +974,9 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     vc.onInteractionBegan = ^{ [weakSelf lc_beginZoomInteraction]; };
     vc.onInteractionTouchBegan = ^{ [weakSelf lc_prepareZoomInteraction]; };
     vc.onInteractionCancelled = ^{ [weakSelf lc_resumeLiveAfterZoomCancel]; };
-    // The still gone from under the live window: its
-    // opaque ground back (see lc_restoreLiveParts).
-    // Never mid-gesture -- a new swipe owns the clear
-    // ground, and its own restore answers for it.
-    vc.onSnapshotDidHide = ^{
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf || strongSelf.zoomInteractionInFlight) return;
-        if (![strongSelf.view.backgroundColor isEqual:UIColor.systemBackgroundColor]) {
-            strongSelf.view.backgroundColor = UIColor.systemBackgroundColor;
-        }
-        if (![strongSelf.appSceneVC.view.backgroundColor isEqual:UIColor.systemBackgroundColor]) {
-            strongSelf.appSceneVC.view.backgroundColor = UIColor.systemBackgroundColor;
-        }
-    };
+    // No still-did-hide report to answer: the ground
+    // stays clear under the cover (lc_restoreLiveParts),
+    // so the still leaving changes nothing visible.
     __weak LCZoomSnapshotViewController *weakVC = vc;
     vc.onDismissed = ^{
         typeof(self) strongSelf = weakSelf;
@@ -1330,13 +1315,23 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         [self lc_resumeGuestAfterZoomInteraction];
         return;
     }
+    [LCEdgeFlashLog log:@"restore live after spring-back settle"];
     [self lc_restoreSiblingsAfterZoom];
     [self lc_restoreLiveParts];
     self.view.hidden = NO;
     [self lc_adoptIntoZoomPresentation];
     // Whatever the guest published under the finger applies now.
     [self lc_applyLeftEdgeStripVisibility];
-    [[MultitaskDockManager shared] updateStatusBarFix];
+    // No status-bar fix re-ask here: the front app and
+    // its maximised state never changed under the finger,
+    // so the claim standing from the entrance is already
+    // the right one. Re-asking read the front window off
+    // siblings this same restore had just unhidden, and
+    // a flip there landed a bar change on top of the
+    // system's own status-bar restore at the landing --
+    // the claim in the log right after the rebound. The
+    // entrance finish and the cleanup home still ask,
+    // where the front app really does change.
     // The guest plays again last, over a live window already
     // standing above the still. Resuming first let it become
     // active -- redraw, status-bar style, player controls --
@@ -1373,8 +1368,16 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
             [self.view removeFromSuperview];
             if (!CGRectIsEmpty(vc.view.bounds)) self.view.frame = vc.view.bounds;
             [vc.view addSubview:self.view];
+        } else if (vc.view.subviews.lastObject == self.view) {
+            // Already standing exactly where adoption puts
+            // it -- every spring-back lands here. Re-fronting
+            // it anyway reordered the layer tree in the
+            // landing transaction for no change of place.
+            self.appSceneVC.delegate = self;
+            return;
+        } else {
+            [vc.view bringSubviewToFront:self.view];
         }
-        [vc.view bringSubviewToFront:self.view];
         self.appSceneVC.delegate = self;
         return;
     }

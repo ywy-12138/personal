@@ -6,22 +6,38 @@
 import SwiftUI
 import UIKit
 
+/// The dock menu's diagnostics, gathered in this one place so
+/// they can be taken out in one place: every line this file
+/// writes goes through here, under the one `[LCDockMenu]`
+/// prefix, into the same Documents/LCNav.log the rest of the
+/// Home Screen's diagnostics use. To silence them, turn
+/// `isEnabled` off; to remove them once the dock's lift is
+/// settled on device, delete this enum and its call sites in
+/// this file -- nothing outside this file logs for the dock
+/// menu, and nothing else reads these lines.
+private enum HomeDockMenuLog {
+    /// The single switch for every `[LCDockMenu]` line.
+    static let isEnabled = true
+
+    static func log(_ message: String) {
+        guard isEnabled else { return }
+        LCNavLog("[LCDockMenu] %@", message)
+    }
+}
+
 /// A dock icon's long-press interaction, in UIKit's own terms, as
 /// SpringBoard's dock has it: one `UIContextMenuInteraction` on the
-/// icon's own view, a menu anchored to that icon's slot, and the
-/// icon itself staying in the slot -- never lifted out of the glass
-/// or grown, exactly as a page icon stays at its place while its
-/// menu stands over it.
+/// icon's own view and a menu anchored to that icon's slot. The
+/// preview the system lifts is the icon itself, raised and grown
+/// by the system exactly as a page icon's SwiftUI `contextMenu`
+/// preview is, with the icon in the slot hidden under it while it
+/// stands and handed back as the dismissal lands.
 ///
 /// Why the dock does not share the page icons' SwiftUI
-/// `contextMenu`: that menu's placement is the system's, worked out
-/// from the pressed view's bounds inside the bottom safe area the
-/// dock sits against, so the lifted preview was clamped back inside
-/// that area and the dock icon jumped up out of its slot and grew,
-/// unlike a page icon. And with every icon on the screen -- pages
-/// and dock alike -- carrying the same SwiftUI menu, a dock press
-/// could be answered with another icon's menu (an app in the dock
-/// opening Settings' or Sources' menu). Here the identity is the
+/// `contextMenu`: with every icon on the screen -- pages and dock
+/// alike -- carrying the same SwiftUI menu, a dock press could be
+/// answered with another icon's menu (an app in the dock opening
+/// Settings' or Sources' menu). Here the identity is the
 /// mechanism, not a hint:
 ///
 /// - HomeDock gives every dock icon a namespaced identity
@@ -38,15 +54,20 @@ import UIKit
 ///   its way, and a preview or dismissal naming a different
 ///   identity is refused rather than answered with this icon's.
 ///
-/// The preview the system is handed is a clear view the size of the
-/// icon, targeted at the slot's center with an identity transform,
-/// cut to the page icons' own preview shape. The icon under it is
-/// never hidden, moved or scaled: the menu stands over the dock
-/// with the icon in its place in the glass, and dismissal lands on
-/// the same slot, so there is no hand-back to jump. (The earlier
-/// UIKit anchor handed the system a snapshot of the slot, hid the
-/// icon by hand, and the picture lifted and grew unlike a page
-/// icon; no snapshot is taken here.)
+/// The preview the system is handed is the icon itself -- the
+/// same HomeIconContent the slot draws, and the same content a
+/// page icon's `contextMenu` preview is taken from -- targeted at
+/// the slot's center with an identity transform and cut to the
+/// page icons' own preview shape, so the system's own lift and
+/// growth are the page icons' lift and growth. The slot's icon
+/// hides the moment that preview lifts and returns when the
+/// dismissal animation lands it back on the slot, as the system
+/// hides and hands back a page icon under its platter; without
+/// the hiding, the grown preview would stand over a second,
+/// ungrown icon in the glass. (Handing the system a clear view
+/// cut to the icon's shape instead lifted only that shape's
+/// shadow -- a ghost rising and growing over an icon that never
+/// moved -- which is why the preview carries the icon now.)
 ///
 /// The menu's actions mirror HomeIconMenu's, calling the same model
 /// methods, so a dock icon offers exactly what a page icon does.
@@ -70,6 +91,12 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
     let metrics: HomeMetrics
     let darkModeIcon: Bool
     let isRecent: Bool
+    /// Whether this cell's icon is hidden under its lifted
+    /// preview. The coordinator sets it as the preview lifts
+    /// and clears it as the dismissal lands, on this cell's
+    /// state alone, so no other icon -- the same item's page
+    /// cell included -- ever hides or returns with this menu.
+    let previewLifted: Binding<Bool>
     /// A tap on the slot, as the cell's button would have taken it.
     let onTap: @MainActor () -> Void
     /// Edit mode's pick-up drag, in the Home Screen's coordinate
@@ -110,7 +137,8 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
     func updateUIView(_ view: AnchorView, context: Context) {
         context.coordinator.configure(identity: identity, item: item, app: app,
                                       metrics: metrics, darkModeIcon: darkModeIcon,
-                                      isRecent: isRecent, model: model, onTap: onTap,
+                                      isRecent: isRecent, model: model,
+                                      previewLifted: previewLifted, onTap: onTap,
                                       onEditDragChanged: onEditDragChanged,
                                       onEditDragEnded: onEditDragEnded,
                                       dragProvider: dragProvider)
@@ -258,6 +286,14 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         private var darkModeIcon = false
         private var isRecent = false
         private var model: HomeScreenModel?
+        /// This cell's hidden-under-preview state, as the anchor
+        /// was handed it; set only through `setPreviewLifted`.
+        private var previewLifted: Binding<Bool>?
+        /// Whether the preview is standing lifted over the slot
+        /// and the slot's icon is hidden under it, so the icon
+        /// is hidden once and handed back once, whatever order
+        /// the system's callbacks arrive in.
+        private var previewIsLifted = false
         private(set) var onTap: (@MainActor () -> Void)?
         private(set) var onEditDragChanged: (@MainActor (CGPoint, CGPoint) -> Void)?
         private(set) var onEditDragEnded: (@MainActor () -> Void)?
@@ -269,6 +305,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         func configure(identity: String, item: HomeItem, app: LCAppModel?,
                        metrics: HomeMetrics, darkModeIcon: Bool, isRecent: Bool,
                        model: HomeScreenModel,
+                       previewLifted: Binding<Bool>,
                        onTap: @escaping @MainActor () -> Void,
                        onEditDragChanged: @escaping @MainActor (CGPoint, CGPoint) -> Void,
                        onEditDragEnded: @escaping @MainActor () -> Void,
@@ -280,6 +317,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             self.darkModeIcon = darkModeIcon
             self.isRecent = isRecent
             self.model = model
+            self.previewLifted = previewLifted
             self.onTap = onTap
             self.onEditDragChanged = onEditDragChanged
             self.onEditDragEnded = onEditDragEnded
@@ -288,7 +326,28 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
 
         func anchorTapped() {
             guard !menuIsUp else { return }
+            // A tap is a press no menu took: if a preview was
+            // somehow left standing over the slot, the icon
+            // under it comes back before the tap opens anything.
+            if previewIsLifted {
+                setPreviewLifted(false, reason: "tap")
+            }
             onTap?()
+        }
+
+        /// Hides the slot's icon under its lifted preview, or
+        /// hands it back, once each way. The preview stands in
+        /// the icon's exact place when it lifts and lands back
+        /// on it when it returns, so the swap is instant, as
+        /// the system's own hand-back of a page icon is.
+        private func setPreviewLifted(_ lifted: Bool, reason: String) {
+            guard previewIsLifted != lifted else {
+                HomeDockMenuLog.log("preview \(lifted ? "lift" : "hand-back") already \(lifted ? "standing" : "landed") identity=\(identity) reason=\(reason)")
+                return
+            }
+            previewIsLifted = lifted
+            previewLifted?.wrappedValue = lifted
+            HomeDockMenuLog.log("preview \(lifted ? "lifted, slot icon hidden" : "landed, slot icon handed back") identity=\(identity) reason=\(reason)")
         }
 
         /// Whether a long press on this slot opens its menu: the
@@ -314,20 +373,39 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             (configuration.identifier as? String) == identity
         }
 
+        /// A callback naming another icon's identity, refused:
+        /// this icon's menu, preview and hand-back are never
+        /// answered for another, and another's never for this.
+        private func refuse(_ configuration: UIContextMenuConfiguration, _ what: String) {
+            HomeDockMenuLog.log("refused \(what) for \(String(describing: configuration.identifier)) at identity=\(identity)")
+        }
+
         // MARK: - The menu interaction, on the slot's own view
 
         func contextMenuInteraction(
             _ interaction: UIContextMenuInteraction,
             configurationForMenuAtLocation location: CGPoint
         ) -> UIContextMenuConfiguration? {
-            guard canOpenMenu, let model else { return nil }
+            guard canOpenMenu, let model else {
+                HomeDockMenuLog.log("configuration refused identity=\(identity) canOpenMenu=\(canOpenMenu) hasModel=\(model != nil)")
+                return nil
+            }
             anchorView?.setHighlighted(false)
+            // A new press on this slot means no preview of an
+            // earlier press is standing over it any more: hand
+            // the icon back before this menu lifts it again, so
+            // a dismissal that never reported its landing cannot
+            // leave the slot empty.
+            if previewIsLifted {
+                setPreviewLifted(false, reason: "new configuration")
+            }
             // The menu is built from this snapshot of the icon,
             // taken now: whatever the slot is reconfigured to
             // while the menu is on its way, this menu stays the
             // pressed icon's.
             let snapshot = Snapshot(identity: identity, item: item, app: app,
                                     darkModeIcon: darkModeIcon, isRecent: isRecent)
+            HomeDockMenuLog.log("configuration identity=\(identity) item=\(item.id) isRecent=\(isRecent)")
             return UIContextMenuConfiguration(identifier: identity as NSString,
                                               previewProvider: nil) { _ in
                 Self.makeMenu(snapshot, model: model)
@@ -338,16 +416,34 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             _ interaction: UIContextMenuInteraction,
             previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
         ) -> UITargetedPreview? {
-            guard isOwn(configuration) else { return nil }
-            return targetedPreview()
+            guard isOwn(configuration) else {
+                refuse(configuration, "highlight preview")
+                return nil
+            }
+            guard let preview = targetedPreview(reason: "highlight") else { return nil }
+            // The preview stands in the slot icon's exact place
+            // and the system is about to raise and grow it, as
+            // it raises a page icon's preview: the icon under
+            // it hides now, or the grown preview would stand
+            // over a second, ungrown icon in the glass.
+            setPreviewLifted(true, reason: "highlight preview")
+            return preview
         }
 
         func contextMenuInteraction(
             _ interaction: UIContextMenuInteraction,
             previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration
         ) -> UITargetedPreview? {
-            guard isOwn(configuration) else { return nil }
-            return targetedPreview()
+            guard isOwn(configuration) else {
+                refuse(configuration, "dismiss preview")
+                return nil
+            }
+            // The same icon, targeted back at the slot: the
+            // system shrinks the preview onto the place the
+            // slot's icon will reappear in. The icon stays
+            // hidden until that landing finishes (`willEnd`),
+            // or it would show twice while the preview descends.
+            return targetedPreview(reason: "dismiss")
         }
 
         func contextMenuInteraction(
@@ -355,9 +451,19 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             willDisplayMenuFor configuration: UIContextMenuConfiguration,
             animator: UIContextMenuInteractionAnimating?
         ) {
-            guard isOwn(configuration) else { return }
+            guard isOwn(configuration) else {
+                refuse(configuration, "willDisplay")
+                return
+            }
             menuIsUp = true
             anchorView?.setHighlighted(false)
+            // The highlight preview already hid the slot's icon;
+            // if the menu somehow stands without one, the icon
+            // hides now rather than doubling under the platter.
+            if !previewIsLifted {
+                setPreviewLifted(true, reason: "willDisplay")
+            }
+            HomeDockMenuLog.log("willDisplay identity=\(identity) animator=\(animator != nil)")
         }
 
         func contextMenuInteraction(
@@ -365,9 +471,31 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             willEndFor configuration: UIContextMenuConfiguration,
             animator: UIContextMenuInteractionAnimating?
         ) {
-            guard isOwn(configuration) else { return }
+            guard isOwn(configuration) else {
+                refuse(configuration, "willEnd")
+                return
+            }
             menuIsUp = false
             anchorView?.setHighlighted(false)
+            HomeDockMenuLog.log("willEnd identity=\(identity) animator=\(animator != nil) previewIsLifted=\(previewIsLifted)")
+            // The slot's icon returns when the dismissal lands
+            // the preview back on it, not when the landing
+            // starts. With no animator there is no landing to
+            // wait for, so it returns at once. A drag out of
+            // the menu ends here too: the hand-back then stands
+            // under the drag's own lifted copy, which keeps the
+            // cell hidden until the drop, as a page icon's does.
+            if let animator {
+                animator.addCompletion { [weak self] _ in
+                    // The animator completes on the main thread,
+                    // as every UIKit animation does.
+                    MainActor.assumeIsolated {
+                        self?.setPreviewLifted(false, reason: "willEnd completion")
+                    }
+                }
+            } else {
+                setPreviewLifted(false, reason: "willEnd without animator")
+            }
         }
 
         // MARK: - The drag out of the menu, on the same view
@@ -383,6 +511,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             // is the cell's, bound to this icon alone.
             guard canOpenMenu, !isRecent, let dragProvider else { return [] }
             anchorView?.setHighlighted(false)
+            HomeDockMenuLog.log("drag items identity=\(identity)")
             return [UIDragItem(itemProvider: dragProvider())]
         }
 
@@ -412,8 +541,10 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             previewForCancelling item: UIDragItem,
             withDefault defaultPreview: UITargetedPreview
         ) -> UITargetedPreview? {
-            // A drag let go nowhere puts the icon back in its slot.
-            targetedPreview() ?? defaultPreview
+            // A drag let go nowhere puts the icon back in its
+            // slot: the same icon preview, targeted at the slot,
+            // as the menu's dismissal lands.
+            targetedPreview(reason: "drag cancel") ?? defaultPreview
         }
 
         func dragInteraction(
@@ -421,6 +552,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             sessionWillBegin session: UIDragSession
         ) {
             anchorView?.setHighlighted(false)
+            HomeDockMenuLog.log("drag session will begin identity=\(identity) previewIsLifted=\(previewIsLifted)")
         }
 
         func dragInteraction(
@@ -429,21 +561,34 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         ) {
             menuIsUp = false
             anchorView?.setHighlighted(false)
+            HomeDockMenuLog.log("drag session did end identity=\(identity) previewIsLifted=\(previewIsLifted)")
+            // The drag is over and its lifted copy is gone: if
+            // the menu's dismissal never reported its landing,
+            // the slot's icon comes back here rather than
+            // staying hidden behind a preview that has left.
+            if previewIsLifted {
+                setPreviewLifted(false, reason: "drag session ended")
+            }
         }
 
-        /// The menu's anchor: a clear view the size of the icon,
-        /// targeted at the slot's center with no transform, cut
-        /// to the page icons' own preview shape (the Sources
-        /// badge's overhang included, so the menu's platter
-        /// outlines the badge whole). The icon itself is not the
-        /// preview and is never hidden: it stands in its slot in
-        /// the glass while the menu is up, at its own size, and
-        /// the dismissal lands on the same place. Nothing here
-        /// lifts, grows or moves it, and nothing is clamped
-        /// against the safe area, because the target names the
-        /// slot itself.
-        private func targetedPreview() -> UITargetedPreview? {
-            guard let metrics, let anchorView else { return nil }
+        /// The preview the system lifts: the icon itself, as
+        /// the slot draws it and as a page icon's `contextMenu`
+        /// preview is taken from the same content, targeted at
+        /// the slot's center with no transform and cut to the
+        /// page icons' own preview shape (the Sources badge's
+        /// overhang included, so the platter outlines the badge
+        /// whole). The lift and the growth are the system's,
+        /// exactly as they are for a page icon; nothing here
+        /// scales or moves the icon by hand, and the target
+        /// names the slot itself, so dismissal lands back on
+        /// the place the slot's icon reappears in. A clear view
+        /// in the icon's shape would lift only its shadow over
+        /// an icon that never moved -- the ghost this replaces.
+        private func targetedPreview(reason: String) -> UITargetedPreview? {
+            guard let metrics, let anchorView, let model else {
+                HomeDockMenuLog.log("preview refused reason=\(reason) identity=\(identity) hasMetrics=\(metrics != nil) hasAnchor=\(anchorView != nil) hasModel=\(model != nil)")
+                return nil
+            }
             let size = metrics.iconSize
             // Read without creating the monitor, as the cell's
             // preview shape does.
@@ -452,9 +597,36 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             let outset = badgeCount > 0
                 ? HomeSourcesCountBadge.outset(iconSize: size) : 0
             let canvas = CGSize(width: size + outset, height: size + outset)
-            let clear = UIView(frame: CGRect(origin: .zero, size: canvas))
-            clear.backgroundColor = .clear
-            clear.isOpaque = false
+            // The icon as the slot draws it: no name, the
+            // desktop's dark environment the cell keeps, and no
+            // zoom source -- the slot's icon stays the place
+            // screens zoom out of, the preview zooms nowhere.
+            // The canvas carries the badge's overhang above and
+            // beside the icon, so the icon stands that much
+            // down it for the badge to stand whole.
+            let content = HomeIconContent(item: item, app: app, metrics: metrics,
+                                          showsLabel: false, darkModeIcon: darkModeIcon)
+                .environment(model)
+                .environment(\.colorScheme, .dark)
+                .environment(\.prefersDarkAppIcons, darkModeIcon)
+            let root = ZStack(alignment: .topLeading) {
+                Color.clear
+                content.offset(y: outset)
+            }
+            .frame(width: canvas.width, height: canvas.height)
+            let hosting = UIHostingController(rootView: AnyView(root))
+            hosting.view.backgroundColor = .clear
+            hosting.view.isOpaque = false
+            hosting.view.clipsToBounds = false
+            // The preview is the icon at the slot's size, never
+            // inset by wherever the platter stands on screen.
+            if #available(iOS 16.4, *) {
+                hosting.safeAreaRegions = []
+            }
+            let previewView = PreviewView(
+                frame: CGRect(origin: .zero, size: canvas),
+                hostingController: hosting)
+            previewView.layoutIfNeeded()
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
             parameters.visiblePath = UIBezierPath(cgPath: HomeIconPreviewShape(
@@ -465,12 +637,39 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             // beside the icon, so its center sits that much off
             // the slot's center for the icon itself to stand on
             // its slot.
+            let center = CGPoint(x: anchorView.bounds.midX + outset / 2,
+                                 y: anchorView.bounds.midY - outset / 2)
             let target = UIPreviewTarget(
-                container: anchorView,
-                center: CGPoint(x: anchorView.bounds.midX + outset / 2,
-                                y: anchorView.bounds.midY - outset / 2),
-                transform: .identity)
-            return UITargetedPreview(view: clear, parameters: parameters, target: target)
+                container: anchorView, center: center, transform: .identity)
+            let anchorInWindow = anchorView.convert(anchorView.bounds, to: nil)
+            HomeDockMenuLog.log("preview reason=\(reason) identity=\(identity) item=\(item.id) canvas=\(canvas.width)x\(canvas.height) outset=\(outset) badge=\(badgeCount) anchorBounds=\(anchorView.bounds) anchorInWindow=\(anchorInWindow) targetCenter=\(center)")
+            return UITargetedPreview(view: previewView, parameters: parameters, target: target)
+        }
+
+        /// The preview's view, holding its hosting controller
+        /// for as long as the system holds the view: the icon
+        /// inside it is live SwiftUI, as the slot's is, so a
+        /// folder's glass, a signing pie or an icon still being
+        /// drawn shows in the preview as it shows in the slot,
+        /// and nothing is left to blank when the coordinator
+        /// lets go of it.
+        private final class PreviewView: UIView {
+            private let hostingController: UIHostingController<AnyView>
+
+            init(frame: CGRect, hostingController: UIHostingController<AnyView>) {
+                self.hostingController = hostingController
+                super.init(frame: frame)
+                backgroundColor = .clear
+                isOpaque = false
+                clipsToBounds = false
+                hostingController.view.frame = bounds
+                hostingController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                addSubview(hostingController.view)
+            }
+
+            required init?(coder: NSCoder) {
+                fatalError("init(coder:) has not been implemented")
+            }
         }
 
         // MARK: - The menu, mirroring HomeIconMenu
