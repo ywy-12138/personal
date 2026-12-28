@@ -279,7 +279,7 @@ struct HomeIconCell: View {
             // leave the window, to put its container back as it found
             // it. Edit mode arriving any other way (Edit Home Screen
             // in the menu) is left alone: the menu morphs back into
-            // the slot, and the locked shift is released as it does.
+            // the slot, and the followed shift gives itself back as it does.
             .onChange(of: model.isMenuDragging) { _, dragging in
                 if dragging, isDock { dockMenuCalibrator.freeze(reason: "menu drag") }
             }
@@ -568,47 +568,55 @@ private struct HomeDockIconProbe: UIViewRepresentable {
 /// interaction beside it.
 ///
 /// So the presented menu is shifted back, by measurement rather than by
-/// a guessed 18 points. From the press, a display link watches the
-/// windows for the container the system presents the menu in and finds
-/// the platter inside it. The positioning happens before the first
-/// frame the menu can draw, not after it: the tick that finds the
-/// container goes on in that same display-link callback -- which runs
-/// before the frame renders -- to find the platter and apply the
-/// shift, and a shift locked by an earlier press of this icon in the
-/// same geometry is preset on the container the moment it is found,
-/// before the platter is even looked for. The shift itself is still
-/// measured, from the platter's model-layer center: the model already
-/// stands where the morph is going, clamped about 18 points out of
-/// the slot, so the shift is the slot's center recorded when the
-/// finger landed less that destination. That first measurement is
-/// applied at once, provisionally, and only locked once it stands
-/// unchanged on a second frame, so a destination still being laid
-/// out is never locked half-way -- but waiting for that confirmation
-/// before applying anything was the jitter: the platter drew its
-/// first frames clamped up out of the slot, then snapped back down
-/// when the confirmed shift finally landed mid-morph. From the lock
-/// on, the shift is not chased: no
-/// frame re-measures where the platter is drawn mid-morph and re-aims
-/// at the slot, which is a feedback loop a frame behind the system's
-/// own animation and read on device as jitter. Each frame only
-/// re-asserts the one locked shift if the system's layout or animation
-/// has reset the container's transform -- pulled back to the same
-/// value, never to a new one -- while the system's morph carries the
-/// platter, and the menu in the same container with its own spacing to
-/// it, into the slot under that fixed shift. The one exception is the
-/// hand-back: when the platter's model destination returns to the slot
-/// the menu is dismissing, and the shift is released toward nothing,
-/// bounded between nothing and the locked value, as the platter morphs
-/// into the slot, so it lands in the slot instead of a clamp's width
-/// past it and then snapping back when the container leaves. The container is the view shifted
-/// because it is the one view the system is not animating: a frame or
-/// transform set on the platter or the menu mid-morph would sit in the
-/// model under the system's animation and only land, as a jump, when
-/// the animation ended. The full-screen backdrop in the container is
-/// shifted back by the same amount, so the dimming and the tap-to-close
-/// area still cover the whole screen and no undimmed strip opens at the
-/// top. Both axes are held, which is the same clamp on a landscape
-/// dock's trailing edge and on a dock's end icons, not only the bottom.
+/// a guessed 18 points, and the shift follows the morph instead of
+/// standing at its final value from the first frame. That final value
+/// -- the bound -- is measured from the platter's model-layer center:
+/// the model already stands where the morph is going, clamped about 18
+/// points out of the slot, so the bound is the slot's center recorded
+/// when the finger landed less that destination. A shift locked by an
+/// earlier press of this icon in the same geometry is preset as the
+/// bound's first candidate the moment the container is found, and the
+/// first measured candidate is taken provisionally in that same
+/// display-link callback, which runs before the frame renders, so no
+/// drawn frame stands clamped while a second frame confirms it.
+///
+/// What is applied on any frame is not the bound but the part of it the
+/// morph has earned: `followShift` measures where the platter is
+/// actually drawn (its presentation layers), asks for the shift that
+/// would put that drawn center in the slot, and bounds the answer
+/// between nothing and the bound on each axis. At the morph's start
+/// the platter still stands in the slot, so the shift is nothing; as
+/// the system carries it up to the clamped destination the shift grows
+/// to the bound, and the drawn center stays in the slot the whole way
+/// instead of starting a bound's width below it and rising into place
+/// -- which, with the full shift applied from the first frame, was
+/// the jitter. Dismissal is the same walk backwards: the drawn center
+/// returns to the slot and the bounded shift gives itself back to
+/// nothing, landing in the slot instead of a clamp's width past it.
+/// One mechanism both ways, so there is no separate release to start,
+/// call off or get out of step with the presentation.
+///
+/// Following the drawn center is a feedback loop, and a frame late it
+/// would jitter on its own, so the measurement is extrapolated: the
+/// unshifted drawn center (the drawn center less the shift actually
+/// on the container, so our own last shift is never mistaken for the
+/// morph's motion) is sampled each frame, its velocity taken from the
+/// last sample, and the shift is aimed at where that center will be
+/// when this frame renders (`targetTimestamp`), not where it was when
+/// the link fired. The bound is what makes the extrapolation safe: a
+/// spring overshooting its destination, a velocity spike from a
+/// swapped platter, or a hitch between samples can only ever ask for
+/// a shift between nothing and the bound, never past either end, and
+/// a sample older than a few frames extrapolates nothing at all. The
+/// container is the view shifted because it is the one view the
+/// system is not animating: a frame or transform set on the platter
+/// or the menu mid-morph would sit in the model under the system's
+/// animation and only land, as a jump, when the animation ended. The
+/// full-screen backdrop in the container is shifted back by the same
+/// amount, so the dimming and the tap-to-close area still cover the
+/// whole screen and no undimmed strip opens at the top. Both axes are
+/// held, which is the same clamp on a landscape dock's trailing edge
+/// and on a dock's end icons, not only the bottom.
 ///
 /// The private hierarchy is found by name where it can be and by shape
 /// where it cannot, in tiers, so a rename degrades rather than breaks:
@@ -658,21 +666,22 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     private var backdrops: [(view: UIView, base: CGAffineTransform)] = []
     private var appliedShift = CGPoint.zero
     private var peakShift = CGPoint.zero
-    /// The one shift this press positioned on its first frames (see
+    /// The bound this press positioned on its first frames (see
     /// above), or nil while it is still being positioned. Once set it
-    /// never changes for this platter: frames re-assert it, they do
-    /// not re-aim it.
+    /// never changes for this platter: frames follow the morph
+    /// between nothing and it, they do not re-aim it.
     private var lockedShift: CGPoint?
-    /// A candidate shift seen on one frame, already applied
-    /// provisionally, waiting to be confirmed unchanged on the next
-    /// before it locks.
+    /// A candidate bound -- preset from an earlier press, or seen on
+    /// one frame and already bounding the followed shift
+    /// provisionally -- waiting to be confirmed unchanged by a
+    /// measurement before it locks.
     private var pendingShift: CGPoint?
-    /// The shift an earlier press of this icon locked, and the
+    /// The bound an earlier press of this icon locked, and the
     /// geometry it was locked in: slot, icon size, window size and
     /// safe-area insets. Kept across presses (this calibrator is the
     /// cell's own, for the cell's life) so the next press can preset
-    /// it on the container the moment the container is found, before
-    /// the menu's first frame; the measurement then confirms or
+    /// it as the first candidate the moment the container is found,
+    /// before the menu's first frame; the measurement then confirms or
     /// corrects it in that same tick. A different geometry -- the
     /// icon moved, the window resized or rotated, the insets changed
     /// -- presets nothing and is measured from nothing, as before.
@@ -680,13 +689,24 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     private var rememberedGeometry: Geometry?
     /// This press's geometry, recorded as the finger landed.
     private var pressGeometry: Geometry?
-    /// The remembered shift is preset on this container and not yet
-    /// confirmed by a measurement.
+    /// The remembered shift is preset as the bound's first candidate
+    /// and not yet confirmed by a measurement. Nothing is applied for
+    /// it yet: at the morph's start the shift that follows the
+    /// platter is nothing, and the first measurement applies the
+    /// followed part of the bound in the same tick.
     private var didPresetShift = false
+    /// The platter's unshifted drawn center at the last followed
+    /// frame and when it was sampled, for the velocity the next
+    /// frame's shift is extrapolated by (see above). Cleared whenever
+    /// the platter or container is swapped, so a new platter's first
+    /// frame extrapolates from nothing rather than from the old
+    /// platter's last place.
+    private var previousUnshiftedCenter: CGPoint?
+    private var previousSampleAt: CFTimeInterval = 0
     /// Consecutive frames whose measured candidate was nothing while
-    /// a preset shift stood: two of them withdraw the preset, so a
+    /// a preset bound stood: two of them withdraw the preset, so a
     /// container found during the highlight, before any clamp, is
-    /// not held shifted waiting for a menu that may not come.
+    /// not held to a bound waiting for a menu that may not come.
     private var zeroCandidateFrames = 0
 
     /// Where a press stood, for telling whether a remembered shift
@@ -708,11 +728,12 @@ private final class HomeDockContextMenuCalibrator: NSObject {
                 && abs(insets.right - other.insets.right) <= 0.5
         }
     }
-    /// The model destination has returned to the slot: the shift is
-    /// being released toward nothing with the dismissal morph.
+    /// The model destination has returned to the slot: the menu is
+    /// dismissing and the followed shift is walking back to nothing
+    /// with it. Logged once; the following itself needs no switch.
     private var isReleasing = false
-    /// How many frames had to pull a reset transform back to the
-    /// locked shift, for the settled log line.
+    /// How many frames found the container's transform reset away
+    /// from the shift last applied, for the settled log line.
     private var reasserts = 0
     private var isFrozen = false
     private var platterSeenAt: CFTimeInterval = 0
@@ -745,7 +766,7 @@ private final class HomeDockContextMenuCalibrator: NSObject {
                                  insets: window.safeAreaInsets)
         pressedAt = CACurrentMediaTime()
         pressEndedAt = nil
-        let link = CADisplayLink(target: self, selector: #selector(tick))
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         displayLink = link
@@ -790,6 +811,7 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         // cleared: they are what the next press presets from.
         pressGeometry = nil
         didPresetShift = false
+        previousUnshiftedCenter = nil
         zeroCandidateFrames = 0
         isReleasing = false
         reasserts = 0
@@ -801,13 +823,16 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         pressEndedAt = nil
     }
 
-    @objc private nonisolated func tick() {
-        MainActor.assumeIsolated { step() }
+    @objc private nonisolated func tick(_ link: CADisplayLink) {
+        // How far ahead of the measurement this frame renders, which
+        // is how far the followed shift extrapolates the morph.
+        let horizon = min(max(link.targetTimestamp - link.timestamp, 0), 1.0 / 30.0)
+        MainActor.assumeIsolated { step(horizon: horizon) }
     }
 
     // MARK: Each frame
 
-    private func step() {
+    private func step(horizon: CFTimeInterval) {
         let now = CACurrentMediaTime()
 
         if container == nil {
@@ -862,6 +887,7 @@ private final class HomeDockContextMenuCalibrator: NSObject {
                 lockedShift = nil
                 pendingShift = nil
                 didPresetShift = false
+                previousUnshiftedCenter = nil
                 zeroCandidateFrames = 0
                 isReleasing = false
                 didDumpHierarchy = false
@@ -878,18 +904,12 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         if platter == nil {
             adoptPlatter(in: container, window: window)
             if platter == nil {
-                // A preset shift stands on the container before any
-                // platter is recognised, so its backdrops are held
-                // back against it from this same frame too, or the
-                // dimming would draw a shift's width short at the top
-                // until the platter is found. Only backdrops that
-                // cannot hold the menu are taken without a platter to
-                // exclude by (see collectBackdrops); adopting the
-                // platter later re-collects the full set.
-                if didPresetShift, backdrops.isEmpty, appliedShift != .zero {
-                    collectBackdrops(in: container, depth: 3, window: window, platter: nil)
-                    if !backdrops.isEmpty { apply(appliedShift) }
-                }
+                // Nothing is shifted before a platter is recognised:
+                // the shift follows the platter's drawn center, and
+                // without one there is nothing to follow -- the morph
+                // is at its start, where the followed shift is
+                // nothing anyway. Adopting the platter collects the
+                // backdrops the shift is then held against.
                 if !didDumpHierarchy, now - containerSeenAt > 0.5 {
                     didDumpHierarchy = true
                     log("dock menu: no platter recognised; hierarchy: \(dump(container))")
@@ -912,6 +932,7 @@ private final class HomeDockContextMenuCalibrator: NSObject {
             self.platter = nil
             lockedShift = nil
             pendingShift = nil
+            previousUnshiftedCenter = nil
             zeroCandidateFrames = 0
             isReleasing = false
             didLogSettled = false
@@ -935,71 +956,66 @@ private final class HomeDockContextMenuCalibrator: NSObject {
                                 y: target.y - (model.y - actual.y))
 
         guard let locked = lockedShift else {
-            position(candidate: candidate, actual: actual, target: target, now: now)
+            position(candidate: candidate, actual: actual, target: target,
+                     platter: platter, window: window, now: now, horizon: horizon)
             return
         }
 
         if !didLogSettled, now - platterSeenAt > 0.7 {
             didLogSettled = true
-            log("dock menu: settled locked \(describe(locked)) applied \(describe(appliedShift)) "
+            log("dock menu: settled bound \(describe(locked)) followed \(describe(appliedShift)) "
                 + "actual \(describe(actual)) reasserts \(reasserts) "
                 + "platter bounds \(describe(platter.bounds)) frame \(describe(platter.frame)) "
                 + "container frame \(describe(container.frame))")
         }
 
-        if isReleasing {
-            // The clamp is back -- the model destination stands where
-            // the locked shift was measured from -- so the dismissal
-            // this release was answering is not happening after all.
-            if hypot(candidate.x - locked.x, candidate.y - locked.y) < 1 {
-                isReleasing = false
-                log("dock menu: release called off, clamp back at \(describe(candidate))")
-            } else {
-                release(locked: locked, actual: actual, target: target,
-                        platter: platter, window: window)
-                return
-            }
-        }
-
-        // The model destination is the slot again while a shift is
-        // locked: the menu is dismissing (or the clamp has gone, which
-        // wants the same answer). Release the shift with the morph
-        // instead of holding the platter a clamp's width past the slot.
-        if hypot(candidate.x, candidate.y) < 1, hypot(locked.x, locked.y) >= 1 {
+        // Dismissal is only logged, not switched to: the followed
+        // shift below walks back to nothing as the drawn center
+        // returns to the slot, the same following that carried it
+        // out. The model destination back at the slot is how the
+        // dismissal is recognised, and back at the bound is how a
+        // menu that stayed after all is recognised.
+        if !isReleasing, hypot(candidate.x, candidate.y) < 1,
+           hypot(locked.x, locked.y) >= 1 {
             isReleasing = true
-            log("dock menu: releasing locked shift \(describe(locked)), model back at the slot")
-            release(locked: locked, actual: actual, target: target,
-                    platter: platter, window: window)
-            return
+            log("dock menu: dismissing, followed shift giving back bound "
+                + "\(describe(locked)), model back at the slot")
+        } else if isReleasing,
+                  hypot(candidate.x - locked.x, candidate.y - locked.y) < 1 {
+            isReleasing = false
+            log("dock menu: dismissal called off, clamp back at \(describe(candidate))")
         }
 
-        // Standing: re-assert the locked shift and nothing else. The
-        // drawn center is never measured here, so the morph's own
-        // animation is the only thing moving the platter and there is
-        // no frame-late feedback to jitter. A reset transform is
-        // pulled back to the same locked value.
-        if abs(actual.x - locked.x) > 0.01 || abs(actual.y - locked.y) > 0.01 {
+        // Standing, presenting and dismissing are the one following:
+        // the shift the morph has earned, bounded between nothing
+        // and the bound, extrapolated to when this frame renders. A
+        // transform the system reset is counted, then simply
+        // overwritten by the followed value, which is measured clear
+        // of whatever shift is actually on the container.
+        if abs(actual.x - appliedShift.x) > 0.5 || abs(actual.y - appliedShift.y) > 0.5 {
             reasserts += 1
-            apply(locked)
         }
+        followShift(bound: locked, actual: actual, target: target,
+                    platter: platter, window: window, now: now, horizon: horizon)
     }
 
-    /// Presets the shift an earlier press of this icon locked, on the
-    /// container the moment it is found and before the platter is
-    /// looked for, so even a platter the search needs another frame
-    /// to recognise never draws clamped up out of the slot. Only in
-    /// the geometry that shift was locked in, only in the source
-    /// window it was measured in, and only once the press has lasted
-    /// long enough for the menu to be presenting (or the system has
-    /// already cancelled the press to present it): a container found
-    /// during the highlight, while the platter still stands in the
-    /// slot unclamped, is not shifted under the finger. The
-    /// measurement in this same tick then confirms the preset -- the
-    /// candidate it computes is clear of the shift already on the
-    /// container, so a preset that matches the clamp is the
-    /// candidate, and nothing moves -- or corrects it before the
-    /// frame renders. A preset the measurement keeps contradicting
-    /// with a candidate of nothing is withdrawn in `position`.
+    /// Presets the bound an earlier press of this icon locked, as
+    /// the first candidate, the moment the container is found and
+    /// before the platter is looked for. Only in the geometry that
+    /// bound was locked in, only in the source window it was measured
+    /// in, and only once the press has lasted long enough for the
+    /// menu to be presenting (or the system has already cancelled the
+    /// press to present it): a container found during the highlight,
+    /// while the platter still stands in the slot unclamped, is not
+    /// shifted under the finger. Nothing is applied here -- the
+    /// followed shift at the morph's start is nothing, and applying
+    /// the whole bound before the first frame was the dip below the
+    /// slot the platter then rose out of. The measurement in this
+    /// same tick confirms the preset -- a candidate matching the
+    /// preset locks at once and the followed part of it is applied
+    /// before the frame renders -- or corrects it, and a preset the
+    /// measurement keeps contradicting with a candidate of nothing is
+    /// withdrawn in `position`.
     private func presetRememberedShift(on container: UIView, now: CFTimeInterval) {
         guard let rememberedShift, hypot(rememberedShift.x, rememberedShift.y) >= 1,
               abs(rememberedShift.x) <= Self.maximumShift,
@@ -1009,29 +1025,31 @@ private final class HomeDockContextMenuCalibrator: NSObject {
               container.window === sourceWindow,
               pressEndedAt != nil || now - pressedAt > 0.45 else { return }
         didPresetShift = true
-        apply(rememberedShift)
-        log("dock menu: preset shift \(describe(rememberedShift)) on container found "
-            + "(\(Int((now - pressedAt) * 1000))ms after press), before first frame")
+        pendingShift = rememberedShift
+        log("dock menu: preset bound \(describe(rememberedShift)) on container found "
+            + "(\(Int((now - pressedAt) * 1000))ms after press), shift follows the morph")
     }
 
-    /// Positions and locks this platter's shift on its first frames,
-    /// from the model destination (`candidate`), never from where the
-    /// platter is drawn mid-morph. The first plausible candidate is
-    /// applied at once, provisionally -- in the tick the container
-    /// was found, that is before the menu's first frame renders --
-    /// and locks only once it stands unchanged on a second frame, so
-    /// a destination the system is still laying out is never locked
-    /// half-way, yet no drawn frame stands clamped while the
-    /// confirmation is waited for. A candidate that changes before
-    /// locking is re-applied the frame it changes: the model
-    /// destination, not the drawn center, is what is followed, so
-    /// there is no frame-late feedback to jitter. A candidate of
+    /// Positions and locks this platter's bound on its first frames,
+    /// from the model destination (`candidate`). The first plausible
+    /// candidate bounds the followed shift at once, provisionally --
+    /// in the tick the container was found, that is before the menu's
+    /// first frame renders -- and locks only once it stands unchanged
+    /// on a second frame, so a destination the system is still laying
+    /// out is never locked half-way, yet no drawn frame stands
+    /// clamped while the confirmation is waited for: what is applied
+    /// meanwhile is the part of the candidate the morph has earned
+    /// (`followShift`), never the whole candidate ahead of it. A
+    /// candidate that changes before locking re-bounds the following
+    /// the frame it changes. A candidate of
     /// nothing is the highlight before the menu, or a dock the clamp
     /// does not reach: it locks only once the press has been over a
     /// while, by when a real menu's clamp would have shown itself,
-    /// and until then nothing is applied -- and a preset shift it
+    /// and until then nothing is applied -- and a preset bound it
     /// contradicts twice running is withdrawn.
-    private func position(candidate: CGPoint, actual: CGPoint, target: CGPoint, now: CFTimeInterval) {
+    private func position(candidate: CGPoint, actual: CGPoint, target: CGPoint,
+                          platter: UIView, window: UIWindow,
+                          now: CFTimeInterval, horizon: CFTimeInterval) {
         guard abs(candidate.x) <= Self.maximumShift, abs(candidate.y) <= Self.maximumShift else {
             // One wild frame -- the platter measured mid-swap, or a
             // neighbouring icon's menu -- must not lock or freeze the
@@ -1055,70 +1073,106 @@ private final class HomeDockContextMenuCalibrator: NSObject {
             // remembered shift is kept: if the menu's clamp follows
             // the highlight, the provisional candidate positions it
             // the tick it appears.
-            if didPresetShift, appliedShift != .zero {
+            if didPresetShift {
                 zeroCandidateFrames += 1
                 if zeroCandidateFrames >= 2 {
                     zeroCandidateFrames = 0
                     didPresetShift = false
-                    apply(.zero)
-                    log("dock menu: preset shift withdrawn, measured candidate is nothing")
+                    if appliedShift != .zero { apply(.zero) }
+                    log("dock menu: preset bound withdrawn, measured candidate is nothing")
                 }
             }
             guard let ended = pressEndedAt, now - ended > 0.8 else { return }
             lockedShift = .zero
             rememberedShift = .zero
             rememberedGeometry = pressGeometry
+            previousUnshiftedCenter = nil
             if actual != .zero { apply(.zero) }
-            log("dock menu: locked shift (0.0,0.0), no clamp on this dock, system menu left alone")
+            log("dock menu: locked bound (0.0,0.0), no clamp on this dock, system menu left alone")
             return
         }
         zeroCandidateFrames = 0
         guard let pending = pendingShift,
               abs(pending.x - candidate.x) <= 0.1, abs(pending.y - candidate.y) <= 0.1 else {
-            // First sight, or the destination still settling: stand
-            // at the measured candidate from this frame, before it
-            // renders, and let the next frame confirm it. When a
-            // preset already stands at the candidate there is
-            // nothing to apply and nothing moves.
+            // First sight, or the destination still settling: follow
+            // the morph bounded by the measured candidate from this
+            // frame, before it renders, and let the next frame
+            // confirm the bound.
             pendingShift = candidate
-            if abs(actual.x - candidate.x) > 0.01 || abs(actual.y - candidate.y) > 0.01 {
-                apply(candidate)
-                log("dock menu: provisional shift \(describe(candidate)) applied before lock "
-                    + "(\(Int((now - platterSeenAt) * 1000))ms after platter, "
-                    + "\(Int((now - pressedAt) * 1000))ms after press)")
-            }
+            let followed = followShift(bound: candidate, actual: actual, target: target,
+                                       platter: platter, window: window,
+                                       now: now, horizon: horizon)
+            log("dock menu: provisional bound \(describe(candidate)), "
+                + "followed shift \(describe(followed)) applied before lock "
+                + "(\(Int((now - platterSeenAt) * 1000))ms after platter, "
+                + "\(Int((now - pressedAt) * 1000))ms after press)")
             return
         }
         lockedShift = candidate
         pendingShift = nil
         rememberedShift = candidate
         rememberedGeometry = pressGeometry
-        if abs(actual.x - candidate.x) > 0.01 || abs(actual.y - candidate.y) > 0.01 {
-            apply(candidate)
-        }
-        log("dock menu: locked shift \(describe(candidate)) on first frames "
+        followShift(bound: candidate, actual: actual, target: target,
+                    platter: platter, window: window, now: now, horizon: horizon)
+        log("dock menu: locked bound \(describe(candidate)), shift follows the morph, on first frames "
             + "(\(Int((now - platterSeenAt) * 1000))ms after platter, "
             + "\(Int((now - pressedAt) * 1000))ms after press), slot \(describe(target))"
             + (didPresetShift ? ", preset" : ", provisional"))
     }
 
-    /// Lets the locked shift walk back to nothing with the dismissal
-    /// morph, so the platter lands in the slot. This is the one place
-    /// the drawn center is measured, and the answer is bounded between
-    /// nothing and the locked shift on each axis, so it can only ever
-    /// give the shift back, never chase past it or grow it.
-    private func release(locked: CGPoint, actual: CGPoint, target: CGPoint,
-                         platter: UIView, window: UIWindow) {
-        guard let drawn = Self.drawnCenter(of: platter, in: window) else { return }
-        let wanted = CGPoint(x: actual.x + target.x - drawn.x,
-                             y: actual.y + target.y - drawn.y)
+    /// The shift the morph has earned this frame, applied: the shift
+    /// that would put the platter's drawn center in the slot when
+    /// this frame renders, bounded between nothing and `bound` on
+    /// each axis. The drawn center is measured through the
+    /// presentation layers and taken clear of the shift actually on
+    /// the container, so the sample is the system's morph alone,
+    /// never our own last shift fed back into itself. Its velocity
+    /// from the previous sample extrapolates it by `horizon` -- the
+    /// time until this frame renders -- so the shift is aimed at
+    /// where the center is going, not where it was a frame ago; the
+    /// bound caps what any overshoot, spike or hitch can ask for,
+    /// and a stale sample (a swapped platter, a long hitch)
+    /// extrapolates nothing. Returns the shift now applied, which
+    /// at the morph's start is nothing, at the clamped destination
+    /// is the bound, and on dismissal walks back to nothing, the
+    /// drawn center in the slot the whole way.
+    @discardableResult
+    private func followShift(bound: CGPoint, actual: CGPoint, target: CGPoint,
+                             platter: UIView, window: UIWindow,
+                             now: CFTimeInterval, horizon: CFTimeInterval) -> CGPoint {
+        guard let drawn = Self.drawnCenter(of: platter, in: window) else {
+            return appliedShift
+        }
+        let unshifted = CGPoint(x: drawn.x - actual.x, y: drawn.y - actual.y)
+        var predicted = unshifted
+        if let previous = previousUnshiftedCenter {
+            let elapsed = now - previousSampleAt
+            if elapsed > 0.001, elapsed < 0.05, horizon > 0 {
+                // Faster than any clamp morph travels -- the bound
+                // over a twentieth of a second -- is a swap or a
+                // spike, not the morph, and is not extrapolated.
+                let fastest = Self.maximumShift * 20
+                func velocity(_ travelled: CGFloat) -> CGFloat {
+                    min(max(travelled / CGFloat(elapsed), -fastest), fastest)
+                }
+                predicted = CGPoint(
+                    x: unshifted.x + velocity(unshifted.x - previous.x) * CGFloat(horizon),
+                    y: unshifted.y + velocity(unshifted.y - previous.y) * CGFloat(horizon))
+            }
+        }
+        previousUnshiftedCenter = unshifted
+        previousSampleAt = now
         func bounded(_ value: CGFloat, by limit: CGFloat) -> CGFloat {
             min(max(value, min(0, limit)), max(0, limit))
         }
-        let shift = CGPoint(x: bounded(wanted.x, by: locked.x),
-                            y: bounded(wanted.y, by: locked.y))
-        guard abs(shift.x - actual.x) > 0.01 || abs(shift.y - actual.y) > 0.01 else { return }
-        apply(shift)
+        let shift = CGPoint(x: bounded(target.x - predicted.x, by: bound.x),
+                            y: bounded(target.y - predicted.y, by: bound.y))
+        if abs(shift.x - actual.x) > 0.01 || abs(shift.y - actual.y) > 0.01 {
+            apply(shift)
+        } else {
+            appliedShift = shift
+        }
+        return shift
     }
 
     private func apply(_ shift: CGPoint) {
@@ -1152,11 +1206,10 @@ private final class HomeDockContextMenuCalibrator: NSObject {
 
     /// Where a view's center is drawn this frame, through the
     /// presentation layers: each layer's animated bounds, anchor,
-    /// transform and position, from the view up to the window. Read
-    /// only while releasing the locked shift on dismissal, where the
-    /// drawn center is what has to land in the slot; positioning and
-    /// standing never read it, which is what keeps the morph free of
-    /// frame-late feedback. Sublayer transforms are not read; the
+    /// transform and position, from the view up to the window. This
+    /// is what `followShift` follows, extrapolated and bounded so
+    /// the frame-late feedback cannot jitter. Sublayer transforms
+    /// are not read; the
     /// menu's hierarchy has none worth the name, and one appearing would
     /// only bias the measurement, not break it.
     private static func drawnCenter(of view: UIView, in window: UIWindow) -> CGPoint? {
@@ -1278,6 +1331,7 @@ private final class HomeDockContextMenuCalibrator: NSObject {
 
         platter = found.view
         platterSeenAt = CACurrentMediaTime()
+        previousUnshiftedCenter = nil
         // On a second adoption the old backdrops still carry the
         // inverse shift; put them back before their transforms are
         // read as bases again, then re-apply the shift in force so the
@@ -1310,8 +1364,8 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     /// backdrop is named for one, is an effect view, or draws nothing
     /// but itself -- a full-screen wrapper holding the menu must not be
     /// taken for one, or the menu would stay where the clamp put it.
-    /// With no platter recognised yet (a preset shift standing on the
-    /// container), only a backdrop that cannot hold the menu -- an
+    /// With no platter recognised yet, only a backdrop that cannot
+    /// hold the menu -- an
     /// effect view, or a view with nothing in it -- is taken, since
     /// there is no platter to exclude a wrapper by; adopting the
     /// platter re-collects the full set.

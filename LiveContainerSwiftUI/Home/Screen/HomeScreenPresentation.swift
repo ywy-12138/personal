@@ -203,7 +203,14 @@ struct HomeCardScreenEnvironment {
 /// again when it closes, as a card tap in iOS leaves the other
 /// app's sheet where it was. The icon door keeps the cover and
 /// its zoom whole; only the card door, whose entrance is the
-/// card itself, presents here.
+/// card itself, presents here. The presentation still carries
+/// the system's zoom transition, sourced on a transparent
+/// stand-in at the screen's icon (see `installZoomStandIn`):
+/// without it UIKit installs no pinch-dismiss interaction on
+/// this presentation at all, the edge driver's scan finds no
+/// system dismissal to feed, and a screen opened from its card
+/// simply has no edge swipe -- the entrance is the card's, but
+/// the way home is the zoom's, exactly as from the icon.
 @MainActor
 enum HomeCardScreenPresenter {
     /// The screen this presenter owns, by id; nil where the
@@ -526,6 +533,18 @@ enum HomeCardScreenPresenter {
             HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id, source: "hosting didAppear")
         }
         hosting.onDismissed = { [weak model] hosting in
+            // The zoom stand-in leaves with its presentation,
+            // stale hosting included: it stands in the
+            // presenting hierarchy only to be this zoom's
+            // source and landing, and left behind it would
+            // sit transparent over the desktop (or a sheet)
+            // for the next presentation to trip over. Removed
+            // here, where the dismissal has landed -- never
+            // at the state leaving, which can precede the
+            // zoom-out animation the stand-in is the landing
+            // of.
+            hosting.zoomStandIn?.removeFromSuperview()
+            hosting.zoomStandIn = nil
             // Identity, not the id alone: a previous hosting
             // of this same screen finishing its dismissal
             // after a newer one stands must not clear the
@@ -573,6 +592,8 @@ enum HomeCardScreenPresenter {
         presentedScreenID = screen.id
         model.presentFromCard(screen, item: item)
         let top = presentingController(from: root)
+        installZoomStandIn(hosting: hosting, screen: screen,
+                           model: model, over: top)
         LCNavLog("[LCNav] built-in card present id=%@ animated=%@ over %@",
                  screen.id, animated ? "yes" : "no",
                  String(describing: type(of: top)))
@@ -588,6 +609,101 @@ enum HomeCardScreenPresenter {
                      reason: "presentation completed without a window")
             }
         }
+    }
+
+    /// The zoom transition for a card presentation, sourced
+    /// on a transparent stand-in at the screen's desktop
+    /// icon. The real icon is SwiftUI's and cannot be handed
+    /// to UIKit (the guest cover's old lesson), and the card
+    /// itself stands in the switcher's window, which is torn
+    /// down whole at the handoff -- a source there would die
+    /// with it, taking the dismissal interaction with it.
+    /// The stand-in stands in the presenting controller's
+    /// view instead, interaction off, clear, at the icon's
+    /// frame where the desktop can swear to one and centred
+    /// icon-sized where it cannot (another page: the
+    /// cross-page close answers that landing itself, and the
+    /// pause into the cards never reads this frame). What it
+    /// buys is the transition itself: UIKit installs its
+    /// pinch/edge dismissal interaction only on a zoom
+    /// presentation, and that interaction is the one the
+    /// edge driver feeds -- a plain full-screen present, as
+    /// this door used to issue, left a card-opened Settings
+    /// with no system dismissal to drive and no edge swipe
+    /// at all. The entrance is unchanged where it matters:
+    /// a grown card still presents unanimated over its own
+    /// growth, and only a card that did not grow zooms, out
+    /// of the icon the still was picturing anyway.
+    ///
+    /// The provider is asked again on the way out, and the
+    /// stand-in is re-placed there, at that ask: the landing
+    /// frame is the icon's frame as the dismissal begins,
+    /// not as the presentation did -- the desktop may have
+    /// turned a page or taken the icon into a folder under
+    /// the standing screen, and the last frame of the zoom
+    /// must land where the icon stands then. A stand-in no
+    /// longer in a hierarchy answers nil, and UIKit falls
+    /// back to its default dismissal rather than zooming to
+    /// a view that is not there.
+    private static func installZoomStandIn(
+        hosting: HomeCardScreenHostingController,
+        screen: HomePresentedScreen,
+        model: HomeScreenModel,
+        over top: UIViewController
+    ) {
+        guard #available(iOS 18.0, *),
+              HomeScreenPresentation.coversHomeScreen else {
+            // iOS 17's sheet (or iPad cover without the zoom)
+            // keeps the presentation it has always had; there
+            // is no zoom dismissal interaction to stand up.
+            LCCardLog.log("zoom stand-in skipped id=\(screen.id): no zoom presentation on this system")
+            return
+        }
+        let standIn = UIView()
+        standIn.backgroundColor = .clear
+        standIn.isUserInteractionEnabled = false
+        standIn.isAccessibilityElement = false
+        top.view.addSubview(standIn)
+        hosting.zoomStandIn = standIn
+        let screenID = screen.id
+        placeZoomStandIn(standIn, screenID: screenID, model: model)
+        hosting.preferredTransition = .zoom { [weak standIn, weak model] _ in
+            // Asked on the way in and again on the way out,
+            // on the main thread by construction; the model
+            // is main-actor whole, so the read is said so.
+            MainActor.assumeIsolated { () -> UIView? in
+                guard let standIn, standIn.superview != nil else {
+                    LCCardLog.log("zoom stand-in asked id=\(screenID): gone, default dismissal")
+                    return nil
+                }
+                placeZoomStandIn(standIn, screenID: screenID, model: model)
+                LCCardLog.log("zoom stand-in asked id=\(screenID) frame=\(standIn.frame) iconFrame=\(model?.desktopIconFrame(screenID).map { "\($0)" } ?? "none")")
+                return standIn
+            }
+        }
+        LCCardLog.log("zoom stand-in installed id=\(screenID) over=\(type(of: top)) frame=\(standIn.frame) iconFrame=\(model.desktopIconFrame(screenID).map { "\($0)" } ?? "none")")
+    }
+
+    /// The stand-in on the icon's frame, in its superview's
+    /// coordinates: `desktopIconFrame` answers on the glass
+    /// (window coordinates, the switcher's still reads it
+    /// so), and the presenting view may not be the window's
+    /// root -- a sheet standing under this screen carries
+    /// the stand-in in its own coordinates. No sworn icon
+    /// frame, no guess at a place: centred and icon-sized,
+    /// where the cross-page close or the cards take the
+    /// landing from there.
+    private static func placeZoomStandIn(_ standIn: UIView,
+                                         screenID: String,
+                                         model: HomeScreenModel?) {
+        guard let superview = standIn.superview else { return }
+        let window = standIn.window ?? MainWindow.window
+        let glass = model?.desktopIconFrame(screenID) ?? window.map {
+            CGRect(x: $0.bounds.midX - 32, y: $0.bounds.midY - 32,
+                   width: 64, height: 64)
+        }
+        guard let glass else { return }
+        standIn.frame = window.map { superview.convert(glass, from: $0) } ?? glass
     }
 
     /// The presentation did not land: the state rolled back
@@ -619,6 +735,10 @@ enum HomeCardScreenPresenter {
                 presentedScreenID = nil
                 presented = nil
             }
+            // A presentation that never landed leaves no zoom
+            // source standing in the hierarchy it failed over.
+            hosting?.zoomStandIn?.removeFromSuperview()
+            hosting?.zoomStandIn = nil
         } else {
             return
         }
@@ -828,6 +948,13 @@ private final class HomeCardScreenHostingController: UIHostingController<AnyView
     /// a chain link who it is, and a hosting that cannot say
     /// would be judged by geometry alone.
     var builtInScreenID: String?
+    /// The zoom transition's source stand-in, standing in
+    /// the presenting hierarchy for this presentation's
+    /// whole life (see `installZoomStandIn`): held here so
+    /// it cannot die under a standing screen, and taken out
+    /// by the dismissal report or the failure, whichever
+    /// ends the presentation.
+    var zoomStandIn: UIView?
     var onDismissed: ((HomeCardScreenHostingController) -> Void)?
     /// The presentation stood on the glass (`viewDidAppear`),
     /// the open's settled signal at its source. Handed the

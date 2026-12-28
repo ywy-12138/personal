@@ -5,10 +5,12 @@
 
 import SwiftUI
 
-/// What a widget shows, at its size, light or dark as Ncontainer's theme is,
-/// with its corners rounded as iOS rounds widgets. A stack's widgets sit one
-/// above the next and swipe up and down, a page at a time, with dots at the
-/// side while they move, as iOS's Smart Stack does.
+/// What a widget shows, at its size, in Customize's style as the icons
+/// take it -- Default in colour, Dark on its dark ground, Clear ghosted
+/// over clear glass, Tinted in the one tint over tinted glass -- with
+/// its corners rounded as iOS rounds widgets. A stack's widgets sit one
+/// above the next and swipe up and down, a page at a time, with dots at
+/// the side while they move, as iOS's Smart Stack does.
 struct HomeWidgetView: View {
     let widget: HomeWidget
     /// The widget's size on screen.
@@ -29,7 +31,7 @@ struct HomeWidgetView: View {
     /// Edit mode still counts as in sight: a clock there keeps ticking.
     var isVisible = true
 
-    @Environment(SystemAppearance.self) private var system
+    @Environment(\.homeIconStyle) private var style
     @State private var isScrolling = false
 
     var body: some View {
@@ -43,6 +45,7 @@ struct HomeWidgetView: View {
             }
         }
         .frame(width: laidOut.width, height: laidOut.height)
+        .homeWidgetStyleTreatment(cornerRadius: cornerRadius / contentScale)
         .scaleEffect(contentScale)
         .frame(width: size.width, height: size.height)
         .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
@@ -51,9 +54,13 @@ struct HomeWidgetView: View {
                 HomeWidgetRim(size: size, cornerRadius: cornerRadius)
             }
         }
-        // The Home Screen's window stays dark for the status bar; widgets are
-        // light or dark as Ncontainer's theme is, as iOS's follow Dark Mode.
-        .environment(\.colorScheme, system.isDark ? .dark : .light)
+        // The Home Screen's window stays dark for the status bar; a
+        // widget draws in the scheme Customize's style resolved to --
+        // Default light and Dark dark even against the phone's mode on
+        // Always, Clear in the appearance showing, Tinted on its dark
+        // ground -- the one answer AppIconAppearance resolved for the
+        // icons, so widget and icons never disagree about the style.
+        .environment(\.colorScheme, style.widgetColorScheme)
     }
 
     private func stack(laidOut size: CGSize) -> some View {

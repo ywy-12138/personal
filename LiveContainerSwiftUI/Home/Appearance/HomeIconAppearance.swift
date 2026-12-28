@@ -6,11 +6,13 @@
 import SwiftUI
 import UIKit
 
-/// How Home Screen icons draw, chosen in edit mode's Customize panel as on
-/// iOS: Default in colour, Dark on black, Clear as glass, or Tinted in one
-/// grey-blue. The choice is saved in the app group's defaults, beside the
-/// app theme, and AppIconAppearance resolves it against Always/Automatic
-/// and Light or Dark Mode for every icon view under it.
+/// How Home Screen icons and widgets draw, chosen in edit mode's Customize
+/// panel as on iOS: Default in colour, Dark on black, Clear as glass, or
+/// Tinted in one grey-blue. The choice is saved in the app group's
+/// defaults, beside the app theme, and AppIconAppearance resolves it
+/// against Always/Automatic and Light or Dark Mode for every icon and
+/// widget view under it, so the four styles are the one choice everywhere
+/// on the Home Screen, as iOS's are.
 enum HomeIconStyleChoice: String, CaseIterable, Identifiable {
     /// The artwork as the app drew it.
     case standard = "default"
@@ -107,6 +109,21 @@ struct HomeIconEffectiveStyle: Equatable {
     /// The grey-blue Tinted draws in, light enough to read as a tint over
     /// the artwork's own greys in either appearance.
     static let tint = Color(red: 0.52, green: 0.64, blue: 0.80)
+
+    /// The same tint for UIKit's glass, which takes a `UIColor`.
+    static let tintUIColor = UIColor(red: 0.52, green: 0.64, blue: 0.80, alpha: 1)
+
+    /// The colour scheme a widget's content draws in under this style.
+    /// Default and Dark have already resolved against Always/Automatic,
+    /// so their artwork answer is the scheme: Default light, Dark dark,
+    /// whichever mode the phone is in. Clear keeps the appearance it
+    /// resolved in, its ghosted content dark over light glass and light
+    /// over dark. Tinted stands on its dark tinted glass in either
+    /// appearance, as iOS's tinted widgets do, so its content is the
+    /// dark version's, coloured by the tint.
+    var widgetColorScheme: ColorScheme {
+        kind == .tinted || isDarkArtwork ? .dark : .light
+    }
 }
 
 /// Draws an icon's artwork in the resolved style: as it is for Default and
@@ -178,12 +195,7 @@ struct HomeIconStyleTreatment: ViewModifier {
     /// Glass off, a thin material under the same rim.
     @ViewBuilder
     private var clearTile: some View {
-        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-            HomeClearIconGlassView(cornerRadius: cornerRadius, isDark: style.isDarkArtwork)
-        } else {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(.ultraThinMaterial)
-        }
+        HomeStyleGlass(cornerRadius: cornerRadius, isDark: style.isDarkArtwork, tint: nil)
     }
 
     /// The light line inside a Clear or Tinted icon's edge, which keeps
@@ -196,17 +208,51 @@ struct HomeIconStyleTreatment: ViewModifier {
     }
 }
 
-/// Clear Liquid Glass the size of an icon, in the appearance the style
-/// resolved to. Its corners follow the icon's radius as it changes, as a
-/// folder's glass does.
-@available(iOS 26.0, *)
-private struct HomeClearIconGlassView: UIViewRepresentable {
+/// The glass a Clear or Tinted tile stands on -- an icon's or a
+/// widget's -- in the appearance the style resolved to: UIKit's glass
+/// on iOS 26, so it tilts as one with the tile as it jiggles where
+/// SwiftUI's glass is drawn as the upright box around a tilted shape,
+/// clear for Clear and tinted for Tinted; before that, and with Liquid
+/// Glass off, a thin material under the same rim, deepened by the tint
+/// where there is one. Its corners follow the tile's radius as it
+/// changes, as a folder's glass does.
+struct HomeStyleGlass: View {
     var cornerRadius: Double
     /// Whether the glass stands in Dark Mode.
     let isDark: Bool
+    /// The tint the glass is coloured with, or nil for clear glass.
+    let tint: UIColor?
+
+    var body: some View {
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            HomeStyleGlassView(cornerRadius: cornerRadius, isDark: isDark, tint: tint)
+        } else if let tint {
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color(uiColor: tint).opacity(HomeWidgetDesign.tintedGlassTintOpacity))
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(.black.opacity(HomeWidgetDesign.tintedGlassShadeOpacity))
+            }
+        } else {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(.ultraThinMaterial)
+        }
+    }
+}
+
+/// Liquid Glass the size of a tile, clear or tinted. See `HomeStyleGlass`.
+@available(iOS 26.0, *)
+private struct HomeStyleGlassView: UIViewRepresentable {
+    var cornerRadius: Double
+    let isDark: Bool
+    let tint: UIColor?
 
     func makeUIView(context: Context) -> UIVisualEffectView {
-        let view = UIVisualEffectView(effect: UIGlassEffect(style: .clear))
+        let effect = UIGlassEffect(style: tint == nil ? .clear : .regular)
+        effect.tintColor = tint?.withAlphaComponent(CGFloat(HomeWidgetDesign.tintedGlassTintOpacity))
+        let view = UIVisualEffectView(effect: effect)
         view.isUserInteractionEnabled = false
         return view
     }
@@ -214,6 +260,76 @@ private struct HomeClearIconGlassView: UIViewRepresentable {
     func updateUIView(_ view: UIVisualEffectView, context: Context) {
         view.cornerConfiguration = .corners(radius: .fixed(cornerRadius))
         view.overrideUserInterfaceStyle = isDark ? .dark : .light
+        // Clear and Tinted are different glass, not one glass
+        // recoloured: a tile switched between them gets the other
+        // effect, rather than a tint set on clear glass or left on
+        // regular glass. Within one kind nothing is replaced, so
+        // the glass is never reset under a jiggling tile.
+        let current = view.effect as? UIGlassEffect
+        if (current?.tintColor == nil) != (tint == nil) {
+            let effect = UIGlassEffect(style: tint == nil ? .clear : .regular)
+            effect.tintColor = tint?.withAlphaComponent(CGFloat(HomeWidgetDesign.tintedGlassTintOpacity))
+            view.effect = effect
+        }
+    }
+}
+
+/// Draws a widget in Customize's style, the four the icons take, as
+/// iOS's widgets take them with the icons. Default and Dark are the
+/// widget as it draws, in the scheme the style resolved to (see
+/// `widgetColorScheme`, which the widget view sets): colour on white,
+/// or the dark version on its dark ground, even against the phone's
+/// mode on Always. Clear is the content ghosted in grey over clear
+/// glass, the wallpaper through it; Tinted is the content in the one
+/// tint over tinted glass, on the dark ground in either appearance.
+/// The widget's own background gives way under Clear and Tinted
+/// (`HomeWidgetBackground` draws nothing there), so the glass here is
+/// the one background, drawn once, under content whose colours the
+/// treatment takes to greys and then to the style -- a photo or a map
+/// ghosts and tints with the text, as iOS's do, rather than staying
+/// in colour on glass. Applied by `HomeWidgetView`, so a widget on a
+/// page, lifted under the finger and in the gallery all take the one
+/// style.
+struct HomeWidgetStyleTreatment: ViewModifier {
+    /// The widget's corner radius, for the glass.
+    let cornerRadius: Double
+
+    @Environment(\.homeIconStyle) private var style
+
+    func body(content: Content) -> some View {
+        switch style.kind {
+        case .standard, .dark:
+            content
+        case .clear:
+            content
+                .saturation(0)
+                .contrast(HomeWidgetDesign.clearContentContrast)
+                .brightness(style.isDarkArtwork
+                    ? HomeWidgetDesign.clearContentBrightness
+                    : -HomeWidgetDesign.clearContentBrightness)
+                .opacity(HomeWidgetDesign.clearContentOpacity)
+                .background {
+                    HomeStyleGlass(cornerRadius: cornerRadius,
+                                   isDark: style.isDarkArtwork, tint: nil)
+                }
+        case .tinted:
+            content
+                .saturation(0)
+                .contrast(HomeWidgetDesign.tintedContentContrast)
+                // The tint takes the content's greys as its shades:
+                // white text in the tint, greys in deeper shades of
+                // it, over the tinted glass. Multiplied rather than
+                // blended, so the transparent ground the widget's own
+                // background gave way to stays transparent and the
+                // glass shows, instead of a solid tinted rectangle
+                // painted over it.
+                .colorMultiply(HomeIconEffectiveStyle.tint)
+                .background {
+                    HomeStyleGlass(cornerRadius: cornerRadius,
+                                   isDark: true,
+                                   tint: HomeIconEffectiveStyle.tintUIColor)
+                }
+        }
     }
 }
 
@@ -223,5 +339,11 @@ extension View {
     /// resolved style applies.
     func homeIconStyleTreatment(cornerRadius: Double, style: HomeIconEffectiveStyle? = nil) -> some View {
         modifier(HomeIconStyleTreatment(cornerRadius: cornerRadius, explicitStyle: style))
+    }
+
+    /// Draws this widget in Customize's style, the window's resolved
+    /// one. See `HomeWidgetStyleTreatment`.
+    func homeWidgetStyleTreatment(cornerRadius: Double) -> some View {
+        modifier(HomeWidgetStyleTreatment(cornerRadius: cornerRadius))
     }
 }

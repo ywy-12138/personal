@@ -391,6 +391,66 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         indexHitView = nil
     }
 
+    /// This driver, borrowed by a new presentation of the
+    /// screen it last drove: every residual of the last one
+    /// cleared whole, in one place, before this
+    /// presentation's dismissal targets join it. The pause's
+    /// consumption above all -- sticky for a driver's whole
+    /// life on purpose, so no finger drives the picture
+    /// under the cards, but a screen reopened from its card
+    /// is a new life: left standing, `touchesBegan` ignored
+    /// every finger on the reopened screen and its edges
+    /// were dead until the graph itself was rebuilt. With
+    /// it go the armed pause and its marks, the dwell (work
+    /// cancelled, generation advanced, so a timer armed
+    /// under the last presentation can never fire into this
+    /// one), the tracking, the letters' stopped chain
+    /// (restored by `clearTracking`), the diagnostics, and
+    /// the old presentation's pinch targets themselves --
+    /// removed before the state is touched, so nothing here
+    /// dispatches into a dismissal that is already gone.
+    ///
+    /// What stands is the last frame's geometry alone --
+    /// scale, translation, the reported point: the landing
+    /// frame the last presentation's spring or zoom-out may
+    /// still be reading in this breath, exactly as `reset`
+    /// leaves it through a spring-back. Zeroing it here
+    /// could snap that picture full-size for a frame inside
+    /// its own landing; the next claimed touch
+    /// re-initialises every value whole where it lands, and
+    /// no target stands to read them before then. Velocity
+    /// is not geometry and does not stand: a new
+    /// presentation is at rest.
+    func prepareForNewPresentation() {
+        cancelDwell()
+        clearTracking()
+        removeTarget(nil, action: nil)
+        pinchTargetsInstalled = false
+        systemPinch = nil
+        coordinateView = nil
+        if state == .began || state == .changed { state = .cancelled }
+        hasBegun = false
+        springBackInFlight = false
+        intentReported = false
+        holdConsumed = false
+        holdArmed = false
+        holdEligibleThisTouch = false
+        pauseTakenBackThisTouch = false
+        armedScale = 1
+        armedTravel = 0
+        armedEdge = nil
+        startEdge = nil
+        startOverSectionIndex = false
+        startTimestamp = 0
+        currentVelocity = 0
+        currentTranslationVelocity = .zero
+        indexDiagMaxInboard = 0
+        indexDiagDyAtMax = 0
+        indexDiagMoves = 0
+        diagFrames = []
+        diagGetters = []
+    }
+
     // MARK: The hold that opens the app switcher
 
     /// A pause well into an edge swipe, iOS's own: swipe fast
@@ -706,10 +766,16 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         reportedPoint = CGPoint(x: anchorX, y: point.y)
         samples = [(touch.timestamp, point)]
         hasBegun = false
-        springBackInFlight = false
-        currentScale = 1
-        currentVelocity = 0
-        currentTranslation = .zero
+        // Scale/translation/velocity stand as the last gesture
+        // left them, spring-back included: zeroing them at
+        // touch-down snapped a picture still springing back
+        // (a quick re-swipe) to full size inside its own
+        // spring, and the system then anchored the new
+        // dismissal on values no finger had reported -- the
+        // picture running to the opposite corner. This touch
+        // overwrites all three in `touchesMoved` before it
+        // begins, which is the first moment the system is
+        // handed anything of it.
         cancelDwell()
         holdArmed = false
         pauseTakenBackThisTouch = false
@@ -921,6 +987,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         if !hasBegun {
             hasBegun = true
+            springBackInFlight = false
             // The dismissal gives the presenting root back; the
             // one live blur layer is re-placed over it at the
             // hand's first move, where the setting allows, and
@@ -1284,7 +1351,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 CATransaction.flush()
                 currentVelocity = 0
                 currentTranslationVelocity = .zero
-                if state == .began || state == .changed { state = .cancelled }
+                if state == .possible || state == .began || state == .changed {
+                    state = .cancelled
+                }
                 hasBegun = false
                 diagFlush("cross-page")
                 clearTracking()
@@ -1311,8 +1380,31 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // The layer stands where it is; the next
                 // began re-places it before anything shrinks.
                 HomeWallpaperLayer.cancelDesktopBlurPlacementFollow()
-                if state == .began || state == .changed { state = .cancelled }
-            } else if state == .began || state == .changed {
+                // Terminal from `.possible` too: a begun swipe
+                // whose state the system had already moved on
+                // (reset under the finger) still owes the
+                // pinch targets their cancelled, or the
+                // interaction stands begun under the next
+                // swipe and anchors it on this one's geometry.
+                if state == .possible || state == .began || state == .changed {
+                    state = .cancelled
+                }
+            } else if state == .possible || state == .began || state == .changed {
+                if state == .began || state == .changed {
+                    // The landing's last frame, dispatched before
+                    // the ended that closes on it: the values
+                    // above were recomputed at the release point,
+                    // a frame past the last moved event a fast
+                    // hand can be, and an ended alone left the
+                    // system to start its zoom home from that
+                    // stale frame -- or from wherever its own
+                    // reading of the ended put it. One changed
+                    // carrying the release geometry, velocity and
+                    // centroid whole, then the ended on the same
+                    // numbers: the picture the hand let go of is
+                    // the picture that lands in the icon.
+                    state = .changed
+                }
                 state = .ended
             }
             hasBegun = false
@@ -1366,7 +1458,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // As the spring-back release: no placement
             // follow chasing the root back mid-spring.
             HomeWallpaperLayer.cancelDesktopBlurPlacementFollow()
-            if state == .began || state == .changed { state = .cancelled }
+            if state == .possible || state == .began || state == .changed {
+                state = .cancelled
+            }
             hasBegun = false
             onEnded?(.springBack, 0)
         } else if trackedTouch != nil {

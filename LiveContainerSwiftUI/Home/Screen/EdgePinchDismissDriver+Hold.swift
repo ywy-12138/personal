@@ -136,10 +136,20 @@ extension EdgePinchDismissDriver {
         let height = window.bounds.height
         guard width > 8, height > 8 else { return nil }
         let scale = currentScale
-        return CGRect(x: anchorX(for: edge, width: width) * (1 - scale)
-                          + currentTranslation.x,
-                      y: startPoint.y * (1 - scale) + currentTranslation.y,
-                      width: width * scale, height: height * scale)
+        let size = CGSize(width: width * scale, height: height * scale)
+        // Clamped whole inside the window: a stale translation
+        // or a pivot read off a previous swipe could otherwise
+        // hand the switcher a rect hanging off the opposite
+        // bottom corner, and the front card faithfully sprang
+        // from there. The picture the hand held was on the
+        // glass; its rect is too, by construction now.
+        return CGRect(x: min(max(anchorX(for: edge, width: width) * (1 - scale)
+                                     + currentTranslation.x, 0),
+                             max(width - size.width, 0)),
+                      y: min(max(startPoint.y * (1 - scale)
+                                     + currentTranslation.y, 0),
+                             max(height - size.height, 0)),
+                      width: size.width, height: size.height)
     }
 
     /// The hand stopped, well in, for long enough. Nothing on
@@ -351,7 +361,9 @@ extension EdgePinchDismissDriver {
         CATransaction.flush()
         currentVelocity = 0
         currentTranslationVelocity = .zero
-        if state == .began || state == .changed { state = .cancelled }
+        if state == .possible || state == .began || state == .changed {
+            state = .cancelled
+        }
         LCNavLog("[LCNav] %@ hold accepted at release; driver cancelled at rest under the cards", diagnosticLabel)
         return true
     }

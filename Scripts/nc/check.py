@@ -75,6 +75,7 @@ EXTENSIONS = [
     'PlugIns/LaunchAppExtension.appex/LaunchAppExtension',
     'PlugIns/LaunchAppExtension.appex/Metadata.appintents/extract.actionsdata',
     'PlugIns/LaunchAppExtension.appex/Metadata.appintents/version.json',
+    'PlugIns/DownloadWidget.appex/DownloadWidget',
 ]
 # Libraries a binary may load at launch. UIKit has to wait until LCBootstrap has
 # set up the guest app, and LiveProcess keeps it from loading at all.

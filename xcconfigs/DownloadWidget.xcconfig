@@ -1,0 +1,8 @@
+//
+//  DownloadWidget.xcconfig
+//  LiveContainer
+//
+
+#include "Global.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = $(NCONTAINER_BUNDLE_IDENTIFIER).DownloadWidget

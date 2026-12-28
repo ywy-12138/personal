@@ -544,6 +544,24 @@ static NSHashTable *LCGuestPlayersSeen(void) {
     dispatch_once(&once, ^{ players = [NSHashTable weakObjectsHashTable]; });
     return players;
 }
+/// Players the app last asked to play, with that rate, until the
+/// app itself pauses one while active (a user pause, honoured) --
+/// a pause taken while resigning/backgrounding keeps the entry,
+/// because that pause is the lifecycle's, not the user's, and a
+/// hold signal that lands after it must still know this player
+/// was playing when the window was taken away. Without it the
+/// hold only remembered players still turning at its own
+/// instant; one the app had already paused on resigning active
+/// (the real-deactivation door, signal a beat behind) was
+/// nobody's to resume, and reopening stood paused for good.
+static NSMapTable *LCGuestPlayersWanted(void) {
+    static NSMapTable *players;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        players = [NSMapTable weakToStrongObjectsMapTable];
+    });
+    return players;
+}
 static NSMapTable *LCGuestPlayersPausedByHold(void) {
     static NSMapTable *players;
     static dispatch_once_t once;
@@ -564,6 +582,9 @@ static BOOL LCGuestIsBackgroundHeld(void) {
 static BOOL LCGuestNotePlayerWantsToPlay(id player, float rate) {
     @synchronized (LCGuestPauseLock()) {
         [LCGuestPlayersSeen() addObject:player];
+        if (rate > 0) {
+            [LCGuestPlayersWanted() setObject:@(rate) forKey:player];
+        }
         if (!LCGuestBackgroundHeld) return NO;
         if (rate > 0) {
             [LCGuestPlayersPausedByHold() setObject:@(rate) forKey:player];
@@ -633,12 +654,22 @@ static void LCGuestPauseForBackgroundHold(void) {
         float rate = [[player valueForKey:@"rate"] floatValue];
         // timeControlStatus: 0 paused, 1 waiting to play, 2 playing.
         NSInteger status = [[player valueForKey:@"timeControlStatus"] integerValue];
-        if (rate <= 0 && status == 0) continue;
+        float wanted = 0;
         @synchronized (LCGuestPauseLock()) {
-            [LCGuestPlayersPausedByHold() setObject:@(rate > 0 ? rate : 1)
+            wanted = [[LCGuestPlayersWanted() objectForKey:player] floatValue];
+        }
+        // Still turning, waiting to turn, or wanted until the
+        // lifecycle paused it a beat before this signal: all
+        // three were playing when the window was taken away.
+        if (rate <= 0 && status == 0 && wanted <= 0) continue;
+        @synchronized (LCGuestPauseLock()) {
+            [LCGuestPlayersPausedByHold() setObject:@(rate > 0 ? rate
+                                                       : wanted > 0 ? wanted : 1)
                                              forKey:player];
         }
-        ((void (*)(id, SEL))objc_msgSend)(player, @selector(pause));
+        if (rate > 0 || status != 0) {
+            ((void (*)(id, SEL))objc_msgSend)(player, @selector(pause));
+        }
         paused++;
     }
     id session = LCGuestAudioSession();
@@ -657,12 +688,24 @@ static void LCGuestPauseForBackgroundHold(void) {
         (unsigned long)paused, category ?: @"none"]);
 }
 
+/// Foreground, active or on its way there: a card opening
+/// signals the clear while the scene is still foreground-
+/// inactive under the growing picture, and waiting for the
+/// fully-active word alone left the resume a whole activation
+/// behind the glass -- the still dissolved over a player that
+/// had not restarted yet, or stood on the content gate while
+/// it waited. Foreground-inactive is the scene in front,
+/// transitioning; the clear is only ever posted by a reopen
+/// door (card, icon, spring-back), never at the desktop, so
+/// resuming here cannot play into the home screen. Background
+/// is the one state that still waits.
 static BOOL LCGuestIsActive(void) {
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
         return YES;
     }
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (scene.activationState == UISceneActivationStateForegroundActive) {
+        if (scene.activationState == UISceneActivationStateForegroundActive
+                || scene.activationState == UISceneActivationStateForegroundInactive) {
             return YES;
         }
     }
@@ -680,6 +723,20 @@ static void LCGuestResumeFromBackgroundHold(void) {
         @synchronized (LCGuestPauseLock()) {
             LCGuestResumePending = YES;
         }
+        // One recheck a runloop on, beside the becoming-active
+        // observers: an activation whose notification was
+        // consumed before this pending was set (the clear and
+        // the activation racing on this same main queue) sends
+        // no second word, and the resume stood pending for
+        // good. The recheck only ever runs the same resume,
+        // under the same held/active gates.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BOOL pending;
+            @synchronized (LCGuestPauseLock()) {
+                pending = LCGuestResumePending;
+            }
+            if (pending) LCGuestResumeFromBackgroundHold();
+        });
         return;
     }
     BOOL reactivate;
@@ -858,6 +915,17 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
             LCGuestDeliverSyntheticBecomeActive();
         }
         LCGuestResumeFromBackgroundHold();
+    } else {
+        // An unchanged clear still answers a pending resume:
+        // the host de-duplicates its signal, so a clear that
+        // was posted before the guest could act on it is never
+        // posted again, and this sync (becoming active asking
+        // the standing state) is the last word either way.
+        BOOL pending;
+        @synchronized (LCGuestPauseLock()) {
+            pending = LCGuestResumePending;
+        }
+        if (pending) LCGuestResumeFromBackgroundHold();
     }
 }
 
@@ -981,6 +1049,7 @@ static void LCInstallGuestPlayerHooks(void) {
     swizzle(playerClass, @selector(playImmediatelyAtRate:),
             @selector(hook_lcPlayerPlayImmediatelyAtRate:));
     swizzle(playerClass, @selector(setRate:), @selector(hook_lcPlayerSetRate:));
+    swizzle(playerClass, @selector(pause), @selector(hook_lcPlayerPause));
 }
 
 static void LCGuestImageLoaded(const struct mach_header *header, intptr_t slide) {
@@ -993,6 +1062,7 @@ static void LCGuestImageLoaded(const struct mach_header *header, intptr_t slide)
 - (void)hook_lcPlayerPlay;
 - (void)hook_lcPlayerPlayImmediatelyAtRate:(float)rate;
 - (void)hook_lcPlayerSetRate:(float)rate;
+- (void)hook_lcPlayerPause;
 @end
 
 @implementation NSObject (LCGuestPlayerHook)
@@ -1007,6 +1077,34 @@ static void LCGuestImageLoaded(const struct mach_header *header, intptr_t slide)
 - (void)hook_lcPlayerSetRate:(float)rate {
     if (rate > 0 && LCGuestNotePlayerWantsToPlay(self, rate)) return;
     [self hook_lcPlayerSetRate:rate];
+}
+- (void)hook_lcPlayerPause {
+    // A pause the app takes while active is the user's (or the
+    // app's own choice in front of them): the player stops
+    // being wanted, and no reopen resumes it. A pause under
+    // the hold, or while resigning/backgrounding, is the
+    // lifecycle's: wanted stands, so the hold -- whenever its
+    // signal lands -- still remembers a player that was
+    // playing when the window was taken away.
+    // Fully active, strictly: a resign handler pauses with the
+    // scene already foreground-inactive (or the app on its way
+    // out), a user pause lands with everything active.
+    BOOL fullyActive = UIApplication.sharedApplication.applicationState
+        == UIApplicationStateActive;
+    if (fullyActive) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (scene.activationState != UISceneActivationStateForegroundActive) {
+                fullyActive = NO;
+            }
+        }
+    }
+    if (!LCGuestIsBackgroundHeld() && fullyActive) {
+        @synchronized (LCGuestPauseLock()) {
+            [LCGuestPlayersWanted() removeObjectForKey:self];
+            [LCGuestPlayersPausedByHold() removeObjectForKey:self];
+        }
+    }
+    [self hook_lcPlayerPause];
 }
 @end
 

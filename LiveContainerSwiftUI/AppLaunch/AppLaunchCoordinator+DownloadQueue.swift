@@ -154,6 +154,10 @@ extension AppLaunchCoordinator {
             iconURL: iconURL
         )
         downloadJobs.append(job)
+        // The Lock Screen / Dynamic Island activity for this download; it
+        // follows the job from here and ends with it (finishCancelled,
+        // failJob and the pump's endings below).
+        NCDownloadLiveActivityCenter.shared.start(for: job)
         startDownload(job)
         return true
     }
@@ -183,6 +187,7 @@ extension AppLaunchCoordinator {
                 guard job.phase != .cancelled else { finishCancelled(job); return }
                 job.readyAt = Date()
                 job.phase = .waiting
+                NCDownloadLiveActivityCenter.shared.send(for: job)
                 pumpInstalls()
             } catch is CancellationError {
                 finishCancelled(job)
@@ -247,18 +252,21 @@ extension AppLaunchCoordinator {
             default:
                 continue
             }
+            NCDownloadLiveActivityCenter.shared.end(for: job)
             downloadJobs.removeAll { $0.id == job.id }
         }
     }
 
     private func finishCancelled(_ job: NCDownloadJob) {
         job.phase = .cancelled
+        NCDownloadLiveActivityCenter.shared.end(for: job)
         job.cleanupFiles()
         removeJobAfterDelay(job)
     }
 
     private func failJob(_ job: NCDownloadJob, _ error: Error) {
         job.phase = .failed
+        NCDownloadLiveActivityCenter.shared.end(for: job)
         job.errorMessage = error.localizedDescription
         job.cleanupFiles()
         // Surface through the same message presenter the single-install flow used.
@@ -358,6 +366,7 @@ extension AppLaunchCoordinator {
                     job.phase = .cancelled
                 }
                 if job.phase == .cancelled {
+                    NCDownloadLiveActivityCenter.shared.end(for: job)
                     job.cleanupFiles()
                     self.downloadJobs.removeAll { $0.id == job.id }
                     continue
@@ -368,6 +377,7 @@ extension AppLaunchCoordinator {
                 }
 
                 job.phase = .installing
+                NCDownloadLiveActivityCenter.shared.send(for: job)
                 self.isInstalling = true
                 self.activeSourceBundleID = job.bundleID
                 self.installProgress = 0
@@ -378,6 +388,9 @@ extension AppLaunchCoordinator {
                     case .cancelled:
                         // The person declined a replace/update prompt (or failed
                         // Face ID): no icon is coming, so do not hold its slot.
+                        // The activity ends as cancelled even though the job
+                        // itself finishes as .done below: nothing installed.
+                        NCDownloadLiveActivityCenter.shared.end(for: job, as: .cancelled)
                         break
                     case .added(let app), .replaced(let app):
                         // Keep the reservation alive past this job's removal,
@@ -406,10 +419,12 @@ extension AppLaunchCoordinator {
                         }
                     }
                     job.phase = .done
+                    NCDownloadLiveActivityCenter.shared.end(for: job)
                     job.cleanupFiles()
                     self.removeJobAfterDelay(job, seconds: 1.2)
                 } catch is CancellationError {
                     job.phase = .cancelled
+                    NCDownloadLiveActivityCenter.shared.end(for: job)
                     job.cleanupFiles()
                     self.removeJobAfterDelay(job)
                 } catch {

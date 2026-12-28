@@ -2817,16 +2817,18 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // (`lc_liveSceneIsUniformBlack`) -- and only where that
         // read proves the dip: live frame uniform black under a
         // still that had a picture. Then the still stands,
-        // frame by frame, until the snapshot has a picture in
-        // it again; that change is the first-frame signal, read
-        // off the content, with no grace and no deadline. A
+        // sampled frame by frame, until the snapshot has a
+        // picture in it again or the gate's ceiling lands;
+        // that change is the first-frame signal, read off
+        // the content, with no fixed grace. A
         // hand that touches first dissolves at once as before
         // and can be shown the black -- its own ask for the
         // live app now. The residual, honestly: a guest whose
         // content legitimately went black while away is
         // indistinguishable from a decoder still black, so its
-        // still stands until the picture changes or the hand
-        // touches; no host read can tell those two apart.
+        // still stands until the picture changes, the hand
+        // touches, or the gate's ceiling dissolves it over
+        // the live app as it stands.
         func dissolveStill(_ reason: String, duration: TimeInterval) {
             LC35CDebugLog.log("dissolveStill builtIn=\(card.builtInID ?? "no") reason=\(reason) alreadyStarted=\(dissolveStarted) opening=\(self.isOpeningCard)")
             guard !dissolveStarted, self.isOpeningCard else { return }
@@ -2863,52 +2865,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 CATransaction.commit()
             }
         }
-        // Whether the still itself has a picture worth
-        // protecting, sampled off its own layer on the same
-        // coarse grid the live read uses. A still already black
-        // (a dark app left dark) has no dip to prevent, and a
-        // still that cannot be sampled proves nothing either
-        // way -- both dissolve on the settled signal alone.
-        func stillHasPicture() -> Bool {
-            guard let copy = overlay.subviews.first,
-                  copy.bounds.width > 8, copy.bounds.height > 8 else { return false }
-            let grid = 16
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            format.opaque = true
-            let image = UIGraphicsImageRenderer(
-                size: CGSize(width: grid, height: grid), format: format).image { context in
-                // The middle of the still, as the live read
-                // samples the middle of the scene.
-                let crop = CGRect(x: copy.bounds.width * 0.1,
-                                  y: copy.bounds.height * 0.1,
-                                  width: copy.bounds.width * 0.8,
-                                  height: copy.bounds.height * 0.8)
-                context.cgContext.scaleBy(x: CGFloat(grid) / crop.width,
-                                          y: CGFloat(grid) / crop.height)
-                context.cgContext.translateBy(x: -crop.minX, y: -crop.minY)
-                copy.layer.render(in: context.cgContext)
-            }
-            guard let cg = image.cgImage,
-                  let data = cg.dataProvider?.data,
-                  let bytes = CFDataGetBytePtr(data) else { return false }
-            let bytesPerRow = cg.bytesPerRow
-            let bytesPerPixel = max(cg.bitsPerPixel / 8, 1)
-            var brightest = 0
-            var total = 0
-            for y in 0..<grid {
-                for x in 0..<grid {
-                    let offset = y * bytesPerRow + x * bytesPerPixel
-                    let luminance = bytesPerPixel >= 3
-                        ? (Int(bytes[offset]) * 54 + Int(bytes[offset + 1]) * 182
-                           + Int(bytes[offset + 2]) * 19) >> 8
-                        : Int(bytes[offset])
-                    total += luminance
-                    brightest = max(brightest, luminance)
-                }
-            }
-            return total / (grid * grid) > 6 || brightest > 24
-        }
         // The untouched dissolve, gated on content where the
         // dip is proven and on nothing else: built-ins render
         // in this process (their appearance is a real first
@@ -2925,14 +2881,15 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         func requestDissolve(_ reason: String, duration: TimeInterval) {
             guard !dissolveStarted, self.isOpeningCard, contentGate == nil else { return }
             guard card.builtInID == nil, let decorated = card.decorated,
-                  stillHasPicture(), decorated.lc_liveSceneIsUniformBlack() else {
+                  decorated.lc_liveSceneIsUniformBlack() else {
                 dissolveStill(reason, duration: duration)
                 return
             }
-            LCNavLog("[LCNav] card-handoff: live scene uniform black under a pictured still %.2fs after tap; still stands on content, no clock",
+            LCNavLog("[LCNav] card-handoff: live scene uniform black under the still %.2fs after tap; still stands on content, bounded",
                      Date().timeIntervalSince(tappedAt))
             let gate = HomeCardFrameLink()
             contentGate = gate
+            let gateBegan = Date()
             gate.onFrame = {
                 guard self.isOpeningCard, !dissolveStarted else {
                     gate.stop()
@@ -2940,7 +2897,25 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                     return
                 }
                 contentGateFrames += 1
-                if !decorated.lc_liveSceneIsUniformBlack() {
+                // A ceiling, and a sampled read: the gate as
+                // shipped stood for ever over a guest whose
+                // picture legitimately stayed black (or whose
+                // resume never landed) -- a frozen card over a
+                // live app, edge swipes shrinking a picture
+                // nobody could see -- and it paid a full server
+                // snapshot every display frame for the wait,
+                // slowing the very presentation it watched.
+                // The decoder's black stretch measured ~0.25s;
+                // past 0.9s the still has done all it can and
+                // the live app, black or not, is the honest
+                // screen. Between, one read in four frames is
+                // the same signal at a quarter of the cost.
+                if Date().timeIntervalSince(gateBegan) >= 0.9 {
+                    LCNavLog("[LCNav] card-handoff: content gate ceiling after %d frames; dissolving over the live app as it stands",
+                             contentGateFrames)
+                    dissolveStill(reason + ", gate ceiling", duration: duration)
+                } else if contentGateFrames % 4 == 0,
+                          !decorated.lc_liveSceneIsUniformBlack() {
                     LCNavLog("[LCNav] card-handoff: guest picture back after %d gated frames, dissolving",
                              contentGateFrames)
                     dissolveStill(reason + ", picture back", duration: duration)

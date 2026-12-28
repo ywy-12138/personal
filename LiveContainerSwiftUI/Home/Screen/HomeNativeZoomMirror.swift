@@ -282,6 +282,17 @@ final class HomeNativeZoomMirror {
     func ensureWindowDriver(in window: UIWindow) {
         if let driver {
             if driver.view === window { return }
+            if driver.view == nil {
+                // Prepared for this presentation by the reset
+                // below and standing off-window since: the
+                // same driver, residuals and the old
+                // presentation's targets already cleared,
+                // simply re-attached. A driver still on
+                // another window is the case under this one.
+                driver.driverWindow = window
+                window.addGestureRecognizer(driver)
+                return
+            }
             // A driver from another window carries that presentation's
             // targets; it never moves house.
             driver.view?.removeGestureRecognizer(driver)
@@ -383,8 +394,82 @@ final class HomeNativeZoomMirror {
         }
     }
 
+    /// A new presentation stands where the last one stood:
+    /// the kept screen's graph -- this mirror and its driver
+    /// with it -- is borrowed by cover after cover and card
+    /// hosting after card hosting, and nothing in that
+    /// borrowing promises a teardown between them. What the
+    /// last presentation left is therefore cleared here, at
+    /// the one signal that cannot be the same presentation
+    /// asking again: a different presented controller. The
+    /// driver is prepared, not discarded (`prepareForNewPresentation`
+    /// clears the pause's sticky consumption, the dwell, the
+    /// tracking and the old presentation's pinch targets
+    /// whole) and stands off-window until `attempt` joins
+    /// this presentation's dismissal to it; the bound pans,
+    /// the settled/entrance flags and the one-shot retries
+    /// reset with it, so this cover's scan, binding and
+    /// settled log all run as a first cover's do. Without
+    /// this, the early return below answered a card-opened
+    /// Settings with the previous cover's driver whole --
+    /// installed flag standing, dead pinch targets, a pause
+    /// already consumed under the cards -- and its edges
+    /// never swiped again.
+    func resetForNewPresentation(previous: UIViewController,
+                                 next: UIViewController) {
+        let residuals = driver.map {
+            "holdConsumed=\($0.holdConsumed) holdArmed=\($0.holdArmed) begun=\($0.hasBegun) springBack=\($0.springBackInFlight) pinchTargets=\($0.pinchTargetsInstalled)"
+        } ?? "no driver"
+        boundSystemPans.removeAllObjects()
+        // The settled/entrance flags are the guest owner's to
+        // drive cover by cover; only a built-in screen, which
+        // has no settled report of its own, resets them here.
+        if strips.isEmpty {
+            presentationHasSettled = false
+            entranceInProgress = false
+        }
+        didLogSettledRecognizers = false
+        didArmTransitionCompletion = false
+        didSettledAsyncRetry = false
+        attemptDeferredUntilTouchEnds = false
+        if let driver {
+            driver.releaseSystemPinchIfNeeded()
+            (driver.view ?? installedWindow)?.removeGestureRecognizer(driver)
+            driver.prepareForNewPresentation()
+            // The mirror's own settings re-said to the reused
+            // driver, as `makeDriver` says them to a fresh
+            // one: a didSet that fired while no driver stood,
+            // or against the last presentation, must not
+            // leave this one tracking, dwelling or logging
+            // by the last one's answers.
+            driver.isTrackingEnabled = edgeInteractionEnabled
+            driver.holdSupported = onEdgeInteractionHeld != nil
+            driver.diagnosticLabel = diagnosticLabel
+            driver.acceptsWindowEdges = entranceInProgress
+        }
+        isInstalledFlag = false
+        if strips.isEmpty {
+            LCCardLog.log("mirror reset for new presentation label=\(diagnosticLabel) previous=\(type(of: previous)) next=\(type(of: next)) residuals: \(residuals)")
+        }
+    }
+
     @discardableResult
     func install(in window: UIWindow, presentedController: UIViewController?) -> Bool {
+        // A different presented controller is a new
+        // presentation borrowing this mirror, whatever window
+        // it stands in and however installed the last one
+        // left it: reset before anything below can answer
+        // for it with the last presentation's state. The
+        // same controller asking again (viewWillAppear, then
+        // viewDidAppear), and a first ask that named no
+        // controller followed by one that does, are the same
+        // presentation and reset nothing.
+        if let previous = self.presentedController,
+           let presentedController,
+           previous !== presentedController {
+            resetForNewPresentation(previous: previous,
+                                    next: presentedController)
+        }
         // Who is presented, and whose coordinates the driver reports in,
         // before any early return: the first install can land with no
         // controller (or a cover not yet in its hierarchy) and still
@@ -478,13 +563,21 @@ final class HomeNativeZoomMirror {
         guard !pairs.isEmpty else { return }
 
         if strips.isEmpty {
-            let gesture = makeDriver(guest: false)
+            // The driver the reset prepared, where one
+            // stands: its old targets were cleared there, so
+            // this presentation's join it whole and nothing
+            // of the last presentation's dismissal is fed
+            // beside them. No driver standing, a fresh one,
+            // exactly as a first cover makes it.
+            let gesture = driver ?? makeDriver(guest: false)
             gesture.driverWindow = window
             for pair in pairs {
                 gesture.addTarget(pair.target, action: pair.action)
             }
             gesture.pinchTargetsInstalled = true
-            window.addGestureRecognizer(gesture)
+            if gesture.view !== window {
+                window.addGestureRecognizer(gesture)
+            }
             driver = gesture
         } else {
             // The one window driver, already tracking fingers since
@@ -518,6 +611,9 @@ final class HomeNativeZoomMirror {
         driver?.systemPinch = source
         LCNavLog("[LCNav] system pinch dismissal installed on window driver (%@), guest=%@",
               NSStringFromClass(type(of: source)), strips.isEmpty ? "no" : "yes")
+        if strips.isEmpty {
+            LCCardLog.log("mirror driver installed label=\(diagnosticLabel) pinch=\(NSStringFromClass(type(of: source))) presented=\(presentedController.map { "\(type(of: $0))" } ?? "none")")
+        }
         installedWindow = window
         isInstalledFlag = true
         attemptDeferredUntilTouchEnds = false

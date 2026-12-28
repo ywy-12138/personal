@@ -28,6 +28,7 @@ struct HomeWidgetCell: View {
     let isOnScreen: Bool
 
     @Environment(HomeScreenModel.self) private var model
+    @Environment(\.homeIconStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
     /// The widget showing at the top of a stack.
@@ -41,7 +42,15 @@ struct HomeWidgetCell: View {
         content(shown: shown)
             .contentShape(shape)
             .contentShape(.contextMenuPreview, shape)
-        .environment(\.colorScheme, .dark)
+        // The widget and its menu preview draw in the scheme
+        // Customize's style resolved to, as HomeWidgetView sets for
+        // the content itself: the background and rim the cell draws
+        // around it, and the platter the system lifts, are the same
+        // Default, Dark, Clear or Tinted as the widget standing
+        // there, not a dark tile under a light one. The name under
+        // the widget and the badges are outside this and keep the
+        // Home Screen's own.
+        .environment(\.colorScheme, style.widgetColorScheme)
         .contextMenu {
             HomeIconMenu(item: item, app: nil)
         }
@@ -159,6 +168,10 @@ struct HomeWidgetCell: View {
         let laidOut = widgetSize == widget.size ? size : HomeWidgetResize.frameSize(widgetSize, on: metrics)
 
         return ZStack(alignment: .topLeading) {
+            // The ground under the widget while it stretches: opaque
+            // for Default and Dark, nothing for Clear and Tinted,
+            // whose glass the widget view draws once under its
+            // content -- a second glass here would double it.
             HomeWidgetBackground()
             HomeWidgetView(widget: laidOutWidget, size: laidOut, cornerRadius: metrics.widgetCornerRadius, shownKind: $shownKind, contentScale: metrics.widgetContentScale, showsRim: false, isVisible: isInSight)
         }

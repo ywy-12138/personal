@@ -62,15 +62,17 @@ declare -A FOLDERS=(
     [LiveProcess]="LiveProcess"
     [ShareExtension]="ShareExtension"
     [LaunchAppExtension]="LaunchAppExtension"
+    [DownloadWidget]="DownloadWidget"
 )
 declare -A KINDS=(
     [LiveContainerShared]="m c" [LiveContainerSwiftUI]="swift m" [TweakLoader]="m" [TestJITLess]="m"
     [LiveProcess]="m" [ShareExtension]="swift m"
     [LaunchAppExtension]="swift m"
+    [DownloadWidget]="swift"
 )
 PRODUCTS=(LiveContainerShared LiveContainerSwiftUI TweakLoader TestJITLess)
 if [[ "$NC_EXTENSIONS" == 1 ]]; then
-    PRODUCTS+=(LiveProcess ShareExtension LaunchAppExtension)
+    PRODUCTS+=(LiveProcess ShareExtension LaunchAppExtension DownloadWidget)
 fi
 
 # sources <product> <extension>: that product's files of one kind, sorted.
@@ -101,7 +103,7 @@ INCLUDES=(-I "$WORK/gen" -I "$WORK/include")
 while IFS= read -r dir; do
     INCLUDES+=(-I "$NC_REPO/$dir")
 done < <(find LiveContainer LiveContainerSwiftUI MultitaskSupport TweakLoader TestJITLess \
-    LiveProcess ShareExtension LaunchAppExtension litehook/src litehook/external -name '*.h' -printf '%h\n' | LC_ALL=C sort -u)
+    LiveProcess ShareExtension LaunchAppExtension DownloadWidget litehook/src litehook/external -name '*.h' -printf '%h\n' | LC_ALL=C sort -u)
 XCC=()
 for flag in "${INCLUDES[@]}"; do XCC+=(-Xcc "$flag"); done
 
@@ -221,6 +223,10 @@ finish "compiled SwiftASN1"
 
 # 2. Everything that doesn't need a generated Swift header, with the Swift modules.
 mapfile -t ui_swift < <(sources LiveContainerSwiftUI swift)
+# The Live Activity attributes type is shared with DownloadWidget: the Xcode
+# project compiles this one file into both targets (an explicit build file in
+# LiveContainerSwiftUI's Sources phase), so the mirror does the same.
+ui_swift+=(DownloadWidget/NCDownloadActivityAttributes.swift)
 swift_module LiveContainerSwiftUI LiveContainerSwiftUI/LiveContainerSwiftUI-Bridging-Header.h \
     -I "$WORK/modules" -- "${ui_swift[@]}"
 mapfile -t files < <(sources LiveContainerShared m; sources LiveContainerShared c)
@@ -237,6 +243,10 @@ for ext in ShareExtension LaunchAppExtension; do
     swift_module $ext "$ext/$ext-Bridging-Header.h" -application-extension "${APPROACHABLE[@]}" -- "${files[@]}"
     mapfile -t files < <(sources $ext m); compile $ext EXT_CFLAGS "${files[@]}"
 done
+if has DownloadWidget; then
+    mapfile -t files < <(sources DownloadWidget swift)
+    swift_module DownloadWidget "" -application-extension "${APPROACHABLE[@]}" -- "${files[@]}"
+fi
 finish "compiled"
 
 # 3. LiveContainerSwiftUI's Objective-C, which imports LiveContainerSwiftUI-Swift.h.
@@ -306,6 +316,18 @@ if has LaunchAppExtension; then
     job link-LaunchAppExtension "${SLINK[@]}" -emit-executable -application-extension \
         -Xlinker -e -Xlinker _NSExtensionMain "${EXTENSION_RPATHS[@]}" -F "$F" -framework LiveContainerShared \
         "${o[@]}" -o "$APP/PlugIns/LaunchAppExtension.appex/LaunchAppExtension"
+fi
+if has DownloadWidget; then
+    # A WidgetKit extension: like the others it starts in NSExtensionMain,
+    # not in the Swift @main. It links no project framework -- the activity
+    # attributes are compiled in, and ActivityKit/WidgetKit/SwiftUI are the
+    # system's.
+    mkdir -p "$APP/PlugIns/DownloadWidget.appex"
+    objects o DownloadWidget
+    job link-DownloadWidget "${SLINK[@]}" -emit-executable -application-extension \
+        -Xlinker -e -Xlinker _NSExtensionMain "${EXTENSION_RPATHS[@]}" \
+        -framework ActivityKit -framework WidgetKit -framework SwiftUI \
+        "${o[@]}" -o "$APP/PlugIns/DownloadWidget.appex/DownloadWidget"
 fi
 finish "linked"
 

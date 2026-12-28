@@ -413,6 +413,24 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// entrance finish defers under the finger instead of
     /// showing the live scene.
     private func edgeTouchIntent() {
+        // A new finger plainly swiping, over a cover standing
+        // whole, with the last gesture still unsettled and no
+        // coordinator or dismissal anywhere: that gesture's
+        // settle was missed (its spring-back appearance landed
+        // before its ended, so neither door ever ran), and
+        // leaving it standing refused every later arm -- the
+        // edge that stopped answering after a few swipes, the
+        // guest left paused and the strips' gate frozen with
+        // it. The new touch is the proof the old interaction
+        // is over; settle it as the rebound it was, then arm
+        // this one whole.
+        if interactionUnsettled, releaseOutcome != nil,
+           coverAncestor.transitionCoordinator == nil,
+           transitionCoordinator == nil,
+           !coverAncestor.isBeingDismissed, !isBeingDismissed {
+            LCEdgeFlashLog.log("stale unsettled gesture settled at next intent")
+            settleInteraction(closed: false)
+        }
         guard !interactionArmed, !interactionUnsettled else { return }
         interactionArmed = true
         LCNavLog("[LCNav] guest close armed on intent entrance=%@",
@@ -1156,10 +1174,20 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
         if let coordinator, !dismissalCompletionRegistered {
             dismissalCompletionRegistered = true
-            coordinator.animate(alongsideTransition: nil) { [weak self] context in
+            let registered = coordinator.animate(alongsideTransition: nil) { [weak self] context in
                 guard let self else { return }
                 LCEdgeFlashLog.log("coordinator finished cancelled=\(context.isCancelled) outcome=\(self.releaseOutcome.map { String(describing: $0) } ?? "none")")
                 if context.isCancelled { self.settleInteraction(closed: false) }
+            }
+            // No transition in flight to register against: the
+            // coordinator outlived its animation, its completion
+            // will never be called, and waiting on it left the
+            // gesture unsettled for good. Nothing being
+            // dismissed beside it is the rebound already landed.
+            if !registered, releaseOutcome != nil,
+               !coverAncestor.isBeingDismissed, !isBeingDismissed {
+                LCEdgeFlashLog.log("coordinator already finished at registration; fallback settle")
+                settleInteraction(closed: false)
             }
         }
         return true
@@ -1197,6 +1225,23 @@ final class LCZoomSnapshotViewController: UIViewController {
         // close below is only for a gesture the system
         // provably never took in either read.
         if systemTookGesture || readSystemDismissal(requireDismissing: false) {
+            // The system took it and already gave it back: a
+            // spring-back whose appearance landed before this
+            // ended (the picture back under a finger still
+            // down, then lifted) has no coordinator, no
+            // dismissal and no further appearance coming --
+            // waiting here left the gesture unsettled, the
+            // guest paused and every later edge swipe refused
+            // at intent. A close outcome still waits: its
+            // dismissal may only be starting.
+            if !meantToClose,
+               coverAncestor.transitionCoordinator == nil,
+               transitionCoordinator == nil,
+               !coverAncestor.isBeingDismissed, !isBeingDismissed,
+               view.window != nil {
+                LCEdgeFlashLog.log("spring-back already landed at ended; settle")
+                settleInteraction(closed: false)
+            }
             return
         }
         if view.window == nil { return }
