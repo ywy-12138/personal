@@ -19,12 +19,12 @@ import SwiftUI
 /// their actions until that drag ends. Every item's symbol takes its
 /// title's color -- the primary tint, following Light and Dark Mode as
 /// the menu does, and red for the destructive ones -- as the app menu's
-/// does, so no entry shows a tinted symbol beside plain text. A dock
-/// icon offers these same actions through its own UIKit context-menu
-/// interaction under its own dock-namespaced identity
-/// (HomeDockMenuAnchor), so its menu is anchored to its slot and can
-/// never be another icon's; this SwiftUI menu is the pages' and
-/// folders' alone.
+/// does, so no entry shows a tinted symbol beside plain text. Every
+/// icon offers these actions the same way, dock, pages and folders
+/// alike: HomeIconCell carries this menu in its SwiftUI
+/// `contextMenu`, under the icon's own identity -- dock-namespaced
+/// in the dock -- so the menu presented is the pressed icon's and
+/// can never be another's.
 struct HomeIconMenu: View {
     /// The icon the menu belongs to.
     let item: HomeItem

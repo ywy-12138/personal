@@ -861,9 +861,33 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 - (void)lc_holdGuestBackgroundForSwitcher {
     FBScene *scene = self.appSceneVC.presenter.scene;
     if (!scene) return;
+    // Maximized only, said at the door itself: a small or
+    // split window keeps its live picture and keeps playing
+    // -- into the cards, into its icon, wherever it goes --
+    // and no caller may pause one by reaching this by
+    // mistake. The cover paths that call here are full
+    // screen by construction; this guard is the rule, not
+    // a second mechanism.
+    if (!self.isMaximized) {
+        [LC37ALog log:@"background hold refused: window not maximized, guest keeps playing"];
+        return;
+    }
+    // The foreground hold and the gesture's deactivated
+    // pause both end here, in so many words, before the
+    // background hold stands: nothing foreground-shaped is
+    // left for a release timer to lift under the cards, and
+    // the guest is told background once, whole -- video and
+    // sound stop, the card over it a still copy. Coming
+    // back (card tap, icon, dock) clears this hold at
+    // lc_clearSceneHoldForReopen, the one reopen door.
+    if (self.zoomForegroundHoldGeneration) {
+        LCSceneReleaseForegroundHold(scene, self.zoomForegroundHoldGeneration);
+        self.zoomForegroundHoldGeneration = 0;
+    }
     self.zoomPauseHoldGeneration = 0;
     self.zoomPauseHoldIsBackground = YES;
     LCSceneHoldBackground(scene);
+    [LC37ALog log:@"maximized guest background-held for switcher; still card stands"];
     // And parked in the same breath (lc_parkSceneVC): the card
     // is already up over a copied picture and the cover is
     // about to be quarantined in this same turn, so nothing

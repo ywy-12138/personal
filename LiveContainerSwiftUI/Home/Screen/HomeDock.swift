@@ -84,9 +84,10 @@ struct HomeDock: View {
                     .id(placement.dockIdentity)
                     // Place with an offset, not `.position`: `.position` gives
                     // the cell a screen-sized layout frame, so the icon's
-                    // menu anchor would not stand over the dock slot. The
-                    // cell is the bare icon (no reserved label height; see
-                    // HomeIconCell), so its bounds are the slot itself.
+                    // context-menu preview would not be taken from, or
+                    // anchored to, the dock slot. The cell is the bare
+                    // icon (no reserved label height; see HomeIconCell),
+                    // so its bounds are the slot itself.
                     .offset(x: center.x - iconMetrics.iconSize / 2,
                             y: center.y - iconMetrics.iconSize / 2)
             }
@@ -225,7 +226,9 @@ struct HomeDock: View {
 private extension HomeItem {
     /// The icon's identity in the dock, namespaced apart from the
     /// bare item id its page or folder cell is identified by, so
-    /// no view or menu interaction is ever shared between them.
+    /// no view, context-menu interaction or menu is ever shared
+    /// between them. HomeIconCell binds its whole interaction
+    /// subtree and the menu it presents to this identity.
     var dockIdentity: String {
         "dock:\(id)"
     }

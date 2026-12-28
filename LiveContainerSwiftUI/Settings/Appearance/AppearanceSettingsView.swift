@@ -102,6 +102,14 @@ private struct ZoomAnimationSliders: View {
     private var zoomHoldDuration = Double(HomeZoomAnimationSettings.defaultHoldDuration)
     @AppStorage(HomeZoomAnimationSettings.followRatioKey)
     private var zoomFollowRatio = Double(HomeZoomAnimationSettings.defaultFollowRatio)
+    @AppStorage(HomeZoomAnimationSettings.switcherLeftMarginKey)
+    private var switcherLeftMargin = Double(HomeZoomAnimationSettings.defaultSwitcherLeftMargin)
+    @AppStorage(HomeZoomAnimationSettings.switcherPeekWidthKey)
+    private var switcherPeekWidth = Double(HomeZoomAnimationSettings.defaultSwitcherPeekWidth)
+    @AppStorage(HomeZoomAnimationSettings.switcherCardShareKey)
+    private var switcherCardShare = Double(HomeZoomAnimationSettings.defaultSwitcherCardShare)
+    @AppStorage(HomeZoomAnimationSettings.edgeTriggerDistanceKey)
+    private var edgeTriggerDistance = Double(HomeZoomAnimationSettings.defaultEdgeTriggerDistance)
 
     var body: some View {
         Group {
@@ -147,6 +155,26 @@ private struct ZoomAnimationSliders: View {
                        in: 0.50...1.50,
                        step: 0.05,
                        reading: String(format: "%.2f×", zoomFollowRatio))
+            zoomSlider("nc.settings.appearance.switcherLeftMargin".loc,
+                       value: $switcherLeftMargin,
+                       in: 20...72,
+                       step: 1,
+                       reading: "\(Int(switcherLeftMargin.rounded()))pt")
+            zoomSlider("nc.settings.appearance.switcherPeekWidth".loc,
+                       value: $switcherPeekWidth,
+                       in: 16...64,
+                       step: 1,
+                       reading: "\(Int(switcherPeekWidth.rounded()))pt")
+            zoomSlider("nc.settings.appearance.switcherCardShare".loc,
+                       value: $switcherCardShare,
+                       in: 0.62...0.78,
+                       step: 0.01,
+                       reading: "\(Int((switcherCardShare * 100).rounded()))%")
+            zoomSlider("nc.settings.appearance.edgeTriggerDistance".loc,
+                       value: $edgeTriggerDistance,
+                       in: 8...40,
+                       step: 1,
+                       reading: "\(Int(edgeTriggerDistance.rounded()))pt")
         }
     }
 

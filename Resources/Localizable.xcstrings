@@ -30115,13 +30115,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The opening and closing animation is always iOS's own zoom. These sliders only change what the edge swipe feeds it while your finger is down. Turned off, the defaults apply: 1.00x, 30%, 5pt from the edge, the screen stays on the display, deep pull 30%, flick 36pt at 1.29x/s, pause 0.12s, follow 1.00x."
+            "value": "The opening and closing animation is always iOS's own zoom. These sliders only change what the edge swipe feeds it while your finger is down. Turned off, the defaults apply: 1.00x, 30%, 5pt from the edge, the screen stays on the display, deep pull 30%, flick 36pt at 1.29x/s, pause 0.12s, follow 1.00x, multitasking card 42pt from the left peeking 30pt at 70% wide, edge trigger 16pt."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开与返回的动画始终是 iOS 系统 zoom，滑块只改变手指边缘滑动时喂给它的参数。关闭时使用默认值：1.00×、30%、靠边 5pt、界面不超出屏幕、深拉 30%、甩动 36pt / 1.29×/s、暂停 0.12s、跟手 1.00×。"
+            "value": "打开与返回的动画始终是 iOS 系统 zoom，滑块只改变手指边缘滑动时喂给它的参数。关闭时使用默认值：1.00×、30%、靠边 5pt、界面不超出屏幕、深拉 30%、甩动 36pt / 1.29×/s、暂停 0.12s、跟手 1.00×、多任务卡片左边距 42pt / 露边 30pt / 宽 70%、边缘触发距离 16pt。"
           }
         }
       }
@@ -30266,6 +30266,78 @@
           "stringUnit": {
             "state": "translated",
             "value": "跟手位移比"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.switcherLeftMargin": {
+      "comment": "Settings > Appearance: slider for the multitasking stack's settled card left margin, named on a 402-point phone.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multitasking Card Left Margin"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多任务卡片左边距"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.switcherPeekWidth": {
+      "comment": "Settings > Appearance: slider for how far the card behind the settled multitasking card peeks out.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multitasking Card Peek"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多任务卡片露边"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.switcherCardShare": {
+      "comment": "Settings > Appearance: slider for the multitasking card's width as a share of the screen's.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multitasking Card Width"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多任务卡片宽度"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.edgeTriggerDistance": {
+      "comment": "Settings > Appearance: slider for how far in from a desktop edge a paused swipe must travel before multitasking arms.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edge Trigger Distance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "边缘触发距离"
           }
         }
       }

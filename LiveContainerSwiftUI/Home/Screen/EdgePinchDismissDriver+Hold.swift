@@ -41,6 +41,12 @@ extension EdgePinchDismissDriver {
             // disarmed by the lift itself.
             if travel < 10 {
                 holdArmed = false
+                // Pulled back to the rim after the haptic: the
+                // pause is taken back, so a later haul across
+                // in this same touch is the hand meaning home,
+                // never re-read as a distance commit to the
+                // cards.
+                pauseTakenBackThisTouch = true
                 // The pause claimed neither blur nor bar, so
                 // taking it back switches nothing visible:
                 // the blur is the cover's and the gesture's
@@ -275,6 +281,15 @@ extension EdgePinchDismissDriver {
     /// the release then runs whole as the ordinary one, commit
     /// line and all, so a refusal costs the hand nothing.
     func commitHoldOnRelease(source: String) -> Bool {
+        guard holdArmed else { return false }
+        return commitSwitcherOnRelease(source: source)
+    }
+
+    /// The switcher commit itself, shared by the pause's
+    /// release and the distance commit in the ordinary
+    /// release: `armedScale`/`armedEdge` already name where
+    /// the hand held the picture, whichever door read them.
+    func commitSwitcherOnRelease(source: String) -> Bool {
         // Our own armed flag alone, never the recognizer's state
         // or `hasBegun` besides. That gate was the bug the device
         // reported (pause felt in the hand, release straight back
@@ -290,7 +305,7 @@ extension EdgePinchDismissDriver {
         // again when the pause armed; nothing at release may
         // re-ask it. The state is logged, so one device log proves
         // which shape the release arrived in.
-        guard holdArmed, !holdConsumed, onHold != nil else { return false }
+        guard !holdConsumed, onHold != nil else { return false }
         holdArmed = false
         // The edge the pause armed on, never `startEdge` read
         // back here: the reset fallback commits a runloop after

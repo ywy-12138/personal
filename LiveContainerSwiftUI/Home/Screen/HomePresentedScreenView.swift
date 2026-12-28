@@ -99,8 +99,21 @@ struct HomePresentedScreenView: View {
             }
             let model = model
             let screen = screen
-            cardSession?.closeCover = { [weak model] in
-                guard let model else { return }
+            let session = cardSession
+            session?.noteCurrent()
+            cardSession?.closeCover = { [weak model, weak session] in
+                // Only the session now standing may close the
+                // screen: a previous session's settle poll
+                // landing after a card tap already stood a
+                // fresh presentation of this same screen used
+                // to nil the state here, and the cover
+                // modifier's change then dismissed that fresh
+                // screen whole -- card tapped, screen shown,
+                // desktop. Identity, not the id alone.
+                guard let model, let session, session.isCurrent else {
+                    LC37ALog.log("closeCover ignored: stale session id=\(screen.id)")
+                    return
+                }
                 // Only this screen, and only while it still stands:
                 // a teardown landing after the person already left
                 // must not close whatever opened next.
@@ -243,6 +256,19 @@ final class HomeBuiltInCardSession {
             return nil
         }
     }
+
+    /// The session now standing for each built-in id, weak:
+    /// a fresh presentation's session replaces the previous
+    /// one's here at its appearance, which is what makes a
+    /// late poll from the old session recognisably stale
+    /// (`closeCover` above).
+    private static var currentByID: [String: WeakSession] = [:]
+    private final class WeakSession {
+        weak var session: HomeBuiltInCardSession?
+        init(_ session: HomeBuiltInCardSession) { self.session = session }
+    }
+    var isCurrent: Bool { Self.currentByID[id]?.session === self }
+    func noteCurrent() { Self.currentByID[id] = WeakSession(self) }
 
     /// Who was presented and where, from the zoom host each time it
     /// attaches. Weak, both: the cover's life is SwiftUI's.

@@ -217,6 +217,11 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         /// the same tuning the in-app edge driver reads where
         /// its touch lands, so both doors dwell alike.
         var dwellDuration = HomeZoomAnimationSettings.defaults.holdDuration
+        /// How far in this hand must travel before the pause
+        /// arms, read with the dwell where the pan begins
+        /// from the same tuning (Adjust System Animation's
+        /// edge trigger distance; 16 points by default).
+        var edgeTriggerDistance = HomeZoomAnimationSettings.defaults.edgeTriggerDistance
         /// This finger already asked — the cards are up, refused,
         /// or answered with two taps — and is not asked again
         /// under the same hand.
@@ -370,7 +375,9 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             case .began:
                 guard activePan == nil || activePan === gesture else { return }
                 activePan = gesture
-                dwellDuration = HomeZoomAnimationSettings.tuning.holdDuration
+                let tuning = HomeZoomAnimationSettings.tuning
+                dwellDuration = tuning.holdDuration
+                edgeTriggerDistance = tuning.edgeTriggerDistance
                 firedThisTouch = false
                 holdArmed = false
                 peekUp = false
@@ -399,10 +406,13 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 let releaseTravel = gesture.isLeft
                     ? gesture.translation(in: window).x
                     : -gesture.translation(in: window).x
-                let releaseVelocity = gesture.isLeft
-                    ? gesture.velocity(in: window).x
-                    : -gesture.velocity(in: window).x
-                if peekUp, armed || releaseTravel >= 90 || releaseVelocity >= 650 {
+                // Distance alone commits, as on the cover's
+                // door: past 90 the cards commit at whatever
+                // speed the hand let go; short of it they
+                // retreat, however fast the swipe was. A pause
+                // still armed commits from wherever it armed,
+                // as before.
+                if peekUp, armed || releaseTravel >= 90 {
                     // The cards the finger was already holding a
                     // little way in, carried from there to the
                     // centre — no second entrance.
@@ -420,7 +430,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 } else if peekUp {
                     peekUp = false
                     HomeAppSwitcher.cancelPeek()
-                } else if armed, isEligible, HomeAppSwitcher.hasRunningCards {
+                } else if armed || releaseTravel >= 90, isEligible, HomeAppSwitcher.hasRunningCards {
                     let shown = HomeAppSwitcher.show()
                     if !shown {
                         HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
@@ -498,18 +508,22 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             let point = gesture.location(in: window)
             // A little way in is enough (the user asked for a
             // short pull and a pause, not a haul well across):
-            // 16 points arms, 8 disarms. A fast page swipe is
+            // the tuning's trigger distance arms (16 points
+            // by default), half of it — never over the old 8 —
+            // disarms, so a shorter trigger never arms and
+            // disarms on the same line. A fast page swipe is
             // never stolen — it either keeps travelling (every
             // 12 points re-anchors and re-times the dwell) or
             // lifts well inside the dwell, which cancels
             // it whole; only a hand that actually stopped fires.
-            let armingTravel: CGFloat = 16
+            let armingTravel = edgeTriggerDistance
+            let disarmingTravel = min(8, armingTravel / 2)
             if holdArmed {
                 // Armed and still down: the desktop stands still
                 // however far the hand travels, and only pulling
                 // back to the rim (or far up or down the glass)
                 // takes the pause back.
-                if travel < 8 || abs(translation.y) > 120 {
+                if travel < disarmingTravel || abs(translation.y) > 120 {
                     holdArmed = false
                     // The pause taken back takes its cards back
                     // with it: they showed for the haptic, and
@@ -521,7 +535,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 }
                 return
             }
-            if travel < 8 || abs(translation.y) > 120 {
+            if travel < disarmingTravel || abs(translation.y) > 120 {
                 cancelDwell()
                 return
             }

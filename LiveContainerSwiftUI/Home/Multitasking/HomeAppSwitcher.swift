@@ -289,6 +289,7 @@ enum HomeAppSwitcher {
         // presenter's main-actor fact is assumed, not hopped.
         let presenterStanding = MainActor.assumeIsolated {
             HomeCardScreenPresenter.isStanding(id: id)
+                || HomeCardScreenPresenter.isPending(id: id)
         }
         LC35CDebugLog.log("noteBuiltInOffScreen id=\(id) wasOnScreen=\(builtInOnScreen.contains(id)) waiters=\(builtInOpenWaiters[id]?.count ?? 0) presenterStanding=\(presenterStanding)")
         // A disappearance said while the card presenter's

@@ -26,7 +26,15 @@
 //  rubber-banded ends, a spring snap on release, and only the
 //  centred card's title showing. Cards are 0.70 of the screen's
 //  width at the screen's own shape — iOS's size, after a first
-//  version at 0.78 side by side read too big on device.
+//  version at 0.78 side by side read too big on device — and
+//  the stack stands where iOS stands it, not centred: the
+//  settled card's left margin 42 points on a 402-point phone
+//  (centred, it was 60), the card behind peeking out by a
+//  30-point offset, back cards a touch smaller and dimmer
+//  the further back they stand. Margin, peeking and card
+//  size are the Adjust System Animation sliders' to move
+//  (`HomeZoomAnimationSettings`), read once as the cards
+//  are raised.
 //
 //  Pure UIKit in a window of its own, one level over the desktop and never
 //  made key: the windows themselves live in the host over the SwiftUI
@@ -216,11 +224,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     }
 
     /// Where the cards stand on this screen: one shape for all of
-    /// them, the screen's own at 0.70 of its width (iOS's card;
-    /// 0.78 read too big on device), shortened whole rather than
-    /// squashed when the height will not hold it (a phone on its
-    /// side). Every card's frame is this one, centred; the stack
-    /// is transforms alone.
+    /// them, the screen's own at the tuning's share of its
+    /// width (0.70, iOS's card; 0.78 read too big on device),
+    /// shortened whole rather than squashed when the height
+    /// will not hold it (a phone on its side). Every card's
+    /// frame is this one, stood at the stack's anchor (see
+    /// `positionCards`); the stack is transforms alone.
     struct Metrics {
         var pictureSize: CGSize
         var cardHeight: CGFloat
@@ -289,6 +298,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// its ends once it lets go.
     var drag: CGFloat = 0
     var dragAtPanStart: CGFloat = 0
+    /// The stack's numbers from Adjust System Animation,
+    /// read once as the cards are raised — never per frame,
+    /// and a slider moved under standing cards waits for
+    /// the next raising, as the edge driver's do.
+    let tuning = HomeZoomAnimationSettings.tuning
     /// A card is growing into its app: no second tap, drag or
     /// ground tap may answer meanwhile.
     var isOpeningCard = false
@@ -1441,41 +1455,49 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         CGFloat(pow(1.8, Double(t) / 20))
     }
 
-    /// Card `index`'s offset from centre at this drag, in card
-    /// units first: 0 centred, negative behind, positive
-    /// leaving to the right. Behind the centre it is the demo's
-    /// exponential whole, refitted to a 402-point phone and read
-    /// in its own 50-point step whatever the finger's step is —
-    /// at rest the centred card exactly on the screen's centre
-    /// (its frame is already centred; this offset is 0 there),
-    /// the one behind peeking out some 60 points to its left,
-    /// the rest crowded to a rim. The demo's own constant put
-    /// the centred card 10.1 points right of centre — a single
-    /// card no less — so the curve is read from its value at
-    /// the centre instead: every card, at every drag, stands
-    /// that same 10.1 points left of where it stood, the
-    /// stack's shape, spacing and finger travel untouched,
-    /// only its middle now the screen's. Leaving, the
-    /// exponential is what threw the card off the finger, so
-    /// there the card travels with the finger one to one at
-    /// the centre plus a gentle square that lands it, one
-    /// card on, 275 points right of the centred card, reached
+    /// Card `index`'s offset from the stack's anchor at this
+    /// drag, in card units first: 0 settled at the anchor,
+    /// negative behind, positive leaving to the right. The
+    /// anchor is not the screen's centre (see
+    /// `positionCards`): iOS stands its stack left of centre,
+    /// the settled card's left margin narrower than a centred
+    /// card's and the card behind peeking out of it. Behind
+    /// the anchor it is the demo's exponential whole, refitted
+    /// to a 402-point phone and read in its own 50-point step
+    /// whatever the finger's step is, then scaled whole so
+    /// the card one behind stands the tuning's peeking offset
+    /// from the settled card — 30 points by default, where
+    /// the unscaled curve put it 63 back and the settled
+    /// card's whole 60-point margin was peeking strip. The
+    /// rest crowd to a rim behind it, each strip narrower
+    /// than the one in front, as iOS stacks them. Leaving,
+    /// the exponential is what threw the card off the finger,
+    /// so there the card travels with the finger one to one
+    /// at the anchor plus a gentle square that lands it, one
+    /// card on, 275 points right of the settled card, reached
     /// at under two and a half times the finger at the very
     /// end instead of ten. Coming back from the right rides
     /// the same line in reverse, so it settles onto the
     /// finger instead of arriving ahead of it.
-    static func stackOffset(index: Int, drag: CGFloat) -> CGFloat {
-        let place = drag / dragPerCard - CGFloat(index)
+    func stackOffset(index: Int, drag: CGFloat) -> CGFloat {
+        let place = drag / Self.dragPerCard - CGFloat(index)
         if place <= 0 {
-            return curveX(150 + place * 50) - curveX(150)
+            // The unscaled curve's one-behind offset, the
+            // scale's denominator: curveX(100) - curveX(150).
+            let peekScale = tuning.switcherPeekWidth / 63.24
+            return (Self.curveX(150 + place * 50) - Self.curveX(150)) * peekScale
         }
-        return dragPerCard * place + 115 * place * place
+        return Self.dragPerCard * place + 115 * place * place
     }
 
-    /// In front at full size, a touch smaller the further behind,
-    /// never below 0.94.
-    static func stackScale(offset: CGFloat) -> CGFloat {
-        offset > 0 ? 1 : max(0.94, 1 - abs(offset) / 2000)
+    /// In front at full size, a touch smaller the further
+    /// behind — three hundredths a card back, never below
+    /// 0.94 — read off how far behind the anchor the card
+    /// stands in card units, not off its points of offset:
+    /// the peeking offset is the tuning's to narrow, and the
+    /// scale gradient must not narrow with it.
+    static func stackScale(behind: CGFloat) -> CGFloat {
+        max(0.94, 1 - 0.03 * max(behind, 0))
     }
 
     var maxDrag: CGFloat {
@@ -1506,10 +1528,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// cross-fading through nothing halfway between two cards, as
     /// iOS keeps one name over the stack.
     func applyStack(to card: HomeAppSwitcherCard, index: Int) {
-        let offset = Self.stackOffset(index: index, drag: drag)
+        let offset = stackOffset(index: index, drag: drag)
         let limit = view.bounds.width + (metrics?.pictureSize.width ?? 0)
         card.stackOffsetX = min(max(offset, -limit), limit)
-        card.stackScale = Self.stackScale(offset: offset)
+        card.stackScale = Self.stackScale(
+            behind: CGFloat(index) - drag / Self.dragPerCard)
         card.applyCardTransform()
         let fromCentre = abs(drag - CGFloat(index) * Self.dragPerCard)
         // The name cross-fades as it always has; the icon never
@@ -1520,11 +1543,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         let behind = max(0, CGFloat(index) - drag / Self.dragPerCard)
         card.setHeaderAlpha(max(0, 1 - fromCentre / (Self.dragPerCard / 2)),
                             icon: max(0.35, 1 - 0.30 * behind))
-        // The card itself softens leftwards too, well less than
-        // its icon: 0.88 a card back, 0.76 two, never under 0.72
-        // against the icon's 0.35. Picture and shadow only, so
-        // the icon and name keep exactly the alphas above.
-        card.setBodyAlpha(max(0.72, 1 - 0.12 * behind))
+        // The card itself dims leftwards too, a black share
+        // over the picture as iOS dims its back cards: 0.16 a
+        // card back, 0.32 two, never over 0.38. The picture
+        // stays opaque and the shadow constant, so the icon
+        // and name keep exactly the alphas above.
+        card.setBodyDim(min(0.38, 0.16 * behind))
     }
 
     func layoutStack() {
@@ -2113,7 +2137,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // for a card swiped up to have somewhere to go.
         let available = max(size.height - safe.top - safe.bottom - header - 56, 120)
         let aspect = size.width / size.height
-        let width = min((size.width * 0.70).rounded(), available * aspect)
+        let width = min((size.width * tuning.switcherCardShare).rounded(), available * aspect)
         let picture = CGSize(width: width, height: (width / aspect).rounded())
         let cardHeight = header + picture.height
         return Metrics(pictureSize: picture, cardHeight: cardHeight,
@@ -2123,11 +2147,24 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                                 - (HomeAppSwitcherCard.headerHeight - 1)))
     }
 
-    /// Every card the same centred frame; the stack is transforms.
+    /// Every card the same frame at the stack's anchor; the
+    /// stack is transforms. The anchor is iOS's, not the
+    /// screen's centre: the settled card's left margin is
+    /// the tuning's 42 points on a 402-point phone, where a
+    /// centred card's was 60 and the whole of it peeking
+    /// strip. The margin is named on that phone and scaled
+    /// by the card's own width, so another screen — or a
+    /// card the height shortened, a phone on its side —
+    /// keeps the proportions and never stands the card off
+    /// either edge: the anchor is clamped inside the room
+    /// the card leaves.
     func positionCards() {
         guard let metrics else { return }
-        let frame = CGRect(x: (view.bounds.width - metrics.pictureSize.width) / 2,
-                           y: metrics.top, width: metrics.pictureSize.width,
+        let cardWidth = metrics.pictureSize.width
+        let margin = tuning.switcherLeftMargin * cardWidth / 281
+        let room = max(view.bounds.width - cardWidth, 0)
+        let frame = CGRect(x: min(max(margin, 0), room),
+                           y: metrics.top, width: cardWidth,
                            height: metrics.cardHeight)
         for card in cards { card.frame = frame }
         for card in departing { card.frame = frame }
@@ -2500,12 +2537,21 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // travels to nothing, eased in so nearly all of the
         // squaring happens in the last stretch, where the
         // picture is already the screen's shape.
-        let cardRadius = min(max(start.width * (42 / 281), 16), 48)
+        let cardRadius = HomeAppSwitcherCard.cardCornerRadius(pictureWidth: start.width)
         overlay.layer.cornerRadius = cardRadius / max(scale, 0.1)
         overlay.transform = CGAffineTransform(scaleX: scale, y: start.height / view.bounds.height)
             .concatenating(CGAffineTransform(translationX: start.midX - view.bounds.midX,
                                              y: start.midY - view.bounds.midY))
-        overlay.alpha = card.pictureAlpha
+        // The card's dim, carried over its copy and let go
+        // on the growth's clock below: a card tapped from
+        // behind starts exactly as dark as it stood, the
+        // picture itself opaque whole as the card's was.
+        let growthDim = UIView(frame: overlay.bounds)
+        growthDim.backgroundColor = .black
+        growthDim.alpha = card.bodyDim
+        growthDim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        growthDim.isUserInteractionEnabled = false
+        overlay.addSubview(growthDim)
         // The card's shadow, carried with the picture rather
         // than dropped at the tap: the same shape, transform
         // and constant parameters (radius and offset divided
@@ -2523,7 +2569,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         growthShadow.layer.shadowRadius = 18 / max(scale, 0.1)
         growthShadow.layer.shadowOffset = CGSize(width: 0, height: 8 / max(scale, 0.1))
         growthShadow.transform = overlay.transform
-        growthShadow.alpha = card.pictureAlpha
         view.addSubview(growthShadow)
         view.addSubview(overlay)
         // The picture alone steps aside for its copy, never
@@ -2594,9 +2639,8 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                        usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
                        options: [.beginFromCurrentState]) {
             overlay.transform = .identity
-            overlay.alpha = 1
+            growthDim.alpha = 0
             growthShadow.transform = .identity
-            growthShadow.alpha = 1
             for other in self.cards where other !== card {
                 other.applyCardTransform()
             }

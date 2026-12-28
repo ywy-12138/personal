@@ -459,6 +459,13 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// itself, picture growing and stack spreading under a
     /// finger still down, is what the device refused.)
     var holdArmed = false
+    /// This hand armed the pause and then plainly took it
+    /// back (pulled to the rim, or carried on past it meaning
+    /// home -- `holdTakenBackBySwipe`): the one release the
+    /// distance commit below must not re-read as the cards.
+    /// A hand that never paused, or let go still armed, is
+    /// judged by distance alone. Reset where the touch lands.
+    var pauseTakenBackThisTouch = false
     /// The scale the hand last held while armed, kept apart from
     /// `currentScale`: UIKit may move this recognizer's state on
     /// (ended, failed, reset under the finger) and `reset` puts
@@ -705,6 +712,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         currentTranslation = .zero
         cancelDwell()
         holdArmed = false
+        pauseTakenBackThisTouch = false
         // Either edge, and the levels come free from who claimed
         // this touch. A guest's left strip only claims at level 1
         // (its gate, and the window hiding it when the guest can
@@ -1095,6 +1103,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 } else if holdTakenBackBySwipe(edge: edge, point: point,
                                                timestamp: touch.timestamp,
                                                travel: travel) {
+                    pauseTakenBackThisTouch = true
                     // Home, through the ordinary release below,
                     // whole — its close is guaranteed by the gate
                     // that just read its own line. The warmed
@@ -1187,9 +1196,47 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // up to a quarter second while the system watched a
                 // parked recognizer, and fast swipes sprang back.
                 let deep = travel >= width * zoomTuning.deepCloseShare
+                // Distance alone commits to the switcher, where
+                // a switcher door stands for this cover (a
+                // maximized guest, Settings/Sources): past the
+                // deep line the cards rise through the pause's
+                // own door, at whatever speed the hand let go,
+                // and the system zoom is cancelled at rest
+                // under them -- it is never handed an ended it
+                // could judge a rebound from scale or velocity.
+                // Short of the line the release springs back,
+                // however fast it was travelling: velocity no
+                // longer commits anything on this door. The two
+                // exceptions keep their old reading whole: a
+                // pause plainly taken back meaning home (above),
+                // and a cover with no switcher door (an app's
+                // settings, an iPad), whose deep/flick line
+                // still closes home exactly as before. A
+                // switcher that refuses falls through to that
+                // same close, so a refusal costs the hand
+                // nothing.
+                let switcherDoor = holdEnabled
+                if switcherDoor, deep, !pauseTakenBackThisTouch {
+                    armedScale = currentScale
+                    armedEdge = edge
+                    onHoldArmedMoved?(currentScale, heldRect())
+                    LC37ALog.log("distance commit label=\(diagnosticLabel) travel=\(Int(travel)) line=\(Int(width * zoomTuning.deepCloseShare)) v=\(currentVelocity) scale=\(currentScale)")
+                    if commitSwitcherOnRelease(source: "distance") {
+                        hasBegun = false
+                        diagFlush("distance-commit")
+                        clearTracking()
+                        releaseSystemPinchIfNeeded()
+                        return
+                    }
+                    LC37ALog.log("distance commit refused label=\(diagnosticLabel); ordinary close runs")
+                }
+                let flick = travel >= zoomTuning.flickTravelPoints
+                    && decisionVelocity(currentVelocity) <= -zoomTuning.flickVelocity
                 let committed = deep
-                    || (travel >= zoomTuning.flickTravelPoints
-                        && decisionVelocity(currentVelocity) <= -zoomTuning.flickVelocity)
+                    || (flick && (!switcherDoor || pauseTakenBackThisTouch))
+                if switcherDoor, !deep, flick, !pauseTakenBackThisTouch {
+                    LC37ALog.log("below distance line label=\(diagnosticLabel) travel=\(Int(travel)) line=\(Int(width * zoomTuning.deepCloseShare)) v=\(currentVelocity); spring-back, velocity ignored")
+                }
                 if committed {
                     outcome = deep ? .deepClose : .flickClose
                     // Home for good: the blurred desktop clears

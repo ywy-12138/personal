@@ -107,6 +107,38 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     static let headerHeight: CGFloat = 30
     static let headerGap: CGFloat = 10
 
+    /// The display's corner radius as iOS gives it, read
+    /// once the way `HomeMetrics` reads it for the dock, or
+    /// nil where it doesn't.
+    private static let displayCornerRadius: CGFloat? = {
+        let screen = UIScreen.main
+        let key = "_displayCornerRadius"
+        guard screen.responds(to: NSSelectorFromString(key)) else {
+            return nil
+        }
+        return (screen.value(forKey: key) as? NSNumber).map { CGFloat($0.doubleValue) }
+    }()
+
+    /// A card picture's corner radius, concentric with the
+    /// screen: the display radius scaled by the picture's
+    /// share of the screen's short side, so the card is the
+    /// screen shrunk whole, corners and all. Where iOS
+    /// won't say, the old measured proportion stands (42 on
+    /// a 281-point card). Clamped to what a card that size
+    /// can carry either way. The grown picture reads this
+    /// same number, so card and growth never round apart.
+    static func cardCornerRadius(pictureWidth: CGFloat) -> CGFloat {
+        let screen = UIScreen.main.bounds.size
+        let shortSide = min(screen.width, screen.height)
+        let radius: CGFloat
+        if let displayCornerRadius, displayCornerRadius > 0, shortSide > 0 {
+            radius = displayCornerRadius * pictureWidth / shortSide
+        } else {
+            radius = pictureWidth * (42 / 281)
+        }
+        return min(max(radius, 16), 48)
+    }
+
     /// A guest card's app and window, both nil on a built-in's;
     /// a built-in card's id, nil on a guest's. Exactly one side
     /// stands, set once from the entry's kind.
@@ -159,35 +191,39 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         nameLabel.alpha = alpha
     }
 
-    /// The picture and its shadow softened by the stack
-    /// together, the header untouched: the icon's own fade is
-    /// the stack's number exactly, never multiplied by this
-    /// one. The shadow is the one the cards always had --
-    /// black, 0.35, radius 18, eight points down -- and it is
-    /// constant: stood whole in the entrance's first frame,
-    /// never withheld, never faded in inside a spring or
-    /// after landing, its opacity and radius never animated
-    /// on their own. Those fades were the ring spreading
-    /// round the app (a gaussian's visible edge walks outward
-    /// as its opacity rises); a constant shadow only ever
+    /// The picture dimmed by the stack, the further behind
+    /// the darker, as iOS dims its back cards: a black share
+    /// over the picture alone, never the picture's own alpha
+    /// (a translucent card lets the blurred ground through
+    /// and reads washed out, not dimmed) and never the
+    /// shadow's, which stands constant as it always has --
+    /// stood whole in the entrance's first frame, never
+    /// withheld, never faded in inside a spring or after
+    /// landing, its opacity and radius never animated on
+    /// their own. Those fades were the ring spreading round
+    /// the app (a gaussian's visible edge walks outward as
+    /// its opacity rises); a constant shadow only ever
     /// travels and scales with the card's own transform, as
     /// iOS's does, and at the takeover it continues the soft
     /// halo the system already had round the held screen
-    /// instead of that halo vanishing in one frame. The one
-    /// alpha it shares is the body's own, which the entrance
-    /// never moves (every card is stood at its settled share
-    /// before it travels) and a drag moves only with the card
-    /// itself, picture and shadow as one body.
-    func setBodyAlpha(_ alpha: CGFloat) {
-        pictureView.alpha = alpha
-        shadowView.alpha = alpha
+    /// instead of that halo vanishing in one frame. The dim
+    /// is stood at its settled share before the card travels
+    /// and a drag moves it only with the card itself; the
+    /// header is untouched, the icon's own fade the stack's
+    /// number exactly, never multiplied by this one. The
+    /// bright edge rides over the dim, softened by it, so a
+    /// back card keeps its rim without glowing through.
+    func setBodyDim(_ dim: CGFloat) {
+        bodyDim = min(max(dim, 0), 0.6)
+        dimView.alpha = bodyDim
+        edgeView.alpha = 1 - bodyDim * 0.6
     }
 
-    /// How much of the picture the stack is showing -- whole at
-    /// the centre, softened behind it -- so a picture grown
-    /// from a card behind starts exactly as bright as the card
-    /// stood instead of stepping up to opaque at the tap.
-    var pictureAlpha: CGFloat { pictureView.alpha }
+    /// How dark the stack has this card, so a picture grown
+    /// from a card behind starts exactly as dark as the card
+    /// stood and brightens on the growth's own clock instead
+    /// of stepping up to whole at the tap.
+    private(set) var bodyDim: CGFloat = 0
 
     /// The icon the card already holds, for the still to
     /// fade back into the desktop slot the zoom emptied.
@@ -249,6 +285,12 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// the picture is clipped to its corners, and a clipped
     /// layer casts nothing.
     let shadowView = UIView()
+    /// The black share that dims a back card, over the
+    /// picture and under its bright edge.
+    let dimView = UIView()
+    /// The card's thin bright rim, iOS's glass edge on the
+    /// picture's own corners.
+    let edgeView = UIView()
     /// What stands in the picture's place when the window was never
     /// pictured: the app's icon, large, in the middle of the card.
     let standingIcon = UIImageView()
@@ -318,6 +360,15 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         pictureView.backgroundColor = UIColor(white: 0.13, alpha: 1)
         pictureView.clipsToBounds = true
 
+        dimView.backgroundColor = .black
+        dimView.alpha = 0
+        dimView.isUserInteractionEnabled = false
+        edgeView.backgroundColor = .clear
+        edgeView.layer.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
+        edgeView.layer.borderWidth = 1 / max(UIScreen.main.scale, 1)
+        edgeView.layer.cornerCurve = .continuous
+        edgeView.isUserInteractionEnabled = false
+
         standingIcon.image = icon
         standingIcon.backgroundColor = icon == nil ? UIColor.white.withAlphaComponent(0.22) : .clear
         standingIcon.contentMode = .scaleAspectFill
@@ -381,6 +432,11 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             standingIcon.isHidden = true
         }
 
+        // Over the picture whole, dim under edge, whichever
+        // picture arrived above.
+        pictureView.addSubview(dimView)
+        pictureView.addSubview(edgeView)
+
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         addGestureRecognizer(tap)
         swipeGesture.addTarget(self, action: #selector(swiped(_:)))
@@ -409,11 +465,12 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
                                  height: Self.headerHeight)
         let picture = CGRect(x: 0, y: Self.headerHeight + Self.headerGap, width: bounds.width,
                              height: max(bounds.height - Self.headerHeight - Self.headerGap, 0))
-        // iOS's card corners: 42 continuous on a 402-point phone
-        // (a 281-point card), scaled by the card's own width so
-        // another screen rounds in proportion, never past what a
-        // card that size can carry.
-        let radius = min(max(picture.width * (42 / 281), 16), 48)
+        // iOS's card corners, concentric with the screen's:
+        // the display's own corner radius scaled by the
+        // card's share of the screen, so a 0.70 card on a
+        // 55-point-corner phone rounds at 38.5 continuous,
+        // never past what a card that size can carry.
+        let radius = Self.cardCornerRadius(pictureWidth: picture.width)
         // Exactly the picture's shape and corners, its path
         // restated with them: a shadow of any other shape is a
         // rim standing out from the card, and a path left at an
@@ -426,6 +483,9 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         pictureView.frame = picture
         pictureView.layer.cornerRadius = radius
         pictureView.layer.cornerCurve = .continuous
+        dimView.frame = pictureView.bounds
+        edgeView.frame = pictureView.bounds
+        edgeView.layer.cornerRadius = radius
 
         let standing = min(picture.width * 0.26, 96)
         standingIcon.frame = CGRect(x: (picture.width - standing) / 2, y: (picture.height - standing) / 2,

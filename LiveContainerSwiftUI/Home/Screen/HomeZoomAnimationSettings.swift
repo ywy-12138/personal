@@ -17,8 +17,12 @@ enum LCEdgeSide { case left, right }
 /// shrinks per screen-width of travel, how small it may get, how
 /// far from the rim a deep pull parks it, where the release
 /// commits home (deep, or a flick's travel and speed), how long
-/// the multitasking pause dwells, and how far the picture moves
-/// per point of finger. Off, the proven values stand exactly
+/// the multitasking pause dwells, how far the picture moves
+/// per point of finger, where the multitasking stack stands
+/// (its settled card's left margin and size, and how much of
+/// the card behind peeks out), and how far in from a desktop
+/// edge a pause must travel before it arms. Off, the proven
+/// values stand exactly
 /// as they did before the sliders existed,
 /// the rim margin a share of the width and all. Read once where a
 /// touch lands, never per frame.
@@ -33,6 +37,10 @@ enum HomeZoomAnimationSettings {
     static let flickVelocityKey = "LCZoomAnimationFlickVelocity"
     static let holdDurationKey = "LCZoomAnimationHoldDuration"
     static let followRatioKey = "LCZoomAnimationFollowRatio"
+    static let switcherLeftMarginKey = "LCZoomAnimationSwitcherLeftMargin"
+    static let switcherPeekWidthKey = "LCZoomAnimationSwitcherPeekWidth"
+    static let switcherCardShareKey = "LCZoomAnimationSwitcherCardShare"
+    static let edgeTriggerDistanceKey = "LCZoomAnimationEdgeTriggerDistance"
     static let defaultsVersionKey = "LCZoomAnimationDefaultsVersion"
 
     static let defaultShrinkPerWidth: CGFloat = 1.0
@@ -58,6 +66,21 @@ enum HomeZoomAnimationSettings {
     static let flickVelocityRange: ClosedRange<CGFloat> = 0.50...2.50
     static let holdDurationRange: ClosedRange<CGFloat> = 0.05...0.50
     static let followRatioRange: ClosedRange<CGFloat> = 0.50...1.50
+    /// The multitasking stack as iOS stands it, not centred:
+    /// the settled card's left margin is 42 points on a
+    /// 402-point phone (the centred card's was 60), the card
+    /// behind peeks out by a 30-point offset (its visible
+    /// strip a little less, the stack's scale taken off), and
+    /// the card is 0.70 of the screen's width. The desktop
+    /// edge pause arms 16 points in, as it always has.
+    static let defaultSwitcherLeftMargin: CGFloat = 42
+    static let defaultSwitcherPeekWidth: CGFloat = 30
+    static let defaultSwitcherCardShare: CGFloat = 0.70
+    static let defaultEdgeTriggerDistance: CGFloat = 16
+    static let switcherLeftMarginRange: ClosedRange<CGFloat> = 20...72
+    static let switcherPeekWidthRange: ClosedRange<CGFloat> = 16...64
+    static let switcherCardShareRange: ClosedRange<CGFloat> = 0.62...0.78
+    static let edgeTriggerDistanceRange: ClosedRange<CGFloat> = 8...40
 
     struct Tuning {
         var shrinkPerWidth: CGFloat
@@ -78,6 +101,21 @@ enum HomeZoomAnimationSettings {
         /// Picture travel per point of finger travel, fitted
         /// to the room on the glass after it is applied.
         var followRatio: CGFloat
+        /// The settled multitasking card's left margin, named
+        /// on a 402-point phone and scaled by the card's own
+        /// width where it is read, so another screen keeps
+        /// the same proportions rather than the same points.
+        var switcherLeftMargin: CGFloat
+        /// How far behind the settled card the next card's
+        /// centre stands, the peeking offset the stack's
+        /// curve is scaled to.
+        var switcherPeekWidth: CGFloat
+        /// The multitasking card's width as a share of the
+        /// screen's.
+        var switcherCardShare: CGFloat
+        /// How far in from a desktop edge a stopped hand must
+        /// have travelled before the multitasking pause arms.
+        var edgeTriggerDistance: CGFloat
 
         func margin(width: CGFloat) -> CGFloat {
             marginPoints
@@ -92,7 +130,11 @@ enum HomeZoomAnimationSettings {
                                  flickTravelPoints: defaultFlickTravelPoints,
                                  flickVelocity: defaultFlickVelocity,
                                  holdDuration: TimeInterval(defaultHoldDuration),
-                                 followRatio: defaultFollowRatio)
+                                 followRatio: defaultFollowRatio,
+                                 switcherLeftMargin: defaultSwitcherLeftMargin,
+                                 switcherPeekWidth: defaultSwitcherPeekWidth,
+                                 switcherCardShare: defaultSwitcherCardShare,
+                                 edgeTriggerDistance: defaultEdgeTriggerDistance)
 
     /// The defaults changed once (1.40/22%/edge share to
     /// 1.00/30%/5pt): values stored under the old defaults
@@ -127,6 +169,10 @@ enum HomeZoomAnimationSettings {
             flickTravelPoints: value(flickTravelKey, defaultFlickTravelPoints, flickTravelRange),
             flickVelocity: value(flickVelocityKey, defaultFlickVelocity, flickVelocityRange),
             holdDuration: TimeInterval(value(holdDurationKey, defaultHoldDuration, holdDurationRange)),
-            followRatio: value(followRatioKey, defaultFollowRatio, followRatioRange))
+            followRatio: value(followRatioKey, defaultFollowRatio, followRatioRange),
+            switcherLeftMargin: value(switcherLeftMarginKey, defaultSwitcherLeftMargin, switcherLeftMarginRange),
+            switcherPeekWidth: value(switcherPeekWidthKey, defaultSwitcherPeekWidth, switcherPeekWidthRange),
+            switcherCardShare: value(switcherCardShareKey, defaultSwitcherCardShare, switcherCardShareRange),
+            edgeTriggerDistance: value(edgeTriggerDistanceKey, defaultEdgeTriggerDistance, edgeTriggerDistanceRange))
     }
 }

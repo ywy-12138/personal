@@ -44,6 +44,22 @@ final class LCEdgeFlashLog: NSObject {
     }
 }
 
+/// A-group diagnostics (maximized pause / distance commit /
+/// built-in card open): the ONE switch and prefix for this
+/// round. Every `[LC37A]` line in the tree is asked for
+/// through here (the ObjC hold in
+/// DecoratedAppSceneViewController+Zoom.m included), so
+/// cleaning up is: flip `enabled` off, or delete this class
+/// and grep the prefix.
+@objc(LC37ALog)
+final class LC37ALog: NSObject {
+    @objc static let enabled = true
+    @objc static func log(_ message: String) {
+        guard enabled else { return }
+        LCNavLog("[LC37A] %@", message)
+    }
+}
+
 /// The app whose desktop icon a system zoom presentation is currently
 /// standing in for, or nil. The zoom's source is a transparent stand-in
 /// at the icon's frame (the real icon is SwiftUI's and cannot be handed
@@ -577,6 +593,13 @@ final class LCZoomSnapshotViewController: UIViewController {
         // this returns): the pause becomes the background hold,
         // so the spring-back's activation cannot replay the
         // guest under the forming card.
+        // Maximized commit (pause or distance, the one door):
+        // the card above is a still copy, and the guest now
+        // goes truly background under it -- video and sound
+        // stop, as iOS leaves an app in the switcher. A small
+        // window never reaches this cover, so nothing here
+        // can pause one.
+        LC37ALog.log("maximized switcher commit: still card up, guest to background hold")
         decorated.lc_holdGuestBackgroundForSwitcher()
         HomeAppSwitcher.quarantineCover(coverAncestor.viewIfLoaded)
         LCNavLog("[LCNav] guest hold: cards up, picture=%@ cover quarantined; waiting for the spring-back to settle",
