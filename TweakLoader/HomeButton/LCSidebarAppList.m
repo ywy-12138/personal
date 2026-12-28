@@ -61,13 +61,14 @@ void LCSidebarLogFootprint(NSString *stage) {
 // left there, and this read happens inside a running app, so one bloated
 // or corrupt file must cost that entry, not the process.
 static const unsigned long long LCSidebarMaxPlistBytes = 1 << 20;
-static const unsigned long long LCSidebarMaxIconBytes = 2 << 20;
+static const unsigned long long LCSidebarMaxIconBytes = 1 << 20;
 // The largest icon, in pixels on a side, the strip will decode. A bundle
-// icon is at most 1024; anything far past that is not an icon, and
+// icon is at most 1024 and the host-drawn LCAppIcon far smaller; anything
+// past that is not an icon, and
 // decoding it at full size inside a running guest is a memory spike for
 // pixels that are never shown. Checked from the image header's size
 // before any thumbnail is prepared.
-static const CGFloat LCSidebarMaxIconPixels = 2048;
+static const CGFloat LCSidebarMaxIconPixels = 1024;
 // The size the strip draws an icon at, in points. Thumbnails are prepared
 // at this size so no full-size icon bitmap is ever retained.
 static const CGFloat LCSidebarIconPointSize = 52;

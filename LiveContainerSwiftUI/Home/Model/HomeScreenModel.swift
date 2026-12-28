@@ -135,6 +135,17 @@ final class HomeScreenModel {
     /// later edit mode.
     var menuJiggleItem: HomeItem?
     var menuJiggleIsRecent = false
+    /// The dock icon whose long-press menu is up, and whether it
+    /// is its place among the dock's recent apps rather than its
+    /// own icon. The dock menu's preview is a copy the system
+    /// lifts (HomeDockMenuAnchor), not the icon view itself, so
+    /// nothing hides the icon in its slot the way the page
+    /// icons' own preview hides theirs: the cell reads this and
+    /// draws nothing in the slot while the menu stands, from
+    /// the menu's willDisplay until its dismissal lands, so the
+    /// lifted copy is the only icon there is.
+    var dockMenuLiftedItem: HomeItem?
+    var dockMenuLiftedIsRecent = false
     var menuJiggleRampStart: TimeInterval?
     /// Which Edit Home Screen the background watch belongs to, so an old
     /// one finishing late cannot release a newer menu's actions.

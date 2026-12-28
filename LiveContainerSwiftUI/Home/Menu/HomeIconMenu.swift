@@ -8,8 +8,12 @@ import SwiftUI
 /// The menu a long press on an icon opens, as on the iOS Home Screen. An app's
 /// menu has its own actions first, then Face ID, Edit Home Screen and Remove
 /// App; a folder's has Rename, Edit Home Screen and, last, Dissolve
-/// Folder with Remove App's own symbol in red; Settings' has only Edit
-/// Home Screen. In edit mode the menu is empty, so a long press picks the
+/// Folder with Remove App's own symbol in red; Settings' names its
+/// pages worth reaching in one press -- Add-Ons, Source Management
+/// and Advanced, each opening Settings standing on it -- and
+/// Sources' opens it and refreshes every enabled source, both
+/// ending in Edit Home Screen as every icon's menu does. In edit
+/// mode the menu is empty, so a long press picks the
 /// icon up instead. A drag out of the menu starts edit mode while the menu is
 /// still closing, and changing a closing menu crashes UIKit, so the menus keep
 /// their actions until that drag ends. Every item's symbol takes its
@@ -59,7 +63,37 @@ struct HomeIconMenu: View {
                     model.requestRemoval(of: item)
                 }
                 .tint(.red)
-            case .settings, .sources:
+            case .settings:
+                Section {
+                    Button(SettingsPage.addOns.title, systemImage: "puzzlepiece.extension.fill") {
+                        model.openSettings(page: .addOns)
+                    }
+                    .tint(.primary)
+                    Button(SettingsPage.sourceManagement.title, systemImage: "sparkles") {
+                        model.openSettings(page: .sourceManagement)
+                    }
+                    .tint(.primary)
+                    Button(SettingsPage.advanced.title, systemImage: "hammer.fill") {
+                        model.openSettings(page: .advanced)
+                    }
+                    .tint(.primary)
+                }
+                Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
+                    model.beginEditingAfterMenu(item: item, isRecent: isRecent)
+                }
+                .tint(.primary)
+            case .sources:
+                Section {
+                    Button("nc.sources.title".loc, systemImage: "sparkles") {
+                        _ = model.open(.sources)
+                    }
+                    .tint(.primary)
+                    Button("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise") {
+                        model.refreshSources()
+                    }
+                    .disabled(!NCSourceStore.shared.entries.contains(where: \.isEnabled))
+                    .tint(.primary)
+                }
                 Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
                     model.beginEditingAfterMenu(item: item, isRecent: isRecent)
                 }

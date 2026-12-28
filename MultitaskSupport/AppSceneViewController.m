@@ -625,19 +625,33 @@
     if (updateSettingsBlock) updateSettingsBlock(tempSettings);
     [self applyCornerRadiusConfigurationToSettings:tempSettings];
     if (self.contentView) {
-        // Mid-rotation the guest keeps the size it had:
-        // this frame is its scene size, and writing the
-        // turned bounds here -- every settings-diff answer
-        // passes through, rotation or not -- resized the
-        // guest at the turn's first diff, however the
-        // alongside block stood. It relayouted narrow
+        // Mid-rotation, by direction. Narrowing (landscape
+        // back to portrait): the guest keeps the size it
+        // had -- this frame is its scene size, and writing
+        // the turned bounds here, where every settings-diff
+        // answer passes through, relayouted it narrow
         // while the screen still stood landscape, shrunk
         // to the left with its responsive sidebar on the
-        // right. The coordinator's completion clears the
-        // flag and syncs the landed size once; until then
-        // the settings above stand as the guest has them
-        // and only the corner radii (applied above) move.
-        if (self.lcRotationTransitionInFlight) {
+        // right; the decorated window's transform fills
+        // the turned scene view meanwhile and the
+        // completion syncs the landed size once.
+        // Widening (portrait to landscape) is the opposite
+        // door and must not stand down: withholding the
+        // landscape size for the whole turn left the
+        // portrait guest anchored top-left in a landscape
+        // scene view, right half white, and a player
+        // waiting on the landscape size to commit its
+        // fullscreen never committed. A widening diff
+        // writes the turned bounds here at once, exactly
+        // as it did before the gate existed.
+        // Read off the standing bounds' own class, not a
+        // width comparison against the content: after the
+        // alongside write the two widths stand equal in
+        // either direction, and a widening diff arriving
+        // then must still answer.
+        if (self.lcRotationTransitionInFlight
+            && self.view.bounds.size.width
+                <= self.view.bounds.size.height) {
             return;
         }
         // On the hosting path this frame is the guest's size:

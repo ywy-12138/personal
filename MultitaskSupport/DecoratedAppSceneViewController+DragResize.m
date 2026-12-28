@@ -310,24 +310,36 @@
             hostOrientation = baseSettings.interfaceOrientation;
         }
         CGSize boundsSize = self.view.bounds.size;
-        if (self.isMaximized && self.lcRotationTransitionInFlight) {
-            // Mid-rotation the coordinator owns the
-            // geometry (see viewWillTransitionToSize):
-            // this window's model bounds already stand at
-            // the turned size while the standing interface
-            // orientation may still name the old one, so
-            // the swap below would hand the guest a
-            // transposed frame under the old orientation --
-            // the shrink-to-the-left on the way back to
-            // portrait, sent by whichever diff landed
-            // first in the turn. The diff still answers
-            // everything else (foreground, insets, style);
-            // frame and orientation stand as the guest
-            // has them until the coordinator completes
-            // and the landing sync tells it the final
-            // size once. On the hosting path the content
-            // frame, animated alongside the rotation, is
-            // already the guest's turned size.
+        // Mid-rotation, by direction (see
+        // viewWillTransitionToSize). Narrowing: this
+        // window's model bounds already stand at the
+        // turned size while the standing interface
+        // orientation may still name the old one, so the
+        // swap below would hand the guest a transposed
+        // frame under the old orientation -- the
+        // shrink-to-the-left on the way back to portrait,
+        // sent by whichever diff landed first in the turn.
+        // The diff still answers everything else
+        // (foreground, insets, style); frame and
+        // orientation stand until the landing sync.
+        // Widening must answer whole: withholding the
+        // landscape frame and orientation for the whole
+        // turn is what left the guest portrait-sized in
+        // the left of a landscape window (right half
+        // white) and a player's fullscreen uncommitted --
+        // the guest is handed landscape at the first diff
+        // that sees the turned bounds, as before the gate.
+        // The standing bounds' class names the direction:
+        // landscape standing is the widening turn (or a
+        // half-turn, where answering is writing the size
+        // already standing), portrait standing the
+        // narrowing one. A width comparison against the
+        // content would read equal after the alongside
+        // write and gate the widening diffs that follow it.
+        BOOL rotationNarrowing = self.isMaximized
+            && self.lcRotationTransitionInFlight
+            && boundsSize.width <= boundsSize.height;
+        if (rotationNarrowing) {
         } else {
             settings.interfaceOrientation = hostOrientation;
             if (UIInterfaceOrientationIsLandscape(hostOrientation)) {

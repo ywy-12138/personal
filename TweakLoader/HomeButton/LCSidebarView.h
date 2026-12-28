@@ -4,8 +4,9 @@
 NS_ASSUME_NONNULL_BEGIN
 
 // The strip that slides out over a running app when the sidebar is on: a
-// vertical bar in the Home button's own material (a dark blur with a tint
-// and a light rim, drawn in LCSidebarView.m), holding the Home button
+// vertical bar in a plain solid dark material with a light rim (drawn in
+// LCSidebarView.m; no blur/glass backdrop sampling the guest's windows),
+// holding the Home button
 // first and then every installed app, icon over name, scrolling when
 // they don't fit. The app running now is ringed.
 // LCHomeButtonViewController places and animates it; this view only draws
@@ -20,12 +21,12 @@ NS_ASSUME_NONNULL_BEGIN
 // Called when an app other than the one running is tapped.
 @property (nonatomic, copy, nullable) void (^appHandler)(LCSidebarApp *app);
 
-// Shows these apps under the Home item, in the order given. Rows are
-// built in small chunks across runloop turns (the first chunk at once, so
-// the visible rows are there) and icons are decoded afterwards, one at a
-// time off the main thread, replacing each row's letter tile as they
-// land; neither building every row nor decoding every icon happens in
-// the one moment the strip first renders over the running app.
+// Shows these apps under the Home item, in the order given. Called only
+// once the strip has finished sliding out and settled empty (the Home
+// item alone), so applying a list never stacks onto the slide. Rows are
+// built in small chunks across runloop turns, and icon decoding starts
+// only after every row exists, then lands one icon at a time off the
+// main thread, replacing each row's letter tile.
 - (void)setApps:(NSArray<LCSidebarApp *> *)apps;
 
 // Takes the app rows and their icons back out, stopping any row building
@@ -37,11 +38,13 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 // The small pill resting against the screen edge the sidebar slides out
-// from, as an Android edge panel's handle: a short blur capsule, mostly
-// see-through until touched. It is the one part of the sidebar that takes
-// touches while the strip is away, and only in its own narrow frame, so
-// the app underneath keeps every other touch, edge gestures included.
-// LCHomeButtonViewController gives it its gestures.
+// from, as an Android edge panel's handle: a short solid capsule. It is
+// the one part of the sidebar that takes touches while the strip is
+// away, and only a tap in its own narrow frame, so the app underneath
+// keeps every other touch, edge gestures included: there is deliberately
+// no pan on it, so no touch is ever tracking on the handle while the
+// strip and its scrim come to the front over it, and no inward swipe
+// competes with the guest app's own edge gestures.
 @interface LCSidebarHandleView : UIControl
 @end
 

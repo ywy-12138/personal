@@ -371,6 +371,12 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         velocity * HomeZoomAnimationSettings.defaultShrinkPerWidth / shrinkPerWidth
     }
     var hasBegun = false
+    /// A spring-back was handed to the system (cancelled at
+    /// rest) and its animation may still be reading this
+    /// recognizer's scale/translation/velocity: `reset`
+    /// must not zero them under it. Cleared where the next
+    /// touch lands, which re-initialises every value whole.
+    var springBackInFlight = false
     var currentTranslation: CGPoint = .zero
     /// The native pinch-dismiss targets, also called directly with the
     /// changed updates of a release completion (see below), which run
@@ -737,6 +743,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         reportedPoint = CGPoint(x: anchorX, y: point.y)
         samples = [(touch.timestamp, point)]
         hasBegun = false
+        springBackInFlight = false
         currentScale = 1
         currentVelocity = 0
         currentTranslation = .zero
@@ -1291,6 +1298,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // from rest, as it does under the cards.
                 currentVelocity = 0
                 currentTranslationVelocity = .zero
+                springBackInFlight = true
                 if state == .began || state == .changed { state = .cancelled }
             } else if state == .began || state == .changed {
                 state = .ended
@@ -1334,6 +1342,19 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             return
         }
         if hasBegun {
+            // A cancellation at rest, exactly as the
+            // spring-back release hands it: this path used
+            // to cancel carrying the hand's closing
+            // velocity whole, so the system was told
+            // "cancelled, still flying shut" and could
+            // finish or overshoot a dismissal the finger
+            // never committed -- the picture flashing
+            // toward closed and back on a swipe in and
+            // back out that the system, not the hand,
+            // cancelled. One decision, at rest.
+            currentVelocity = 0
+            currentTranslationVelocity = .zero
+            springBackInFlight = true
             if state == .began || state == .changed { state = .cancelled }
             hasBegun = false
             onEnded?(.springBack, 0)
@@ -1382,9 +1403,23 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         diagFlush("reset")
         clearTracking()
         hasBegun = false
-        currentScale = 1
-        currentVelocity = 0
-        currentTranslation = .zero
+        // Mid-spring-back the values are the gesture, as
+        // they are mid-release-completion above: UIKit
+        // resets this recognizer the moment the cancelled
+        // lands, while the system's spring is still
+        // flying the picture back and may still read
+        // scale/translation from here. Zeroing them in
+        // that breath snapped the picture to full size
+        // for a frame inside its own spring -- the flash
+        // on sliding in and back out. They stand until
+        // the next touch lands and re-initialises them
+        // whole in `touchesBegan`; nothing else reads
+        // them between gestures.
+        if !springBackInFlight {
+            currentScale = 1
+            currentVelocity = 0
+            currentTranslation = .zero
+        }
         startEdge = nil
         releaseSystemPinchIfNeeded()
     }

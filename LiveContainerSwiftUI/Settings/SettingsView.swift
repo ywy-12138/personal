@@ -163,6 +163,28 @@ final class SettingsNavigationStore {
         if !newPath.isEmpty { HomeBuiltInScreenKeepAlive.noteFirstPush(id: "settings") }
     }
 
+    /// A page asked for from outside Settings -- the Settings
+    /// icon's long-press menu naming one of its pages -- before
+    /// the cover is presented. The cover stands frozen in its
+    /// leaving state until the attach freezes it arriving, so a
+    /// plain setPath here would be refused as housekeeping; the
+    /// ask is queued on the same terms as a fast tap's push and
+    /// replayed by `unfreeze` at the settling, and a leaving
+    /// freeze drops it with any other queued push, so swiping
+    /// home mid-arrival does not push it on the next open. Not
+    /// frozen (the first open, or already standing open), it is
+    /// an ordinary write.
+    func openPage(_ page: SettingsPage) {
+        guard isFrozen else {
+            setPath([page])
+            return
+        }
+        queuedPath = [page]
+        revision += 1
+        LCNavLog("[LCNav] settings page QUEUED from outside: %@",
+                 String(describing: page))
+    }
+
     /// The cover started to leave (`viewWillDisappear`, before
     /// anything else answers the leaving), or is arriving and
     /// has not settled yet (`arriving`, from the attach). A

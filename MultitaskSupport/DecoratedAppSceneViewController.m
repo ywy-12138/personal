@@ -777,13 +777,31 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// itself, and every other frame writer stands down
 /// (lcRotationTransitionInFlight) until the completion
 /// re-pins and re-syncs the guest once at the landed
-/// size. The guest is handed the turned size only in
-/// the completion, once: writing the content frame in
-/// the alongside block resized the guest scene at the
-/// turn's first frame (a model write is not animated
-/// on the guest's side), so it relayouted narrow while
-/// the screen still stood landscape -- shrunk to the
-/// left, its responsive sidebar showing on the right.
+/// size. The two directions are not symmetric, and
+/// treating them alike is what regressed this (the
+/// dd91f0f round): withholding the content frame for
+/// the whole turn left a portrait-sized guest anchored
+/// top-left inside a landscape scene view -- the right
+/// half white for the whole turn -- and a player whose
+/// own fullscreen commit waits on being handed the
+/// landscape size never committed at all. So a widening
+/// turn (portrait to landscape) writes the content
+/// frame here, alongside, and the diff answer hands
+/// the guest the turned frame and orientation at once,
+/// as it did before that round: the guest relayouts
+/// wide at the first frame and its presentation is
+/// stretched through the turn by the scene view above
+/// it, filling the glass the whole way. A narrowing
+/// turn (landscape back to portrait) is the one that
+/// must not resize the guest early -- narrow relayout
+/// under a still-landscape screen is the shrink to
+/// the left with the responsive sidebar on the right
+/// -- so there the content keeps its landscape bounds
+/// and a transform squeezes its picture to fill the
+/// turned scene view exactly (no white below it, no
+/// crop to the left), and the completion takes the
+/// transform off and hands the guest the portrait
+/// size once, at the landed orientation.
 ///
 /// The turned size is read off the host, not the size
 /// argument: this window's frame is manual, so the size
@@ -886,24 +904,42 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // its presentation on the rotation's curve too.
         strongSelf.appSceneVC.view.frame =
             CGRectMake(0, 0, frame.size.width, frame.size.height);
-        // The content view's frame is deliberately NOT
-        // written here. It is the guest scene's size, and a
-        // model write lands on the guest at once, however
-        // the presentation interpolates: the guest
-        // relayouted to the turned (narrower, on the way
-        // back to portrait) size at the first frame of the
-        // turn, its responsive layout answering the narrow
-        // width -- a sidebar standing on the right of a
-        // picture still turning -- while the picture
-        // itself shrank to the left under the rotation.
-        // The guest keeps the size it had for the whole
-        // turn, clipped by the scene view above, exactly
-        // as a real app's picture turns; the completion's
-        // sync below hands it the landed size once, at
-        // the landed orientation. Every other door that
-        // would write this frame mid-turn stands down on
-        // lcRotationTransitionInFlight (the settings-diff
-        // answer, the debounced sync, the layout sync).
+        // The content view, by direction (see the method
+        // comment above). Widening: its frame is written
+        // to the turned size here, so the guest is handed
+        // landscape at the turn's first frame and fills
+        // the scene view the whole way -- withholding it
+        // was the half-white turn and the player that
+        // never committed to fullscreen. Narrowing: the
+        // frame stands and a transform squeezes the
+        // landscape picture to fill the portrait scene
+        // view, so nothing shows white under it and the
+        // guest does not relayout narrow until the
+        // completion. The squeeze is read off the content
+        // bounds (a transform never changes those), so a
+        // second turn superseding this one recomputes it
+        // from the same ground truth; the widening and
+        // same-size doors take any standing squeeze off
+        // before writing the frame, in this same block.
+        UIView *contentView = strongSelf.appSceneVC.contentView;
+        if (contentView && !CGRectIsEmpty(contentView.bounds)) {
+            CGFloat baseScale = strongSelf.appSceneVC.usesHostingControllerAPI
+                ? strongSelf.appSceneVC.scaleRatio : 1.0;
+            if (frame.size.width < contentView.frame.size.width - 1) {
+                contentView.layer.anchorPoint = CGPointMake(0, 0);
+                contentView.layer.position = CGPointMake(0, 0);
+                contentView.transform = CGAffineTransformMakeScale(
+                    frame.size.width / contentView.bounds.size.width,
+                    frame.size.height / contentView.bounds.size.height);
+            } else {
+                contentView.transform =
+                    CGAffineTransformMakeScale(baseScale, baseScale);
+                contentView.layer.anchorPoint = CGPointMake(0, 0);
+                contentView.layer.position = CGPointMake(0, 0);
+                contentView.frame =
+                    CGRectMake(0, 0, frame.size.width, frame.size.height);
+            }
+        }
         LCNavLogF(@"[LCNav] frame-sync rotation alongside frame=%@ host=%@ content=%@ bundleId=%@",
                   NSStringFromCGRect(frame),
                   NSStringFromCGRect(turnedHostBounds),
@@ -912,28 +948,76 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
-        // A second turn superseded this one and owns the
-        // flag now; its completion settles and syncs.
-        if (generation != strongSelf.lcRotationTransitionGeneration) return;
-        strongSelf.lcRotationTransitionInFlight = NO;
-        strongSelf.appSceneVC.lcRotationTransitionInFlight = NO;
-        // Settle on the host as it landed (a cancelled
-        // turn lands back where it started, and the repin
-        // puts the window there), then tell the guest the
-        // landed size once: plain syncs stood down for
-        // the whole turn, and the dedup would otherwise
-        // call this size already told.
-        [strongSelf lc_repinMaximizedWindowToHostIfNeeded];
-        strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
-        [strongSelf.appSceneVC updateFrameWithSettingsBlock:nil];
-        LCNavLogF(@"[LCNav] frame-sync rotation completed cancelled=%@ frame=%@ host=%@ content=%@ hostOrientation=%ld bundleId=%@",
-                  context.isCancelled ? @"YES" : @"NO",
-                  NSStringFromCGRect(strongSelf.view.frame),
-                  NSStringFromCGRect(strongSelf.view.superview.bounds),
-                  NSStringFromCGRect(strongSelf.appSceneVC.contentView.frame),
-                  (long)strongSelf.view.window.windowScene.interfaceOrientation,
-                  strongSelf.appSceneVC.bundleId);
+        [strongSelf lc_settleRotationGeneration:generation
+                                      cancelled:context.isCancelled
+                                         source:@"coordinator"];
     }];
+    // The flag is a gate on every frame writer, so a
+    // completion that never arrives -- a coordinator
+    // superseded without its successor ever registering,
+    // a turn the system abandoned -- would leave every
+    // later sync standing down for good: the guest never
+    // handed a turned size again, fullscreen landscape
+    // simply never happening. The settle is idempotent
+    // by generation, so a watchdog a breath past the
+    // turn's own duration costs nothing when the
+    // completion landed and is the only door back when
+    // it did not.
+    NSTimeInterval settleDelay = coordinator.transitionDuration + 0.4;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(settleDelay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf lc_settleRotationGeneration:generation
+                                      cancelled:NO
+                                         source:@"watchdog"];
+    });
+}
+
+/// The landed turn, settled once: flag down, any
+/// narrowing squeeze off, window re-pinned to the host
+/// as it landed, guest told the landed size once.
+/// Idempotent by generation -- the coordinator's
+/// completion and the watchdog above both come here,
+/// and a second turn superseding the first owns the
+/// flag, so the first's settle (either door) is a
+/// no-op and its successor's lands the size.
+- (void)lc_settleRotationGeneration:(NSUInteger)generation
+                          cancelled:(BOOL)cancelled
+                             source:(NSString *)source {
+    if (generation != self.lcRotationTransitionGeneration
+        || !self.lcRotationTransitionInFlight) return;
+    self.lcRotationTransitionInFlight = NO;
+    self.appSceneVC.lcRotationTransitionInFlight = NO;
+    // The narrowing squeeze off before the sync writes
+    // the landed frame, in this same turn, so no frame
+    // is ever rendered squeezed at the landed size or
+    // unsqueezed at the old one.
+    UIView *contentView = self.appSceneVC.contentView;
+    if (contentView) {
+        CGFloat baseScale = self.appSceneVC.usesHostingControllerAPI
+            ? self.appSceneVC.scaleRatio : 1.0;
+        contentView.transform =
+            CGAffineTransformMakeScale(baseScale, baseScale);
+    }
+    // Settle on the host as it landed (a cancelled
+    // turn lands back where it started, and the repin
+    // puts the window there), then tell the guest the
+    // landed size once: plain syncs stood down for
+    // the whole turn, and the dedup would otherwise
+    // call this size already told.
+    [self lc_repinMaximizedWindowToHostIfNeeded];
+    self.appSceneVC.shouldSkipDebounceOnce = YES;
+    [self.appSceneVC updateFrameWithSettingsBlock:nil];
+    LCNavLogF(@"[LCNav] frame-sync rotation completed cancelled=%@ source=%@ frame=%@ host=%@ content=%@ hostOrientation=%ld bundleId=%@",
+              cancelled ? @"YES" : @"NO",
+              source,
+              NSStringFromCGRect(self.view.frame),
+              NSStringFromCGRect(self.view.superview.bounds),
+              NSStringFromCGRect(self.appSceneVC.contentView.frame),
+              (long)self.view.window.windowScene.interfaceOrientation,
+              self.appSceneVC.bundleId);
 }
 
 - (void)viewDidLayoutSubviews {

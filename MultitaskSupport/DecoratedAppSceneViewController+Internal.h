@@ -726,6 +726,13 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// A maximized window fills its host; re-pin it when the host
 /// turns under it (see the definition in the main file).
 - (void)lc_repinMaximizedWindowToHostIfNeeded;
+/// The landed rotation settled once (flag down, squeeze
+/// off, re-pin, guest sync), idempotent by generation:
+/// the coordinator completion and its watchdog both
+/// come here. See viewWillTransitionToSize.
+- (void)lc_settleRotationGeneration:(NSUInteger)generation
+                          cancelled:(BOOL)cancelled
+                             source:(NSString *)source;
 @end
 
 

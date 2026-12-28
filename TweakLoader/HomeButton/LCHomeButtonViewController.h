@@ -12,11 +12,12 @@ NS_ASSUME_NONNULL_BEGIN
 // With the sidebar on (Settings > Advanced) it also keeps the sidebar's
 // edge handle against the side the button rests on (the right side when the
 // button rests at the top or bottom, or when there is no button), slides
-// the app strip out when the handle is tapped or swiped inward, when the
-// button is long-pressed, and slides it away on a tap outside it or a swipe
-// back toward its edge. The handle's narrow frame is the only touch the
-// sidebar takes while the strip is away, so the app keeps its own edge
-// gestures everywhere else.
+// the empty app strip out when the handle is tapped or the button is
+// long-pressed, fills it once it has settled, and slides it away on a tap
+// outside it. The handle takes a tap only -- no pan, no inward swipe --
+// and its narrow frame is the only touch the sidebar takes while the
+// strip is away, so the app keeps its own edge gestures everywhere else
+// and no touch is tracking under the strip while it slides.
 @interface LCHomeButtonViewController : UIViewController
 
 // Whether the round button itself shows. Off when only the sidebar is on

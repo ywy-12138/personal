@@ -14,7 +14,16 @@ import UIKit
 /// watching the presented menu and shifting it back, the dock icon
 /// carries a UIKit context-menu interaction whose targeted preview
 /// names the slot's center as its anchor: the system lifts the icon
-/// from where the preview says it stands. The menu's actions mirror
+/// from where the preview says it stands. The preview is a copy,
+/// though -- a hosting view of the icon, not the icon view in its
+/// slot -- so the system has nothing of the slot's to hide, and
+/// left alone the icon stood in its slot under its own lifted
+/// copy. The menu's willDisplay therefore names the icon in the
+/// model (dockMenuLiftedItem) and its cell draws nothing in the
+/// slot until the dismissal lands, which is the page icons' own
+/// arrangement -- their preview is the icon view, hidden in place
+/// by the system -- reached by naming the state instead of
+/// shifting anything after the fact. The menu's actions mirror
 /// HomeIconMenu's, calling the same model methods, so a dock icon
 /// offers exactly what a page icon does; only the anchoring differs,
 /// because only the dock sits against the safe area's edge.
@@ -328,6 +337,11 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             LCNavLog("[LCNav] dock menu willDisplay item=%@", item.id)
             menuIsUp = true
             anchorView?.setHighlighted(false)
+            // The lifted preview is a copy; the icon in its slot
+            // hides for as long as the menu stands, so the copy
+            // above the dock is the only icon showing.
+            model?.dockMenuLiftedItem = item
+            model?.dockMenuLiftedIsRecent = isRecent
         }
 
         func contextMenuInteraction(
@@ -338,7 +352,17 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             LCNavLog("[LCNav] dock menu willEnd item=%@ wasUp=%@",
                      item.id, menuIsUp ? "yes" : "no")
             menuIsUp = false
-            animator?.addCompletion { [weak self] in
+            // The icon in its slot comes back as the preview
+            // lands on it, not as the dismissal starts, so the
+            // two never show together on the way down either.
+            // No animator, no landing to wait for.
+            guard let animator else {
+                clearDockMenuLifted()
+                previewController = nil
+                return
+            }
+            animator.addCompletion { [weak self] in
+                self?.clearDockMenuLifted()
                 self?.previewController = nil
             }
         }
@@ -401,6 +425,21 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         ) {
             menuIsUp = false
             anchorView?.setHighlighted(false)
+            // A drag out of the menu ends the menu with it; if
+            // that ending never reached willEnd, the slot's icon
+            // still comes back when the drag is let go. While
+            // the drag runs the cell is hidden by the drag's own
+            // lifted state, so clearing here shows nothing early.
+            clearDockMenuLifted()
+        }
+
+        /// The slot's icon back, where this menu is the one that
+        /// hid it: a newer menu on another icon owns the state
+        /// by then and is not cleared from under itself.
+        private func clearDockMenuLifted() {
+            guard model?.dockMenuLiftedItem == item,
+                  model?.dockMenuLiftedIsRecent == isRecent else { return }
+            model?.dockMenuLiftedItem = nil
         }
 
         /// The icon as the system lifts it, anchored at the slot's
@@ -476,8 +515,36 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
                     model.requestRemoval(of: self.item)
                 })
                 return UIMenu(children: children)
-            case .settings, .sources:
-                return UIMenu(children: [editHomeScreenAction(model: model)])
+            case .settings:
+                // The page icon's menu, in UIKit: its pages worth
+                // reaching in one press, then Edit Home Screen.
+                return UIMenu(children: [
+                    section([
+                        action(SettingsPage.addOns.title, "puzzlepiece.extension.fill") {
+                            model.openSettings(page: .addOns)
+                        },
+                        action(SettingsPage.sourceManagement.title, "sparkles") {
+                            model.openSettings(page: .sourceManagement)
+                        },
+                        action(SettingsPage.advanced.title, "hammer.fill") {
+                            model.openSettings(page: .advanced)
+                        },
+                    ]),
+                    editHomeScreenAction(model: model),
+                ])
+            case .sources:
+                return UIMenu(children: [
+                    section([
+                        action("nc.sources.title".loc, "sparkles") {
+                            _ = model.open(.sources)
+                        },
+                        action("lc.sources.refreshAll".loc, "arrow.clockwise",
+                               attributes: NCSourceStore.shared.entries.contains(where: \.isEnabled) ? [] : .disabled) {
+                            model.refreshSources()
+                        },
+                    ]),
+                    editHomeScreenAction(model: model),
+                ])
             case .widget:
                 return UIMenu(children: [
                     editHomeScreenAction(model: model),

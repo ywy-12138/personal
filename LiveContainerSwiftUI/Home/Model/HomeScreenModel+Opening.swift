@@ -53,6 +53,27 @@ extension HomeScreenModel {
         }
     }
 
+    /// Opens Settings standing on one of its pages, as the
+    /// Settings icon's long-press menu asks: the cover is
+    /// presented first and the page queued behind its arrival
+    /// (SettingsNavigationStore.openPage), so the push slides
+    /// in over the settled cover instead of being refused by
+    /// the freeze the closed cover stands in. Refused whole
+    /// where `open` is, editing and searching included, and
+    /// then no page is queued for a later open either.
+    func openSettings(page: SettingsPage) {
+        guard open(.settings) else { return }
+        SettingsNavigationStore.shared.openPage(page)
+    }
+
+    /// Refreshes every enabled source, as the Sources icon's
+    /// long-press menu asks: the Sources page's own refresh,
+    /// without opening it. A switched-off source is not
+    /// fetched, as there.
+    func refreshSources() {
+        Task { await NCSourceStore.shared.refreshAll() }
+    }
+
     /// Launches an app through the coordinator. Just before Ncontainer turns
     /// into the app, the app zooms open from `startFrame`, or else from its
     /// icon, or from the middle of the screen when its icon isn't showing.

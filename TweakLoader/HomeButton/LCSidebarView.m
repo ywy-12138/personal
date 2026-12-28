@@ -8,9 +8,8 @@ static const CGFloat LCSidebarStripWidth = 84;
 static const CGFloat LCSidebarIconSize = 52;
 static const CGFloat LCSidebarRowHeight = 78;
 static const CGFloat LCSidebarCornerRadius = 28;
-// How dark the material is tinted and how white its rim is, as the Home
-// button's own (HomeDesign.homeButtonTint / homeButtonRim).
-static const CGFloat LCSidebarTint = 0.32;
+// How white the material's rim is, as the Home button's own
+// (HomeDesign.homeButtonRim).
 static const CGFloat LCSidebarRim = 0.22;
 // Rows built per runloop turn when a list is applied. The first chunk
 // covers the visible strip; the rest follow a frame apart, so building
@@ -19,33 +18,30 @@ static const CGFloat LCSidebarRim = 0.22;
 static const NSUInteger LCSidebarRowChunk = 8;
 static const NSTimeInterval LCSidebarRowChunkDelay = 0.016;
 
-// The material both the strip and its handle are made of, exactly as
-// LCHomeButtonView makes the button's: a dark blur with a tint and a light
-// rim, drawn here. `radius` rounds it; a capsule passes half its smaller
-// side.
+// The material both the strip and its handle are made of: a plain solid
+// dark fill with a light rim, drawn here. `radius` rounds it; a capsule
+// passes half its smaller side.
 //
-// Deliberately not Liquid Glass, on any iOS. This code is injected into a
-// guest app's process, where whether the process counts as running with
-// Liquid Glass is decided by the guest's linked (or spoofed) SDK version
-// and its design-compatibility setting, and the strip's backdrop would be
-// a UIGlassEffect in an alert-level, never-key window sampling another
-// window's content while it slides. That is not a surface UIKit offers an
-// injected overlay, and the first slide-out is exactly when it would first
-// render at full size. A blur material renders the same in every guest on
-// every iOS, so the strip, the handle and the button are made of it alike.
-static UIVisualEffectView *LCSidebarMaterial(CGFloat radius) {
-    UIVisualEffectView *materialView = [[UIVisualEffectView alloc]
-        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
+// Deliberately no UIVisualEffectView, on any iOS, in either form. This
+// code is injected into a guest app's process and the strip lives in an
+// alert-level, never-key window over the guest's own windows: a blur (or
+// Liquid Glass) backdrop there has to sample another window's content,
+// and the strip's first slide-out is the first time that backdrop would
+// render at full size (84pt wide, most of the screen tall) while moving.
+// The handle's 6pt pill and the 52pt Home button rendering fine does not
+// clear that surface; they are two orders of magnitude smaller and never
+// slide. A solid fill renders identically in every guest on every iOS,
+// samples nothing, and costs one layer. The Home row's icon keeps the
+// Home button's own small blur, the size that already renders over apps.
+static UIView *LCSidebarMaterial(CGFloat radius) {
+    UIView *materialView = [[UIView alloc] initWithFrame:CGRectZero];
     materialView.userInteractionEnabled = NO;
     materialView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    materialView.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.88];
     materialView.layer.cornerRadius = radius;
     materialView.clipsToBounds = YES;
     materialView.layer.borderWidth = 1;
     materialView.layer.borderColor = [UIColor colorWithWhite:1 alpha:LCSidebarRim].CGColor;
-    UIView *tint = [[UIView alloc] initWithFrame:materialView.contentView.bounds];
-    tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    tint.backgroundColor = [UIColor colorWithWhite:0 alpha:LCSidebarTint];
-    [materialView.contentView addSubview:tint];
     return materialView;
 }
 
@@ -98,7 +94,7 @@ static UIImage *LCSidebarLockImage(void) {
         _apps = @[];
         _appRows = [NSMutableArray array];
         _appRowIcons = [NSMutableArray array];
-        UIVisualEffectView *material = LCSidebarMaterial(LCSidebarCornerRadius);
+        UIView *material = LCSidebarMaterial(LCSidebarCornerRadius);
         material.frame = self.bounds;
         [self addSubview:material];
         self.layer.shadowColor = UIColor.blackColor.CGColor;
@@ -119,7 +115,7 @@ static UIImage *LCSidebarLockImage(void) {
 
         self.isAccessibilityElement = NO;
         self.accessibilityLabel = @"nc.guestTweak.sidebar".loc;
-        NSLog(@"[LCSidebar] strip created (blur material, home row only)");
+        NSLog(@"[LCSidebar] strip created (solid material, no backdrop, home row only)");
     }
     return self;
 }
@@ -172,13 +168,29 @@ static UIImage *LCSidebarLockImage(void) {
     NSLog(@"[LCSidebar] applying %lu apps: building rows in chunks of %lu",
           (unsigned long)self.apps.count, (unsigned long)LCSidebarRowChunk);
     LCSidebarLogFootprint(@"row building start");
-    [self buildRowChunkForGeneration:generation];
     if (self.apps.count == 0) {
         NSLog(@"[LCSidebar] strip applied with no apps");
         return;
     }
-    // Icons start once the first rows exist and then land one at a time;
-    // a row not built yet picks its icon up when it is built.
+    // Rows first, icons after: icon decoding does not start until every
+    // row exists (startIconLoadForGeneration:, called from the last row
+    // chunk), so decoding never runs concurrently with row building or
+    // with the strip's slide. Each stage is then alone on the log: if the
+    // process dies, the last stage line names the only work that was
+    // running.
+    [self buildRowChunkForGeneration:generation];
+}
+
+// Starts decoding this list's icons, one at a time, once its rows are
+// all built. A list replaced or cleared since does nothing.
+- (void)startIconLoadForGeneration:(NSUInteger)generation {
+    if (generation != self.generation || self.apps.count == 0) {
+        NSLog(@"[LCSidebar] icon load dropped, list replaced or empty");
+        return;
+    }
+    NSLog(@"[LCSidebar] rows done, starting icon load for %lu apps",
+          (unsigned long)self.apps.count);
+    LCSidebarLogFootprint(@"icon load start (rows done)");
     __weak LCSidebarView *weakSelf = self;
     self.iconLoad = [LCSidebarAppList loadIconsForApps:self.apps
         progress:^(NSUInteger index, UIImage *icon) {
@@ -235,6 +247,7 @@ static UIImage *LCSidebarLockImage(void) {
             NSLog(@"[LCSidebar] strip built with %lu apps",
                   (unsigned long)self.apps.count);
             LCSidebarLogFootprint(@"rows built");
+            [self startIconLoadForGeneration:generation];
         }
         return;
     }
@@ -284,6 +297,7 @@ static UIImage *LCSidebarLockImage(void) {
         NSLog(@"[LCSidebar] strip built with %lu apps",
               (unsigned long)self.apps.count);
         LCSidebarLogFootprint(@"rows built");
+        [self startIconLoadForGeneration:generation];
     }
 }
 
@@ -451,12 +465,12 @@ static UIImage *LCSidebarLockImage(void) {
         // and sits against the edge side of it; the controller flips the
         // frame's alignment by setting the pill's autoresizing. Here it is
         // centered, and the controller insets the frame to the edge.
-        UIVisualEffectView *material = LCSidebarMaterial(3);
+        UIView *material = LCSidebarMaterial(3);
         material.frame = CGRectMake((frame.size.width - 6) / 2, 0, 6, frame.size.height);
         material.autoresizingMask = UIViewAutoresizingFlexibleHeight |
             UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
         [self addSubview:material];
-        NSLog(@"[LCSidebar] handle created (blur material)");
+        NSLog(@"[LCSidebar] handle created (solid material, no backdrop)");
         self.isAccessibilityElement = YES;
         self.accessibilityLabel = @"nc.guestTweak.sidebar".loc;
         self.accessibilityHint = @"nc.guestTweak.sidebarHandleHint".loc;

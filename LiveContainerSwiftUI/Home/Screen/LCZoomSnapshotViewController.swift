@@ -249,6 +249,11 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// to the left for the rest of the turn. The completion
     /// clears this and lays out once at the landed size.
     private var rotationInFlight = false
+    private var rotationGeneration = 0
+    /// Which deferred snapshot-hide stands (see
+    /// `hideSnapshotAfterLiveRestore`): showing the
+    /// picture again, by any door, retires it.
+    private var snapshotHideGeneration = 0
     /// The standing gesture was let go past the commit line: it is
     /// closing, whatever the system makes of it. From the decision
     /// itself (the driver's commit, before its synthetic drive
@@ -730,14 +735,25 @@ final class LCZoomSnapshotViewController: UIViewController {
                                      with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         rotationInFlight = true
-        _ = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-            guard let self else { return }
+        rotationGeneration += 1
+        let generation = rotationGeneration
+        // The completion, and a watchdog a breath past the
+        // turn: this flag gates the cover's whole layout,
+        // so a completion that never arrives would leave
+        // the adopted window unfilled at its old size for
+        // good. Idempotent by generation, whichever lands.
+        let settle = { [weak self] in
+            guard let self, generation == self.rotationGeneration,
+                  self.rotationInFlight else { return }
             self.rotationInFlight = false
             // Landed (or cancelled back): the fill this
             // cover's layout owes, once, at the size standing.
             self.view.setNeedsLayout()
             self.view.layoutIfNeeded()
         }
+        _ = coordinator.animate(alongsideTransition: nil) { _ in settle() }
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + coordinator.transitionDuration + 0.4) { settle() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -774,6 +790,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// Replaces the picture with a fresh capture, dropping the old one: one
     /// snapshot exists at a time, and it is of the screen being closed.
     @objc func updateSnapshot(_ picture: UIView?) {
+        snapshotHideGeneration += 1
         // A capture is only handed over when the picture is about to be
         // what the system animates, so it shows — including when the
         // capture failed and the last picture stands in.
@@ -801,6 +818,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// a just-adopted window, a just-settled cache and cold caches
     /// around it; now no swipe does it at all.
     @objc func prepareSnapshot(_ picture: UIView?) {
+        snapshotHideGeneration += 1
         guard let picture else { return }
         if picture !== snapshot {
             snapshot?.removeFromSuperview()
@@ -832,7 +850,35 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// (touch-down, prewarm) and `updateSnapshot` (a close
     /// beginning) show it again before it is ever seen.
     @objc func setSnapshotHidden(_ hidden: Bool) {
+        if !hidden { snapshotHideGeneration += 1 }
         snapshot?.isHidden = hidden
+    }
+
+    /// The live window is back above the picture (a
+    /// spring-back settling, an entrance landing): the
+    /// picture leaves the render tree a few frames
+    /// later, not in the same transaction. Unhiding the
+    /// remote scene and hiding the still under it in one
+    /// breath left a frame where the scene's layer had
+    /// not composited yet and nothing stood under it but
+    /// the cover's system background -- the white flash
+    /// at the end of sliding in and back out. The still
+    /// stands under the live window meanwhile, exactly
+    /// where a transparent region of the guest would
+    /// show it anyway, and goes once the live picture
+    /// has had its frames. A new touch showing the
+    /// picture again (prepare/update, or an unhide)
+    /// retires the pending hide by generation, and an
+    /// armed or unsettled gesture is never hidden under.
+    @objc func hideSnapshotAfterLiveRestore() {
+        snapshotHideGeneration += 1
+        let generation = snapshotHideGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, generation == self.snapshotHideGeneration,
+                  !self.interactionArmed, !self.interactionUnsettled
+            else { return }
+            self.snapshot?.isHidden = true
+        }
     }
 
     /// The strips' tint off while the system scales this cover, back on

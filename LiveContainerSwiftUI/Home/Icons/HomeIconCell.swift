@@ -79,6 +79,14 @@ struct HomeIconCell: View {
         // `.held` is exactly the one icon a closing menu lifted, from the
         // tap on Edit Home Screen until the system hands it back.
         let jiggleRamp: HomeJiggleRamp = model.jiggleRamp(for: item, isRecent: isRecent)
+        // The dock menu lifts a copy of this icon; the icon in
+        // its slot draws nothing while that menu stands, so the
+        // two never show at once (HomeScreenModel's
+        // dockMenuLiftedItem). Only the button hides: the anchor
+        // over it is the menu interaction's own view and stays.
+        let isDockMenuLifted = !showsLabel
+            && model.dockMenuLiftedItem == item
+            && model.dockMenuLiftedIsRecent == isRecent
         let isBadgeHeldForHandBack: Bool = jiggleRamp == .held
         let button = Button(action: open) {
             HomeIconContent(
@@ -189,6 +197,8 @@ struct HomeIconCell: View {
                 // under the anchor and keeps its accessibility.
                 button
                     .buttonStyle(HomeDockIconButtonStyle())
+                    .opacity(isDockMenuLifted ? 0 : 1)
+                    .animation(nil, value: isDockMenuLifted)
                     // The button itself takes no touches past the
                     // anchor over it, so a tap is forwarded once,
                     // by the anchor, and never also by the button.

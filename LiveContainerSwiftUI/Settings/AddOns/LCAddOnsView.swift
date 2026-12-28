@@ -8,11 +8,15 @@
 //  already synced underneath (LCAddOn): a dylib or framework in
 //  Tweaks/UIAddOns, loaded into Ncontainer itself at launch and
 //  registering through LCUITweakHelper, a `.disabled` suffix turning
-//  one off. There is no built-in add-on here — Sources is part of
-//  Ncontainer, not an add-on — so the page lists the installed
-//  ones, each with its switch, its own settings page where it
-//  registered one, and swipe/context-menu delete, under the master
-//  switch LCBootstrap reads at launch. Importing is the tweaks
+//  one off. The page opens with the app sources and each one's
+//  switch, as official's add-ons page carries Sources among its
+//  add-ons: the switches are NCSourceStore's own, the same ones
+//  Manage Sources flips, so a source switched off here is off
+//  everywhere at once and there is no second copy of the state.
+//  Below them the installed add-ons, each with its switch, its
+//  own settings page where it registered one, and
+//  swipe/context-menu delete, under the master switch
+//  LCBootstrap reads at launch. Importing is the tweaks
 //  page's own path: the file moves into UIAddOns, its rpath is
 //  patched and it is signed now, because an add-on loaded into
 //  Ncontainer itself is not signed again before it loads.
@@ -31,6 +35,15 @@ struct LCAddOnsView: View {
     /// order before it is turned back on.
     @AppStorage("LCAddOnsEnabled") private var enabled = true
 
+    /// The catalogue whose switches head the page, shared with
+    /// the Sources screen and Manage Sources.
+    @State private var sourceStore = NCSourceStore.shared
+    @State private var showingManageSources = false
+    // Source catalogs belong to the primary container, as the
+    // Settings root's source row is gated the same way: a
+    // secondary container has no sources section here either.
+    @ObservedObject private var dataModel = DataManager.shared.model
+
     @State private var addOns: [LCAddOn] = []
     @State private var errorMessage: String?
     @State private var choosingAddOn = false
@@ -39,6 +52,28 @@ struct LCAddOnsView: View {
 
     var body: some View {
         List {
+            if dataModel.multiLCStatus != 2 {
+                Section {
+                    if sourceStore.entries.isEmpty {
+                        Text("lc.sources.empty".loc)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(sourceStore.entries) { entry in
+                            NCSourceToggleRow(entry: entry, store: sourceStore)
+                        }
+                    }
+                    Button {
+                        showingManageSources = true
+                    } label: {
+                        Label("nc.sources.manage.title".loc, systemImage: "slider.horizontal.3")
+                    }
+                } header: {
+                    Text("nc.sources.manage.current".loc + " (\(sourceStore.entries.count))")
+                } footer: {
+                    Text("nc.addOns.sourcesFooter".loc)
+                }
+            }
+
             Section {
                 Toggle("nc.addOns.enable".loc, isOn: $enabled)
             } footer: {
@@ -108,6 +143,9 @@ struct LCAddOnsView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $showingManageSources) {
+            NCSourceManageView()
         }
         .betterFileImporter(isPresented: $choosingAddOn, types: [.dylib, .lcFramework], multiple: true, callback: { fileUrls in
             Task { await importAddOns(fileUrls) }

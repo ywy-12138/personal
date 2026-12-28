@@ -489,8 +489,13 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         self.appSceneVC.view.hidden = NO;
     }
     // The live scene is what shows now; the full-screen picture under it
-    // leaves the render tree until a close capture shows it again.
-    [self.zoomSnapshotVC setSnapshotHidden:YES];
+    // leaves the render tree a few frames later, not in this same
+    // transaction: unhiding the remote scene and hiding the still
+    // under it in one breath left a frame of bare system background
+    // while the scene's layer composited -- the flash at the end of
+    // an edge swipe in and back out. The still stands under the live
+    // window until then; a close capture shows it again either way.
+    [self.zoomSnapshotVC hideSnapshotAfterLiveRestore];
     // The strips' faint tint back with the live window (clear while the
     // system scaled the cover). Every return passes here — spring-back,
     // entrance, cleanup — and a nil controller simply has no strips.

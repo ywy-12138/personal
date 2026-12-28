@@ -26,7 +26,7 @@ struct NCSourceManageView: View {
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(store.entries) { entry in
-                            row(entry)
+                            NCSourceToggleRow(entry: entry, store: store)
                                 // Native swipe-to-delete with the full
                                 // "Remove Source" title instead of the system
                                 // default two-character "Delete".
@@ -97,7 +97,32 @@ struct NCSourceManageView: View {
         }
     }
 
-    private func row(_ entry: NCSourceStore.Entry) -> some View {
+    private var trimmed: String {
+        address.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func add() async {
+        guard !trimmed.isEmpty, !isAdding else { return }
+        isAdding = true
+        error = nil
+        do {
+            try await store.add(address: trimmed)
+            address = ""
+        } catch {
+            self.error = error.localizedDescription
+        }
+        isAdding = false
+    }
+}
+
+/// One source and its switch, as Manage Sources and the add-ons
+/// page both list them: the switch is NCSourceStore's own, so
+/// flipping it in either place is the same write.
+struct NCSourceToggleRow: View {
+    let entry: NCSourceStore.Entry
+    let store: NCSourceStore
+
+    var body: some View {
         HStack(spacing: 12) {
             NCSourceAppIcon(url: entry.source?.iconURL, tint: entry.source?.tintColor, size: 46)
 
@@ -134,22 +159,5 @@ struct NCSourceManageView: View {
         }
         .padding(.vertical, 3)
         .opacity(entry.isEnabled ? 1 : 0.55)
-    }
-
-    private var trimmed: String {
-        address.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func add() async {
-        guard !trimmed.isEmpty, !isAdding else { return }
-        isAdding = true
-        error = nil
-        do {
-            try await store.add(address: trimmed)
-            address = ""
-        } catch {
-            self.error = error.localizedDescription
-        }
-        isAdding = false
     }
 }
