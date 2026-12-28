@@ -1,0 +1,227 @@
+//
+//  HomeIconAppearance.swift
+//  LiveContainerSwiftUI
+//
+
+import SwiftUI
+import UIKit
+
+/// How Home Screen icons draw, chosen in edit mode's Customize panel as on
+/// iOS: Default in colour, Dark on black, Clear as glass, or Tinted in one
+/// grey-blue. The choice is saved in the app group's defaults, beside the
+/// app theme, and AppIconAppearance resolves it against Always/Automatic
+/// and Light or Dark Mode for every icon view under it.
+enum HomeIconStyleChoice: String, CaseIterable, Identifiable {
+    /// The artwork as the app drew it.
+    case standard = "default"
+    /// The artwork's dark version, on its black ground.
+    case dark
+    /// The artwork ghosted over clear glass, the wallpaper through it.
+    case clear
+    /// The artwork in one grey-blue tint.
+    case tinted
+
+    /// The defaults key the choice is saved under, in the app group's defaults.
+    static let storageKey = "NCIconStyle"
+    /// The defaults key for Customize's no-labels switch, in the same defaults.
+    static let hideLabelsKey = "NCIconHideLabels"
+
+    var id: Self {
+        self
+    }
+
+    /// The choice's name in Customize, under its preview.
+    var title: String {
+        switch self {
+        case .standard:
+            "nc.home.customize.iconStyle.default".loc
+        case .dark:
+            "nc.home.customize.iconStyle.dark".loc
+        case .clear:
+            "nc.home.customize.iconStyle.clear".loc
+        case .tinted:
+            "nc.home.customize.iconStyle.tinted".loc
+        }
+    }
+}
+
+/// Whether Customize's style stands as chosen, or follows Light and Dark
+/// Mode, the Always/Automatic capsule under the previews as on iOS.
+enum HomeIconStyleMode: String, CaseIterable, Identifiable {
+    /// The chosen style whatever the appearance: Dark stays dark in Light
+    /// Mode, Default stays in colour in Dark Mode.
+    case always
+    /// The style follows the appearance: Default and Dark swap with Light
+    /// and Dark Mode, and Clear and Tinted take their light or dark shade.
+    case automatic
+
+    /// The defaults key the setting is saved under, in the app group's defaults.
+    static let storageKey = "NCIconStyleMode"
+
+    var id: Self {
+        self
+    }
+
+    /// The setting's name in Customize's capsule.
+    var title: String {
+        switch self {
+        case .always:
+            "nc.home.customize.iconStyle.always".loc
+        case .automatic:
+            "nc.home.customize.iconStyle.automatic".loc
+        }
+    }
+}
+
+/// The icon style as it draws right now: the choice and Always/Automatic
+/// resolved against Light or Dark Mode. `kind` is never a choice Automatic
+/// has swapped away -- Default in Dark Mode resolves to Dark, Dark in Light
+/// Mode to Default -- and `isDarkArtwork` says which of the artwork's own
+/// versions to draw under it. Clear and Tinted keep their kind in both
+/// appearances and take the shade of the one showing, as iOS's do, so their
+/// artwork follows the appearance even on Always.
+struct HomeIconEffectiveStyle: Equatable {
+    /// The style drawing: Default, Dark, Clear or Tinted.
+    let kind: HomeIconStyleChoice
+    /// Whether the artwork's dark version draws under the style.
+    let isDarkArtwork: Bool
+
+    /// Default in colour, the style before any choice is made -- with
+    /// Automatic beside it, icons follow the appearance exactly as they
+    /// did before Customize offered the choice.
+    static let standard = HomeIconEffectiveStyle(kind: .standard, isDarkArtwork: false)
+
+    /// Resolves a choice against Always/Automatic and the appearance.
+    static func resolve(choice: HomeIconStyleChoice, mode: HomeIconStyleMode, systemIsDark: Bool) -> HomeIconEffectiveStyle {
+        switch choice {
+        case .standard, .dark:
+            // On Automatic the pair follows the appearance; on Always the
+            // one chosen stands.
+            let dark = mode == .always ? choice == .dark : systemIsDark
+            return HomeIconEffectiveStyle(kind: dark ? .dark : .standard, isDarkArtwork: dark)
+        case .clear, .tinted:
+            return HomeIconEffectiveStyle(kind: choice, isDarkArtwork: systemIsDark)
+        }
+    }
+
+    /// The grey-blue Tinted draws in, light enough to read as a tint over
+    /// the artwork's own greys in either appearance.
+    static let tint = Color(red: 0.52, green: 0.64, blue: 0.80)
+}
+
+/// Draws an icon's artwork in the resolved style: as it is for Default and
+/// Dark (the dark version is the artwork's own, chosen before this), ghosted
+/// in grey over clear glass for Clear, and in the one tint for Tinted. A
+/// guest app's icon is one raster tile with no glyph layer to lift out, so
+/// Clear and Tinted work on the tile's own greys -- desaturated, then
+/// translucent over glass or coloured by the tint -- which is how the tile
+/// itself can take the material. Applied where the artwork has its frame:
+/// the pages, the dock, a folder's small icons, Settings and Sources, so
+/// every place an icon stands takes the style, and nowhere else (Settings'
+/// own app list keeps the artwork as it is).
+struct HomeIconStyleTreatment: ViewModifier {
+    /// The icon's corner radius, for the glass and the tint's outline.
+    let cornerRadius: Double
+    /// The style to draw in, or nil for the window's resolved style.
+    /// Customize's previews name each style in turn, whatever is chosen.
+    var explicitStyle: HomeIconEffectiveStyle?
+
+    @Environment(\.homeIconStyle) private var environmentStyle
+
+    private var style: HomeIconEffectiveStyle {
+        explicitStyle ?? environmentStyle
+    }
+
+    func body(content: Content) -> some View {
+        switch style.kind {
+        case .standard, .dark:
+            content
+        case .clear:
+            content
+                .saturation(0)
+                .contrast(1.12)
+                .brightness(style.isDarkArtwork ? 0.04 : -0.04)
+                .opacity(0.5)
+                .background {
+                    clearTile
+                }
+                .overlay {
+                    rim
+                }
+        case .tinted:
+            content
+                .saturation(0)
+                .contrast(1.05)
+                .overlay {
+                    // The tint takes the tile's greys as its shades: the
+                    // blend keeps the artwork's luminance and gives it
+                    // the tint's hue, then a little black deepens it in
+                    // Dark Mode as iOS's tinted ground does.
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(HomeIconEffectiveStyle.tint)
+                        .blendMode(.color)
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(.black.opacity(style.isDarkArtwork ? 0.30 : 0.10))
+                }
+                .compositingGroup()
+                .clipShape(.rect(cornerRadius: cornerRadius))
+                .overlay {
+                    rim
+                }
+        }
+    }
+
+    /// The clear glass behind a Clear icon, the wallpaper showing through
+    /// it: UIKit's glass on iOS 26, as a folder's is, so it tilts as one
+    /// with the icon as it jiggles where SwiftUI's glass is drawn as the
+    /// upright box around a tilted shape; before that, and with Liquid
+    /// Glass off, a thin material under the same rim.
+    @ViewBuilder
+    private var clearTile: some View {
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            HomeClearIconGlassView(cornerRadius: cornerRadius, isDark: style.isDarkArtwork)
+        } else {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(.ultraThinMaterial)
+        }
+    }
+
+    /// The light line inside a Clear or Tinted icon's edge, which keeps
+    /// its outline in sight over a bright wallpaper.
+    private var rim: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .strokeBorder(.white.opacity(style.isDarkArtwork ? 0.35 : 0.55), lineWidth: 0.75)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Clear Liquid Glass the size of an icon, in the appearance the style
+/// resolved to. Its corners follow the icon's radius as it changes, as a
+/// folder's glass does.
+@available(iOS 26.0, *)
+private struct HomeClearIconGlassView: UIViewRepresentable {
+    var cornerRadius: Double
+    /// Whether the glass stands in Dark Mode.
+    let isDark: Bool
+
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let view = UIVisualEffectView(effect: UIGlassEffect(style: .clear))
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: UIVisualEffectView, context: Context) {
+        view.cornerConfiguration = .corners(radius: .fixed(cornerRadius))
+        view.overrideUserInterfaceStyle = isDark ? .dark : .light
+    }
+}
+
+extension View {
+    /// Draws this icon artwork in Customize's style. `style` names one
+    /// outright, for Customize's previews; without it the window's
+    /// resolved style applies.
+    func homeIconStyleTreatment(cornerRadius: Double, style: HomeIconEffectiveStyle? = nil) -> some View {
+        modifier(HomeIconStyleTreatment(cornerRadius: cornerRadius, explicitStyle: style))
+    }
+}

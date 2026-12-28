@@ -101,17 +101,26 @@ struct HomePresentedScreenView: View {
             let screen = screen
             let session = cardSession
             session?.noteCurrent()
-            cardSession?.closeCover = { [weak model, weak session] in
-                // Only the session now standing may close the
-                // screen: a previous session's settle poll
-                // landing after a card tap already stood a
-                // fresh presentation of this same screen used
-                // to nil the state here, and the cover
+            cardSession?.closeCover = { [weak model, weak session] generation in
+                // Only the presentation that armed the poll may
+                // close the screen, by generation, not by
+                // session identity alone: `cardSession` is
+                // `@State` and SwiftUI can keep the one session
+                // across presentations, so a previous
+                // presentation's settle poll landing after a
+                // card tap already stood a fresh presentation
+                // of this same screen found the same session
+                // current, nil-ed the state here, and the cover
                 // modifier's change then dismissed that fresh
                 // screen whole -- card tapped, screen shown,
-                // desktop. Identity, not the id alone.
-                guard let model, let session, session.isCurrent else {
-                    LC37ALog.log("closeCover ignored: stale session id=\(screen.id)")
+                // desktop. The poll carries the generation its
+                // hold captured; a newer presentation advanced
+                // it (`advancePresentationGeneration`), and a
+                // generation that no longer stands is dropped
+                // whole, whoever's closure this now is.
+                guard let model, let session, session.isCurrent,
+                      generation == session.presentationGeneration else {
+                    LC37ALog.log("closeCover ignored: stale generation id=\(screen.id) poll=\(generation) current=\(session?.presentationGeneration ?? -1)")
                     return
                 }
                 // Only this screen, and only while it still stands:
@@ -226,7 +235,12 @@ final class HomeBuiltInCardSession {
     private var isSettings = false
     /// Takes this cover down unanimated, if it is still this
     /// screen standing. The view's, because the model is.
-    var closeCover: (() -> Void)?
+    /// Handed the generation the poll's hold captured, so a
+    /// poll armed by a previous presentation of this screen
+    /// is recognisably stale even where SwiftUI kept this
+    /// very session (and this very closure's screen) across
+    /// the two presentations.
+    var closeCover: ((Int) -> Void)?
 
     private weak var controller: UIViewController?
     private weak var hostWindow: UIWindow?
@@ -270,15 +284,105 @@ final class HomeBuiltInCardSession {
     var isCurrent: Bool { Self.currentByID[id]?.session === self }
     func noteCurrent() { Self.currentByID[id] = WeakSession(self) }
 
+    /// The presentation generation standing for each built-in
+    /// id: a token advanced by every fresh presentation of
+    /// that screen, however it was raised — the card
+    /// presenter's ask and issue (`beginBuiltInOpen` /
+    /// `presentFromCard` in `HomeCardScreenPresenter`), and
+    /// this screen appearing (`screenDidAppear`, the icon
+    /// door's cover included). A hold captures the generation
+    /// standing when it arms its settle poll; the poll hands
+    /// that capture to `closeCover`, which drops it where a
+    /// newer presentation has advanced the token since.
+    /// Per id, so Settings' fresh presentation never
+    /// invalidates Sources' poll, and monotonic, so no later
+    /// presentation can ever re-stand an old poll's token.
+    /// Main thread whole, like every door that touches it.
+    private static var generationByID: [String: Int] = [:]
+    var presentationGeneration: Int { Self.generationByID[id] ?? 0 }
+    static func advancePresentationGeneration(id: String, reason: String) {
+        let generation = (generationByID[id] ?? 0) + 1
+        generationByID[id] = generation
+        LC37ALog.log("presentation generation id=\(id) advanced to \(generation): \(reason)")
+    }
+
+    /// The newest hold armed for each id, by the generation
+    /// it captured. A stale poll whose generation a newer
+    /// hold has superseded drops whole — the newer hold's
+    /// own poll owns the cards' teardown release — where a
+    /// stale poll with no newer hold behind it still runs
+    /// its release (only its `closeCover` is dropped), so
+    /// stage work queued behind the old cover's teardown is
+    /// never stranded by the token that protects the screen.
+    private static var latestHoldGenerationByID: [String: Int] = [:]
+    private func captureHoldGeneration() -> Int {
+        let generation = presentationGeneration
+        Self.latestHoldGenerationByID[id] = generation
+        return generation
+    }
+    private func pollSuperseded(by generation: Int) -> Bool {
+        generation != presentationGeneration
+            && (Self.latestHoldGenerationByID[id] ?? generation) > generation
+    }
+
+    /// Every cover/hosting controller this screen has stood
+    /// in, weak, by id — the source signal the card
+    /// presenter's doomed-chain read asks for: a chain link
+    /// that is one of these is a built-in screen's own
+    /// presentation, named by id, where a sheet or alert
+    /// over the desktop is nobody's here and keeps the old
+    /// reading whole. Kept past the session that noted it:
+    /// the link that matters is exactly a previous
+    /// presentation's, whose session may already be replaced.
+    private static var coverControllersByID: [String: [WeakController]] = [:]
+    private final class WeakController {
+        weak var controller: UIViewController?
+        init(_ controller: UIViewController) { self.controller = controller }
+    }
+    static func screenID(forCoverController controller: UIViewController) -> String? {
+        for (id, controllers) in coverControllersByID
+        where controllers.contains(where: { $0.controller === controller }) {
+            return id
+        }
+        return nil
+    }
+
     /// Who was presented and where, from the zoom host each time it
     /// attaches. Weak, both: the cover's life is SwiftUI's.
     func note(controller: UIViewController?, window: UIWindow) {
-        if let controller { self.controller = controller }
+        if let controller {
+            self.controller = controller
+            // One controller, one screen: SwiftUI can stand a
+            // new screen in a hosting it already had, and a
+            // stale registration under the old id would name
+            // this link for a screen it no longer shows.
+            for otherID in Self.coverControllersByID.keys where otherID != id {
+                Self.coverControllersByID[otherID]?.removeAll {
+                    $0.controller == nil || $0.controller === controller
+                }
+            }
+            var controllers = (Self.coverControllersByID[id] ?? [])
+                .filter { $0.controller != nil }
+            if !controllers.contains(where: { $0.controller === controller }) {
+                controllers.append(WeakController(controller))
+            }
+            Self.coverControllersByID[id] = controllers
+        }
         hostWindow = window
     }
 
     func screenDidAppear() {
-        LC35CDebugLog.log("screen session didAppear id=\(id) gone=\(isGone) pending=\(switcherPending)")
+        // A screen appearing is a fresh presentation standing,
+        // by whichever door raised it: advance the token in
+        // this breath, so a settle poll armed by the previous
+        // presentation of this screen — this same session,
+        // where SwiftUI kept it — can never close this one.
+        // The card presenter's ask advanced it earlier still,
+        // before this appearance, closing the window between
+        // the present and the appear; this advance is the
+        // icon door's, and any door's backstop.
+        Self.advancePresentationGeneration(id: id, reason: "screen appeared")
+        LC35CDebugLog.log("screen session didAppear id=\(id) gone=\(isGone) pending=\(switcherPending) generation=\(presentationGeneration)")
         // No teardown from an appearance report: appearing is
         // not proof a cancelled dismissal landed, and tearing
         // down here would arm the desktop shrink while the
@@ -293,7 +397,7 @@ final class HomeBuiltInCardSession {
         switcherPending = false
         lastHeldRect = nil
         HomeAppSwitcher.noteBuiltInOnScreen(id: id)
-        scheduleSettledCapture(attempt: 0)
+        scheduleSettledCapture(attempt: 0, generation: presentationGeneration)
     }
 
     func screenDidDisappear() {
@@ -352,10 +456,16 @@ final class HomeBuiltInCardSession {
     /// the host had not named yet. Bounded: a screen whose
     /// coordinator never clears keeps no card rather than a timer
     /// for its whole life, and its edges simply never pause.
-    private func scheduleSettledCapture(attempt: Int) {
+    private func scheduleSettledCapture(attempt: Int, generation: Int) {
         let delay: TimeInterval = attempt == 0 ? 0.40 : 0.12
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, !self.isGone, !self.isSettled, !self.switcherPending
+            // This presentation's capture alone: a previous
+            // presentation's retry landing in this one could
+            // picture (and mark settled) a screen it never
+            // opened, and the fresh capture scheduled at this
+            // appearance is the one that stands.
+            guard let self, generation == self.presentationGeneration,
+                  !self.isGone, !self.isSettled, !self.switcherPending
             else { return }
             if let controller = self.controller,
                controller.viewIfLoaded?.window != nil,
@@ -389,7 +499,7 @@ final class HomeBuiltInCardSession {
                          self.id, picture != nil ? "yes" : "MISSING", attempt)
                 return
             }
-            if attempt < 48 { self.scheduleSettledCapture(attempt: attempt + 1) }
+            if attempt < 48 { self.scheduleSettledCapture(attempt: attempt + 1, generation: generation) }
         }
     }
 
@@ -485,8 +595,14 @@ final class HomeBuiltInCardSession {
         // Hidden in the cards' own transaction, as the guest's
         // cover: the spring-back runs on a hidden view.
         HomeAppSwitcher.quarantineCover(controller.viewIfLoaded)
-        LCNavLog("[LCNav] built-in hold id=%@: cards up, cover quarantined; waiting for the spring-back", id)
-        pollForSettle(deadline: Date().addingTimeInterval(0.9))
+        // The token this hold's poll may close under, captured
+        // where the poll is armed: any fresh presentation of
+        // this screen from here advances it and this poll's
+        // close is dropped, however long the poll outlives
+        // the cards it was armed under.
+        let generation = captureHoldGeneration()
+        LCNavLog("[LCNav] built-in hold id=%@: cards up, cover quarantined; waiting for the spring-back generation=%d", id, generation)
+        pollForSettle(deadline: Date().addingTimeInterval(0.9), generation: generation)
         return true
     }
 
@@ -515,7 +631,8 @@ final class HomeBuiltInCardSession {
         HomeCrossPageClose.animate(picture: picture, from: rect, in: window,
                                    hidingCover: controller.viewIfLoaded)
         LCNavLog("[LCNav] built-in cross-page close id=%@: picture shrinking to the middle, cover hidden", id)
-        pollForSettle(deadline: Date().addingTimeInterval(0.9))
+        pollForSettle(deadline: Date().addingTimeInterval(0.9),
+                      generation: captureHoldGeneration())
         return true
     }
 
@@ -527,21 +644,34 @@ final class HomeBuiltInCardSession {
     /// nobody can reach. This session held whole for the poll's
     /// life: its screen goes away under the cards, and a weak self
     /// gone with it would leave the shield up for good.
-    private func pollForSettle(deadline: Date) {
+    private func pollForSettle(deadline: Date, generation: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
             guard self.switcherPending else { return }
+            // A newer hold of a newer presentation owns the
+            // cards now: this poll drops whole, release and
+            // all, rather than ending the newer cover's
+            // quarantine on the old cover's clock. Stale by
+            // presentation alone, with no newer hold, it
+            // runs on below and only its close is dropped
+            // (`closeCover`), so the stage release this
+            // teardown owes is still paid.
+            guard !self.pollSuperseded(by: generation) else {
+                LC37ALog.log("settle poll dropped: superseded id=\(self.id) poll=\(generation) current=\(self.presentationGeneration)")
+                return
+            }
             let settled = self.controller == nil
                 || (self.controller?.transitionCoordinator == nil
                     && self.controller?.isBeingDismissed != true)
             if settled || Date() >= deadline {
-                LCNavLog("[LCNav] built-in hold settle id=%@ settled=%@ deadline=%@",
+                LCNavLog("[LCNav] built-in hold settle id=%@ settled=%@ deadline=%@ generation=%d",
                          self.id, settled ? "yes" : "no",
-                         Date() >= deadline ? "hit" : "no")
+                         Date() >= deadline ? "hit" : "no", generation)
                 HomeAppSwitcher.coverTeardownStarting()
-                self.closeCover?()
-                self.pollForCoverGone(deadline: Date().addingTimeInterval(0.6))
+                self.closeCover?(generation)
+                self.pollForCoverGone(deadline: Date().addingTimeInterval(0.6),
+                                      generation: generation)
             } else {
-                self.pollForSettle(deadline: deadline)
+                self.pollForSettle(deadline: deadline, generation: generation)
             }
         }
     }
@@ -552,15 +682,23 @@ final class HomeBuiltInCardSession {
     /// into a presentation half gone — or at the deadline, when a
     /// cover still standing is one nobody here can move and the
     /// cards must answer anyway.
-    private func pollForCoverGone(deadline: Date) {
+    private func pollForCoverGone(deadline: Date, generation: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            // As the settle poll: a newer hold's poll owns
+            // the release, and this one must not end its
+            // quarantine early on a deadline the old cover
+            // set.
+            guard !self.pollSuperseded(by: generation) else {
+                LC37ALog.log("cover-gone poll dropped: superseded id=\(self.id) poll=\(generation) current=\(self.presentationGeneration)")
+                return
+            }
             let gone = self.controller?.viewIfLoaded?.window == nil
             if gone || Date() >= deadline {
                 LCNavLog("[LCNav] built-in hold teardown id=%@ coverGone=%@; cards live",
                          self.id, gone ? "yes" : "no")
                 HomeAppSwitcher.enableInteraction()
             } else {
-                self.pollForCoverGone(deadline: deadline)
+                self.pollForCoverGone(deadline: deadline, generation: generation)
             }
         }
     }

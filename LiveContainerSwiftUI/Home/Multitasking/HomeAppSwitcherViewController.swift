@@ -27,11 +27,16 @@
 //  centred card's title showing. Cards are 0.70 of the screen's
 //  width at the screen's own shape — iOS's size, after a first
 //  version at 0.78 side by side read too big on device — and
-//  the stack stands where iOS stands it, not centred: the
-//  settled card's left margin 42 points on a 402-point phone
-//  (centred, it was 60), the card behind peeking out by a
-//  30-point offset, back cards a touch smaller and dimmer
-//  the further back they stand. Margin, peeking and card
+//  the stack's anchor travels with the drag: the newest card
+//  settled (drag 0) stands centred, its left margin 60 points
+//  on a 402-point phone, and one card walked in (drag one
+//  step) the settled card stands at the tuning's left margin,
+//  42 points there, the anchor interpolating between the two
+//  across that first step and holding the margin from there
+//  on, so an older card settled keeps the peeking strip
+//  beside it and the newest alone is centred. The card behind
+//  peeks out by a 30-point offset, back cards a touch smaller
+//  and dimmer the further back they stand. Margin, peeking and card
 //  size are the Adjust System Animation sliders' to move
 //  (`HomeZoomAnimationSettings`), read once as the cards
 //  are raised.
@@ -1458,10 +1463,10 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// Card `index`'s offset from the stack's anchor at this
     /// drag, in card units first: 0 settled at the anchor,
     /// negative behind, positive leaving to the right. The
-    /// anchor is not the screen's centre (see
-    /// `positionCards`): iOS stands its stack left of centre,
-    /// the settled card's left margin narrower than a centred
-    /// card's and the card behind peeking out of it. Behind
+    /// anchor itself travels with the drag (see `anchorShift`):
+    /// centred under the newest card settled, the tuning's
+    /// left margin under any older card settled, interpolated
+    /// across the first step between them. Behind
     /// the anchor it is the demo's exponential whole, refitted
     /// to a 402-point phone and read in its own 50-point step
     /// whatever the finger's step is, then scaled whole so
@@ -1520,6 +1525,51 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         return raw
     }
 
+    /// The settled card's left margin where an older card
+    /// stands settled — the tuning's `switcherLeftMargin`
+    /// slider, named 42 points on a 402-point phone and scaled
+    /// by the card's own width, clamped inside the room the
+    /// card leaves so no screen or slider stands it off either
+    /// edge. This is also every card's base frame x
+    /// (`positionCards`): the frame never travels, the anchor
+    /// does, in the transform beside the stack offset.
+    var settledLeftMargin: CGFloat {
+        guard let metrics else { return 0 }
+        let cardWidth = metrics.pictureSize.width
+        let room = max(view.bounds.width - cardWidth, 0)
+        return min(max(tuning.switcherLeftMargin * cardWidth / 281, 0), room)
+    }
+
+    /// How far right of its base frame the whole stack stands
+    /// at this drag, so the anchor interpolates with the drag
+    /// instead of standing at the margin under every card:
+    /// drag 0, the newest card settled, the anchor is the
+    /// screen's centre — settled x (screen width − card
+    /// width) / 2, a shift of that less the margin; drag one
+    /// step or more, an older card settled, the shift is
+    /// nothing and the settled card stands at the slider's
+    /// margin whole; between, the shift lets go linearly
+    /// across the first step, on the drag's own clock, so a
+    /// finger walking the second card in walks the anchor
+    /// left with it and the snap springs both together.
+    /// Rubber-banded below 0 the newest card is still the
+    /// settled one and the anchor stays centred under it.
+    /// Read in `applyStack` alone, so every `layoutStack` —
+    /// pan frame, snap, entrance, swipe-away, a failed open's
+    /// restore — moves anchor and cards in the one transform
+    /// write, and the peeking offset, scale and dim, all read
+    /// off the card's place behind the anchor, keep their
+    /// distances from the settled card exactly. A departing
+    /// card is not laid out again and keeps the shift it
+    /// flew with, where the finger left it.
+    var anchorShift: CGFloat {
+        guard let metrics else { return 0 }
+        let room = max(view.bounds.width - metrics.pictureSize.width, 0)
+        let centred = room / 2
+        let walked = min(max(drag / Self.dragPerCard, 0), 1)
+        return (centred - settledLeftMargin) * (1 - walked)
+    }
+
     /// One card where the stack puts it. The offset is clamped for
     /// display alone — the curve sends a card two cycles gone
     /// thousands of points right, and a shadowed card that far out
@@ -1528,7 +1578,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// cross-fading through nothing halfway between two cards, as
     /// iOS keeps one name over the stack.
     func applyStack(to card: HomeAppSwitcherCard, index: Int) {
-        let offset = stackOffset(index: index, drag: drag)
+        let offset = stackOffset(index: index, drag: drag) + anchorShift
         let limit = view.bounds.width + (metrics?.pictureSize.width ?? 0)
         card.stackOffsetX = min(max(offset, -limit), limit)
         card.stackScale = Self.stackScale(
@@ -2147,24 +2197,21 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                                 - (HomeAppSwitcherCard.headerHeight - 1)))
     }
 
-    /// Every card the same frame at the stack's anchor; the
-    /// stack is transforms. The anchor is iOS's, not the
-    /// screen's centre: the settled card's left margin is
-    /// the tuning's 42 points on a 402-point phone, where a
-    /// centred card's was 60 and the whole of it peeking
-    /// strip. The margin is named on that phone and scaled
-    /// by the card's own width, so another screen — or a
-    /// card the height shortened, a phone on its side —
-    /// keeps the proportions and never stands the card off
-    /// either edge: the anchor is clamped inside the room
-    /// the card leaves.
+    /// Every card the same base frame, at the older settled
+    /// card's left margin (`settledLeftMargin` — the tuning's
+    /// 42 points on a 402-point phone, scaled by the card's
+    /// own width and clamped inside the room it leaves); the
+    /// stack is transforms, and the anchor's travel toward
+    /// the centre under the newest card is the transform's
+    /// `anchorShift`, written by `layoutStack` on the drag's
+    /// clock rather than by re-framing transformed cards
+    /// here. This runs where the screen changed shape alone,
+    /// and the `layoutStack` beside it restands the shift at
+    /// the new size in the same breath.
     func positionCards() {
         guard let metrics else { return }
-        let cardWidth = metrics.pictureSize.width
-        let margin = tuning.switcherLeftMargin * cardWidth / 281
-        let room = max(view.bounds.width - cardWidth, 0)
-        let frame = CGRect(x: min(max(margin, 0), room),
-                           y: metrics.top, width: cardWidth,
+        let frame = CGRect(x: settledLeftMargin,
+                           y: metrics.top, width: metrics.pictureSize.width,
                            height: metrics.cardHeight)
         for card in cards { card.frame = frame }
         for card in departing { card.frame = frame }

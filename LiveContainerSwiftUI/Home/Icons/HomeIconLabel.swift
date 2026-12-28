@@ -24,12 +24,31 @@ struct HomeIconLabel: View {
     /// as on iOS. Light only on a light system surface, the split screen's
     /// panel in Light, where white would not read at all.
     @Environment(\.colorScheme) private var colorScheme
+    /// Customize's no-labels switch. Every name under an icon is this
+    /// view -- pages, folders large and small, search, the copies that
+    /// zoom and lift, a widget's -- so the switch is answered here, once,
+    /// and no place can keep a name the others have put away. The dock
+    /// never shows one. VoiceOver still reads the name from the cell's
+    /// own label.
+    @Environment(\.homeIconLabelsHidden) private var labelsHidden
 
     /// The dot's width and the gap it keeps from the name: what it
     /// hangs into, on the name's left.
     private static let dotRoom = 12.0
 
     var body: some View {
+        if labelsHidden {
+            // The name's place, empty: the cell keeps its height and the
+            // grid its places, only the words go.
+            Color.clear
+                .frame(height: HomeDesign.labelLineHeight)
+                .accessibilityHidden(true)
+        } else {
+            label
+        }
+    }
+
+    private var label: some View {
         // The name is centred on the icon exactly as it is with no
         // dot at all, and the dot hangs off its left end, outside
         // the layout — an overlay, so it takes no part in the

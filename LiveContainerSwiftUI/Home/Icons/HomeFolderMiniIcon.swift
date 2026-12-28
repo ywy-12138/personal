@@ -25,14 +25,20 @@ struct HomeFolderMiniIcon: View {
             case .app(let key)?:
                 if let app = model.apps[key] {
                     HomeAppIconImage(app: app, isDark: darkModeIcon)
+                        .frame(width: size, height: size)
+                        // The folder's small icons take Customize's style
+                        // with the pages' and the dock's.
+                        .homeIconStyleTreatment(cornerRadius: cornerRadius)
                         .clipShape(.rect(cornerRadius: cornerRadius))
                 } else {
                     Color.clear
                 }
             case .settings?:
                 HomeSettingsArtwork(size: size, cornerRadius: cornerRadius)
+                    .homeIconStyleTreatment(cornerRadius: cornerRadius)
             case .sources?:
                 HomeSourcesArtwork(size: size, cornerRadius: cornerRadius)
+                    .homeIconStyleTreatment(cornerRadius: cornerRadius)
             case .folder?, .widget?, .blank?, nil:
                 Color.clear
             }

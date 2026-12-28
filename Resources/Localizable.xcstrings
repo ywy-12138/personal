@@ -28597,7 +28597,7 @@
       }
     },
     "nc.home.customize": {
-      "comment": "Home Screen edit mode's Edit menu: opens Customize, which picks the app theme.",
+      "comment": "Home Screen edit mode's Edit menu: opens Customize, which picks the icon style and the app theme.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -28610,6 +28610,132 @@
           "stringUnit": {
             "state": "translated",
             "value": "自定义"
+          }
+        }
+      }
+    },
+    "nc.home.customize.iconStyle.always": {
+      "comment": "Customize panel, under the icon styles: the chosen style stands whatever Light or Dark Mode is showing.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "始终"
+          }
+        }
+      }
+    },
+    "nc.home.customize.iconStyle.automatic": {
+      "comment": "Customize panel, under the icon styles: the style follows Light and Dark Mode.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动"
+          }
+        }
+      }
+    },
+    "nc.home.customize.iconStyle.clear": {
+      "comment": "Customize panel: icons as clear glass, the wallpaper through them.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "透明"
+          }
+        }
+      }
+    },
+    "nc.home.customize.iconStyle.dark": {
+      "comment": "Customize panel: icons in their dark versions, on black.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dark"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "深色"
+          }
+        }
+      }
+    },
+    "nc.home.customize.iconStyle.default": {
+      "comment": "Customize panel: icons in colour, as their apps drew them.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认"
+          }
+        }
+      }
+    },
+    "nc.home.customize.iconStyle.hideLabels": {
+      "comment": "Customize panel: switch that hides the names under the icons.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Labels"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无字模式"
+          }
+        }
+      }
+    },
+    "nc.home.customize.iconStyle.tinted": {
+      "comment": "Customize panel: icons in one grey-blue tint.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tinted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "色调"
           }
         }
       }

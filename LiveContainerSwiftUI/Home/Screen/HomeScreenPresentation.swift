@@ -248,6 +248,14 @@ enum HomeCardScreenPresenter {
             LCNavLog("[LCNav] built-in card present id=%@: already standing, nothing raised",
                      screen.id)
             LC35CDebugLog.log("present id=\(screen.id): already standing, state=\(environment.model.presentedScreen?.id ?? "nil")")
+            // This tap is a fresh presentation ask for the
+            // screen standing: advance its generation token
+            // before the state is re-asserted below, so a
+            // settle poll armed by the presentation before
+            // this one can never close the screen this tap
+            // just kept (see `HomeBuiltInCardSession`).
+            HomeBuiltInCardSession.advancePresentationGeneration(
+                id: screen.id, reason: "card present, already standing")
             // Standing on the glass is the open; the state
             // must say so too, or the cover modifier's next
             // change reads a screen nobody owns and dismisses
@@ -269,6 +277,19 @@ enum HomeCardScreenPresenter {
             LC35CDebugLog.log("present id=\(screen.id) REFUSED: no main window root, window=\(MainWindow.window == nil ? "nil" : "standing")")
             return false
         }
+        // A fresh presentation is being asked for, chained or
+        // issued in this breath: advance the generation token
+        // now, at the ask, not only where it lands. A settle
+        // poll armed by the previous presentation of this
+        // screen landing in the chained window would otherwise
+        // nil the state, and the cover modifier's change would
+        // cancel this very ask (`dismissIfStanding`) before
+        // `presentNow` ever advanced anything. Refused above
+        // (no root) advances nothing: no presentation was
+        // asked into being, and the old poll still owns its
+        // cover's teardown whole.
+        HomeBuiltInCardSession.advancePresentationGeneration(
+            id: screen.id, reason: "card present asked")
         let top = presentingController(from: root)
         LC35CDebugLog.log("present id=\(screen.id) animated=\(animated) root=\(type(of: root)) top=\(type(of: top)) topInWindow=\(top.viewIfLoaded?.window != nil) topBeingDismissed=\(top.isBeingDismissed) topBeingPresented=\(top.isBeingPresented) coordinator=\(top.transitionCoordinator != nil) state=\(environment.model.presentedScreen?.id ?? "nil") presenterOwns=\(presentedScreenID ?? "none")")
         if let coordinator = top.transitionCoordinator {
@@ -337,7 +358,8 @@ enum HomeCardScreenPresenter {
         // on anything. A visible, stable sheet or alert is
         // healthy and keeps the old reading whole: presented
         // over, and there again when this screen closes.
-        if let stable = doomedChainAncestor(from: root) {
+        if let stable = doomedChainAncestor(from: root, model: environment.model,
+                                            targetID: screen.id) {
             // Bounded: a chain that reads doomed again after
             // its dismissal completed is not a chain another
             // dismissal will clear, and spinning on it would
@@ -373,6 +395,16 @@ enum HomeCardScreenPresenter {
         // (registered before this door was asked) must be
         // answered by this hosting appearing, never by a
         // stale entry dissolving its still over the desktop.
+        // The generation token advances in the same breath,
+        // here at `beginBuiltInOpen` and before
+        // `presentFromCard` below moves the state onto this
+        // presentation: no poll armed by the previous one
+        // can land between the two and close this screen,
+        // both being one synchronous stretch on the main
+        // thread, and the ask already advanced it for the
+        // chained window before this door was reached.
+        HomeBuiltInCardSession.advancePresentationGeneration(
+            id: screen.id, reason: "beginBuiltInOpen/presentFromCard")
         HomeAppSwitcher.beginBuiltInOpen(id: screen.id)
         let model = environment.model
         let hosting = HomeCardScreenHostingController(rootView: AnyView(
@@ -386,6 +418,7 @@ enum HomeCardScreenPresenter {
                 .environmentObject(environment.sceneDelegate)
                 .environment(\.homeButtonEdge, environment.homeButtonEdge)
                 .tint(AppAccent.color)))
+        hosting.builtInScreenID = screen.id
         hosting.modalPresentationStyle =
             HomeScreenPresentation.coversHomeScreen ? .fullScreen : .pageSheet
         hosting.onAppeared = { hosting in
@@ -545,25 +578,83 @@ enum HomeCardScreenPresenter {
     /// being dismissed, hidden, faded out, or in no window:
     /// a cover quarantined under the cards, or one whose
     /// dismissal the teardown deadline stopped waiting for.
-    /// The root itself is never doomed here -- it is the
-    /// desktop, and dismissing from it is exactly the ask.
-    private static func doomedChainAncestor(from root: UIViewController) -> UIViewController? {
+    /// Doomed is also, by source, a link that is a built-in
+    /// screen's own cover or card hosting whose screen id
+    /// no longer agrees with the state and ownership that
+    /// should be standing it — the geometry above can read
+    /// perfectly healthy (in its window, visible, opaque)
+    /// on a presentation already superseded: a previous
+    /// hosting this presenter no longer owns, a cover for a
+    /// screen the state has left, a cover for the very
+    /// screen this ask is raising from its card (the
+    /// presenter is about to own it, and presenting over
+    /// its cover would stack two of the one screen, the
+    /// old one waiting underneath to be revealed). A cover
+    /// for another screen the state still names is not
+    /// doomed by source: presented over whole, and there
+    /// again when this screen closes, as a sheet is. A
+    /// link nobody here can name — a sheet, an alert, a
+    /// guest's cover — is judged by geometry alone, exactly
+    /// as before. The root itself is never doomed here --
+    /// it is the desktop, and dismissing from it is exactly
+    /// the ask.
+    private static func doomedChainAncestor(from root: UIViewController,
+                                            model: HomeScreenModel,
+                                            targetID: String) -> UIViewController? {
         var chain: [UIViewController] = [root]
         while let next = chain.last?.presentedViewController {
             chain.append(next)
         }
         for (index, controller) in chain.enumerated() where index > 0 {
             let view = controller.viewIfLoaded
-            let doomed = controller.isBeingDismissed
+            let geometryDoomed = controller.isBeingDismissed
                 || view?.window == nil
                 || view?.isHidden == true
                 || (view?.alpha ?? 0) <= 0.01
-            if doomed {
-                LC37ALog.log("doomed chain link \(type(of: controller)) dismissing=\(controller.isBeingDismissed) hidden=\(view?.isHidden == true) alpha=\(view?.alpha ?? -1) inWindow=\(view?.window != nil)")
+            let sourceDoomed = sourceDoomedLink(controller, model: model,
+                                                targetID: targetID)
+            if geometryDoomed || sourceDoomed {
+                LC37ALog.log("doomed chain link \(type(of: controller)) source=\(sourceDoomed) dismissing=\(controller.isBeingDismissed) hidden=\(view?.isHidden == true) alpha=\(view?.alpha ?? -1) inWindow=\(view?.window != nil) state=\(model.presentedScreen?.id ?? "nil") presenterOwns=\(presentedScreenID ?? "none") target=\(targetID)")
                 return chain[index - 1]
             }
         }
         return nil
+    }
+
+    /// The source signal alone, for one chain link: is this
+    /// a built-in screen's cover or card hosting, and does
+    /// its screen id disagree with `model.presentedScreen`
+    /// or with this presenter's ownership of it? Hosting
+    /// first — a card-presented screen's zoom host notes
+    /// its hosting as the session's controller too, and the
+    /// hosting reading is the ownership one.
+    private static func sourceDoomedLink(_ controller: UIViewController,
+                                         model: HomeScreenModel,
+                                         targetID: String) -> Bool {
+        if let hosting = controller as? HomeCardScreenHostingController {
+            // A hosting this presenter does not own — a
+            // previous presentation's, superseded or already
+            // reported dismissed — or one whose screen the
+            // state has left, is going whatever its geometry
+            // says. The hosting owned and named by the state
+            // is the standing screen; `presentNow`'s
+            // already-standing read answers it before here.
+            return presented !== hosting
+                || presentedScreenID != hosting.builtInScreenID
+                || model.presentedScreen?.id != hosting.builtInScreenID
+        }
+        guard let coverID = HomeBuiltInCardSession.screenID(
+            forCoverController: controller) else { return false }
+        // A cover for a screen the state has left is a
+        // dismissal still to land. A cover for the screen
+        // the presenter owns, has chained, or is in this
+        // breath raising from its card is the duplicate the
+        // card presentation supersedes. A cover for another
+        // screen the state still names stands.
+        return model.presentedScreen?.id != coverID
+            || presentedScreenID == coverID
+            || pendingID == coverID
+            || targetID == coverID
     }
 
     /// Who may present: the top of the chain that will still
@@ -617,6 +708,11 @@ enum HomeCardScreenPresenter {
 /// that really stood, not the one that was asked for. A sheet
 /// presented over it is not a dismissal and says nothing.
 private final class HomeCardScreenHostingController: UIHostingController<AnyView> {
+    /// Which built-in screen this hosting stands, named at
+    /// creation: the doomed-chain read's source signal asks
+    /// a chain link who it is, and a hosting that cannot say
+    /// would be judged by geometry alone.
+    var builtInScreenID: String?
     var onDismissed: ((HomeCardScreenHostingController) -> Void)?
     /// The presentation stood on the glass (`viewDidAppear`),
     /// the open's settled signal at its source. Handed the

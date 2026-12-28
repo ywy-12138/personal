@@ -30,6 +30,7 @@ struct HomeSourcesIcon: View {
     var body: some View {
         VStack(spacing: HomeDesign.labelSpacing) {
             HomeSourcesArtwork(size: metrics.iconSize, cornerRadius: metrics.iconCornerRadius)
+                .homeIconStyleTreatment(cornerRadius: metrics.iconCornerRadius)
                 // Clipped here as well as inside the artwork: the zoom's
                 // snapshot takes the modifier's own shape.
                 .clipShape(.rect(cornerRadius: metrics.iconCornerRadius))

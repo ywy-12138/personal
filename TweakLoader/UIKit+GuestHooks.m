@@ -5,6 +5,7 @@
 #import <LocalAuthentication/LocalAuthentication.h>
 #import "Localization.h"
 #include <notify.h>
+#import <mach-o/dyld.h>
 #import <objc/message.h>
 
 UIInterfaceOrientation LCOrientationLock = UIInterfaceOrientationUnknown;
@@ -430,6 +431,387 @@ static void LCScheduleGuestOrientationEvaluation(NSString *source) {
     });
 }
 
+// MARK: - Guest true pause (maximized commit away)
+//
+// The host's scene-settings background hold never reaches a player
+// keeping its own time: committed into the switcher or back to the
+// desktop, a maximized guest's video and sound played on under the
+// cards. So the host says so in so many words, as the *state* of a
+// Darwin notification named for this container (the guestNavState
+// pattern in the other direction): held means truly pause, clear
+// means coming back. Only a maximized window ever posts held; a
+// small or split window keeps playing wherever it goes and no
+// signal is made for it, so nothing here can pause one.
+//
+// Pausing is the players themselves plus the audio session. Every
+// AVPlayer that plays is remembered (weakly) through hooks on
+// play / playImmediatelyAtRate: / setRate:, installed when
+// AVFoundation loads -- nothing here links it into guests that do
+// not use it, the WebKit lookup's rule. At the commit, players
+// standing in a layer on screen are found too, for one that was
+// already playing before the hooks landed. A player that was
+// playing is paused and remembered; one the app tries to start
+// while held is held instead, at the rate it asked for. The audio
+// session deactivates over all of it, which is what stops a
+// custom player's sound (its picture may keep decoding silently --
+// no hook here can reach inside it) and any audio with no player
+// behind it. Coming back reverses exactly what was done: the
+// session reactivates where deactivating it was ours to undo, and
+// the remembered players play again at their rate, once this app
+// is active -- the clear can land before the scene activates, and
+// a resume then would play into the desktop if the reopen fell
+// through, so it waits for becoming active. A player the app
+// itself paused while held stays remembered: off screen there is
+// no user pause to honour, only the app reacting to leaving, and
+// reopening is the user asking it back.
+//
+// Honest limits: media in a web view plays in the web process,
+// where neither the player hooks nor this process's audio session
+// reach; and a player that is neither AVPlayer nor audible through
+// the session cannot be stopped from here at all.
+
+static const char *LCGuestBackgroundStateName(void) {
+    static char name[256];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *uuid = getenv("LC_DATA_UUID");
+        const char *home = getenv("HOME");
+        NSString *folder = (uuid && uuid[0]) ? @(uuid)
+            : (home ? @(home).lastPathComponent : @"");
+        snprintf(name, sizeof(name), "%s%s",
+                 LC_GUEST_BACKGROUND_STATE_NOTIFICATION_PREFIX, folder.UTF8String);
+    });
+    return name;
+}
+
+static NSObject *LCGuestPauseLock(void) {
+    static NSObject *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSObject new]; });
+    return lock;
+}
+
+/// Held in the background by a maximized commit, as the host last
+/// said. Read by the player hooks on whatever thread the app
+/// plays from, so every access is under the lock.
+static BOOL LCGuestBackgroundHeld = NO;
+/// The clear landed before this app became active: the resume
+/// waits for becoming active instead of playing into the desktop.
+static BOOL LCGuestResumePending = NO;
+/// The audio session was deactivated by the hold, and the
+/// category it stood in then (whether reactivating is ours).
+static BOOL LCGuestAudioDeactivated = NO;
+static NSString *LCGuestAudioCategory = nil;
+
+/// Every player seen playing, and the ones the hold paused (or
+/// refused to start), with the rate each was playing at. Weak:
+/// a player the app let go is nobody's to resume.
+static NSHashTable *LCGuestPlayersSeen(void) {
+    static NSHashTable *players;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ players = [NSHashTable weakObjectsHashTable]; });
+    return players;
+}
+static NSMapTable *LCGuestPlayersPausedByHold(void) {
+    static NSMapTable *players;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        players = [NSMapTable weakToStrongObjectsMapTable];
+    });
+    return players;
+}
+
+static BOOL LCGuestIsBackgroundHeld(void) {
+    @synchronized (LCGuestPauseLock()) {
+        return LCGuestBackgroundHeld;
+    }
+}
+
+/// A player asked to play at `rate`: remembered either way, and
+/// held instead of started while the commit stands.
+static BOOL LCGuestNotePlayerWantsToPlay(id player, float rate) {
+    @synchronized (LCGuestPauseLock()) {
+        [LCGuestPlayersSeen() addObject:player];
+        if (!LCGuestBackgroundHeld) return NO;
+        if (rate > 0) {
+            [LCGuestPlayersPausedByHold() setObject:@(rate) forKey:player];
+        }
+        return YES;
+    }
+}
+
+static id LCGuestAudioSession(void) {
+    Class sessionClass = NSClassFromString(@"AVAudioSession");
+    if (!sessionClass || ![sessionClass respondsToSelector:@selector(sharedInstance)]) {
+        return nil;
+    }
+    return ((id (*)(Class, SEL))objc_msgSend)(sessionClass, @selector(sharedInstance));
+}
+
+static BOOL LCGuestSetAudioSessionActive(id session, BOOL active, NSUInteger options) {
+    if (!session || ![session respondsToSelector:@selector(setActive:withOptions:error:)]) {
+        return NO;
+    }
+    NSError *error = nil;
+    BOOL done = ((BOOL (*)(id, SEL, BOOL, NSUInteger, NSError **))objc_msgSend)(
+        session, @selector(setActive:withOptions:error:), active, options, &error);
+    if (!done) {
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest audio session setActive=%d failed: %@",
+            active, error.localizedDescription ?: @"no error given"]);
+    }
+    return done;
+}
+
+/// Players standing in a layer on screen, for one already playing
+/// before the hooks landed (an autoplay the app started before
+/// AVFoundation was hooked, a player view controller's own).
+/// Main thread, at the commit only.
+static void LCGuestCollectLayerPlayers(CALayer *layer, NSInteger depth) {
+    if (!layer || depth > 40) return;
+    if ([NSStringFromClass(layer.class) isEqualToString:@"AVPlayerLayer"]) {
+        id player = [layer valueForKey:@"player"];
+        if (player) {
+            @synchronized (LCGuestPauseLock()) {
+                [LCGuestPlayersSeen() addObject:player];
+            }
+        }
+    }
+    for (CALayer *sublayer in layer.sublayers) {
+        LCGuestCollectLayerPlayers(sublayer, depth + 1);
+    }
+}
+
+/// The commit: every playing player paused and remembered, then
+/// the audio session deactivated over whatever else is sounding.
+/// Main thread (the signal's dispatch queue).
+static void LCGuestPauseForBackgroundHold(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            LCGuestCollectLayerPlayers(window.layer, 0);
+        }
+    }
+    NSArray *seen;
+    @synchronized (LCGuestPauseLock()) {
+        seen = LCGuestPlayersSeen().allObjects;
+    }
+    NSUInteger paused = 0;
+    for (id player in seen) {
+        float rate = [[player valueForKey:@"rate"] floatValue];
+        // timeControlStatus: 0 paused, 1 waiting to play, 2 playing.
+        NSInteger status = [[player valueForKey:@"timeControlStatus"] integerValue];
+        if (rate <= 0 && status == 0) continue;
+        @synchronized (LCGuestPauseLock()) {
+            [LCGuestPlayersPausedByHold() setObject:@(rate > 0 ? rate : 1)
+                                             forKey:player];
+        }
+        ((void (*)(id, SEL))objc_msgSend)(player, @selector(pause));
+        paused++;
+    }
+    id session = LCGuestAudioSession();
+    NSString *category = [session valueForKey:@"category"];
+    // Notify others on deactivation: whatever this app was
+    // silencing may come back, as it would had the app truly
+    // gone to the background.
+    if (LCGuestSetAudioSessionActive(session, NO, 1)) {
+        @synchronized (LCGuestPauseLock()) {
+            LCGuestAudioDeactivated = YES;
+            LCGuestAudioCategory = [category copy];
+        }
+    }
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] guest background held: paused %lu player(s), audio category=%@",
+        (unsigned long)paused, category ?: @"none"]);
+}
+
+static BOOL LCGuestIsActive(void) {
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+        return YES;
+    }
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (scene.activationState == UISceneActivationStateForegroundActive) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+/// Coming back: the session first, then the remembered players
+/// at their rate. Only once active; before that the resume is
+/// pending and becoming active runs this again.
+static void LCGuestResumeFromBackgroundHold(void) {
+    @synchronized (LCGuestPauseLock()) {
+        if (LCGuestBackgroundHeld) return;
+    }
+    if (!LCGuestIsActive()) {
+        @synchronized (LCGuestPauseLock()) {
+            LCGuestResumePending = YES;
+        }
+        return;
+    }
+    BOOL reactivate;
+    NSString *category;
+    // Player/rate pairs, not a dictionary: a player is no
+    // dictionary key (it does not copy), and the snapshot must
+    // hold it strongly only for this resume.
+    NSMutableArray *paused = [NSMutableArray array];
+    @synchronized (LCGuestPauseLock()) {
+        LCGuestResumePending = NO;
+        reactivate = LCGuestAudioDeactivated;
+        category = LCGuestAudioCategory;
+        LCGuestAudioDeactivated = NO;
+        LCGuestAudioCategory = nil;
+        for (id player in LCGuestPlayersPausedByHold()) {
+            NSNumber *rate = [LCGuestPlayersPausedByHold() objectForKey:player];
+            if (rate) [paused addObject:@[player, rate]];
+        }
+        [LCGuestPlayersPausedByHold() removeAllObjects];
+    }
+    // Reactivating is ours only where deactivating could have
+    // silenced something: a player resumes below, or the session
+    // stood in a category an app activates to be heard. A
+    // solo-ambient session nobody was playing through is left
+    // alone, so reopening an app that never made a sound does
+    // not silence whatever is playing elsewhere; an app that
+    // was sounding in it reactivates its own on becoming
+    // active, as it always has.
+    if (reactivate && (paused.count > 0
+            || (category && ![category isEqualToString:@"AVAudioSessionCategorySoloAmbient"]))) {
+        LCGuestSetAudioSessionActive(LCGuestAudioSession(), YES, 0);
+    }
+    for (NSArray *entry in paused) {
+        id player = entry[0];
+        float rate = [entry[1] floatValue];
+        if (rate > 0 && rate != 1
+                && [player respondsToSelector:@selector(playImmediatelyAtRate:)]) {
+            ((void (*)(id, SEL, float))objc_msgSend)(
+                player, @selector(playImmediatelyAtRate:), rate);
+        } else {
+            ((void (*)(id, SEL))objc_msgSend)(player, @selector(play));
+        }
+    }
+    if (paused.count > 0) {
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest background cleared: resumed %lu player(s)",
+            (unsigned long)paused.count]);
+    }
+}
+
+/// The host's word, read off the state so a post this process
+/// was not yet listening for is still obeyed.
+static void LCGuestApplyBackgroundState(uint64_t state) {
+    BOOL held = state == LC_GUEST_BACKGROUND_STATE_HELD;
+    BOOL changed;
+    @synchronized (LCGuestPauseLock()) {
+        changed = LCGuestBackgroundHeld != held;
+        LCGuestBackgroundHeld = held;
+        if (held) LCGuestResumePending = NO;
+    }
+    if (held) {
+        // Even unchanged: becoming active under the cards (the
+        // spring-back's replay) can restart a custom player or
+        // reactivate the session, and the hold standing is the
+        // answer to that too. Pausing what is already paused
+        // costs nothing.
+        LCGuestPauseForBackgroundHold();
+    } else if (changed) {
+        LCGuestResumeFromBackgroundHold();
+    }
+}
+
+static void LCInstallGuestBackgroundHold(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        int token = 0;
+        if (notify_register_dispatch(LCGuestBackgroundStateName(), &token,
+                dispatch_get_main_queue(), ^(int receivedToken) {
+                    uint64_t state = LC_GUEST_BACKGROUND_STATE_FOREGROUND;
+                    if (notify_get_state(receivedToken, &state) == NOTIFY_STATUS_OK) {
+                        LCGuestApplyBackgroundState(state);
+                    }
+                }) == NOTIFY_STATUS_OK) {
+            // A hold already standing when this process started
+            // (relaunched at the desktop): obey it from the
+            // first play, without pausing an app that has not
+            // started anything yet.
+            uint64_t state = LC_GUEST_BACKGROUND_STATE_FOREGROUND;
+            if (notify_get_state(token, &state) == NOTIFY_STATUS_OK
+                    && state == LC_GUEST_BACKGROUND_STATE_HELD) {
+                @synchronized (LCGuestPauseLock()) {
+                    LCGuestBackgroundHeld = YES;
+                }
+            }
+        }
+        void (^becameActive)(NSNotification *) = ^(NSNotification *note) {
+            (void)note;
+            if (LCGuestIsBackgroundHeld()) {
+                // Active under a standing hold is the cards'
+                // spring-back replay or a reopen the clear has
+                // not reached yet: the hold answers it.
+                LCGuestPauseForBackgroundHold();
+            } else {
+                BOOL pending;
+                @synchronized (LCGuestPauseLock()) {
+                    pending = LCGuestResumePending;
+                }
+                if (pending) LCGuestResumeFromBackgroundHold();
+            }
+        };
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                        object:nil
+                                                         queue:NSOperationQueue.mainQueue
+                                                    usingBlock:becameActive];
+        [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification
+                                                        object:nil
+                                                         queue:NSOperationQueue.mainQueue
+                                                    usingBlock:becameActive];
+    });
+}
+
+/// The player hooks, installed when AVFoundation is actually in
+/// the process. The hook methods live on NSObject (below) so
+/// nothing here links AVFoundation; the swizzle copies them onto
+/// AVPlayer itself, and only a player ever receives them.
+static void LCInstallGuestPlayerHooks(void) {
+    static BOOL installed = NO;
+    if (installed) return;
+    Class playerClass = NSClassFromString(@"AVPlayer");
+    if (!playerClass) return;
+    installed = YES;
+    swizzle(playerClass, @selector(play), @selector(hook_lcPlayerPlay));
+    swizzle(playerClass, @selector(playImmediatelyAtRate:),
+            @selector(hook_lcPlayerPlayImmediatelyAtRate:));
+    swizzle(playerClass, @selector(setRate:), @selector(hook_lcPlayerSetRate:));
+}
+
+static void LCGuestImageLoaded(const struct mach_header *header, intptr_t slide) {
+    (void)header;
+    (void)slide;
+    LCInstallGuestPlayerHooks();
+}
+
+@interface NSObject (LCGuestPlayerHook)
+- (void)hook_lcPlayerPlay;
+- (void)hook_lcPlayerPlayImmediatelyAtRate:(float)rate;
+- (void)hook_lcPlayerSetRate:(float)rate;
+@end
+
+@implementation NSObject (LCGuestPlayerHook)
+- (void)hook_lcPlayerPlay {
+    if (LCGuestNotePlayerWantsToPlay(self, 1)) return;
+    [self hook_lcPlayerPlay];
+}
+- (void)hook_lcPlayerPlayImmediatelyAtRate:(float)rate {
+    if (rate > 0 && LCGuestNotePlayerWantsToPlay(self, rate)) return;
+    [self hook_lcPlayerPlayImmediatelyAtRate:rate];
+}
+- (void)hook_lcPlayerSetRate:(float)rate {
+    if (rate > 0 && LCGuestNotePlayerWantsToPlay(self, rate)) return;
+    [self hook_lcPlayerSetRate:rate];
+}
+@end
+
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
@@ -490,6 +872,14 @@ static void UIKitGuestHooksInit() {
         if ([UIDevice instancesRespondToSelector:@selector(setOrientation:)]) {
             swizzle(UIDevice.class, @selector(setOrientation:), @selector(hook_setOrientation:));
         }
+        // The true pause a maximized commit asks for (see
+        // LCGuestApplyBackgroundState): listen for the host's
+        // word, and hook the players whenever AVFoundation
+        // loads -- now, if it already has, and on each image
+        // after, for a guest that only loads it at first play.
+        LCInstallGuestBackgroundHold();
+        LCInstallGuestPlayerHooks();
+        _dyld_register_func_for_add_image(LCGuestImageLoaded);
     }
     NSInteger LCOrientationLockDirection = [NSUserDefaults.guestAppInfo[@"LCOrientationLock"] integerValue];
     if(LCOrientationLockDirection != 0 && [UIDevice.currentDevice userInterfaceIdiom] == UIUserInterfaceIdiomPhone) {

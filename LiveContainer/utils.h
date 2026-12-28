@@ -33,6 +33,23 @@
 /// the supported-orientation mask it was read from above it, for the log.
 #define LC_GUEST_ORIENTATION_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestOrientationState."
 
+/// The Darwin notification whose *state* the host keeps up to date with
+/// whether a maximized guest has been committed away -- into the app
+/// switcher or back to the desktop -- followed by the folder name of
+/// its container, the guestNavState pattern in the other direction.
+/// State 1 is held in the background: the guest truly pauses (its
+/// players, its audio session), because the scene-settings background
+/// hold alone never reaches a player that keeps its own time -- video
+/// and sound played on under the cards and at the desktop. State 0 is
+/// coming back: whatever the hold paused resumes. Only a maximized
+/// window ever posts 1; a small or split window keeps playing wherever
+/// it goes, and no post is made for it. The state (not just the post)
+/// is what lets a guest that missed the post -- relaunched, or playing
+/// only after the commit -- read the hold standing and obey it.
+#define LC_GUEST_BACKGROUND_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestBackgroundState."
+#define LC_GUEST_BACKGROUND_STATE_FOREGROUND 0
+#define LC_GUEST_BACKGROUND_STATE_HELD 1
+
 const char **_CFGetProgname(void) __attribute__((weak_import));
 const char **_CFGetProcessPath(void) __attribute__((weak_import));
 int _NSGetExecutablePath(char* buf, uint32_t* bufsize);

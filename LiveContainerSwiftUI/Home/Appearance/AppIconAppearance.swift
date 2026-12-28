@@ -5,23 +5,34 @@
 
 import SwiftUI
 
-/// Works out whether apps' icons show in their dark versions, for every view
+/// Works out how apps' icons show -- Default, Dark, Clear or Tinted, always
+/// or following Light and Dark Mode, with or without their names, as chosen
+/// in edit mode's Customize panel (HomeCustomizeSheet) -- for every view
 /// under it, and follows Ncontainer's appearance from the scene it shows in:
 /// iOS's, or the app theme chosen in Settings > Appearance, which it hands on
-/// to the scenes. Icons follow the theme, dark while Ncontainer is dark. The
-/// answer is also saved as LiveContainer's dark icon setting, which its
-/// multitasking windows read.
+/// to the scenes. The resolved style is handed down as environment values
+/// (`homeIconStyle`, `homeIconLabelsHidden`, and `prefersDarkAppIcons` for
+/// the artwork's own light or dark version), so the pages, the dock, folders
+/// and search all draw the one choice with no view reading the settings
+/// itself. The dark-artwork answer is also saved as LiveContainer's dark
+/// icon setting, which its multitasking windows read.
 struct AppIconAppearance: ViewModifier {
     @AppStorage(AppAppearance.storageKey, store: LCUtils.appGroupUserDefault) private var appearance = AppAppearance.automatic
+    @AppStorage(HomeIconStyleChoice.storageKey, store: LCUtils.appGroupUserDefault) private var iconStyle = HomeIconStyleChoice.standard
+    @AppStorage(HomeIconStyleMode.storageKey, store: LCUtils.appGroupUserDefault) private var iconStyleMode = HomeIconStyleMode.automatic
+    @AppStorage(HomeIconStyleChoice.hideLabelsKey, store: LCUtils.appGroupUserDefault) private var hideIconLabels = false
     @Environment(SystemAppearance.self) private var system
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var sceneDelegate: SceneDelegate
 
     func body(content: Content) -> some View {
-        let prefersDark = system.isDark
+        let effective = HomeIconEffectiveStyle.resolve(choice: iconStyle, mode: iconStyleMode, systemIsDark: system.isDark)
+        let prefersDark = effective.isDarkArtwork
 
         content
             .environment(\.prefersDarkAppIcons, prefersDark)
+            .environment(\.homeIconStyle, effective)
+            .environment(\.homeIconLabelsHidden, hideIconLabels)
             .onAppear(perform: followScene)
             .onChange(of: scenePhase) {
                 if scenePhase == .active {

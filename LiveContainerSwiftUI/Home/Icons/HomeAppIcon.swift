@@ -38,6 +38,10 @@ struct HomeAppIcon: View {
             // time. That first time it's drawn off the main thread.
             HomeAppIconImage(app: app, isDark: darkModeIcon)
                 .frame(width: metrics.iconSize, height: metrics.iconSize)
+                // Clear's glass or Tinted's colour over the artwork, as
+                // Customize asks; Default and Dark draw it as it is. Under
+                // the sash and the clip, so both keep their own colours.
+                .homeIconStyleTreatment(cornerRadius: metrics.iconCornerRadius)
                 // Under the clip, so the icon's corner cuts the sash's ends.
                 .overlay {
                     if app.uiIsJITNeeded || app.appInfo.is32bit {

@@ -462,6 +462,48 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     }
 }
 
+/// The guest told, in so many words, that a maximized window has
+/// been committed away (held YES: into the cards, back to the
+/// desktop) or is coming back (held NO: a card or icon tapped, a
+/// spring-back standing, the live window shown again). The scene
+/// settings background hold alone never reached a player keeping
+/// its own time -- video and sound played on under the cards and
+/// at the desktop -- so the guest itself pauses its players and
+/// deactivates its audio session on this signal, and resumes what
+/// it paused when the signal clears (TweakLoader's guest hooks).
+/// The state of a Darwin notification named for the container,
+/// the guestNavState pattern in the other direction, so a guest
+/// that missed the post can still read the hold standing. Only
+/// transitions post: the standing state is the truth either way,
+/// and a small or split window never posts held at all -- its
+/// callers below are the maximized commit and reopen doors, and
+/// the held door checks `isMaximized` itself.
+- (void)lc_signalGuestBackgroundHeld:(BOOL)held {
+    if (held && !self.isMaximized) return;
+    if (!self.dataUUID.length) return;
+    static const void *signalKey = &signalKey;
+    NSNumber *standing = objc_getAssociatedObject(self, signalKey);
+    if (standing && standing.boolValue == held) return;
+    objc_setAssociatedObject(self, signalKey, @(held),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSString *name = [NSString stringWithFormat:@"%s%@",
+        LC_GUEST_BACKGROUND_STATE_NOTIFICATION_PREFIX, self.dataUUID];
+    static const void *tokenKey = &tokenKey;
+    NSNumber *cachedToken = objc_getAssociatedObject(self, tokenKey);
+    int token = cachedToken.intValue;
+    if (!cachedToken) {
+        if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return;
+        objc_setAssociatedObject(self, tokenKey, @(token),
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    notify_set_state(token, held ? LC_GUEST_BACKGROUND_STATE_HELD
+                                 : LC_GUEST_BACKGROUND_STATE_FOREGROUND);
+    notify_post(name.UTF8String);
+    [LC37ALog log:[NSString stringWithFormat:
+        @"guest background signal held=%@ uuid=%@",
+        held ? @"yes" : @"no", self.dataUUID]];
+}
+
 /// The live window's own parts back on: scene, background, controls. The
 /// window's hidden state is the caller's to decide.
 - (void)lc_restoreLiveParts {
@@ -476,6 +518,11 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 /// only then hide the window.
 - (void)lc_restoreLivePartsKeepingSceneHidden:(BOOL)keepingSceneHidden {
     if (!keepingSceneHidden) {
+        // The live window is what shows: whatever a maximized
+        // commit paused in the guest resumes. Transitions only,
+        // so the entrance finish, a spring-back and a staying
+        // cleanup naming this again cost nothing.
+        [self lc_signalGuestBackgroundHeld:NO];
         // Every caller here means the live scene showing (an
         // entrance landed, a spring-back, a cover found still
         // up on a reopen), so a scene somehow still parked --
@@ -488,13 +535,15 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         [self lc_unparkSceneVC];
         self.appSceneVC.view.hidden = NO;
     }
-    // The live scene is what shows now; the full-screen picture under it
-    // leaves the render tree a few frames later, not in this same
-    // transaction: unhiding the remote scene and hiding the still
-    // under it in one breath left a frame of bare system background
-    // while the scene's layer composited -- the flash at the end of
-    // an edge swipe in and back out. The still stands under the live
-    // window until then; a close capture shows it again either way.
+    // The live scene is what shows now; the entrance picture under
+    // it leaves the render tree a few frames later, not in this
+    // same transaction: showing the remote scene and hiding the
+    // still under it in one breath left a frame of bare system
+    // background while the scene's layer composited. The still
+    // stands under the live window until then. An edge swipe no
+    // longer swaps the still in at all (lc_beginZoomInteraction),
+    // so on a spring-back this hide finds it already hidden and
+    // does nothing -- no second step at the landing.
     [self.zoomSnapshotVC hideSnapshotAfterLiveRestore];
     // The strips' faint tint back with the live window (clear while the
     // system scaled the cover). Every return passes here — spring-back,
@@ -772,6 +821,10 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     // the FBScene itself, which parking never touched, under the
     // same background hold it always arrived under.
     BOOL cleared = LCSceneClearHold(self.appSceneVC.presenter.scene);
+    // Coming back, whichever door: what a maximized commit paused
+    // in the guest resumes (on its becoming active; the guest
+    // holds the resume until then if this lands first).
+    [self lc_signalGuestBackgroundHeld:NO];
     [self lc_unparkSceneVC];
     self.appSceneVC.view.hidden = NO;
     LCNavLogF(@"[LCNav] reopen: holdCleared=%@ shellHidden=%@ inWindow=%@ bundleId=%@",
@@ -822,6 +875,9 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 /// no diff of its own, and the pin writes only when the scene really
 /// stands deactivated or in the background.
 - (void)lc_resumeGuestAfterZoomInteraction {
+    // Staying, by spring-back or by a down-swap: no background
+    // hold may outlive it in the guest either.
+    [self lc_signalGuestBackgroundHeld:NO];
     FBScene *scene = self.appSceneVC.presenter.scene;
     if (self.zoomPauseHoldIsBackground) {
         self.zoomPauseHoldIsBackground = NO;
@@ -899,6 +955,14 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     // is in front for the one turn that replayed it. The
     // cross-page close comes through here too, for the same
     // hold and the same parking before its cover hides.
+    // The still is captured here, at the commit into the cards,
+    // and nowhere earlier in the swipe: the live scene stood
+    // visible under the finger the whole way, so this is the
+    // screen as the hand left it, for the card's clone and the
+    // reopen entrance alike. Then the guest is told to truly
+    // pause -- players and audio session, not just settings.
+    [self lc_captureZoomSnapshot];
+    [self lc_signalGuestBackgroundHeld:YES];
     [self lc_parkSceneVC];
     LCNavLogF(@"[LCNav] guest hold: background hold taken and scene parked, before the spring-back");
 }
@@ -993,10 +1057,10 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     LCZoomSnapshotViewController *vc = [[LCZoomSnapshotViewController alloc] initWithSnapshotView:snapshot];
     __weak typeof(self) weakSelf = self;
     vc.leftEdgeShouldClaim = ^BOOL { return [weakSelf lc_guestLeftEdgeShouldGoHome]; };
-    // A close gesture started: the picture is retaken now, of exactly what is
-    // on screen, and only then does the live scene step aside for it.
+    // A close gesture plainly started across: the controls and
+    // siblings step aside and the guest pauses, but the live
+    // scene stays exactly where it is for the system to scale.
     vc.onInteractionBegan = ^{ [weakSelf lc_beginZoomInteraction]; };
-    vc.onInteractionTouchBegan = ^{ [weakSelf lc_prepareZoomInteraction]; };
     vc.onInteractionCancelled = ^{ [weakSelf lc_resumeLiveAfterZoomCancel]; };
     // No still-did-hide report to answer: the ground
     // stays clear under the cover (lc_restoreLiveParts),
@@ -1196,16 +1260,14 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     // Whoever waited on this finish -- the switcher's grown
     // card above all -- is told now the live window stands.
     [self lc_reportOpenSettled:YES reason:@"zoom presentation finished"];
-    // Prewarm, a beat on, with no finger anywhere: the remote-scene
-    // snapshot taken and installed hidden at the back, the pan cache
-    // and pinch targets asked for again. The first swipe after
-    // opening used to be the first to pay for all of it — a cold
-    // snapshot path at touch-down, a hierarchy swap inside the began
-    // the system anchors on, scans and logs around it — and it was
-    // the one that ran to the corner; later swipes, everything warm,
-    // behaved. Now the first swipe's path is the later ones' path:
-    // touch-down recaptures and re-installs hidden (the screen as
-    // the finger found it), began only unhides. What cannot be
+    // Prewarm, a beat on, with no finger anywhere: the pan cache
+    // and pinch targets asked for again, so the first swipe after
+    // opening does not pay for cold scans inside the began the
+    // system anchors on. No picture is captured or installed: an
+    // edge swipe scales the live scene itself now, and the still
+    // is only taken at a commit (into the cards, or home in
+    // cleanup), so there is no snapshot path left to warm and no
+    // stale frame standing under the guest. What cannot be
     // prewarmed is the system's own first dismissal anchor — a
     // synthetic pinch would start a real dismissal — so that much
     // stays the system's. Guarded whole: a gesture, a dismissal or
@@ -1218,7 +1280,6 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         if (!strongSelf || !cover || strongSelf.zoomSnapshotVC != cover
             || strongSelf.zoomPresenting || strongSelf.zoomInteractionInFlight
             || strongSelf.view.hidden) return;
-        [cover prepareSnapshot:[strongSelf lc_captureZoomSnapshot]];
         [cover prewarmInteraction];
     });
 }
@@ -1253,60 +1314,40 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     self.zoomHiddenSiblings = nil;
 }
 
-/// A finger landed on an edge strip: take the close picture now, hide
-/// nothing. A tap that never becomes a swipe has cost one capture and
-/// changed nothing on screen; a swipe's first moved frame no longer
-/// waits on a synchronous remote-scene snapshot before the system gets
-/// its began.
-- (void)lc_prepareZoomInteraction {
-    if (!self.zoomSnapshotVC || self.zoomInteractionInFlight) return;
-    // Mid-entrance the picture on screen is the opening snapshot and
-    // the live window is hidden inside it: there is nothing to
-    // capture, and preparing (hiding) that picture would blank the
-    // cover the finger is about to drive.
-    if (self.zoomPresenting) return;
-    UIView *before = self.lastZoomSnapshotView;
-    UIView *captured = [self lc_captureZoomSnapshot];
-    // Only a picture really taken now is stamped: a failed capture hands
-    // the last one back, and stamping that would pass a stale screen off
-    // as this instant's.
-    self.zoomSnapshotCapturedAt = (captured && captured != before)
-        ? CFAbsoluteTimeGetCurrent() : 0;
-    // Installed hidden at the back and laid out now, a whole
-    // recognition gate before began: began unhides a picture whose
-    // layer has been through an ordinary commit, instead of swapping
-    // the hierarchy in the event the system anchors on. A tap that
-    // never becomes a swipe leaves it hidden under the live window,
-    // which is where the prewarm left one anyway.
-    if (captured && captured != before) [self.zoomSnapshotVC prepareSnapshot:captured];
-}
-
-/// A close gesture has the finger: the picture first, then the scene and the
-/// controls step aside. The window itself stays visible and clear — the strip
-/// carrying the gesture is inside it, and hiding the window would cancel the
-/// touch the system is being driven by.
+/// A close gesture has the finger (armed on intent, before the
+/// system's began, so nothing here lands in the event the system
+/// anchors its dismissal on -- the first-swipe jump): the controls
+/// and siblings step aside and the guest pauses, and that is all.
+/// The live scene is never hidden and no still is swapped in: the
+/// system scales the cover with the remote layer standing in it,
+/// exactly as it scales Settings' own views. The swap this
+/// replaces -- intent hiding the live scene for a still, the
+/// settle unhiding it with the still hiding frames later -- was
+/// the flash on sliding in and back out, however each step was
+/// cushioned. A still is captured only at a commit: into the
+/// cards in lc_holdGuestBackgroundForSwitcher, home in cleanup.
+/// The entrance picture, if it still stands under the live window
+/// inside its first frames, hides here where nothing can see it
+/// go, so no stale frame shows through a transparent region of
+/// the guest while it scales. The strips stay in the container
+/// carrying the touch -- hiding one would cancel it -- but their
+/// tint goes clear, so no band scales along with the cover.
 - (void)lc_beginZoomInteraction {
     if (!self.zoomSnapshotVC) return;
     self.zoomInteractionInFlight = YES;
-    // The touch-down picture when it is this touch's (the screen exactly
-    // as the finger found it), a fresh capture otherwise.
-    BOOL fresh = self.zoomSnapshotCapturedAt > 0
-        && CFAbsoluteTimeGetCurrent() - self.zoomSnapshotCapturedAt < 0.6
-        && self.lastZoomSnapshotView;
-    self.zoomSnapshotCapturedAt = 0;
-    // updateSnapshot also shows the picture again, hidden while live.
-    [self.zoomSnapshotVC updateSnapshot:fresh ? self.lastZoomSnapshotView
-                                               : [self lc_captureZoomSnapshot]];
-    // The picture stands; the guest pauses under it (deactivated,
-    // as iOS does under the home gesture). A spring-back resumes it,
-    // a dismissal leaves it paused for cleanup's background hold.
+    // Not mid-entrance: there the picture is the screen being
+    // scaled and the live window is still hidden inside it.
+    if (!self.zoomPresenting) {
+        [self.zoomSnapshotVC setSnapshotHidden:YES];
+    }
+    // The guest pauses under the finger (deactivated, as iOS does
+    // under the home gesture), its live layer frozen as the
+    // picture the system scales. A spring-back resumes it; a
+    // commit takes the background hold and tells the guest to
+    // truly pause.
     [self lc_pauseGuestForZoomInteraction];
-    // The strips stay in the container carrying the touch — hiding one
-    // would cancel it — but their tint goes clear, so no band scales
-    // along with the cover. Colour only; the touch is untouched.
     [self.zoomSnapshotVC setEdgeSensorTintVisible:NO];
     [self lc_hideSiblingsForZoom];
-    self.appSceneVC.view.hidden = YES;
     self.lightsView.hidden = YES;
     self.topStripView.hidden = YES;
     self.tapOutsideScrim.hidden = YES;
@@ -1339,7 +1380,7 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         [self lc_resumeGuestAfterZoomInteraction];
         return;
     }
-    [LCEdgeFlashLog log:@"restore live after spring-back settle"];
+    [LCEdgeFlashLog log:@"restore controls after spring-back settle (live scene never left)"];
     [self lc_restoreSiblingsAfterZoom];
     [self lc_restoreLiveParts];
     self.view.hidden = NO;
@@ -1356,15 +1397,11 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     // the claim in the log right after the rebound. The
     // entrance finish and the cleanup home still ask,
     // where the front app really does change.
-    // The guest plays again last, over a live window already
-    // standing above the still. Resuming first let it become
-    // active -- redraw, status-bar style, player controls --
-    // while its scene was still hidden, so the unhide then
-    // swapped the still for a frame the guest had already
-    // moved on from: a content flash at the landing, however
-    // long the still stood under it. Unhidden first, its
-    // first active frame composites over the still it was
-    // paused on, which is the same picture.
+    // The guest plays again last, over the live window that
+    // never left the glass: its first active frame -- redraw,
+    // status-bar style, player controls -- lands on the same
+    // layer the finger was scaling, with no still to swap
+    // against and no unhide in the same breath.
     [self lc_resumeGuestAfterZoomInteraction];
 }
 
@@ -1553,6 +1590,12 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 /// window — a small window, a half, picture in picture — from the completion,
 /// with the presentation, strips and source already gone.
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion {
+    // Going home by code (the yellow dot, another app opening):
+    // the guest is told to truly pause as the shrink begins, not
+    // when cleanup lands after it. Maximized only, checked in
+    // the signal itself; a small window going to its dock never
+    // comes through here and keeps playing.
+    if (goesHome) [self lc_signalGuestBackgroundHeld:YES];
     // Going home takes the background hold here, in the home
     // path itself, before any dismissal or spring-back can
     // reactivate the guest under the cards.
@@ -1763,6 +1806,22 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     [self lc_restoreHostOrientationIfForced:goesHome ? @"zoom cover down, going home"
                                                       : @"zoom cover down, staying"];
     if (goesHome) {
+        // The still for the next entrance, captured at this
+        // commit home while the live scene still stands as the
+        // hand left it (an edge swipe scaled it whole; a code
+        // dismissal already hid the window and this answers the
+        // capture that dismissal took). And the guest told to
+        // truly pause, maximized only: the settings hold below
+        // alone left video and sound playing at the desktop.
+        if (self.isMaximized) {
+            // Only while still in a window: a cover already taken
+            // down leaves the scene off-window, where a remote
+            // layer can snapshot blank and would replace the
+            // standing picture with nothing. The last capture
+            // (the cards' commit, a code dismissal's) stands then.
+            if (self.view.window) [self lc_captureZoomSnapshot];
+            [self lc_signalGuestBackgroundHeld:YES];
+        }
         // Background before the stage, and held there. Cleanup puts
         // the window back in the host visible, restores its live
         // parts, and only then hides it — and hidden revokes no
