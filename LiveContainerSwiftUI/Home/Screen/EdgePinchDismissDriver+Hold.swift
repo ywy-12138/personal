@@ -42,12 +42,15 @@ extension EdgePinchDismissDriver {
             if travel < 10 {
                 holdArmed = false
                 // The pause claimed neither blur nor bar, so
-                // taking it back switches nothing visible: the
-                // ground returns to whatever the cover asks for
+                // taking it back switches nothing visible:
+                // the blur is the cover's and the gesture's
                 // (the zoom blur standing from began, or the
-                // warmed clear layer cleared), and the warmed
+                // clear layer warmed there for the cards),
+                // and re-asking it here only re-armed its
+                // placement follow into the spring-back,
+                // whose reparent rebuilt the animator round
+                // the returning picture. Only the warmed
                 // window goes.
-                HomeWallpaperLayer.restoreDesktopBlurForCover()
                 HomeAppSwitcher.cancelPrewarmedWindow()
                 LCNavLog("[LCNav] %@ hold disarmed: pulled back to the rim travel=%.0f", diagnosticLabel, travel)
             } else {
@@ -315,7 +318,10 @@ extension EdgePinchDismissDriver {
         // so it cannot show behind them either.
         guard onHold?(armedScale, armedEdge) == true else {
             holdConsumed = false
-            HomeWallpaperLayer.restoreDesktopBlurForCover()
+            // No blur answer: the pause claimed none, and
+            // the ordinary release below owns the ground
+            // from here -- a close fades it, a spring-back
+            // leaves the cover's standing.
             HomeAppSwitcher.cancelPrewarmedWindow()
             LCNavLog("[LCNav] %@ hold declined at release; ordinary release runs", diagnosticLabel)
             return false

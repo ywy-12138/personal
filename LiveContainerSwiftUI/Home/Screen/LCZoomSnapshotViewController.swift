@@ -318,6 +318,13 @@ final class LCZoomSnapshotViewController: UIViewController {
     @objc var leftEdgeShouldClaim: (() -> Bool)?
     /// The SwiftUI cover's entrance finished: show the live window.
     @objc var onPresented: (() -> Void)?
+    /// The still under the restored live window has left
+    /// the render tree (`hideSnapshotAfterLiveRestore`
+    /// landed): the window's opaque ground may stand
+    /// again. Until this, that ground stays clear, so a
+    /// remote scene not yet composited shows the still
+    /// it was paused on, never a bare system background.
+    @objc var onSnapshotDidHide: (() -> Void)?
 
     /// `initWithSnapshotView:` from Objective-C. No source view and no
     /// UIKit transition: SwiftUI's zoom, named by the real icon's item id
@@ -900,7 +907,10 @@ final class LCZoomSnapshotViewController: UIViewController {
     @objc func hideSnapshotAfterLiveRestore() {
         snapshotHideGeneration += 1
         cancelSnapshotHide()
-        guard let snapshot, !snapshot.isHidden else { return }
+        guard let snapshot, !snapshot.isHidden else {
+            onSnapshotDidHide?()
+            return
+        }
         snapshotHideLinkGeneration = snapshotHideGeneration
         snapshotHideFramesRemaining = 8
         let link = CADisplayLink(target: self,
@@ -918,6 +928,7 @@ final class LCZoomSnapshotViewController: UIViewController {
               !interactionArmed, !interactionUnsettled
         else { return }
         snapshot?.isHidden = true
+        onSnapshotDidHide?()
     }
 
     /// The strips' tint off while the system scales this cover, back on

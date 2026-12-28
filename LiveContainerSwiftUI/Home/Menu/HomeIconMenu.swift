@@ -20,8 +20,11 @@ import SwiftUI
 /// title's color -- the primary tint, following Light and Dark Mode as
 /// the menu does, and red for the destructive ones -- as the app menu's
 /// does, so no entry shows a tinted symbol beside plain text. A dock
-/// icon's long press opens this same menu, through the same SwiftUI
-/// context menu a page icon's does (HomeIconCell).
+/// icon offers these same actions through its own UIKit context-menu
+/// interaction under its own dock-namespaced identity
+/// (HomeDockMenuAnchor), so its menu is anchored to its slot and can
+/// never be another icon's; this SwiftUI menu is the pages' and
+/// folders' alone.
 struct HomeIconMenu: View {
     /// The icon the menu belongs to.
     let item: HomeItem

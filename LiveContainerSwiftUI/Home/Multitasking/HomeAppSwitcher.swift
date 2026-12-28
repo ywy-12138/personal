@@ -451,10 +451,16 @@ enum HomeAppSwitcher {
     }
 
     static func cancelPeek() {
-        // Back on the retreat's own clock, with the blur.
-        setStatusBarHidden(false, duration: 0.24)
-        HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
+        // Only a peek still standing retreats, and only what
+        // the peek itself claimed goes back: the scrubbed
+        // blur, on the retreat's own clock. The peek never
+        // claimed the status bar (present(peek:) leaves it,
+        // commitPeek is the claim, dismiss its release), so
+        // answering for the bar here faded it back over a
+        // spring-back -- or under cards already committed,
+        // where this guard used to stand behind the ask.
         guard let controller, controller.isPeeking else { return }
+        HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
         controller.retreatPeek { HomeAppSwitcher.dismiss(animated: false) }
     }
 
@@ -769,16 +775,17 @@ enum HomeAppSwitcher {
         prewarmedWindow?.isHidden = true
         prewarmedWindow?.rootViewController = nil
         prewarmedWindow = nil
-        // The pause this window was warmed for is taken back or
-        // refused, and no cards stand. The pause claimed no bar
-        // (pauseArmedHaptic), so this ask is ordinarily nothing
-        // -- asking for what stands restarts no fade and logs
-        // nothing; it only gives the bar back where a door that
-        // did claim it (a committed peek refused whole) left it
-        // hidden with no cards standing. Cards standing keep it
-        // gone -- this is also asked where a peek's window is the
-        // switcher's own, and that door answers for itself.
-        if window == nil { setStatusBarHidden(false, duration: 0.24) }
+        // Nothing else: the pause this window was warmed for
+        // claimed neither the bar nor the blur
+        // (pauseArmedHaptic), so taking it back answers for
+        // neither. The bar's claim belongs to present /
+        // commitPeek and its release to dismiss alone; a
+        // restore asked here was a residue of the pause
+        // claiming it, and wherever a claim really stood it
+        // faded the bar back over the spring-back that
+        // followed the disarm -- the flash on sliding in
+        // and back out. A refused commitPeek never claimed
+        // it either (its guard stands before the claim).
     }
 
     /// `centredIndex` is where the stack comes to rest, counted

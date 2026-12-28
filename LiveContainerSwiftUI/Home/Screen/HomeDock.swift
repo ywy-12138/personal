@@ -73,15 +73,20 @@ struct HomeDock: View {
             .position(x: glass.midX, y: glass.midY)
             .accessibilityHidden(true)
 
-            ForEach(model.dockPlacements) { placement in
+            // Each dock icon is identified by its dock-namespaced
+            // identity, never the bare item id its page or folder
+            // cell carries: SwiftUI must not reuse one icon's view
+            // -- or its context-menu interaction -- for another,
+            // in the dock or across to the pages.
+            ForEach(model.dockPlacements, id: \.dockIdentity) { placement in
                 let center = phoneCenter(of: placement.slot, contents: contents)
                 cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics)
+                    .id(placement.dockIdentity)
                     // Place with an offset, not `.position`: `.position` gives
-                    // the cell a screen-sized layout frame, so UIKit anchored
-                    // its context-menu preview near the middle of the display
-                    // instead of over the dock slot. The cell is the bare
-                    // icon (no reserved label height; see HomeIconCell), so
-                    // its bounds are the slot itself.
+                    // the cell a screen-sized layout frame, so the icon's
+                    // menu anchor would not stand over the dock slot. The
+                    // cell is the bare icon (no reserved label height; see
+                    // HomeIconCell), so its bounds are the slot itself.
                     .offset(x: center.x - iconMetrics.iconSize / 2,
                             y: center.y - iconMetrics.iconSize / 2)
             }
@@ -143,8 +148,9 @@ struct HomeDock: View {
                 .accessibilityHidden(true)
 
             row(at: dock.iconsOrigin) {
-                ForEach(model.dockPlacements) { placement in
+                ForEach(model.dockPlacements, id: \.dockIdentity) { placement in
                     cell(placement.item, isLifted: placement.isLifted, metrics: iconMetrics, contentScale: contentScale)
+                        .id(placement.dockIdentity)
                         .padDockReflowing { icon in
                             let center = place(at: placement.slot.dockIndex, in: dock)
                             icon.offset(x: center.x - iconMetrics.iconSize / 2,
@@ -154,8 +160,12 @@ struct HomeDock: View {
             }
 
             row(at: dock.recentsOrigin) {
-                ForEach(Array(recents.enumerated()), id: \.element) { index, item in
+                // A recent app is the same item as its own icon on
+                // the pages or in the dock proper, so its identity
+                // is namespaced apart from both.
+                ForEach(Array(recents.enumerated()), id: \.element.dockRecentIdentity) { index, item in
                     cell(item, isLifted: false, metrics: iconMetrics, contentScale: contentScale, isRecent: true)
+                        .id(item.dockRecentIdentity)
                         .transition(.scale(scale: HomeDesign.padDockRecentHiddenScale).combined(with: .opacity))
                         .padDockReflowing { icon in
                             let center = place(at: index, in: dock)
@@ -199,7 +209,8 @@ struct HomeDock: View {
             darkModeIcon: darkModeIcon,
             zoomNamespace: zoomNamespace,
             isRecent: isRecent,
-            contentScale: contentScale
+            contentScale: contentScale,
+            dockIdentity: isRecent ? item.dockRecentIdentity : item.dockIdentity
         )
     }
 
@@ -208,6 +219,29 @@ struct HomeDock: View {
             return nil
         }
         return model.apps[key]
+    }
+}
+
+private extension HomeItem {
+    /// The icon's identity in the dock, namespaced apart from the
+    /// bare item id its page or folder cell is identified by, so
+    /// no view or menu interaction is ever shared between them.
+    var dockIdentity: String {
+        "dock:\(id)"
+    }
+
+    /// The icon's identity among the iPad dock's recent apps,
+    /// apart from its place in the dock proper as well: a recent
+    /// app and the app's own icon are the same item twice over.
+    var dockRecentIdentity: String {
+        "dock-recent:\(id)"
+    }
+}
+
+private extension HomePlacement {
+    /// The placement's identity in the dock: its icon's.
+    var dockIdentity: String {
+        item.dockIdentity
     }
 }
 

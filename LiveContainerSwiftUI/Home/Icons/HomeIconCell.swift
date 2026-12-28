@@ -39,6 +39,14 @@ struct HomeIconCell: View {
     /// iPad dock that holds more than fit across it. Its minus badge shrinks
     /// with it, as SpringBoard scales an icon's close box with its content.
     var contentScale = 1.0
+    /// A dock icon's identity, namespaced to the dock by HomeDock
+    /// (`dock:` / `dock-recent:` plus the item's id), distinct from
+    /// the same item's page or folder cell and from every other
+    /// dock icon. It names the icon's own context-menu
+    /// configuration (HomeDockMenuAnchor), so no other icon's
+    /// menu can be answered for this one. Nil on the pages and in
+    /// folders, whose SwiftUI menu needs no name.
+    var dockIdentity: String? = nil
 
     @Environment(HomeScreenModel.self) private var model
     @Environment(AppLaunchCoordinator.self) private var installCoordinator
@@ -126,18 +134,12 @@ struct HomeIconCell: View {
                 }
             }
         }
-        // The bounds the context menu lifts are exactly what is drawn: an
-        // icon with its name on a page, the bare icon in the dock, as a
-        // folder's and a widget's menus lift only their tile (their names
-        // are overlays, outside the tile's bounds). Reserving an empty
-        // label's height under a dock icon would reach past the bottom
-        // safe area the dock sits against, and the system clamps the
-        // whole lifted preview back inside that area, so the icon would
-        // jump that much further up. The bare bounds are the slot itself,
-        // and the preview shape below cuts the same icon-sized picture a
-        // page icon's menu lifts, so the system grows and shadows a dock
-        // icon exactly as it does a page icon and hides the icon in its
-        // slot itself while the menu stands.
+        // The bounds are exactly what is drawn: an icon with its
+        // name on a page, the bare icon in the dock, as a folder's
+        // and a widget's menus lift only their tile (their names
+        // are overlays, outside the tile's bounds). In the dock
+        // these bounds are the slot itself, which the icon's own
+        // menu anchor fills (HomeDockMenuAnchor).
         .frame(width: showsLabel ? metrics.cellWidth : metrics.iconSize,
                height: showsLabel ? metrics.cellHeight : metrics.iconSize,
                alignment: .top)
@@ -149,36 +151,66 @@ struct HomeIconCell: View {
         // SwiftUI rebuild the whole icon when edit mode began, which recreated
         // the folder glass and flashed its edges. The menu items simply go
         // empty during edit mode; the icon's drag gesture still wins the
-        // first move.
-        //
-        // A dock icon takes this same path, with no interaction layer of
-        // its own: the same button style darkens it, the same preview
-        // shape cuts the picture the system lifts, the same menu stands
-        // over it, the same drag carries it out of that menu into edit
-        // mode, and the same edit gesture picks it up there. The dock's
-        // earlier UIKit anchor -- a snapshot of the slot handed to a
-        // targeted preview, a mirrored copy of the menu, the slot hidden
-        // by hand while the menu stood -- lifted a picture of the icon
-        // instead of the icon, at the snapshot canvas's scale and with
-        // the slot's own shadow under it, which is the dock icon raising
-        // and growing unlike a page icon. One path leaves the system one
-        // icon to lift, hide and hand back, in the dock as on the pages.
-        return button
-            .buttonStyle(HomeIconButtonStyle())
-            .contentShape(.contextMenuPreview, previewShape)
-            // The icon keeps the desktop's dark environment, named
-            // again inside; the system's menu follows Settings >
-            // Appearance (see SystemAppearance).
-            .environment(\.colorScheme, .dark)
-            .contextMenu { menuItems }
-            .homeChosenColorScheme()
-            // Lets the icon be dragged out of its menu, which starts
-            // edit mode. UIKit draws nothing under the finger: the
-            // Home Screen's own lifted icon follows it, through
-            // HomeIconDropDelegate. Whether a recent app has this is
-            // fixed; edit mode no longer swaps the modifier out.
-            .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
-            .highPriorityGesture(editGesture, including: model.isEditing && !isRecent ? .all : .subviews)
+        // first move. Which branch an icon takes never changes either: a
+        // dock icon has no name wherever it sits in the dock, and a page
+        // icon always has one.
+        return Group {
+            if showsLabel {
+                button
+                    .buttonStyle(HomeIconButtonStyle())
+                    .contentShape(.contextMenuPreview, previewShape)
+                    // The icon keeps the desktop's dark environment, named
+                    // again inside; the system's menu follows Settings >
+                    // Appearance (see SystemAppearance).
+                    .environment(\.colorScheme, .dark)
+                    .contextMenu { menuItems }
+                    .homeChosenColorScheme()
+                    // Lets the icon be dragged out of its menu, which starts
+                    // edit mode. UIKit draws nothing under the finger: the
+                    // Home Screen's own lifted icon follows it, through
+                    // HomeIconDropDelegate. Whether a recent app has this is
+                    // fixed; edit mode no longer swaps the modifier out.
+                    .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
+                    .highPriorityGesture(editGesture, including: model.isEditing && !isRecent ? .all : .subviews)
+            } else {
+                // The dock, the only place an icon shows no name.
+                // Its long press is its own UIKit context-menu
+                // interaction, anchored at its slot under its own
+                // dock-namespaced identity (HomeDockMenuAnchor):
+                // the SwiftUI menu shared with the pages clamped
+                // its lifted preview inside the bottom safe area,
+                // jumping the icon up out of the glass and growing
+                // it, and a dock press could be answered with
+                // another icon's menu. The anchor is the slot's
+                // hit view, over the button, owning the tap, the
+                // menu, the drag out of it and edit mode's pick-up
+                // drag alike -- leaving any of them on the button
+                // would put two long presses on the slot. The
+                // button draws the icon under the anchor, at its
+                // own size in its slot for as long as the menu
+                // stands, and keeps its accessibility.
+                button
+                    .buttonStyle(HomeDockIconButtonStyle())
+                    // The button itself takes no touches past the
+                    // anchor over it, so a tap is forwarded once,
+                    // by the anchor, and never also by the button.
+                    .allowsHitTesting(false)
+                    .overlay {
+                        HomeDockMenuAnchor(
+                            identity: dockIdentity ?? (isRecent ? "dock-recent:\(item.id)" : "dock:\(item.id)"),
+                            item: item, app: app, metrics: metrics,
+                            darkModeIcon: darkModeIcon, isRecent: isRecent,
+                            onTap: dockTapped,
+                            onEditDragChanged: { finger, start in
+                                model.dragChanged(item, finger: finger, start: start)
+                            },
+                            onEditDragEnded: { model.iconReleased(item) },
+                            dragProvider: menuDragItem)
+                    }
+                    .environment(\.colorScheme, .dark)
+                    .homeChosenColorScheme()
+            }
+        }
         .onChange(of: isHeld) { wasHeld, isHeld in
             if wasHeld && !isHeld {
                 model.iconReleased(item)
@@ -380,6 +412,20 @@ struct HomeIconCell: View {
 
     private func menuDragItem() -> NSItemProvider {
         model.menuDragProvider(for: item)
+    }
+
+    /// A tap on a dock icon, taken by its anchor view: edit
+    /// mode's tap, which opens a folder or joins a held icon, or
+    /// the button's own opening. The anchor forwards no tap that
+    /// became the menu, a drag or edit mode's pick-up, so the
+    /// held-icon check in `tappedWhileEditing` reads as it did
+    /// for a plain tap.
+    private func dockTapped() {
+        if model.isEditing {
+            tappedWhileEditing()
+        } else {
+            open()
+        }
     }
 
     private func open() {

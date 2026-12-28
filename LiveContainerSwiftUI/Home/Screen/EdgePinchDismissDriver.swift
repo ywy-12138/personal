@@ -1086,7 +1086,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 let travel = edge == .left ? point.x - startPoint.x : startPoint.x - point.x
                 if travel < 10 {
                     holdArmed = false
-                    HomeWallpaperLayer.restoreDesktopBlurForCover()
+                    // The pause claimed no blur; the cover's
+                    // stands, un-re-asked (see the disarm in
+                    // EdgePinchDismissDriver+Hold).
                     HomeAppSwitcher.cancelPrewarmedWindow()
                     LCNavLog("[LCNav] %@ hold cancelled at release: back on the rim travel=%.0f",
                              diagnosticLabel, travel)
@@ -1096,9 +1098,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     // Home, through the ordinary release below,
                     // whole — its close is guaranteed by the gate
                     // that just read its own line. The warmed
-                    // window goes and the status bar the haptic
-                    // faded comes back with it (the one door,
-                    // `cancelPrewarmedWindow`); the blur is NOT
+                    // window goes (`cancelPrewarmedWindow`;
+                    // the haptic claimed neither bar nor blur,
+                    // so nothing visible answers for it); the blur is NOT
                     // restored here, because that close fades it
                     // out on the dismissal's own clock a breath
                     // later, and asking it up or down first could
@@ -1254,6 +1256,14 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 currentVelocity = 0
                 currentTranslationVelocity = .zero
                 springBackInFlight = true
+                // The root is about to be given back to the
+                // window; the blur's placement follow from
+                // began must not chase it there mid-spring,
+                // reparenting the effect view and rebuilding
+                // its animator round the returning picture.
+                // The layer stands where it is; the next
+                // began re-places it before anything shrinks.
+                HomeWallpaperLayer.cancelDesktopBlurPlacementFollow()
                 if state == .began || state == .changed { state = .cancelled }
             } else if state == .began || state == .changed {
                 state = .ended
@@ -1306,6 +1316,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             currentVelocity = 0
             currentTranslationVelocity = .zero
             springBackInFlight = true
+            // As the spring-back release: no placement
+            // follow chasing the root back mid-spring.
+            HomeWallpaperLayer.cancelDesktopBlurPlacementFollow()
             if state == .began || state == .changed { state = .cancelled }
             hasBegun = false
             onEnded?(.springBack, 0)

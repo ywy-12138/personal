@@ -500,12 +500,30 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     // system scaled the cover). Every return passes here — spring-back,
     // entrance, cleanup — and a nil controller simply has no strips.
     [self.zoomSnapshotVC setEdgeSensorTintVisible:YES];
-    // Only a real change writes: re-writing the standing
-    // background in the unhide's own transaction is one
-    // more layer invalidation in the frame the remote
-    // scene is compositing back over the still.
-    if (![self.view.backgroundColor isEqual:UIColor.systemBackgroundColor]) {
-        self.view.backgroundColor = UIColor.systemBackgroundColor;
+    // The ground under the scene, clear while the still
+    // stands under this window, opaque only where no
+    // still does (a trip home, no cover). Restoring the
+    // opaque system background in the unhide's own
+    // transaction -- the window's and the scene view's
+    // alike -- covered the still whole, so a remote
+    // scene whose layer had not composited yet (the
+    // guest still deactivated, its pin and first active
+    // frame a beat behind this restore) showed bare
+    // system background for a frame: the flash at the
+    // end of sliding in and back out, however long the
+    // still was kept under it. Clear, that frame shows
+    // the still the guest was paused on, which is the
+    // same picture; `onSnapshotDidHide` stands the
+    // opaque ground back once the still leaves. Only a
+    // real change writes, either way.
+    BOOL stillUnderLive = !keepingSceneHidden && self.zoomSnapshotVC != nil;
+    UIColor *ground = stillUnderLive ? UIColor.clearColor
+                                     : UIColor.systemBackgroundColor;
+    if (![self.view.backgroundColor isEqual:ground]) {
+        self.view.backgroundColor = ground;
+    }
+    if (![self.appSceneVC.view.backgroundColor isEqual:ground]) {
+        self.appSceneVC.view.backgroundColor = ground;
     }
     // The corners and border stand as the state says, on
     // every return: cleanup home leaves the hidden window
@@ -960,6 +978,20 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     vc.onInteractionBegan = ^{ [weakSelf lc_beginZoomInteraction]; };
     vc.onInteractionTouchBegan = ^{ [weakSelf lc_prepareZoomInteraction]; };
     vc.onInteractionCancelled = ^{ [weakSelf lc_resumeLiveAfterZoomCancel]; };
+    // The still gone from under the live window: its
+    // opaque ground back (see lc_restoreLiveParts).
+    // Never mid-gesture -- a new swipe owns the clear
+    // ground, and its own restore answers for it.
+    vc.onSnapshotDidHide = ^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.zoomInteractionInFlight) return;
+        if (![strongSelf.view.backgroundColor isEqual:UIColor.systemBackgroundColor]) {
+            strongSelf.view.backgroundColor = UIColor.systemBackgroundColor;
+        }
+        if (![strongSelf.appSceneVC.view.backgroundColor isEqual:UIColor.systemBackgroundColor]) {
+            strongSelf.appSceneVC.view.backgroundColor = UIColor.systemBackgroundColor;
+        }
+    };
     __weak LCZoomSnapshotViewController *weakVC = vc;
     vc.onDismissed = ^{
         typeof(self) strongSelf = weakSelf;

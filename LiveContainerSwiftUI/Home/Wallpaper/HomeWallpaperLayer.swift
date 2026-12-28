@@ -478,6 +478,19 @@ final class HomeWallpaperLayer {
         followDesktopBlurPlacement()
     }
 
+    /// The spring-back's door: the bounded follow from
+    /// began is called off before the system gives the
+    /// root back, so no placement lands mid-spring and
+    /// reparents the effect view round the returning
+    /// picture (a move rebuilds the animator and
+    /// resamples the backdrop for a frame). The layer
+    /// itself stands exactly where and as it is; the
+    /// next began re-places it before anything shrinks.
+    func cancelDesktopBlurPlacementFollow() {
+        desktopBlurPlacement?.cancel()
+        desktopBlurPlacement = nil
+    }
+
     /// The blur in or out, once. Asked for where it already
     /// stands — the pause haptic over a zoom blur, the cards
     /// over the pause's — it is only re-placed: the fade in
@@ -1041,6 +1054,10 @@ final class HomeWallpaperLayer {
         MainActor.assumeIsolated {
             shared.makeDesktopStill(root: root, rootTransform: rootTransform, in: window)
         }
+    }
+
+    nonisolated static func cancelDesktopBlurPlacementFollow() {
+        MainActor.assumeIsolated { shared.cancelDesktopBlurPlacementFollow() }
     }
 
     nonisolated static func noteCoverTransition(
