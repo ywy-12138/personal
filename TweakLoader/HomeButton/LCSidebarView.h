@@ -20,8 +20,19 @@ NS_ASSUME_NONNULL_BEGIN
 // Called when an app other than the one running is tapped.
 @property (nonatomic, copy, nullable) void (^appHandler)(LCSidebarApp *app);
 
-// Shows these apps under the Home item, in the order given.
+// Shows these apps under the Home item, in the order given. Rows are
+// built in small chunks across runloop turns (the first chunk at once, so
+// the visible rows are there) and icons are decoded afterwards, one at a
+// time off the main thread, replacing each row's letter tile as they
+// land; neither building every row nor decoding every icon happens in
+// the one moment the strip first renders over the running app.
 - (void)setApps:(NSArray<LCSidebarApp *> *)apps;
+
+// Takes the app rows and their icons back out, stopping any row building
+// or icon loading still running. Called when the strip has slid away, so
+// a hidden strip retains no app list, rows or icon bitmaps inside the
+// guest process between openings.
+- (void)clearApps;
 
 @end
 

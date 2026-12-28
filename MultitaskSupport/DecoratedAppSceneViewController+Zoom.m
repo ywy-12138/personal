@@ -414,7 +414,7 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 }
 
 /// Puts the two sensors where they belong: inside this container, above the
-/// scene, below the traffic lights and the resize handle, 24 points of each
+/// scene, below the traffic lights and the resize handle, 16 points of each
 /// edge for the whole height. The guest keeps everything between them, and the
 /// left one never claims a touch the guest is confirmed able to go back from.
 - (void)lc_installZoomEdgeStrips {
@@ -496,6 +496,14 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     // entrance, cleanup — and a nil controller simply has no strips.
     [self.zoomSnapshotVC setEdgeSensorTintVisible:YES];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
+    // The corners and border stand as the state says, on
+    // every return: cleanup home leaves the hidden window
+    // at the display radius for its next entrance picture,
+    // and a reopen that never passed a state change used
+    // to stand full screen with that radius still on --
+    // white ground showing at all four corners. Full
+    // screen at rest is square (see updateWindowCornerMask).
+    [self updateWindowCornerMask];
     [self updateLightsVisibility];
     if (self.zoomEdgeStrips.count == 2) {
         // updateLightsVisibility re-orders the strip, scrim and controls; the

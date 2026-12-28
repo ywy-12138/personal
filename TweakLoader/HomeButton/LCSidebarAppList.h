@@ -27,11 +27,22 @@ NS_ASSUME_NONNULL_BEGIN
 // not switch to.
 @property (nonatomic, readonly) BOOL isCurrentApp;
 // The icon the host last drew for the app (LCAppIconLight/Dark.png in its
-// bundle), or an icon file from the bundle itself, or nil when neither is
-// there and the sidebar draws the name's first letter instead. Loaded when
-// the list is read, off the main thread.
+// bundle), or an icon file from the bundle itself, downsampled to the size
+// the strip draws. Nil until loadIconsForApps: reaches this app, and nil
+// for good when no icon file can be read; the strip draws the name's first
+// letter meanwhile instead. Icons are deliberately not read with the list:
+// decoding every installed app's icon in one burst, inside a running guest
+// app, at the moment the strip first renders is the memory and main-thread
+// spike this split exists to remove.
 @property (nonatomic, readonly, nullable) UIImage *icon;
 
+@end
+
+// A running icon load, so the strip can stop it when it closes or a newer
+// list replaces the one being loaded. Cancelling is checked between icons;
+// an icon already decoding finishes and is dropped.
+@interface LCSidebarIconLoad : NSObject
+- (void)cancel;
 @end
 
 @interface LCSidebarAppList : NSObject
@@ -42,10 +53,29 @@ NS_ASSUME_NONNULL_BEGIN
 // winning over a shared one with the same folder name, as findBundleWith-
 // BundleId: looks. Hidden apps are left out entirely: the desktop keeps
 // them behind authentication, and a strip over another app is no place to
-// name them. Reads folders and plists, so call it off the main thread;
-// `completion` runs on the main queue.
+// name them. Metadata only (folders and plists, no icon decoding), read
+// off the main thread; `completion` runs on the main queue.
 + (void)loadWithCompletion:(void (^)(NSArray<LCSidebarApp *> *apps))completion;
 
+// Decodes each app's icon one at a time on a serial utility queue, in list
+// order, downsampled to the strip's icon size before it reaches the main
+// thread, and hands each finished icon to `progress` on the main queue
+// with the app's index (also setting the app's icon). An app with no
+// readable icon reports nil and keeps its letter tile. `completion` runs
+// on the main queue when the load ends or is cancelled.
++ (LCSidebarIconLoad *)loadIconsForApps:(NSArray<LCSidebarApp *> *)apps
+                               progress:(void (^)(NSUInteger index,
+                                                  UIImage * _Nullable icon))progress
+                             completion:(void (^)(NSUInteger loaded,
+                                                  NSUInteger missing,
+                                                  BOOL cancelled))completion;
+
 @end
+
+// Logs the process's physical memory footprint at a named sidebar stage,
+// so a jetsam kill after the strip opens can be told from an exception by
+// how the footprint moved between stages. Stage logs only; the footprint
+// is the guest process's own, which the strip shares.
+void LCSidebarLogFootprint(NSString *stage);
 
 NS_ASSUME_NONNULL_END

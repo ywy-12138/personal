@@ -12,6 +12,12 @@ static const CGFloat LCSidebarCornerRadius = 28;
 // button's own (HomeDesign.homeButtonTint / homeButtonRim).
 static const CGFloat LCSidebarTint = 0.32;
 static const CGFloat LCSidebarRim = 0.22;
+// Rows built per runloop turn when a list is applied. The first chunk
+// covers the visible strip; the rest follow a frame apart, so building
+// every installed app's row (button, icon view, label, layers) is never
+// one main-thread burst stacked on the strip's first full-size render.
+static const NSUInteger LCSidebarRowChunk = 8;
+static const NSTimeInterval LCSidebarRowChunkDelay = 0.016;
 
 // The material both the strip and its handle are made of, exactly as
 // LCHomeButtonView makes the button's: a dark blur with a tint and a light
@@ -43,13 +49,41 @@ static UIVisualEffectView *LCSidebarMaterial(CGFloat radius) {
     return materialView;
 }
 
+// The lock badge on a locked app's row, looked up once. A missing symbol
+// costs the badge, not the strip: the lookup is isolated and its result
+// (or nil) is kept for every row after.
+static UIImage *LCSidebarLockImage(void) {
+    static UIImage *lockImage;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        @try {
+            lockImage = [UIImage systemImageNamed:@"lock.fill"];
+        } @catch (NSException *exception) {
+            NSLog(@"[LCSidebar] lock symbol unavailable: %@", exception.name);
+            lockImage = nil;
+        }
+        NSLog(@"[LCSidebar] lock symbol %@",
+              lockImage ? @"loaded" : @"missing, badge skipped");
+    });
+    return lockImage;
+}
+
 @interface LCSidebarView ()
 @property (nonatomic) UIScrollView *scrollView;
 @property (nonatomic) NSArray<LCSidebarApp *> *apps;
-// The size the rows were last built for, so laying out again at the same
-// size (the strip sliding, the keyboard) doesn't rebuild them and lose
-// the scroll place.
-@property (nonatomic) CGSize builtSize;
+// The app rows built so far, in list order, and each row's current icon
+// view (letter tile until its icon lands). Rows are appended in chunks,
+// so these grow to the list's size over a few frames.
+@property (nonatomic) NSMutableArray<UIButton *> *appRows;
+@property (nonatomic) NSMutableArray<UIView *> *appRowIcons;
+// Counts list applications, so a chunk or icon belonging to a list that
+// has been replaced or cleared does nothing when it lands.
+@property (nonatomic) NSUInteger generation;
+@property (nonatomic, nullable) LCSidebarIconLoad *iconLoad;
+// The size the shadow path was last set for. Rows are fixed-width and
+// never rebuilt for a size change: turning the device only changes the
+// scroll viewport, not a single row frame.
+@property (nonatomic) CGSize shadowSize;
 @end
 
 @implementation LCSidebarView
@@ -61,6 +95,9 @@ static UIVisualEffectView *LCSidebarMaterial(CGFloat radius) {
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
+        _apps = @[];
+        _appRows = [NSMutableArray array];
+        _appRowIcons = [NSMutableArray array];
         UIVisualEffectView *material = LCSidebarMaterial(LCSidebarCornerRadius);
         material.frame = self.bounds;
         [self addSubview:material];
@@ -78,35 +115,248 @@ static UIVisualEffectView *LCSidebarMaterial(CGFloat radius) {
         _scrollView.alwaysBounceVertical = YES;
         [self addSubview:_scrollView];
 
+        [self buildChrome];
+
         self.isAccessibilityElement = NO;
         self.accessibilityLabel = @"nc.guestTweak.sidebar".loc;
+        NSLog(@"[LCSidebar] strip created (blur material, home row only)");
     }
     return self;
 }
 
+// The Home item and the divider under it, built once and kept: they are
+// the whole strip until a list lands, and they stay when the list is
+// cleared on close. App rows are appended below them and taken back out
+// without touching these.
+- (void)buildChrome {
+    CGFloat y = 10;
+    LCHomeButtonView *homeIcon = [[LCHomeButtonView alloc] initWithFrame:CGRectZero];
+    UIButton *homeRow = [self rowWithIcon:homeIcon name:@"nc.home.homeButton".loc
+                                  current:NO locked:NO action:@selector(homeTapped)];
+    homeRow.frame = CGRectMake(0, y, LCSidebarStripWidth, LCSidebarRowHeight);
+    homeRow.tag = -1;
+    homeRow.accessibilityHint = @"nc.guestTweak.homeButtonHint".loc;
+    [self.scrollView addSubview:homeRow];
+    y += LCSidebarRowHeight;
+
+    // The hairline's thickness from this view's own display scale, not
+    // UIScreen.mainScreen: the strip lives in a scene's overlay window in
+    // a guest process, and its trait collection is the scale it renders
+    // at.
+    CGFloat scale = self.traitCollection.displayScale;
+    UIView *divider = [[UIView alloc] initWithFrame:
+        CGRectMake(16, y + 2, LCSidebarStripWidth - 32, 1 / (scale > 0 ? scale : 2))];
+    divider.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
+    divider.tag = -2;
+    [self.scrollView addSubview:divider];
+    self.scrollView.contentSize = CGSizeMake(LCSidebarStripWidth, [self chromeHeight]);
+    NSLog(@"[LCSidebar] strip chrome built: home row and divider");
+}
+
+// The height the Home item and divider take, where app rows begin.
+- (CGFloat)chromeHeight {
+    return 10 + LCSidebarRowHeight + 6;
+}
+
 - (void)setApps:(NSArray<LCSidebarApp *> *)apps {
+    NSUInteger generation = ++self.generation;
+    [self.iconLoad cancel];
+    self.iconLoad = nil;
+    [self removeAppRows];
     self.apps = apps ?: @[];
-    self.builtSize = CGSizeZero;
-    [self rebuildItems];
-    // The list is applied after the slide-out finishes (the controller
-    // holds it until then), so the rows fade in over the material instead
-    // of popping in under the person's finger mid-slide.
-    if (self.window && self.apps.count > 0) {
-        self.scrollView.alpha = 0;
-        [UIView animateWithDuration:0.2 animations:^{
-            self.scrollView.alpha = 1;
+    self.scrollView.contentOffset = CGPointZero;
+    // The full height is set before any row exists, so the scroll range
+    // never jumps as chunks land below the fold.
+    self.scrollView.contentSize = CGSizeMake(LCSidebarStripWidth,
+        [self chromeHeight] + self.apps.count * LCSidebarRowHeight + 10);
+    NSLog(@"[LCSidebar] applying %lu apps: building rows in chunks of %lu",
+          (unsigned long)self.apps.count, (unsigned long)LCSidebarRowChunk);
+    LCSidebarLogFootprint(@"row building start");
+    [self buildRowChunkForGeneration:generation];
+    if (self.apps.count == 0) {
+        NSLog(@"[LCSidebar] strip applied with no apps");
+        return;
+    }
+    // Icons start once the first rows exist and then land one at a time;
+    // a row not built yet picks its icon up when it is built.
+    __weak LCSidebarView *weakSelf = self;
+    self.iconLoad = [LCSidebarAppList loadIconsForApps:self.apps
+        progress:^(NSUInteger index, UIImage *icon) {
+            LCSidebarView *strip = weakSelf;
+            if (!strip || strip.generation != generation) {
+                NSLog(@"[LCSidebar] icon %lu dropped, list replaced",
+                      (unsigned long)(index + 1));
+                return;
+            }
+            [strip showIcon:icon atIndex:index];
+        }
+        completion:^(NSUInteger loaded, NSUInteger missing, BOOL cancelled) {
+            NSLog(@"[LCSidebar] strip icons settled: loaded=%lu missing=%lu cancelled=%d",
+                  (unsigned long)loaded, (unsigned long)missing, cancelled);
+            LCSidebarLogFootprint(@"icons settled");
         }];
+}
+
+- (void)clearApps {
+    self.generation += 1;
+    [self.iconLoad cancel];
+    self.iconLoad = nil;
+    NSUInteger rows = self.appRows.count;
+    [self removeAppRows];
+    self.apps = @[];
+    self.scrollView.contentOffset = CGPointZero;
+    self.scrollView.contentSize = CGSizeMake(LCSidebarStripWidth, [self chromeHeight]);
+    NSLog(@"[LCSidebar] strip cleared: %lu app rows and icons released",
+          (unsigned long)rows);
+    LCSidebarLogFootprint(@"strip cleared");
+}
+
+- (void)removeAppRows {
+    for (UIButton *row in self.appRows) {
+        [row removeFromSuperview];
+    }
+    [self.appRows removeAllObjects];
+    [self.appRowIcons removeAllObjects];
+}
+
+// Builds the next chunk of app rows, then schedules the one after a frame
+// later. Each row is isolated: a row that throws while being built is
+// logged and skipped (its place is held by an empty row so indexes and
+// heights stay true), never the whole strip.
+- (void)buildRowChunkForGeneration:(NSUInteger)generation {
+    if (generation != self.generation) {
+        NSLog(@"[LCSidebar] row chunk dropped, list replaced");
+        return;
+    }
+    NSUInteger start = self.appRows.count;
+    NSUInteger end = MIN(start + LCSidebarRowChunk, self.apps.count);
+    if (start >= end) {
+        if (self.apps.count > 0) {
+            NSLog(@"[LCSidebar] strip built with %lu apps",
+                  (unsigned long)self.apps.count);
+            LCSidebarLogFootprint(@"rows built");
+        }
+        return;
+    }
+    NSLog(@"[LCSidebar] building rows %lu-%lu of %lu",
+          (unsigned long)(start + 1), (unsigned long)end,
+          (unsigned long)self.apps.count);
+    for (NSUInteger index = start; index < end; index++) {
+        LCSidebarApp *app = self.apps[index];
+        UIButton *row = nil;
+        UIView *icon = nil;
+        @try {
+            icon = [self iconViewForApp:app];
+            row = [self rowWithIcon:icon name:app.displayName
+                            current:app.isCurrentApp locked:app.isLocked
+                             action:@selector(appTapped:)];
+        } @catch (NSException *exception) {
+            NSLog(@"[LCSidebar] row %lu (%@) failed to build: %@, placeholder kept",
+                  (unsigned long)(index + 1), app.relativeBundlePath,
+                  exception.name);
+            row = [UIButton buttonWithType:UIButtonTypeCustom];
+            icon = [[UIView alloc] initWithFrame:
+                CGRectMake((LCSidebarStripWidth - LCSidebarIconSize) / 2, 6,
+                           LCSidebarIconSize, LCSidebarIconSize)];
+            icon.userInteractionEnabled = NO;
+            [row addSubview:icon];
+        }
+        row.frame = CGRectMake(0, [self chromeHeight] + index * LCSidebarRowHeight,
+                               LCSidebarStripWidth, LCSidebarRowHeight);
+        row.tag = (NSInteger)index;
+        if (app.isCurrentApp) {
+            row.accessibilityHint = @"nc.guestTweak.sidebarCurrentApp".loc;
+        }
+        [self.scrollView addSubview:row];
+        [self.appRows addObject:row];
+        [self.appRowIcons addObject:icon];
+    }
+    NSLog(@"[LCSidebar] rows %lu-%lu built",
+          (unsigned long)(start + 1), (unsigned long)end);
+    if (end < self.apps.count) {
+        __weak LCSidebarView *weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                     (int64_t)(LCSidebarRowChunkDelay * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [weakSelf buildRowChunkForGeneration:generation];
+        });
+    } else {
+        NSLog(@"[LCSidebar] strip built with %lu apps",
+              (unsigned long)self.apps.count);
+        LCSidebarLogFootprint(@"rows built");
+    }
+}
+
+// The icon view a row starts with: the decoded icon when it has already
+// landed, else the name's first letter on a dark tile, as the desktop
+// draws an app whose icon hasn't been drawn yet.
+- (UIView *)iconViewForApp:(LCSidebarApp *)app {
+    if (app.icon) {
+        return [self imageViewForIcon:app.icon];
+    }
+    UILabel *tile = [[UILabel alloc] init];
+    // The first composed character, whole: a name starting with an
+    // emoji or a combining mark cut at one UTF-16 unit is a lone
+    // surrogate, which no label should be handed.
+    tile.text = app.displayName.length > 0
+        ? [app.displayName substringWithRange:
+              [app.displayName rangeOfComposedCharacterSequenceAtIndex:0]].uppercaseString
+        : @"?";
+    tile.font = [UIFont systemFontOfSize:24 weight:UIFontWeightSemibold];
+    tile.textColor = UIColor.whiteColor;
+    tile.textAlignment = NSTextAlignmentCenter;
+    tile.backgroundColor = [UIColor colorWithWhite:1 alpha:0.18];
+    tile.layer.cornerRadius = LCSidebarIconSize * 0.2237;
+    tile.clipsToBounds = YES;
+    return tile;
+}
+
+- (UIImageView *)imageViewForIcon:(UIImage *)icon {
+    UIImageView *imageView = [[UIImageView alloc] initWithImage:icon];
+    imageView.contentMode = UIViewContentModeScaleAspectFill;
+    imageView.layer.cornerRadius = LCSidebarIconSize * 0.2237;
+    imageView.clipsToBounds = YES;
+    return imageView;
+}
+
+// Puts a landed icon into its row, replacing the letter tile under the
+// ring, lock badge and name. A row not built yet reads the icon from the
+// app when its chunk comes; a missing icon leaves the tile.
+- (void)showIcon:(UIImage *)icon atIndex:(NSUInteger)index {
+    if (!icon) {
+        NSLog(@"[LCSidebar] row %lu keeps its letter tile",
+              (unsigned long)(index + 1));
+        return;
+    }
+    if (index >= self.appRows.count) {
+        NSLog(@"[LCSidebar] icon %lu arrived before its row, held on the app",
+              (unsigned long)(index + 1));
+        return;
+    }
+    @try {
+        UIButton *row = self.appRows[index];
+        UIView *oldIcon = self.appRowIcons[index];
+        UIImageView *imageView = [self imageViewForIcon:icon];
+        imageView.frame = oldIcon.frame;
+        imageView.userInteractionEnabled = NO;
+        [row insertSubview:imageView atIndex:0];
+        [oldIcon removeFromSuperview];
+        self.appRowIcons[index] = imageView;
+        NSLog(@"[LCSidebar] row %lu icon shown", (unsigned long)(index + 1));
+    } @catch (NSException *exception) {
+        NSLog(@"[LCSidebar] row %lu icon swap failed: %@, tile kept",
+              (unsigned long)(index + 1), exception.name);
     }
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (!CGSizeEqualToSize(self.bounds.size, self.builtSize)) {
-        NSLog(@"[LCSidebar] strip layout %.0fx%.0f, rebuilding rows",
+    if (!CGSizeEqualToSize(self.bounds.size, self.shadowSize)) {
+        self.shadowSize = self.bounds.size;
+        NSLog(@"[LCSidebar] strip layout %.0fx%.0f, shadow path updated, rows kept",
               self.bounds.size.width, self.bounds.size.height);
         self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds
                                                             cornerRadius:LCSidebarCornerRadius].CGPath;
-        [self rebuildItems];
     }
 }
 
@@ -134,7 +384,7 @@ static UIVisualEffectView *LCSidebarMaterial(CGFloat radius) {
         ring.userInteractionEnabled = NO;
         [row addSubview:ring];
     }
-    UIImage *lockImage = locked ? [UIImage systemImageNamed:@"lock.fill"] : nil;
+    UIImage *lockImage = locked ? LCSidebarLockImage() : nil;
     if (lockImage) {
         UIImageView *lock = [[UIImageView alloc] initWithImage:lockImage];
         lock.tintColor = UIColor.whiteColor;
@@ -159,75 +409,13 @@ static UIVisualEffectView *LCSidebarMaterial(CGFloat radius) {
     return row;
 }
 
-- (void)rebuildItems {
-    if (CGRectIsEmpty(self.bounds)) {
-        return;
-    }
-    self.builtSize = self.bounds.size;
-    for (UIView *subview in self.scrollView.subviews) {
-        [subview removeFromSuperview];
-    }
-    CGFloat y = 10;
-    LCHomeButtonView *homeIcon = [[LCHomeButtonView alloc] initWithFrame:CGRectZero];
-    UIButton *homeRow = [self rowWithIcon:homeIcon name:@"nc.home.homeButton".loc
-                                  current:NO locked:NO action:@selector(homeTapped)];
-    homeRow.frame = CGRectMake(0, y, LCSidebarStripWidth, LCSidebarRowHeight);
-    homeRow.accessibilityHint = @"nc.guestTweak.homeButtonHint".loc;
-    [self.scrollView addSubview:homeRow];
-    y += LCSidebarRowHeight;
-
-    UIView *divider = [[UIView alloc] initWithFrame:
-        CGRectMake(16, y + 2, LCSidebarStripWidth - 32, 1 / UIScreen.mainScreen.scale)];
-    divider.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
-    [self.scrollView addSubview:divider];
-    y += 6;
-
-    NSUInteger index = 0;
-    for (LCSidebarApp *app in self.apps) {
-        UIView *icon;
-        if (app.icon) {
-            UIImageView *imageView = [[UIImageView alloc] initWithImage:app.icon];
-            imageView.contentMode = UIViewContentModeScaleAspectFill;
-            imageView.layer.cornerRadius = LCSidebarIconSize * 0.2237;
-            imageView.clipsToBounds = YES;
-            icon = imageView;
-        } else {
-            // No icon anywhere: the name's first letter on a dark tile, as
-            // the desktop draws an app whose icon hasn't been drawn yet.
-            UILabel *tile = [[UILabel alloc] init];
-            // The first composed character, whole: a name starting with an
-            // emoji or a combining mark cut at one UTF-16 unit is a lone
-            // surrogate, which no label should be handed.
-            tile.text = app.displayName.length > 0
-                ? [app.displayName substringWithRange:
-                      [app.displayName rangeOfComposedCharacterSequenceAtIndex:0]].uppercaseString
-                : @"?";
-            tile.font = [UIFont systemFontOfSize:24 weight:UIFontWeightSemibold];
-            tile.textColor = UIColor.whiteColor;
-            tile.textAlignment = NSTextAlignmentCenter;
-            tile.backgroundColor = [UIColor colorWithWhite:1 alpha:0.18];
-            tile.layer.cornerRadius = LCSidebarIconSize * 0.2237;
-            tile.clipsToBounds = YES;
-            icon = tile;
-        }
-        UIButton *row = [self rowWithIcon:icon name:app.displayName
-                                  current:app.isCurrentApp locked:app.isLocked
-                                   action:@selector(appTapped:)];
-        row.frame = CGRectMake(0, y, LCSidebarStripWidth, LCSidebarRowHeight);
-        row.tag = (NSInteger)index;
-        index += 1;
-        if (app.isCurrentApp) {
-            row.accessibilityHint = @"nc.guestTweak.sidebarCurrentApp".loc;
-        }
-        [self.scrollView addSubview:row];
-        y += LCSidebarRowHeight;
-    }
-    self.scrollView.contentSize = CGSizeMake(LCSidebarStripWidth, y + 10);
-    NSLog(@"[LCSidebar] strip built with %lu apps", (unsigned long)self.apps.count);
-}
-
 - (void)homeTapped {
-    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    NSLog(@"[LCSidebar] home row tapped");
+    @try {
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    } @catch (NSException *exception) {
+        NSLog(@"[LCSidebar] haptic failed: %@", exception.name);
+    }
     if (self.homeHandler) {
         self.homeHandler();
     }
@@ -235,11 +423,20 @@ static UIVisualEffectView *LCSidebarMaterial(CGFloat radius) {
 
 - (void)appTapped:(UIButton *)row {
     if (row.tag < 0 || row.tag >= (NSInteger)self.apps.count) {
+        NSLog(@"[LCSidebar] app row tap ignored, tag %ld of %lu apps",
+              (long)row.tag, (unsigned long)self.apps.count);
         return;
     }
-    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    LCSidebarApp *app = self.apps[row.tag];
+    NSLog(@"[LCSidebar] app row tapped: %@ current=%d locked=%d",
+          app.relativeBundlePath, app.isCurrentApp, app.isLocked);
+    @try {
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    } @catch (NSException *exception) {
+        NSLog(@"[LCSidebar] haptic failed: %@", exception.name);
+    }
     if (self.appHandler) {
-        self.appHandler(self.apps[row.tag]);
+        self.appHandler(app);
     }
 }
 

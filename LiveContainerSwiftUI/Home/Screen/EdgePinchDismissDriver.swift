@@ -61,6 +61,26 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// A finger just landed on a strip: the owner's chance for one last,
     /// surest scan for the system's dismissal interaction.
     var onTouchBegan: ((UIWindow) -> Void)?
+    /// Guest only: the finger on a strip has plainly started
+    /// across -- inboard past `intentTravel` at the swipe's
+    /// own angle, still short of `beginTravel`. The owner's
+    /// chance to arm its close swap on intent rather than
+    /// on touch-down: armed at touch-down, a mere tap on
+    /// the rim (a guest edge button the strip stands over,
+    /// a tap to raise a player's progress bar) swapped the
+    /// live scene for the still picture, hid the controls
+    /// and paused the guest, then put it all back on
+    /// release -- the flash on every edge tap. Armed here,
+    /// a tap changes nothing on screen, and a real swipe
+    /// still arms a move event and an ordinary commit
+    /// before this driver begins and hands the system its
+    /// first pinch, so began itself stays as still as it
+    /// was when the swap armed at touch-down.
+    var onTouchIntent: (() -> Void)?
+    /// How far inboard counts as intent: past a tap's own
+    /// wander, half the travel that begins the dismissal.
+    static let intentTravel: CGFloat = 6
+    var intentReported = false
     /// The mirror binds the system's dismissal pans to this
     /// driver (`require(toFail:)`): guest at every strip touch,
     /// Settings at a left touch-down, so a pan the system
@@ -387,6 +407,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
     func clearTracking() {
         trackedTouch = nil
+        intentReported = false
         samples.removeAll()
         // The letters' chain back exactly as it stood, whichever
         // exit this was; only what we stopped, never a recognizer
@@ -706,6 +727,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
               startOverSectionIndex ? "yes" : "no",
               touch.view.map { NSStringFromClass(type(of: $0)) } ?? "none")
         trackedTouch = touch
+        intentReported = false
         startPoint = point
         startTimestamp = touch.timestamp
         let startWidth = max(window.bounds.width, 320)
@@ -751,6 +773,18 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let time = touch.timestamp
         let dx = point.x - startPoint.x
         let dy = point.y - startPoint.y
+        // Intent, guest only, once: inboard past a tap's
+        // wander at the swipe's angle, before the begin
+        // gate below can begin this driver on this same
+        // move. The owner arms its swap here; a tap that
+        // never travels this far never arms anything.
+        if claimsOnlyStrips, !hasBegun, !intentReported {
+            let inboard = edge == .left ? dx : -dx
+            if inboard > Self.intentTravel, abs(dx) > abs(dy) * 0.8 {
+                intentReported = true
+                onTouchIntent?()
+            }
+        }
         let width = max(window.bounds.width, 320)
         let height = max(window.bounds.height, 320)
         let anchorX = anchorX(for: edge, width: width)
@@ -947,11 +981,12 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // dismissal from at all (a real pinch that has not moved
             // is also a dismissal that has not started, and whatever
             // the interaction lazily builds on its first began was
-            // built from that). The swap itself now happens whole at
-            // touch-down (see LCZoomSnapshotViewController), so this
-            // event changes nothing in the hierarchy, exactly as
-            // Settings' began never has, and there is nothing left
-            // to flush or to disguise.
+            // built from that). The swap itself now happens whole on
+            // intent, a move before this event (see
+            // LCZoomSnapshotViewController), so this event changes
+            // nothing in the hierarchy, exactly as Settings' began
+            // never has, and there is nothing left to flush or to
+            // disguise.
             if startOverSectionIndex, let indexHitView {
                 // The hand has plainly come across, and only now:
                 // the letters' chain stopped for the rest of this
@@ -1263,8 +1298,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             hasBegun = false
             onEnded?(outcome, releaseVelocity)
         } else {
-            // A tap, or a hold that never swiped: the swap armed at
-            // touch-down goes back before anything else reads state.
+            // A tap, or a hold that never swiped: whatever the
+            // touch armed on intent goes back before anything
+            // else reads state; a plain tap armed nothing.
             logSectionIndexRefusal("ended")
             onTouchAbandoned?()
         }

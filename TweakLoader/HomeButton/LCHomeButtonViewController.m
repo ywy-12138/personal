@@ -54,9 +54,10 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
 // the handle (and cancel the touch) while that pan is still tracking.
 @property (nonatomic, nullable) UIPanGestureRecognizer *sidebarHandlePan;
 // An app list that landed while the strip was still sliding out. It is
-// applied when the slide finishes, so reading every installed app and
-// building every row never happens at the same moment as the first
-// full-size render of the strip.
+// applied when the slide finishes, so even the first chunk of rows is
+// not built at the same moment as the first full-size render of the
+// strip. The list is metadata only; icons decode after applying, one at
+// a time (LCSidebarAppList loadIconsForApps:).
 @property (nonatomic, nullable) NSArray<LCSidebarApp *> *pendingSidebarApps;
 @property (nonatomic) BOOL sidebarOpeningAnimationRunning;
 // Counts slide animations, so a superseded animation's completion doesn't
@@ -238,8 +239,13 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
 // Applies a landed app list to the strip.
 - (void)applySidebarApps:(NSArray<LCSidebarApp *> *)apps {
     NSLog(@"[LCSidebar] applying %lu apps to the strip", (unsigned long)apps.count);
+    LCSidebarLogFootprint(@"apply start");
+    // setApps builds only the first chunk of rows before returning; the
+    // rest and every icon follow across later frames (LCSidebarView), so
+    // this log marks the start of applying, not a finished strip.
     [self.sidebar setApps:apps];
-    NSLog(@"[LCSidebar] apps applied");
+    NSLog(@"[LCSidebar] apps applying: first rows built, rest and icons follow");
+    LCSidebarLogFootprint(@"apply first chunk done");
 }
 
 - (void)layoutSidebar {
@@ -273,16 +279,18 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
     self.sidebarCloseSwipe.direction = self.sidebarEdge == LCHomeButtonEdgeLeft
         ? UISwipeGestureRecognizerDirectionLeft : UISwipeGestureRecognizerDirectionRight;
     [self brighten];
+    LCSidebarLogFootprint(@"open start");
     NSLog(@"[LCSidebar] opening from the %@ edge, view=%@ safeArea=%@",
           self.sidebarEdge == LCHomeButtonEdgeLeft ? @"left" : @"right",
           NSStringFromCGRect(self.view.bounds),
           NSStringFromUIEdgeInsets(self.view.safeAreaInsets));
     // Read the apps fresh each time: one installed or opened since the
-    // strip last showed belongs in it, in its new place. The read runs
-    // while the strip slides, but the list is only applied once the slide
-    // has finished (or at once, if the read outlasts the slide): building
-    // every row is not work to stack onto the strip's first full-size
-    // render.
+    // strip last showed belongs in it, in its new place. The read is
+    // metadata only (no icon decoding) and runs while the strip slides,
+    // but the list is only applied once the slide has finished (or at
+    // once, if the read outlasts the slide), and applying builds rows in
+    // chunks with icons following one at a time: none of that work is
+    // stacked onto the strip's first full-size render.
     NSUInteger generation = ++self.sidebarLoadGeneration;
     __weak LCHomeButtonViewController *weakSelf = self;
     [LCSidebarAppList loadWithCompletion:^(NSArray<LCSidebarApp *> *apps) {
@@ -290,6 +298,7 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
         if (!controller || controller.sidebarLoadGeneration != generation) {
             return;
         }
+        LCSidebarLogFootprint(@"app list landed");
         NSLog(@"[LCSidebar] app list landed: %lu apps, strip open=%d slide running=%d",
               (unsigned long)apps.count, controller.sidebarIsOpen,
               controller.sidebarOpeningAnimationRunning);
@@ -312,6 +321,7 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
     self.sidebarScrim.hidden = NO;
     [self.view bringSubviewToFront:self.sidebarScrim];
     [self.view bringSubviewToFront:self.sidebar];
+    NSLog(@"[LCSidebar] strip and scrim unhidden over the app, brought to front");
     if (self.cover) {
         [self.view bringSubviewToFront:self.cover];
     }
@@ -335,6 +345,7 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
             return;
         }
         self.sidebarOpeningAnimationRunning = NO;
+        LCSidebarLogFootprint(@"slide-out finished");
         NSLog(@"[LCSidebar] opening animation finished=%d open=%d",
               finished, self.sidebarIsOpen);
         if (!self.sidebarIsOpen) {
@@ -358,6 +369,7 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
     NSUInteger slide = ++self.sidebarSlideGeneration;
     self.sidebarOpeningAnimationRunning = NO;
     NSLog(@"[LCSidebar] closing animated=%d", animated);
+    LCSidebarLogFootprint(@"close start");
     // The handle fades back in with the slide, so it is unhidden before
     // the animation rather than popping in at its end.
     self.sidebarHandle.hidden = NO;
@@ -370,8 +382,13 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
         if (self.sidebarSlideGeneration == slide && !self.sidebarIsOpen) {
             self.sidebar.hidden = YES;
             self.sidebarScrim.hidden = YES;
+            // The strip is away: its rows and icons are released rather
+            // than retained hidden inside the guest until the next open.
+            // A superseded close (the strip reopened) never reaches
+            // here, so a live list is never cleared under the finger.
+            [self.sidebar clearApps];
             [self layoutSidebar];
-            NSLog(@"[LCSidebar] closing finished=%d, strip hidden", finished);
+            NSLog(@"[LCSidebar] closing finished=%d, strip hidden and cleared", finished);
         }
     };
     if (animated) {
@@ -390,10 +407,12 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
 }
 
 - (void)sidebarScrimTapped {
+    NSLog(@"[LCSidebar] scrim tapped, closing");
     [self closeSidebarAnimated:YES];
 }
 
 - (void)sidebarCloseSwiped:(UISwipeGestureRecognizer *)swipe {
+    NSLog(@"[LCSidebar] close swipe on strip, closing");
     [self closeSidebarAnimated:YES];
 }
 

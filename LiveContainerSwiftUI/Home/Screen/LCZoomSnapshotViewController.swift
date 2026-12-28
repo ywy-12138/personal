@@ -216,20 +216,39 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// (scans, strips-only edges) waits for the gesture to settle.
     private var settledReportPending = false
     /// The whole close swap — fresh picture standing, guest paused,
-    /// live scene and controls aside — already done at touch-down,
-    /// before the swipe began. This is the structural half of the
-    /// first-swipe jump: Settings' began changes nothing in the
-    /// hierarchy the system anchors its dismissal on, while the
-    /// guest's used to hide the remote scene, the lights, the scrim
-    /// and the stage siblings and clear the container in that very
-    /// event, first swipe above all over a hierarchy adopted and
-    /// unhidden seconds earlier. Pre-installing the picture hidden
-    /// and flushing the transaction still left the hiding itself in
-    /// began, and the jump stayed. Now began is as still as
-    /// Settings': every change is a recognition gate and at least
-    /// one ordinary commit behind it, and a finger that leaves
-    /// without swiping puts the live window straight back.
+    /// live scene and controls aside — done on the finger's plain
+    /// intent to swipe (inboard travel past a tap's wander, the
+    /// driver's `onTouchIntent`), before the swipe began. This is
+    /// the structural half of the first-swipe jump: Settings'
+    /// began changes nothing in the hierarchy the system anchors
+    /// its dismissal on, while the guest's used to hide the remote
+    /// scene, the lights, the scrim and the stage siblings and
+    /// clear the container in that very event, first swipe above
+    /// all over a hierarchy adopted and unhidden seconds earlier.
+    /// Pre-installing the picture hidden and flushing the
+    /// transaction still left the hiding itself in began, and the
+    /// jump stayed. Arming whole at touch-down fixed that and
+    /// broke the tap: every finger landing on the rim — a guest
+    /// edge button under the strip, a tap to raise a player's
+    /// progress bar — swapped the live scene for the still,
+    /// hid the controls and paused the guest, then restored it
+    /// all on release, a flash on every edge tap. Intent is the
+    /// line between them: a tap arms nothing and changes nothing
+    /// on screen, and a real swipe arms a move event and an
+    /// ordinary commit before began, so began is still as still
+    /// as Settings'. A finger that armed and then leaves without
+    /// beginning puts the live window straight back.
     private var interactionArmed = false
+    /// The host is turning: this cover's layout must not write
+    /// the live window's frame. The window's own
+    /// viewWillTransition animates that frame alongside the
+    /// turn; a layout pass of the turn writing the turned
+    /// bounds here, outside that animation, landed the window
+    /// at the turned size instantly, anchored top-left, while
+    /// the screen still stood the old way — the picture shrunk
+    /// to the left for the rest of the turn. The completion
+    /// clears this and lays out once at the landed size.
+    private var rotationInFlight = false
     /// The standing gesture was let go past the commit line: it is
     /// closing, whatever the system makes of it. From the decision
     /// itself (the driver's commit, before its synthetic drive
@@ -309,9 +328,11 @@ final class LCZoomSnapshotViewController: UIViewController {
             self.interactionCommittedToClose = false
             self.releaseOutcome = nil
             if !self.didPresent { self.gestureBeganDuringEntrance = true }
-            // Normally armed whole at touch-down and this changes
-            // nothing; only a began whose touch-down never armed
-            // (no strip door, a scan-time touch) swaps here.
+            // Normally armed whole on intent and this changes
+            // nothing; only a began whose finger never reported
+            // intent (no strip door, a scan-time touch, a swipe
+            // fast enough to cross intent and begin in one move)
+            // swaps here.
             if !self.interactionArmed {
                 self.interactionArmed = true
                 LCNavLog("[LCNav] guest swap armed late, in began")
@@ -326,6 +347,7 @@ final class LCZoomSnapshotViewController: UIViewController {
             self?.noteCommittedToClose()
         }
         mirror.onEdgeTouchBegan = { [weak self] in self?.edgeTouchBegan() }
+        mirror.onEdgeTouchIntent = { [weak self] in self?.edgeTouchIntent() }
         mirror.onEdgeTouchAbandoned = { [weak self] in self?.edgeTouchAbandoned() }
         mirror.onEdgeInteractionHeld = { [weak self] scale, edge in self?.edgeInteractionHeld(driverScale: scale, edge: edge) ?? false }
         mirror.onEdgeHoldArmedMoved = { [weak self] _, rect in self?.noteHeldRect(rect) }
@@ -336,32 +358,49 @@ final class LCZoomSnapshotViewController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// A finger on an edge: the fresh picture, then the whole swap,
-    /// now — see `interactionArmed`. The guest pauses here too, a
-    /// recognition gate earlier than it did; a tap resumes it on
-    /// release, and the strips already claimed this touch from the
-    /// guest either way, so no guest scroll is lost that was not
-    /// lost before. Mid-entrance the picture on screen is the
-    /// opening snapshot and the capture declines; the swap still
-    /// marks the interaction in flight, so the entrance finish
-    /// defers under the finger instead of showing the live scene.
+    /// A finger on an edge: the fresh picture captured and
+    /// installed under the live window, and nothing else — no
+    /// swap, no pause, nothing on screen changes, so a tap on
+    /// the rim is a tap and not a flash (see
+    /// `interactionArmed`). Mid-entrance the picture on screen
+    /// is the opening snapshot and the capture declines.
     private func edgeTouchBegan() {
         guard !interactionArmed, !interactionUnsettled else { return }
         onInteractionTouchBegan?()
+    }
+
+    /// That finger has plainly started across: the whole swap,
+    /// now — see `interactionArmed`. The guest pauses here too,
+    /// a recognition gate earlier than began. Mid-entrance the
+    /// swap still marks the interaction in flight, so the
+    /// entrance finish defers under the finger instead of
+    /// showing the live scene.
+    private func edgeTouchIntent() {
+        guard !interactionArmed, !interactionUnsettled else { return }
         interactionArmed = true
-        LCNavLog("[LCNav] guest swap armed at touch-down entrance=%@",
+        LCNavLog("[LCNav] guest swap armed on intent entrance=%@",
                  didPresent ? "no" : "yes")
         onInteractionBegan?()
     }
 
-    /// That finger left without swiping: the live window back,
-    /// through the very cancel a spring-back runs (which also runs
-    /// an entrance finish deferred under the finger).
+    /// That finger left without swiping. Armed on intent, the
+    /// live window comes back through the very cancel a
+    /// spring-back runs (which also runs an entrance finish
+    /// deferred under the finger). Never armed — a plain tap —
+    /// nothing was swapped and nothing is restored; only the
+    /// picture prepared under the live window at touch-down
+    /// goes back into hiding, so no stale frame stands under
+    /// the guest's transparent regions. Mid-entrance that
+    /// picture is the opening snapshot itself and stays.
     private func edgeTouchAbandoned() {
-        guard interactionArmed, !interactionUnsettled else { return }
-        interactionArmed = false
-        LCNavLog("[LCNav] guest edge touch abandoned; live window restored")
-        onInteractionCancelled?()
+        guard !interactionUnsettled else { return }
+        if interactionArmed {
+            interactionArmed = false
+            LCNavLog("[LCNav] guest edge touch abandoned; live window restored")
+            onInteractionCancelled?()
+        } else if didPresent {
+            setSnapshotHidden(true)
+        }
         flushSettledReportIfNeeded()
     }
 
@@ -687,14 +726,37 @@ final class LCZoomSnapshotViewController: UIViewController {
         view.addSubview(probe)
     }
 
+    override func viewWillTransition(to size: CGSize,
+                                     with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        rotationInFlight = true
+        _ = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            guard let self else { return }
+            self.rotationInFlight = false
+            // Landed (or cancelled back): the fill this
+            // cover's layout owes, once, at the size standing.
+            self.view.setNeedsLayout()
+            self.view.layoutIfNeeded()
+        }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // Mid-turn the window's transition coordinator owns
+        // its frame (see `rotationInFlight`); writing the
+        // turned bounds here snapped it to the left.
+        guard !rotationInFlight else { return }
         // The adopted live window fills the cover, whatever frame it had
         // on the stage or while the cover had no size yet — and so does the
         // picture under it, whose autoresizing alone leaves it at whatever
         // size it was captured or installed at when the cover had none yet.
-        snapshot?.frame = view.bounds
-        for child in children { child.view.frame = view.bounds }
+        // Only a real change writes: re-writing the model frame
+        // a presentation animation is flying to can cut the
+        // flight and snap the picture to its landed size.
+        if snapshot?.frame != view.bounds { snapshot?.frame = view.bounds }
+        for child in children where child.view.frame != view.bounds {
+            child.view.frame = view.bounds
+        }
     }
 
     private func install(_ picture: UIView) {

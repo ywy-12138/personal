@@ -555,6 +555,16 @@
         if(currentDebounceToken != self.resizeDebounceToken) {
             return;
         }
+        // A sync queued before the host turned, firing
+        // mid-turn, would hand the guest the turned size
+        // under the standing orientation -- the instant
+        // narrow that relayouts it responsive while the
+        // screen still stands the old way. The rotation
+        // coordinator's completion syncs the landed size
+        // once; this one simply does not run.
+        if (self.lcRotationTransitionInFlight) {
+            return;
+        }
         [self updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             settings.deviceOrientation = UIDevice.currentDevice.orientation;
             settings.interfaceOrientation = self.view.window.windowScene.interfaceOrientation;
@@ -615,6 +625,21 @@
     if (updateSettingsBlock) updateSettingsBlock(tempSettings);
     [self applyCornerRadiusConfigurationToSettings:tempSettings];
     if (self.contentView) {
+        // Mid-rotation the guest keeps the size it had:
+        // this frame is its scene size, and writing the
+        // turned bounds here -- every settings-diff answer
+        // passes through, rotation or not -- resized the
+        // guest at the turn's first diff, however the
+        // alongside block stood. It relayouted narrow
+        // while the screen still stood landscape, shrunk
+        // to the left with its responsive sidebar on the
+        // right. The coordinator's completion clears the
+        // flag and syncs the landed size once; until then
+        // the settings above stand as the guest has them
+        // and only the corner radii (applied above) move.
+        if (self.lcRotationTransitionInFlight) {
+            return;
+        }
         // On the hosting path this frame is the guest's size:
         // the settings above never reach the scene. It is
         // therefore read off the one ground truth -- this

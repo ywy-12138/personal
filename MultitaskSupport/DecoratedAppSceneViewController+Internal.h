@@ -288,7 +288,23 @@ static const char *LCWindowTouchedNotificationPrefix = "com.kdt.ncontainer.windo
 // reaches: enough for a finger starting at the edge, narrow enough that the
 // guest keeps its own edge controls. The left strip only claims a touch when
 // the guest is not confirmed able to go back; the right always goes home.
-static const CGFloat LCZoomEdgeStripWidth = 24;
+// It was 24, and at 24 the strip stood over the guest's own edge
+// controls whole -- a video player's fullscreen button at the
+// bottom corner, the ends of its progress bar -- so taps meant
+// for them landed on the strip, which claimed the touch at
+// touch-down and could not hand it on to the guest process
+// afterwards: the button simply never answered, and in
+// landscape a tap to raise the progress bar did nothing
+// whenever it landed in the rim. 16 keeps a finger starting
+// at the very edge (its contact centre lands inside that)
+// while giving the guest back the outer half of its edge
+// controls' targets. What still lands inside 16 is the
+// strip's by construction -- a host view claiming the touch
+// is the only door an edge swipe has over a remote scene --
+// but a tap there no longer swaps the picture or pauses the
+// guest either (see LCZoomSnapshotViewController: the swap
+// arms on inboard travel, not on touch-down).
+static const CGFloat LCZoomEdgeStripWidth = 16;
 // The first half's share of the screen along the split, shared by
 // the two snapped windows and the divider between them. A new pair
 // starts even; the divider moves it; swapping flips it.

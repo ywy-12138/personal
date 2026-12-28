@@ -43,9 +43,15 @@ final class HomeNativeZoomMirror {
     /// snapshot of a remote scene is paid at touch-down instead of on
     /// the first moved frame the system is waiting on.
     var onEdgeTouchBegan: (() -> Void)?
+    /// That finger has plainly started across, short of the
+    /// swipe beginning: the owner's chance to arm its close
+    /// swap on intent, so a tap on the rim arms nothing and
+    /// flashes nothing (see the driver's `onTouchIntent`).
+    var onEdgeTouchIntent: (() -> Void)?
     /// That finger left (or was abandoned) without the swipe ever
-    /// beginning: whatever the owner armed at touch-down — the guest
+    /// beginning: whatever the owner armed on intent — the guest
     /// arms its whole picture swap there now — must be put back.
+    /// A plain tap armed nothing and puts nothing back.
     var onEdgeTouchAbandoned: (() -> Void)?
     /// An edge swipe travelled well in and then held still — iOS's
     /// pause on the way home, the app switcher's in-app door, on
@@ -343,6 +349,7 @@ final class HomeNativeZoomMirror {
                 LCNavLog("[LCNav] edge touch: no system pinch dismissal found in window; release fallback armed")
             }
         }
+        gesture.onTouchIntent = { [weak self] in self?.onEdgeTouchIntent?() }
         gesture.onTouchAbandoned = { [weak self] in
             self?.onEdgeTouchAbandoned?()
             self?.retryDeferredAttemptIfNeeded()

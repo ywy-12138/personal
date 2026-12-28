@@ -777,10 +777,13 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// itself, and every other frame writer stands down
 /// (lcRotationTransitionInFlight) until the completion
 /// re-pins and re-syncs the guest once at the landed
-/// size. The guest still relayouts at the turned size
-/// from the content frame, as it did; what changes is
-/// that its picture is stretched through the turn by the
-/// presentation layer instead of snapping to the left.
+/// size. The guest is handed the turned size only in
+/// the completion, once: writing the content frame in
+/// the alongside block resized the guest scene at the
+/// turn's first frame (a model write is not animated
+/// on the guest's side), so it relayouted narrow while
+/// the screen still stood landscape -- shrunk to the
+/// left, its responsive sidebar showing on the right.
 ///
 /// The turned size is read off the host, not the size
 /// argument: this window's frame is manual, so the size
@@ -800,6 +803,22 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)viewWillTransitionToSize:(CGSize)size
        withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    // Every arrival logged, guard or no guard: a turn that
+    // shrank to the left with no willTransition line in the
+    // log never reached this controller (or was refused
+    // here), and the two need different fixes. The line
+    // below it, with the derived target, is the accepted
+    // turn's.
+    LCNavLogF(@"[LCNav] frame-sync rotation arrived size=%@ maximized=%@ transitioning=%@ minimizing=%@ stashed=%@ hidden=%@ transformIdentity=%@ coordinator=%@ bundleId=%@",
+              NSStringFromCGSize(size),
+              self.isMaximized ? @"YES" : @"NO",
+              self.isWindowFrameTransitioning ? @"YES" : @"NO",
+              self.isMinimizing ? @"YES" : @"NO",
+              self.isStashed ? @"YES" : @"NO",
+              self.view.hidden ? @"YES" : @"NO",
+              CGAffineTransformIsIdentity(self.view.transform) ? @"YES" : @"NO",
+              coordinator ? @"YES" : @"NO",
+              self.appSceneVC.bundleId);
     if (!coordinator || !self.isMaximized || self.isWindowFrameTransitioning
         || self.isMinimizing || self.isStashed || self.view.hidden
         || !CGAffineTransformIsIdentity(self.view.transform)) return;
@@ -864,21 +883,31 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // clipping with it -- while the window's
         // presentation is still turning. Writing it here,
         // to the same rect the constraints land on, puts
-        // its presentation on the rotation's curve too;
-        // the content view likewise, anchored top-left as
-        // the scale transform grows from.
+        // its presentation on the rotation's curve too.
         strongSelf.appSceneVC.view.frame =
             CGRectMake(0, 0, frame.size.width, frame.size.height);
-        UIView *contentView = strongSelf.appSceneVC.contentView;
-        if (contentView) {
-            contentView.layer.anchorPoint = CGPointMake(0, 0);
-            contentView.layer.position = CGPointMake(0, 0);
-            contentView.frame =
-                CGRectMake(0, 0, frame.size.width, frame.size.height);
-        }
-        LCNavLogF(@"[LCNav] frame-sync rotation alongside frame=%@ host=%@ bundleId=%@",
+        // The content view's frame is deliberately NOT
+        // written here. It is the guest scene's size, and a
+        // model write lands on the guest at once, however
+        // the presentation interpolates: the guest
+        // relayouted to the turned (narrower, on the way
+        // back to portrait) size at the first frame of the
+        // turn, its responsive layout answering the narrow
+        // width -- a sidebar standing on the right of a
+        // picture still turning -- while the picture
+        // itself shrank to the left under the rotation.
+        // The guest keeps the size it had for the whole
+        // turn, clipped by the scene view above, exactly
+        // as a real app's picture turns; the completion's
+        // sync below hands it the landed size once, at
+        // the landed orientation. Every other door that
+        // would write this frame mid-turn stands down on
+        // lcRotationTransitionInFlight (the settings-diff
+        // answer, the debounced sync, the layout sync).
+        LCNavLogF(@"[LCNav] frame-sync rotation alongside frame=%@ host=%@ content=%@ bundleId=%@",
                   NSStringFromCGRect(frame),
                   NSStringFromCGRect(turnedHostBounds),
+                  NSStringFromCGRect(strongSelf.appSceneVC.contentView.frame),
                   strongSelf.appSceneVC.bundleId);
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         typeof(self) strongSelf = weakSelf;
@@ -897,10 +926,11 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         [strongSelf lc_repinMaximizedWindowToHostIfNeeded];
         strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
         [strongSelf.appSceneVC updateFrameWithSettingsBlock:nil];
-        LCNavLogF(@"[LCNav] frame-sync rotation completed cancelled=%@ frame=%@ host=%@ hostOrientation=%ld bundleId=%@",
+        LCNavLogF(@"[LCNav] frame-sync rotation completed cancelled=%@ frame=%@ host=%@ content=%@ hostOrientation=%ld bundleId=%@",
                   context.isCancelled ? @"YES" : @"NO",
                   NSStringFromCGRect(strongSelf.view.frame),
                   NSStringFromCGRect(strongSelf.view.superview.bounds),
+                  NSStringFromCGRect(strongSelf.appSceneVC.contentView.frame),
                   (long)strongSelf.view.window.windowScene.interfaceOrientation,
                   strongSelf.appSceneVC.bundleId);
     }];
@@ -1206,9 +1236,18 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
 /// Which corners round: all of them on a floating window, only
 /// the ones facing the divider in a half (the outer corners run
-/// off the screen, which rounds them itself), all of them full
-/// screen at the display's own radius. This is also where the
-/// guest scene's corners are synced to the window's: the scene
+/// off the screen, which rounds them itself), and full screen
+/// none at rest -- square to the glass, which rounds them
+/// itself, exactly as a half's outer corners stand. The
+/// display's own radius is the growing flight's shape only:
+/// standing at it full screen cut the corners out of a window
+/// whose backgrounds behind them are the system background
+/// (the window's, the scene view's, the zoom cover's), not
+/// the bezel's black, so all four corners showed that white
+/// ground, and the guest, told the same radii, cut its own
+/// corners inside them -- a white frame round a full-screen
+/// window that was not there when the corners stood square.
+/// This is also where the guest scene's corners are synced to the window's: the scene
 /// is told the same per-corner radii (the window's where a
 /// corner rounds, 0 where it does not) and its views clip to
 /// the same masked corners, so growing the window does not
@@ -1245,7 +1284,17 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                 : (kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner);
         }
     }
-    CGFloat radius = self.isMaximized ? LCMaximizedCornerRadius() : LCWindowCornerRadius;
+    // Full screen at rest stands square (above); the
+    // display radius is only where the growing flight's
+    // corners travel to, and the landing's re-sync --
+    // transition over, this same method -- stands them
+    // square and pushes the guest square radii with it.
+    // The snap from display radius to square lands at
+    // the full glass, where the difference is off the
+    // display's own rounded corners and cannot show.
+    CGFloat radius = self.isMaximized
+        ? (self.isWindowFrameTransitioning ? LCMaximizedCornerRadius() : 0)
+        : LCWindowCornerRadius;
     // Where the corners stand on the glass right now, read
     // before any model value below is written: after the
     // write the presentation layer reads the target whole
@@ -1265,14 +1314,26 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // Mid-transition this method owns the host's radius too
     // (the state changes no longer write it inside their
     // animation blocks, where it landed whole on frame
-    // one); outside one it is not reset here, so an
-    // entrance animation growing the window out of an icon
-    // keeps the radius it is animating.
+    // one); outside one a windowed window's radius is not
+    // reset here, so an entrance animation growing it out
+    // of an icon keeps the radius it is animating. A
+    // full-screen window's square corners are re-asserted
+    // at every pass, transition or not: every door into
+    // full screen passes through here, and no door may
+    // leave the flight's display radius standing.
+    // The border is this method's too, for the same
+    // reason: the small window's white hairline was
+    // cleared only inside the maximize toggle's
+    // animation, so any other door that stood a window
+    // full screen with it still on drew that white frame
+    // round all four edges. Full screen has no border;
+    // windowed, the hairline stands.
     // Masks-to-bounds is re-asserted: the exit path turns
     // it off, and no window may come back without it.
-    if (self.isWindowFrameTransitioning) {
+    if (self.isWindowFrameTransitioning || self.isMaximized) {
         self.view.layer.cornerRadius = radius;
     }
+    self.view.layer.borderWidth = self.isMaximized ? 0 : 1;
     self.view.layer.masksToBounds = YES;
     // Growing to full screen, the guest's own radii wait for
     // the landing: pushed now, the scene would draw display
@@ -1280,7 +1341,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // would show the window's background at all four corners
     // for the whole flight. The layers here clip at the
     // interpolating radius, which is the shape on the glass;
-    // the completion's re-sync pushes the guest its display
+    // the completion's re-sync pushes the guest its square
     // corners once the frame stands there. Shrinking pushes
     // at once: the guest's smaller corners sit inside the
     // clip the whole way down, so nothing shows through.

@@ -73,6 +73,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         let pan = UIPanGestureRecognizer(
             target: view, action: #selector(AnchorView.editPanChanged(_:)))
         pan.delegate = view
+        view.editPanGesture = pan
         view.addGestureRecognizer(pan)
         return view
     }
@@ -105,6 +106,9 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
     final class AnchorView: UIView, UIGestureRecognizerDelegate {
         weak var coordinator: Coordinator?
         weak var dragInteraction: UIDragInteraction?
+        /// Edit mode's pick-up pan, the one recognizer this view
+        /// gates in `gestureRecognizerShouldBegin` below.
+        weak var editPanGesture: UIPanGestureRecognizer?
 
         /// Where the finger landed, in the window, and whether
         /// edit mode's drag has been handed a move from this
@@ -166,8 +170,26 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         /// own drag would have: in edit mode, on an icon that can
         /// be moved. Outside edit mode the press is the menu's
         /// and the drag out of it, never this pan's.
+        ///
+        /// The gate names that pan alone. This is UIView's own
+        /// method, not only the pan's delegate hook: UIKit asks
+        /// the view under the touches about every recognizer
+        /// about to begin on it or on an ancestor, whoever the
+        /// recognizer's delegate is -- the context-menu and drag
+        /// interactions' internal long-press recognizers on this
+        /// very view included. Answering `canBeginEditPan` for
+        /// all of them vetoed the menu's recognizer everywhere
+        /// outside edit mode: the interaction had already asked
+        /// for its configuration and played its haptic, then its
+        /// recognizer failed on this answer and no menu ever
+        /// presented, while in edit mode the configuration is
+        /// nil to begin with, so the menu could open nowhere.
+        /// Every other recognizer keeps UIView's own answer.
         override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            coordinator?.canBeginEditPan ?? false
+            guard gestureRecognizer === editPanGesture else {
+                return super.gestureRecognizerShouldBegin(gestureRecognizer)
+            }
+            return coordinator?.canBeginEditPan ?? false
         }
 
         @objc func editPanChanged(_ pan: UIPanGestureRecognizer) {
@@ -266,10 +288,21 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             _ interaction: UIContextMenuInteraction,
             configurationForMenuAtLocation location: CGPoint
         ) -> UIContextMenuConfiguration? {
+            LCNavLog("[LCNav] dock menu configuration item=%@ canOpen=%@ editing=%@ folder=%@ searching=%@ menuDragging=%@ keepsClosing=%@",
+                     item.id, canOpenMenu ? "yes" : "no",
+                     model?.isEditing == true ? "yes" : "no",
+                     model?.isFolderShown == true ? "yes" : "no",
+                     model?.isSearching == true ? "yes" : "no",
+                     model?.isMenuDragging == true ? "yes" : "no",
+                     model?.keepsClosingMenuActions == true ? "yes" : "no")
             guard canOpenMenu else { return nil }
             anchorView?.setHighlighted(false)
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-                self?.makeMenu()
+                let menu = self?.makeMenu()
+                LCNavLog("[LCNav] dock menu actions item=%@ menu=%@ children=%d",
+                         self?.item.id ?? "gone", menu == nil ? "nil" : "built",
+                         menu?.children.count ?? 0)
+                return menu
             }
         }
 
@@ -292,6 +325,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             willDisplayMenuFor configuration: UIContextMenuConfiguration,
             animator: UIContextMenuInteractionAnimating?
         ) {
+            LCNavLog("[LCNav] dock menu willDisplay item=%@", item.id)
             menuIsUp = true
             anchorView?.setHighlighted(false)
         }
@@ -301,6 +335,8 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             willEndFor configuration: UIContextMenuConfiguration,
             animator: UIContextMenuInteractionAnimating?
         ) {
+            LCNavLog("[LCNav] dock menu willEnd item=%@ wasUp=%@",
+                     item.id, menuIsUp ? "yes" : "no")
             menuIsUp = false
             animator?.addCompletion { [weak self] in
                 self?.previewController = nil
@@ -376,7 +412,13 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         /// no square corner of the preview's bounds shows the
         /// wallpaper past the icon's rounded ones.
         private func targetedPreview() -> UITargetedPreview? {
-            guard let model, let metrics, let anchorView else { return nil }
+            guard let model, let metrics, let anchorView else {
+                LCNavLog("[LCNav] dock menu preview nil item=%@ model=%@ metrics=%@ anchor=%@",
+                         item.id, model == nil ? "nil" : "set",
+                         metrics == nil ? "nil" : "set",
+                         anchorView == nil ? "nil" : "set")
+                return nil
+            }
             let size = metrics.iconSize
             let content = HomeIconContent(item: item, app: app, metrics: metrics,
                                           showsLabel: false, darkModeIcon: darkModeIcon,
