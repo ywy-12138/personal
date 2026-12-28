@@ -51,12 +51,16 @@ struct HomeWidgetBackground: View {
 /// highlight along the corners -- is the outline, so nothing is drawn
 /// here for them: a second glass over the content would double the
 /// tint and blur. Default and Dark stand on an opaque ground with no
-/// glass under them, so clear glass goes over the tile instead, the
-/// one layer whose edge the system draws; it is not interactive and
-/// takes no touches, so a stack still scrolls and the menu still
-/// lifts under it. Before iOS 26, and with Liquid Glass off, there
-/// is no system glass edge to take, and the tile's rounded clip is
-/// its outline -- no drawn stroke stands in for it.
+/// glass under them, so clear glass goes over the tile's edge alone,
+/// masked to a ring inside the outline: glass laid over the whole
+/// tile refracts and magnifies the content under it, cropping the
+/// calendar's text and swelling the clock's dial past the tile, so
+/// only the ring -- where the system's edge highlight lives -- may
+/// stand over content. It is not interactive and takes no touches,
+/// so a stack still scrolls and the menu still lifts under it.
+/// Before iOS 26, and with Liquid Glass off, there is no system
+/// glass edge to take, and the tile's rounded clip is its outline --
+/// no drawn stroke stands in for it.
 struct HomeWidgetGlassEdge: View {
     let cornerRadius: Double
 
@@ -67,6 +71,10 @@ struct HomeWidgetGlassEdge: View {
             HomeStyleGlass(cornerRadius: cornerRadius,
                            isDark: style.isDarkArtwork, tint: nil,
                            isEdgeOnly: true)
+                .mask {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(lineWidth: 3)
+                }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }

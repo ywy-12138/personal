@@ -45,6 +45,11 @@ struct HomeWidgetView: View {
             }
         }
         .frame(width: laidOut.width, height: laidOut.height)
+        // The content is laid out at exactly this size and clipped to
+        // it before any glass or scaling touches it, so nothing in a
+        // widget -- a dial, a line of text -- can draw past the tile
+        // and be cropped by the tile's own clip further out.
+        .clipShape(.rect(cornerRadius: cornerRadius / contentScale, style: .continuous))
         .homeWidgetStyleTreatment(cornerRadius: cornerRadius / contentScale)
         .scaleEffect(contentScale)
         .frame(width: size.width, height: size.height)
