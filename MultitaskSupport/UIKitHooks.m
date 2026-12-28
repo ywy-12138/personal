@@ -591,6 +591,16 @@ NSUInteger LCSceneHoldForeground(FBScene *scene) {
     return generation;
 }
 
+BOOL LCSceneCanHoldDeactivated(FBScene *scene) {
+    if(!scene) return NO;
+    LCSceneHoldState *state = LCSceneHoldStateForScene(scene, YES);
+    NSUInteger deactivation = 0;
+    NSString *source = nil;
+    return LCSceneBackgroundDeactivation(state, [scene.settings mutableCopy],
+                                         &deactivation, &source)
+        && deactivation != 0;
+}
+
 NSUInteger LCSceneHoldDeactivated(FBScene *scene) {
     if(!scene) return 0;
     LCSceneHoldState *state = LCSceneHoldStateForScene(scene, YES);

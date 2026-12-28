@@ -362,6 +362,13 @@ NSUInteger LCSceneHoldForeground(FBScene *scene);
 /// foreground release lifts it, generation-checked), or 0 when no
 /// nonzero reasons were ever observed and the caller must fall back.
 NSUInteger LCSceneHoldDeactivated(FBScene *scene);
+/// Whether LCSceneHoldDeactivated would take, asked without taking
+/// it: the edge gesture must know which pause it is signalling the
+/// guest (held, with the scene deactivated behind it, or held
+/// inactive, with the scene kept foreground) before either half
+/// lands, so the guest's players are remembered before its own
+/// resign-active handler can pause them unremembered.
+BOOL LCSceneCanHoldDeactivated(FBScene *scene);
 void LCSceneHoldBackground(FBScene *scene);
 /// Whether a background hold stands on this scene right now.
 BOOL LCSceneIsBackgroundHeld(FBScene *scene);

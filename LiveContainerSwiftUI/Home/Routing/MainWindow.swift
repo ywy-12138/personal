@@ -24,13 +24,29 @@ import UIKit
         guard let found = scene ?? fallback else {
             return nil
         }
-        // keyWindow first; failing that a normal-level window.
-        // windows.first alone can be an overlay window (the
-        // switcher sits one level above), and handing that out as
-        // the main window moves the window host into a view that
-        // is about to be torn down.
-        return found.keyWindow
+        // The key window only where it is the desktop's own
+        // normal-level window. An overlay above normal -- the
+        // switcher one level up, above all -- can be key while
+        // it stands, and handing it out as the main window
+        // presents over the switcher itself: a built-in screen
+        // raised from its card became the switcher controller's
+        // presented child, in the switcher's window, and the
+        // handoff's own teardown (`rootViewController = nil`,
+        // window hidden) dismissed it in the same breath it
+        // stood -- card tapped, screen shown, desktop. The
+        // desktop is the normal-level window, the same reading
+        // the switcher itself takes for its ground
+        // (`standGroundForCardOpen`); where no normal-level
+        // window stands, the old fallbacks answer whole.
+        if let key = found.keyWindow, key.windowLevel == .normal {
+            return key
+        }
+        return found.windows.first {
+                $0.windowLevel == .normal && !$0.isHidden
+                    && $0.rootViewController != nil
+            }
             ?? found.windows.first { $0.windowLevel == .normal }
+            ?? found.keyWindow
             ?? found.windows.first
     }
 

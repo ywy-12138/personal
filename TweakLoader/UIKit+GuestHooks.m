@@ -448,6 +448,25 @@ static void LCScheduleGuestOrientationEvaluation(NSString *source) {
 // keeps playing wherever it goes and no signal is made for it,
 // so nothing here can pause one.
 //
+// Pausing the player behind the app's back was not the whole
+// pause (device, first edge swipe before any iOS swipe home and
+// back: the log showed the player paused, deactivationReasons
+// still 0, the scene background-held at foreground 0 -- and no
+// pause button over the frozen frame, then a flash sliding
+// back). A background scene draws nothing, so the app never
+// showed its paused UI, and the spring-back was a whole
+// background/foreground cycle. So that first edge gesture is
+// held *inactive* instead: the host keeps the scene foreground,
+// and this side, after pausing the players, tells the app it
+// resigns active in the public lifecycle words below, so its
+// own UI pauses over a picture still being drawn. The
+// spring-back tells it it becomes active again and resumes what
+// was paused, with no scene cycle to flash; a commit retires
+// the resign without a become-active and the real background
+// transition follows it. Where real deactivation reasons are
+// known the scene itself deactivates and none of this is
+// synthesised -- the app resigns for real, once.
+//
 // Pausing is the players themselves plus the audio session. Every
 // AVPlayer that plays is remembered (weakly) through hooks on
 // play / playImmediatelyAtRate: / setRate:, installed when
@@ -473,7 +492,15 @@ static void LCScheduleGuestOrientationEvaluation(NSString *source) {
 // Honest limits: media in a web view plays in the web process,
 // where neither the player hooks nor this process's audio session
 // reach; and a player that is neither AVPlayer nor audible through
-// the session cannot be stopped from here at all.
+// the session cannot be stopped from here at all. The synthetic
+// resign is the public words only -- delegate and notifications;
+// it does not move UIKit's own activation state, so an app
+// reading scene.activationState, applicationState or SwiftUI's
+// scenePhase still sees active until the scene really
+// deactivates, and a commit after a synthetic resign delivers
+// the real resign a second time on its way to the background
+// (pause handlers are the idempotent kind; the alternative, a
+// become-active beat under the cards, is worse).
 
 static const char *LCGuestBackgroundStateName(void) {
     static char name[256];
@@ -703,10 +730,94 @@ static void LCGuestResumeFromBackgroundHold(void) {
     }
 }
 
+/// A synthetic resign-active is standing: this side told the
+/// app it resigned, because the scene could not be deactivated
+/// for real, and owes it the matching become-active if the
+/// gesture springs back -- or a silent retirement if it
+/// commits and the real background transition takes over. Main
+/// queue only (the dispatch handler and the becoming-active
+/// observers all run there), so no lock.
+static BOOL LCGuestSyntheticResignStanding = NO;
+
+/// The app told it resigns active, in the words UIKit itself
+/// uses: the scene delegate and UISceneWillDeactivateNotification
+/// per active scene, UIApplicationWillResignActiveNotification
+/// for the app, and the app delegate only where no scene
+/// delegate took it -- a scene app's applicationWillResignActive:
+/// is not UIKit's to call, and calling both would pause twice
+/// in an app that implements both expecting one. NO, and
+/// nothing delivered, where the app is not active to begin
+/// with: a real deactivation already standing (iOS took the
+/// host mid-gesture) resigns the app itself, and a second,
+/// synthetic one would leave a become-active owed that the
+/// real activation then doubles.
+static BOOL LCGuestDeliverSyntheticResign(void) {
+    UIApplication *app = UIApplication.sharedApplication;
+    if (app.applicationState != UIApplicationStateActive) return NO;
+    NSUInteger scenes = 0;
+    BOOL sceneDelegateDelivered = NO;
+    for (UIScene *scene in app.connectedScenes) {
+        if (scene.activationState != UISceneActivationStateForegroundActive) continue;
+        scenes++;
+        id<UISceneDelegate> delegate = scene.delegate;
+        if ([delegate respondsToSelector:@selector(sceneWillResignActive:)]) {
+            [delegate sceneWillResignActive:scene];
+            sceneDelegateDelivered = YES;
+        }
+        [NSNotificationCenter.defaultCenter
+            postNotificationName:UISceneWillDeactivateNotification object:scene];
+    }
+    if (!sceneDelegateDelivered
+            && [app.delegate respondsToSelector:@selector(applicationWillResignActive:)]) {
+        [app.delegate applicationWillResignActive:app];
+    }
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:UIApplicationWillResignActiveNotification object:app];
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] guest synthetic resign delivered scenes=%lu sceneDelegate=%@",
+        (unsigned long)scenes, sceneDelegateDelivered ? @"yes" : @"no"]);
+    return YES;
+}
+
+/// The matching become-active, same words, same exclusivity.
+/// NO where the app is no longer active -- a real deactivation
+/// landed under the synthetic resign, and the real activation
+/// is the one that must answer it; the resume then waits for
+/// becoming active as it always has.
+static BOOL LCGuestDeliverSyntheticBecomeActive(void) {
+    UIApplication *app = UIApplication.sharedApplication;
+    if (app.applicationState != UIApplicationStateActive) return NO;
+    NSUInteger scenes = 0;
+    BOOL sceneDelegateDelivered = NO;
+    for (UIScene *scene in app.connectedScenes) {
+        if (scene.activationState != UISceneActivationStateForegroundActive) continue;
+        scenes++;
+        id<UISceneDelegate> delegate = scene.delegate;
+        if ([delegate respondsToSelector:@selector(sceneDidBecomeActive:)]) {
+            [delegate sceneDidBecomeActive:scene];
+            sceneDelegateDelivered = YES;
+        }
+        [NSNotificationCenter.defaultCenter
+            postNotificationName:UISceneDidActivateNotification object:scene];
+    }
+    if (!sceneDelegateDelivered
+            && [app.delegate respondsToSelector:@selector(applicationDidBecomeActive:)]) {
+        [app.delegate applicationDidBecomeActive:app];
+    }
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:UIApplicationDidBecomeActiveNotification object:app];
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] guest synthetic become-active delivered scenes=%lu sceneDelegate=%@",
+        (unsigned long)scenes, sceneDelegateDelivered ? @"yes" : @"no"]);
+    return YES;
+}
+
 /// The host's word, read off the state so a post this process
 /// was not yet listening for is still obeyed.
 static void LCGuestApplyBackgroundState(uint64_t state) {
-    BOOL held = state == LC_GUEST_BACKGROUND_STATE_HELD;
+    BOOL held = state == LC_GUEST_BACKGROUND_STATE_HELD
+        || state == LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE;
+    BOOL inactive = state == LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE;
     BOOL changed;
     @synchronized (LCGuestPauseLock()) {
         changed = LCGuestBackgroundHeld != held;
@@ -720,7 +831,32 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
         // answer to that too. Pausing what is already paused
         // costs nothing.
         LCGuestPauseForBackgroundHold();
+        if (inactive && !LCGuestSyntheticResignStanding) {
+            // Players first, resign second: the app's resign
+            // handler finds its player already paused and
+            // remembered, and draws its paused UI over it; a
+            // handler that tries to play is held by the hooks.
+            // Standing is set before delivery so a handler
+            // that somehow re-enters here cannot resign twice,
+            // and taken back if nothing was delivered.
+            LCGuestSyntheticResignStanding = YES;
+            if (!LCGuestDeliverSyntheticResign()) {
+                LCGuestSyntheticResignStanding = NO;
+            }
+        } else if (!inactive && LCGuestSyntheticResignStanding) {
+            // The gesture committed: the resign is retired
+            // with no become-active in between, and the real
+            // background transition the host is taking follows
+            // it. Whatever the reopen later clears, it clears
+            // a plain hold and resumes on the real activation.
+            LCGuestSyntheticResignStanding = NO;
+            LCGuestNavLog(@"[LCNav] guest synthetic resign retired, real background follows");
+        }
     } else if (changed) {
+        if (LCGuestSyntheticResignStanding) {
+            LCGuestSyntheticResignStanding = NO;
+            LCGuestDeliverSyntheticBecomeActive();
+        }
         LCGuestResumeFromBackgroundHold();
     }
 }
@@ -756,7 +892,11 @@ static BOOL LCGuestRegisterBackgroundHold(BOOL applyStanding) {
     if (notify_get_state(token, &state) == NOTIFY_STATUS_OK) {
         if (applyStanding) {
             LCGuestApplyBackgroundState(state);
-        } else if (state == LC_GUEST_BACKGROUND_STATE_HELD) {
+        } else if (state != LC_GUEST_BACKGROUND_STATE_FOREGROUND) {
+            // Held or held inactive at launch: obeyed from the
+            // first play, with no synthetic resign -- an app
+            // still launching was never told it was active in
+            // any words of ours, and owes no become-active.
             @synchronized (LCGuestPauseLock()) {
                 LCGuestBackgroundHeld = YES;
             }

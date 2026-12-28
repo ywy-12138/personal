@@ -570,13 +570,24 @@ private struct HomeDockIconProbe: UIViewRepresentable {
 /// So the presented menu is shifted back, by measurement rather than by
 /// a guessed 18 points. From the press, a display link watches the
 /// windows for the container the system presents the menu in and finds
-/// the platter inside it. The shift is positioned once, on the first
-/// frames the platter is found, from the platter's model-layer center:
-/// the model already stands where the morph is going, clamped about 18
-/// points out of the slot, so the locked shift is the slot's center
-/// recorded when the finger landed less that destination, confirmed
-/// unchanged on a second frame so a destination still being laid out is
-/// never locked half-way. From then on the shift is not chased: no
+/// the platter inside it. The positioning happens before the first
+/// frame the menu can draw, not after it: the tick that finds the
+/// container goes on in that same display-link callback -- which runs
+/// before the frame renders -- to find the platter and apply the
+/// shift, and a shift locked by an earlier press of this icon in the
+/// same geometry is preset on the container the moment it is found,
+/// before the platter is even looked for. The shift itself is still
+/// measured, from the platter's model-layer center: the model already
+/// stands where the morph is going, clamped about 18 points out of
+/// the slot, so the shift is the slot's center recorded when the
+/// finger landed less that destination. That first measurement is
+/// applied at once, provisionally, and only locked once it stands
+/// unchanged on a second frame, so a destination still being laid
+/// out is never locked half-way -- but waiting for that confirmation
+/// before applying anything was the jitter: the platter drew its
+/// first frames clamped up out of the slot, then snapped back down
+/// when the confirmed shift finally landed mid-morph. From the lock
+/// on, the shift is not chased: no
 /// frame re-measures where the platter is drawn mid-morph and re-aims
 /// at the slot, which is a feedback loop a frame behind the system's
 /// own animation and read on device as jitter. Each frame only
@@ -652,9 +663,51 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     /// never changes for this platter: frames re-assert it, they do
     /// not re-aim it.
     private var lockedShift: CGPoint?
-    /// A candidate shift seen on one frame, waiting to be confirmed
-    /// unchanged on the next before it locks.
+    /// A candidate shift seen on one frame, already applied
+    /// provisionally, waiting to be confirmed unchanged on the next
+    /// before it locks.
     private var pendingShift: CGPoint?
+    /// The shift an earlier press of this icon locked, and the
+    /// geometry it was locked in: slot, icon size, window size and
+    /// safe-area insets. Kept across presses (this calibrator is the
+    /// cell's own, for the cell's life) so the next press can preset
+    /// it on the container the moment the container is found, before
+    /// the menu's first frame; the measurement then confirms or
+    /// corrects it in that same tick. A different geometry -- the
+    /// icon moved, the window resized or rotated, the insets changed
+    /// -- presets nothing and is measured from nothing, as before.
+    private var rememberedShift: CGPoint?
+    private var rememberedGeometry: Geometry?
+    /// This press's geometry, recorded as the finger landed.
+    private var pressGeometry: Geometry?
+    /// The remembered shift is preset on this container and not yet
+    /// confirmed by a measurement.
+    private var didPresetShift = false
+    /// Consecutive frames whose measured candidate was nothing while
+    /// a preset shift stood: two of them withdraw the preset, so a
+    /// container found during the highlight, before any clamp, is
+    /// not held shifted waiting for a menu that may not come.
+    private var zeroCandidateFrames = 0
+
+    /// Where a press stood, for telling whether a remembered shift
+    /// was locked in the same geometry this press is in.
+    private struct Geometry {
+        var slot: CGPoint
+        var iconSize: CGFloat
+        var windowSize: CGSize
+        var insets: UIEdgeInsets
+
+        func matches(_ other: Geometry) -> Bool {
+            abs(slot.x - other.slot.x) <= 0.5 && abs(slot.y - other.slot.y) <= 0.5
+                && abs(iconSize - other.iconSize) <= 0.5
+                && abs(windowSize.width - other.windowSize.width) <= 0.5
+                && abs(windowSize.height - other.windowSize.height) <= 0.5
+                && abs(insets.top - other.insets.top) <= 0.5
+                && abs(insets.bottom - other.insets.bottom) <= 0.5
+                && abs(insets.left - other.insets.left) <= 0.5
+                && abs(insets.right - other.insets.right) <= 0.5
+        }
+    }
     /// The model destination has returned to the slot: the shift is
     /// being released toward nothing with the dismissal morph.
     private var isReleasing = false
@@ -687,6 +740,9 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         sourceWindow = window
         slotCenter = probe.convert(CGPoint(x: probe.bounds.midX, y: probe.bounds.midY), to: window)
         iconSize = probe.bounds.width
+        pressGeometry = Geometry(slot: slotCenter, iconSize: iconSize,
+                                 windowSize: window.bounds.size,
+                                 insets: window.safeAreaInsets)
         pressedAt = CACurrentMediaTime()
         pressEndedAt = nil
         let link = CADisplayLink(target: self, selector: #selector(tick))
@@ -730,6 +786,11 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         peakShift = .zero
         lockedShift = nil
         pendingShift = nil
+        // The remembered shift and its geometry are deliberately not
+        // cleared: they are what the next press presets from.
+        pressGeometry = nil
+        didPresetShift = false
+        zeroCandidateFrames = 0
         isReleasing = false
         reasserts = 0
         isFrozen = false
@@ -749,29 +810,38 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     private func step() {
         let now = CACurrentMediaTime()
 
-        guard let container else {
-            if let found = findContainer() {
-                self.container = found
-                containerBase = found.transform
-                containerSeenAt = now
-                log("dock menu: container \(name(of: found)) frame \(describe(found.frame)) "
-                    + "in \(found.window === sourceWindow ? "source" : "other") window, "
-                    + "slot \(describe(slotCenter)) icon \(Int(iconSize)) "
-                    + "safeInsets t\(Int(found.safeAreaInsets.top)) b\(Int(found.safeAreaInsets.bottom)) "
-                    + "l\(Int(found.safeAreaInsets.left)) r\(Int(found.safeAreaInsets.right))")
-            } else if let ended = pressEndedAt, now - ended > 1.2 {
-                // Always logged, with how long the button said it was
-                // pressed: a hold whose pressed state the system cancelled
-                // early, before the menu appeared, is exactly the case a
-                // duration threshold here would have hidden.
-                log("dock menu: no context-menu container found "
-                    + "(pressed \(Int((ended - pressedAt) * 1000))ms), system menu left alone")
-                stop()
-            } else if now - pressedAt > 15 {
-                stop()
+        if container == nil {
+            guard let found = findContainer() else {
+                if let ended = pressEndedAt, now - ended > 1.2 {
+                    // Always logged, with how long the button said it was
+                    // pressed: a hold whose pressed state the system cancelled
+                    // early, before the menu appeared, is exactly the case a
+                    // duration threshold here would have hidden.
+                    log("dock menu: no context-menu container found "
+                        + "(pressed \(Int((ended - pressedAt) * 1000))ms), system menu left alone")
+                    stop()
+                } else if now - pressedAt > 15 {
+                    stop()
+                }
+                return
             }
-            return
+            container = found
+            containerBase = found.transform
+            containerSeenAt = now
+            log("dock menu: container \(name(of: found)) frame \(describe(found.frame)) "
+                + "in \(found.window === sourceWindow ? "source" : "other") window, "
+                + "slot \(describe(slotCenter)) icon \(Int(iconSize)) "
+                + "safeInsets t\(Int(found.safeAreaInsets.top)) b\(Int(found.safeAreaInsets.bottom)) "
+                + "l\(Int(found.safeAreaInsets.left)) r\(Int(found.safeAreaInsets.right))")
+            // No return here: this tick goes on below to find the
+            // platter and position the shift in the same display-link
+            // callback, which runs before the frame renders, so the
+            // menu's first drawn frame already stands shifted back
+            // over the slot instead of clamped up out of it for the
+            // frames a find-then-measure-then-confirm pipeline took.
+            presetRememberedShift(on: found, now: now)
         }
+        guard let container else { return }
 
         guard let window = container.window else {
             // A container that leaves soon after appearing may be the
@@ -791,6 +861,8 @@ private final class HomeDockContextMenuCalibrator: NSObject {
                 appliedShift = .zero
                 lockedShift = nil
                 pendingShift = nil
+                didPresetShift = false
+                zeroCandidateFrames = 0
                 isReleasing = false
                 didDumpHierarchy = false
                 didLogSettled = false
@@ -806,6 +878,18 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         if platter == nil {
             adoptPlatter(in: container, window: window)
             if platter == nil {
+                // A preset shift stands on the container before any
+                // platter is recognised, so its backdrops are held
+                // back against it from this same frame too, or the
+                // dimming would draw a shift's width short at the top
+                // until the platter is found. Only backdrops that
+                // cannot hold the menu are taken without a platter to
+                // exclude by (see collectBackdrops); adopting the
+                // platter later re-collects the full set.
+                if didPresetShift, backdrops.isEmpty, appliedShift != .zero {
+                    collectBackdrops(in: container, depth: 3, window: window, platter: nil)
+                    if !backdrops.isEmpty { apply(appliedShift) }
+                }
                 if !didDumpHierarchy, now - containerSeenAt > 0.5 {
                     didDumpHierarchy = true
                     log("dock menu: no platter recognised; hierarchy: \(dump(container))")
@@ -828,6 +912,7 @@ private final class HomeDockContextMenuCalibrator: NSObject {
             self.platter = nil
             lockedShift = nil
             pendingShift = nil
+            zeroCandidateFrames = 0
             isReleasing = false
             didLogSettled = false
             return
@@ -899,17 +984,53 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         }
     }
 
+    /// Presets the shift an earlier press of this icon locked, on the
+    /// container the moment it is found and before the platter is
+    /// looked for, so even a platter the search needs another frame
+    /// to recognise never draws clamped up out of the slot. Only in
+    /// the geometry that shift was locked in, only in the source
+    /// window it was measured in, and only once the press has lasted
+    /// long enough for the menu to be presenting (or the system has
+    /// already cancelled the press to present it): a container found
+    /// during the highlight, while the platter still stands in the
+    /// slot unclamped, is not shifted under the finger. The
+    /// measurement in this same tick then confirms the preset -- the
+    /// candidate it computes is clear of the shift already on the
+    /// container, so a preset that matches the clamp is the
+    /// candidate, and nothing moves -- or corrects it before the
+    /// frame renders. A preset the measurement keeps contradicting
+    /// with a candidate of nothing is withdrawn in `position`.
+    private func presetRememberedShift(on container: UIView, now: CFTimeInterval) {
+        guard let rememberedShift, hypot(rememberedShift.x, rememberedShift.y) >= 1,
+              abs(rememberedShift.x) <= Self.maximumShift,
+              abs(rememberedShift.y) <= Self.maximumShift,
+              let rememberedGeometry, let pressGeometry,
+              rememberedGeometry.matches(pressGeometry),
+              container.window === sourceWindow,
+              pressEndedAt != nil || now - pressedAt > 0.45 else { return }
+        didPresetShift = true
+        apply(rememberedShift)
+        log("dock menu: preset shift \(describe(rememberedShift)) on container found "
+            + "(\(Int((now - pressedAt) * 1000))ms after press), before first frame")
+    }
+
     /// Positions and locks this platter's shift on its first frames,
     /// from the model destination (`candidate`), never from where the
-    /// platter is drawn mid-morph. The candidate must stand unchanged
-    /// on two consecutive frames before it locks, so a destination the
-    /// system is still laying out is not locked half-way; the model
-    /// destination does not move during a morph, so in practice this
-    /// costs one frame. A candidate of nothing is the highlight before
-    /// the menu, or a dock the clamp does not reach: it locks only
-    /// once the press has been over a while, by when a real menu's
-    /// clamp would have shown itself, and until then nothing is
-    /// applied at all.
+    /// platter is drawn mid-morph. The first plausible candidate is
+    /// applied at once, provisionally -- in the tick the container
+    /// was found, that is before the menu's first frame renders --
+    /// and locks only once it stands unchanged on a second frame, so
+    /// a destination the system is still laying out is never locked
+    /// half-way, yet no drawn frame stands clamped while the
+    /// confirmation is waited for. A candidate that changes before
+    /// locking is re-applied the frame it changes: the model
+    /// destination, not the drawn center, is what is followed, so
+    /// there is no frame-late feedback to jitter. A candidate of
+    /// nothing is the highlight before the menu, or a dock the clamp
+    /// does not reach: it locks only once the press has been over a
+    /// while, by when a real menu's clamp would have shown itself,
+    /// and until then nothing is applied -- and a preset shift it
+    /// contradicts twice running is withdrawn.
     private func position(candidate: CGPoint, actual: CGPoint, target: CGPoint, now: CFTimeInterval) {
         guard abs(candidate.x) <= Self.maximumShift, abs(candidate.y) <= Self.maximumShift else {
             // One wild frame -- the platter measured mid-swap, or a
@@ -926,23 +1047,59 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         }
         if hypot(candidate.x, candidate.y) < 1 {
             pendingShift = nil
+            // A preset the measurement contradicts -- the container
+            // was the highlight's after all, or the clamp has gone
+            // from this geometry -- is withdrawn after two such
+            // frames rather than held until the zero lock below, so
+            // the platter is not kept shifted out of its slot. The
+            // remembered shift is kept: if the menu's clamp follows
+            // the highlight, the provisional candidate positions it
+            // the tick it appears.
+            if didPresetShift, appliedShift != .zero {
+                zeroCandidateFrames += 1
+                if zeroCandidateFrames >= 2 {
+                    zeroCandidateFrames = 0
+                    didPresetShift = false
+                    apply(.zero)
+                    log("dock menu: preset shift withdrawn, measured candidate is nothing")
+                }
+            }
             guard let ended = pressEndedAt, now - ended > 0.8 else { return }
             lockedShift = .zero
+            rememberedShift = .zero
+            rememberedGeometry = pressGeometry
             if actual != .zero { apply(.zero) }
             log("dock menu: locked shift (0.0,0.0), no clamp on this dock, system menu left alone")
             return
         }
+        zeroCandidateFrames = 0
         guard let pending = pendingShift,
               abs(pending.x - candidate.x) <= 0.1, abs(pending.y - candidate.y) <= 0.1 else {
+            // First sight, or the destination still settling: stand
+            // at the measured candidate from this frame, before it
+            // renders, and let the next frame confirm it. When a
+            // preset already stands at the candidate there is
+            // nothing to apply and nothing moves.
             pendingShift = candidate
+            if abs(actual.x - candidate.x) > 0.01 || abs(actual.y - candidate.y) > 0.01 {
+                apply(candidate)
+                log("dock menu: provisional shift \(describe(candidate)) applied before lock "
+                    + "(\(Int((now - platterSeenAt) * 1000))ms after platter, "
+                    + "\(Int((now - pressedAt) * 1000))ms after press)")
+            }
             return
         }
         lockedShift = candidate
         pendingShift = nil
-        apply(candidate)
+        rememberedShift = candidate
+        rememberedGeometry = pressGeometry
+        if abs(actual.x - candidate.x) > 0.01 || abs(actual.y - candidate.y) > 0.01 {
+            apply(candidate)
+        }
         log("dock menu: locked shift \(describe(candidate)) on first frames "
             + "(\(Int((now - platterSeenAt) * 1000))ms after platter, "
-            + "\(Int((now - pressedAt) * 1000))ms after press), slot \(describe(target))")
+            + "\(Int((now - pressedAt) * 1000))ms after press), slot \(describe(target))"
+            + (didPresetShift ? ", preset" : ", provisional"))
     }
 
     /// Lets the locked shift walk back to nothing with the dismissal
@@ -1153,11 +1310,18 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     /// backdrop is named for one, is an effect view, or draws nothing
     /// but itself -- a full-screen wrapper holding the menu must not be
     /// taken for one, or the menu would stay where the clamp put it.
-    private func collectBackdrops(in view: UIView, depth: Int, window: UIWindow, platter: UIView) {
+    /// With no platter recognised yet (a preset shift standing on the
+    /// container), only a backdrop that cannot hold the menu -- an
+    /// effect view, or a view with nothing in it -- is taken, since
+    /// there is no platter to exclude a wrapper by; adopting the
+    /// platter re-collects the full set.
+    private func collectBackdrops(in view: UIView, depth: Int, window: UIWindow, platter: UIView?) {
         guard depth > 0 else { return }
         for child in view.subviews where !child.isHidden {
             let childName = name(of: child)
-            let isBackdrop = !platter.isDescendant(of: child)
+            let cannotHoldMenu = platter.map { !$0.isDescendant(of: child) }
+                ?? (child is UIVisualEffectView || child.subviews.isEmpty)
+            let isBackdrop = cannotHoldMenu
                 && child.bounds.width >= window.bounds.width * 0.9
                 && child.bounds.height >= window.bounds.height * 0.9
                 && (child is UIVisualEffectView || child.subviews.isEmpty

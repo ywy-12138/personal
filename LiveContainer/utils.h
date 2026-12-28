@@ -43,18 +43,30 @@
 /// time, and the deactivated half of them cannot be written at all
 /// until real deactivation reasons have been observed on that
 /// scene -- video and sound played on under the first edge finger,
-/// under the cards and at the desktop. State 0 is coming back (a
-/// spring-back, a reopen): whatever the hold paused resumes, on
-/// becoming active. Only a maximized window ever posts 1; a small
-/// or split window keeps playing wherever it goes, and no post is
-/// made for it. The state (not just the post) is what lets a guest
-/// that missed the post -- relaunched, or playing only after the
-/// commit -- read the hold standing and obey it, and what it syncs
-/// from on becoming active so a clear already posted is never
-/// answered with a re-pause on the landing.
+/// under the cards and at the desktop. State 2 is held inactive,
+/// the edge gesture alone before any real deactivation reasons
+/// have been observed on that scene: the scene settings stay
+/// foreground (a background hold under the finger froze the last
+/// playing frame with no paused UI drawn over it, and the
+/// background/foreground cycle flashed on the spring-back), so
+/// the guest pauses as in state 1 and is also told it resigns
+/// active, in the public lifecycle words, so its own UI pauses
+/// with it; clearing to 0 tells it it becomes active again, and
+/// committing to 1 retires that resign with no become-active in
+/// between, the real background transition following it. State 0
+/// is coming back (a spring-back, a reopen): whatever the hold
+/// paused resumes, on becoming active. Only a maximized window
+/// ever posts 1 or 2; a small or split window keeps playing
+/// wherever it goes, and no post is made for it. The state (not
+/// just the post) is what lets a guest that missed the post --
+/// relaunched, or playing only after the commit -- read the hold
+/// standing and obey it, and what it syncs from on becoming
+/// active so a clear already posted is never answered with a
+/// re-pause on the landing.
 #define LC_GUEST_BACKGROUND_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestBackgroundState."
 #define LC_GUEST_BACKGROUND_STATE_FOREGROUND 0
 #define LC_GUEST_BACKGROUND_STATE_HELD 1
+#define LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE 2
 
 const char **_CFGetProgname(void) __attribute__((weak_import));
 const char **_CFGetProcessPath(void) __attribute__((weak_import));

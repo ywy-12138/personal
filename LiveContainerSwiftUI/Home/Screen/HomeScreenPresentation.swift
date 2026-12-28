@@ -341,6 +341,24 @@ enum HomeCardScreenPresenter {
             LC35CDebugLog.log("present id=\(screen.id) REFUSED: no main window root, window=\(MainWindow.window == nil ? "nil" : "standing")")
             return false
         }
+        // Never from the switcher itself. Its window is torn
+        // down whole at the handoff's dissolve
+        // (`rootViewController = nil`, hidden), so a screen
+        // presented from its controller is dismissed by that
+        // teardown however healthy it stood a beat before --
+        // the card tap that showed Settings and landed on the
+        // desktop. `MainWindow` no longer hands the switcher
+        // out; this door still refuses it by name, so no
+        // fallback window reading can ever present into a
+        // window whose whole job is to go away. Refused here,
+        // before the generation advances: no presentation was
+        // asked into being, and the cards stay standing.
+        guard !(root is HomeAppSwitcherViewController) else {
+            LCNavLog("[LCNav] built-in card present id=%@ refused: main window root is the switcher",
+                     screen.id)
+            LC35CDebugLog.log("present id=\(screen.id) REFUSED: root is HomeAppSwitcherViewController, windowLevel=\(MainWindow.window?.windowLevel.rawValue ?? -1)")
+            return false
+        }
         // A fresh presentation is being asked for, chained or
         // issued in this breath: advance the generation token
         // now, at the ask, not only where it lands. A settle
@@ -400,6 +418,17 @@ enum HomeCardScreenPresenter {
         guard let root = MainWindow.window?.rootViewController else {
             fail(screen: screen, environment: environment,
                  reason: "no main window root at presentation")
+            return
+        }
+        // As at the ask (`present`): a chained ask re-reads
+        // the window here, and the switcher is never a
+        // presenter -- its teardown would dismiss this
+        // screen with it. Failing in so many words restores
+        // the cards; presenting would show the screen and
+        // then the desktop.
+        guard !(root is HomeAppSwitcherViewController) else {
+            fail(screen: screen, environment: environment,
+                 reason: "main window root is the switcher at presentation")
             return
         }
         // Never present over a doomed ancestor. The chain's

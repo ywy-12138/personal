@@ -463,28 +463,34 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 }
 
 /// The guest told, in so many words, that a maximized window is
-/// being taken away (held YES: an edge gesture has the finger,
-/// then the cards or the desktop if it commits) or is coming
-/// back (held NO: a spring-back standing, a card or icon
-/// tapped, the live window shown again). The scene settings
-/// alone never reached a player keeping its own time -- video
-/// and sound played on under the finger, under the cards and
-/// at the desktop -- so the guest itself pauses its players and
+/// being taken away (held: an edge gesture has the finger, then
+/// the cards or the desktop if it commits; held inactive: that
+/// same finger before any real deactivation reasons have been
+/// observed on the scene, so the scene stays foreground and the
+/// guest is told it resigns active instead -- see
+/// lc_pauseGuestForZoomInteraction) or is coming back
+/// (foreground: a spring-back standing, a card or icon tapped,
+/// the live window shown again). The scene settings alone never
+/// reached a player keeping its own time -- video and sound
+/// played on under the finger, under the cards and at the
+/// desktop -- so the guest itself pauses its players and
 /// deactivates its audio session on this signal, and resumes what
 /// it paused when the signal clears (TweakLoader's guest hooks).
 /// The state of a Darwin notification named for the container,
 /// the guestNavState pattern in the other direction, so a guest
 /// that missed the post can still read the hold standing. Only
-/// transitions post: the standing state is the truth either way,
-/// and a small or split window never posts held at all -- its
-/// callers below are the maximized edge, commit and reopen
-/// doors, and the held door checks `isMaximized` itself.
-- (void)lc_signalGuestBackgroundHeld:(BOOL)held {
-    if (held && !self.isMaximized) return;
+/// transitions post -- held inactive to held at a commit is one,
+/// retiring the guest's synthetic resign before the real
+/// background transition -- and a small or split window never
+/// posts held at all: its callers below are the maximized edge,
+/// commit and reopen doors, and the held door checks
+/// `isMaximized` itself.
+- (void)lc_signalGuestBackgroundState:(uint64_t)state {
+    if (state != LC_GUEST_BACKGROUND_STATE_FOREGROUND && !self.isMaximized) return;
     if (!self.dataUUID.length) return;
     static const void *signalKey = &signalKey;
     NSNumber *standing = objc_getAssociatedObject(self, signalKey);
-    if (standing && standing.boolValue == held) return;
+    if (standing && standing.unsignedLongLongValue == state) return;
     NSString *name = [NSString stringWithFormat:@"%s%@",
         LC_GUEST_BACKGROUND_STATE_NOTIFICATION_PREFIX, self.dataUUID];
     static const void *tokenKey = &tokenKey;
@@ -500,14 +506,21 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         objc_setAssociatedObject(self, tokenKey, @(token),
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    notify_set_state(token, held ? LC_GUEST_BACKGROUND_STATE_HELD
-                                 : LC_GUEST_BACKGROUND_STATE_FOREGROUND);
+    notify_set_state(token, state);
     notify_post(name.UTF8String);
-    objc_setAssociatedObject(self, signalKey, @(held),
+    objc_setAssociatedObject(self, signalKey, @(state),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [LC37ALog log:[NSString stringWithFormat:
         @"guest background signal held=%@ uuid=%@",
-        held ? @"yes" : @"no", self.dataUUID]];
+        state == LC_GUEST_BACKGROUND_STATE_HELD ? @"yes"
+            : state == LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE ? @"inactive"
+            : @"no", self.dataUUID]];
+}
+
+- (void)lc_signalGuestBackgroundHeld:(BOOL)held {
+    [self lc_signalGuestBackgroundState:held
+        ? LC_GUEST_BACKGROUND_STATE_HELD
+        : LC_GUEST_BACKGROUND_STATE_FOREGROUND];
 }
 
 /// The live window's own parts back on: scene, background, controls. The
@@ -848,12 +861,11 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 /// deactivates an app under the home gesture — foreground but
 /// inactive, so video and games pause on resigning active and resume
 /// on becoming active, which a full backgrounding does not promise.
-/// Only when no real deactivation value was ever observed does the
-/// background hold stand in. The picture was captured before this,
-/// so what the system scales is the screen as the finger found it.
-/// This hold also supersedes the opening's foreground hold, whose
-/// release timer then finds its generation gone mid-gesture instead
-/// of lifting anything under the finger.
+/// The picture was captured before this, so what the system scales
+/// is the screen as the finger found it. This hold also supersedes
+/// the opening's foreground hold, whose release timer then finds
+/// its generation gone mid-gesture instead of lifting anything
+/// under the finger.
 ///
 /// The true pause is signalled first, here at the finger and not
 /// at the commit, because the scene half of this pause cannot be
@@ -861,24 +873,40 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 /// itself has been seen writing real deactivation reasons on this
 /// scene, which before any host deactivation -- a fresh maximized
 /// guest that has never been through an iOS swipe home and back --
-/// has simply never happened, and the background hold standing in
-/// for it is a full background/foreground cycle under the finger:
-/// the guest kept playing until the commit's signal paused it,
-/// then flashed on the way back. The guest's own pause channel
-/// has no such first time (it registered at launch, and the
-/// standing state is read back on becoming active), so it is the
-/// pause, and the scene hold below is its lifecycle mirror --
-/// deactivated where a real value is known, background where not,
-/// either way over a guest already paused. A spring-back clears
-/// the signal in lc_resumeGuestAfterZoomInteraction and the guest
-/// resumes on becoming active; a commit reaffirms a signal
-/// already standing, so nothing about the cards or home changes.
-/// Maximized only, checked in the signal itself: a small window
-/// has no cover, never reaches here, and keeps playing.
+/// has simply never happened. The background hold that used to
+/// stand in for it paused the player (the log proved that half:
+/// paused 1 player, deactivationReasons 0, background hold at
+/// foreground 0) and still read wrong on the glass: a background
+/// scene draws nothing, so the app never showed its paused UI
+/// over the frozen frame -- no pause button -- and the
+/// spring-back was a whole background/foreground cycle, the
+/// flash sliding back. An iOS swipe home and back taught the
+/// scene real reasons and every swipe after it was smooth,
+/// which is the tell: what was missing was never the player
+/// pause, it was resigning active while still foreground.
+/// So where no real value is known the scene is held foreground
+/// instead -- still drawn, still the picture the finger scales
+/// -- and the signal is held *inactive*: the guest pauses its
+/// players, then is told it resigns active in the public
+/// lifecycle words, so its own UI pauses with it. Which of the
+/// two pauses this is must be known before signalling (the
+/// players are remembered before the app's own resign handler
+/// can pause them unremembered), hence the query. A spring-back
+/// clears the signal in lc_resumeGuestAfterZoomInteraction --
+/// the guest becomes active again in the same words and resumes,
+/// no scene cycle to flash, the pin below a no-op over a scene
+/// that never left foreground. A commit signals plain held,
+/// retiring the synthetic resign before the background hold
+/// takes the scene home for real. Maximized only, checked in
+/// the signal itself: a small window has no cover, never
+/// reaches here, and keeps playing.
 - (void)lc_pauseGuestForZoomInteraction {
     if (self.zoomPauseHoldGeneration || self.zoomPauseHoldIsBackground) return;
-    [self lc_signalGuestBackgroundHeld:YES];
     FBScene *scene = self.appSceneVC.presenter.scene;
+    BOOL canDeactivate = LCSceneCanHoldDeactivated(scene);
+    [self lc_signalGuestBackgroundState:canDeactivate || !scene
+        ? LC_GUEST_BACKGROUND_STATE_HELD
+        : LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE];
     if (!scene) return;
     // The pause supersedes any foreground hold still standing
     // (the cover open's, inside its half second): left standing,
@@ -890,11 +918,17 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         LCSceneReleaseForegroundHold(scene, self.zoomForegroundHoldGeneration);
         self.zoomForegroundHoldGeneration = 0;
     }
-    self.zoomPauseHoldGeneration = LCSceneHoldDeactivated(scene);
-    if (!self.zoomPauseHoldGeneration) {
-        LCSceneHoldBackground(scene);
-        self.zoomPauseHoldIsBackground = YES;
+    if (canDeactivate) {
+        self.zoomPauseHoldGeneration = LCSceneHoldDeactivated(scene);
+        if (self.zoomPauseHoldGeneration) return;
+        // Refused after all, between the query and the hold:
+        // fall through to the inactive pause rather than the
+        // background one, and say so to the guest -- its
+        // players are already paused and remembered, the
+        // resign is the half still owed.
+        [self lc_signalGuestBackgroundState:LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE];
     }
+    self.zoomPauseHoldGeneration = LCSceneHoldForeground(scene);
 }
 
 /// The gesture sprang back (or the window is staying by another
@@ -968,6 +1002,21 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         LCSceneReleaseForegroundHold(scene, self.zoomForegroundHoldGeneration);
         self.zoomForegroundHoldGeneration = 0;
     }
+    // The still is captured here, at the commit into the cards,
+    // and nowhere earlier in the swipe: the live scene stood
+    // visible under the finger the whole way, so this is the
+    // screen as the hand left it, for the card's clone and the
+    // reopen entrance alike. Then the true pause is told plain
+    // held -- ordinarily standing since the finger, so no
+    // second post; the retry for a signal whose first
+    // registration failed, and the door for a commit no edge
+    // gesture began. Where the finger's pause was held inactive
+    // this is the transition that retires the guest's synthetic
+    // resign, and it goes before the background hold so the
+    // real background transition follows a resign already
+    // retired, never a become-active beat under the cards.
+    [self lc_captureZoomSnapshot];
+    [self lc_signalGuestBackgroundHeld:YES];
     self.zoomPauseHoldGeneration = 0;
     self.zoomPauseHoldIsBackground = YES;
     LCSceneHoldBackground(scene);
@@ -983,17 +1032,6 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     // is in front for the one turn that replayed it. The
     // cross-page close comes through here too, for the same
     // hold and the same parking before its cover hides.
-    // The still is captured here, at the commit into the cards,
-    // and nowhere earlier in the swipe: the live scene stood
-    // visible under the finger the whole way, so this is the
-    // screen as the hand left it, for the card's clone and the
-    // reopen entrance alike. Then the true pause is reaffirmed
-    // -- standing since the finger, so ordinarily no second
-    // post; the call is the retry for a signal whose first
-    // registration failed, and the door for a commit no edge
-    // gesture began.
-    [self lc_captureZoomSnapshot];
-    [self lc_signalGuestBackgroundHeld:YES];
     [self lc_parkSceneVC];
     LCNavLogF(@"[LCNav] guest hold: background hold taken and scene parked, before the spring-back");
 }
@@ -1373,10 +1411,11 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     }
     // The guest pauses under the finger (told to truly pause,
     // and deactivated as iOS does under the home gesture where
-    // a real deactivation value is known), its live layer
-    // frozen as the picture the system scales. A spring-back
-    // resumes it; a commit takes the background hold over a
-    // guest already paused.
+    // a real deactivation value is known, told it resigns
+    // active over a foreground scene where none is), its live
+    // layer frozen as the picture the system scales. A
+    // spring-back resumes it; a commit takes the background
+    // hold over a guest already paused.
     [self lc_pauseGuestForZoomInteraction];
     [self.zoomSnapshotVC setEdgeSensorTintVisible:NO];
     [self lc_hideSiblingsForZoom];
