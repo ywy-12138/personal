@@ -551,9 +551,9 @@ private struct HomeDockIconProbe: UIViewRepresentable {
 }
 
 /// Holds the system's own context menu over a dock icon's slot, undoing
-/// part of the safe-area clamp that lifts the platter out of the dock:
-/// enough of it that the icon stands raised out of its slot and the menu
-/// clears the dock's glass, as iOS's dock menu does, and no more.
+/// nearly all of the safe-area clamp that lifts the platter out of the
+/// dock: the icon stands in its slot and the menu just clears the dock's
+/// glass, as iOS's dock menu does.
 ///
 /// The menu is entirely the system's -- the real icon carries the same
 /// `contextMenu` a page icon does -- so the platter's growth, glass,
@@ -581,15 +581,20 @@ private struct HomeDockIconProbe: UIViewRepresentable {
 /// clamp stood the icon back in its slot with the menu's bottom on the
 /// dock glass's top edge -- on a 402x874 screen the platter's top 14.7
 /// points below the glass's top and the menu ending where the glass
-/// begins -- and the followed shift then had to cancel the morph's
-/// whole travel, settle and overshoot included, frame by frame against
-/// that edge, which read as a bounce. Leaving `lift` of the clamp in
-/// stands the icon that much higher, the menu that much clear of the
-/// glass, and the bound that much smaller: the followed shift reaches
-/// it about half-way through the morph and stands constant from there,
-/// so the morph's settle is the system's own spring alone, with no
-/// feedback left to fight it. The icon's size is not touched -- the
-/// preview shape and the platter's growth are the pages' own, measured
+/// begins. `lift` was 9 for a while, half the clamp, because the
+/// followed shift then saturated half-way through the morph and the
+/// settle was the system's own spring alone; on device that still
+/// stood the icon plainly raised out of the dock with a visible gap
+/// between menu and glass. What actually kept the full undo jittering
+/// was not the small bound but the feedback staying live through the
+/// settle: every frame the spring fell back from its overshoot, the
+/// shift gave some of itself back to pin the drawn center in the slot,
+/// and the prediction error in that loop is the bounce. So the shift
+/// now latches at the bound the first frame it saturates on the locked
+/// bound and stands constant until dismissal, whatever `lift` is, and
+/// `lift` itself is down to 2: the icon rises only that much at the
+/// morph's end and the menu stands that much clear of the glass.
+/// The icon's size is not touched -- the preview shape and the platter's growth are the pages' own, measured
 /// the same as iOS's -- only where the platter stands. A clamp no
 /// larger than `lift` is left whole: the bound is nothing, nothing is
 /// shifted, and the menu is exactly the system's, which is a dock the
@@ -607,12 +612,13 @@ private struct HomeDockIconProbe: UIViewRepresentable {
 /// between nothing and the bound on each axis. At the morph's start
 /// the platter still stands in the slot, so the shift is nothing; as
 /// the system carries it up to the clamped destination the shift grows
-/// to the bound and then stands there, so the drawn center first stays
+/// to the bound and latches there, so the drawn center first stays
 /// in the slot and then rises the last `lift` into its raised place
 /// with the morph itself, instead of starting a bound's width below
 /// the slot and rising into place -- which, with the full shift applied
 /// from the first frame, was the jitter. Dismissal is the same walk
-/// backwards: the shift stands at the bound while the drawn center
+/// backwards once the model is seen back at the slot and the latch
+/// releases: the shift stands at the bound while the drawn center
 /// falls the first `lift`, then gives itself back to nothing as the
 /// center returns to the slot, landing in the slot instead of a
 /// clamp's width past it.
@@ -623,8 +629,8 @@ private struct HomeDockIconProbe: UIViewRepresentable {
 /// would jitter on its own, so the measurement is extrapolated: the
 /// unshifted drawn center (the drawn center less the shift actually
 /// on the container, so our own last shift is never mistaken for the
-/// morph's motion) is sampled each frame, its velocity taken from the
-/// last sample, and the shift is aimed at where that center will be
+/// morph's motion) is sampled each frame, its velocity smoothed over
+/// the last two samples, and the shift is aimed at where that center will be
 /// when this frame renders (`targetTimestamp`), not where it was when
 /// the link fired. The bound is what makes the extrapolation safe: a
 /// spring overshooting its destination, a velocity spike from a
@@ -726,6 +732,21 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     /// platter's last place.
     private var previousUnshiftedCenter: CGPoint?
     private var previousSampleAt: CFTimeInterval = 0
+    /// The followed shift has saturated on the locked bound and is
+    /// latched there for the rest of the presentation: the morph's
+    /// overshoot and settle then run on the system's spring alone,
+    /// with no feedback giving shift back frame by frame -- the loop
+    /// whose prediction error read as jitter when nearly the whole
+    /// clamp is undone. Released only where dismissal is seen (the
+    /// model back at the slot), so the walk back down is followed
+    /// exactly as the walk up was, and cleared wherever the bound
+    /// itself is dropped.
+    private var shiftLatched = false
+    /// The morph's velocity as last smoothed, for the extrapolation
+    /// in `followShift`: a raw two-sample velocity carries each
+    /// frame's presentation-layer noise whole into the shift, so it
+    /// is averaged with the frame before. Reset with the samples.
+    private var smoothedVelocity: CGPoint?
     /// Consecutive frames whose measured candidate was nothing while
     /// a preset bound stood: two of them withdraw the preset, so a
     /// container found during the highlight, before any clamp, is
@@ -775,14 +796,15 @@ private final class HomeDockContextMenuCalibrator: NSObject {
 
     /// How much of the clamp is left in, on the clamp's own axis: the
     /// icon stands this much raised out of its slot and the menu this
-    /// much clear of the dock's glass (see above). About half the
-    /// 18-point clamp on a 402x874 screen, so the raised platter's top
-    /// still stands inside the glass, some 6 points below its top edge,
-    /// and the followed shift saturates about half-way through the
-    /// morph instead of cancelling its settle. The same on a landscape
-    /// dock's trailing edge, whose glass leaves the same margin around
-    /// the grown platter.
-    private static let lift: CGFloat = 9
+    /// much clear of the dock's glass (see above). 2 points, not the
+    /// 9 this stood at: the saturation latch in `followShift`, not a
+    /// large retained lift, is what keeps the settle from jittering,
+    /// so nearly the whole 18-point clamp on a 402x874 screen is
+    /// undone and the platter's top stands some 13 points below the
+    /// glass's top edge, inside the dock as iOS leaves it. The same
+    /// on a landscape dock's trailing edge, whose glass leaves the
+    /// same margin around the grown platter.
+    private static let lift: CGFloat = 2
 
     /// The bound for a measured shift: the shift with `lift` taken off
     /// its larger axis, towards nothing and never past it. Only the
@@ -856,6 +878,8 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         peakShift = .zero
         lockedShift = nil
         pendingShift = nil
+        shiftLatched = false
+        smoothedVelocity = nil
         // The remembered shift and its geometry are deliberately not
         // cleared: they are what the next press presets from.
         pressGeometry = nil
@@ -935,6 +959,8 @@ private final class HomeDockContextMenuCalibrator: NSObject {
                 appliedShift = .zero
                 lockedShift = nil
                 pendingShift = nil
+                shiftLatched = false
+                smoothedVelocity = nil
                 didPresetShift = false
                 previousUnshiftedCenter = nil
                 zeroCandidateFrames = 0
@@ -981,6 +1007,8 @@ private final class HomeDockContextMenuCalibrator: NSObject {
             self.platter = nil
             lockedShift = nil
             pendingShift = nil
+            shiftLatched = false
+            smoothedVelocity = nil
             previousUnshiftedCenter = nil
             zeroCandidateFrames = 0
             isReleasing = false
@@ -1030,6 +1058,8 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         if !isReleasing, hypot(candidate.x, candidate.y) < 1,
            hypot(locked.x, locked.y) >= 1 {
             isReleasing = true
+            shiftLatched = false
+            smoothedVelocity = nil
             log("dock menu: dismissing, followed shift giving back bound "
                 + "\(describe(locked)), model back at the slot")
         } else if isReleasing,
@@ -1196,16 +1226,32 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     /// bound caps what any overshoot, spike or hitch can ask for,
     /// and a stale sample (a swapped platter, a long hitch)
     /// extrapolates nothing. Returns the shift now applied, which
-    /// at the morph's start is nothing, reaches the bound about
-    /// half-way to the clamped destination and stands there through
+    /// at the morph's start is nothing, reaches the bound as the
+    /// morph nears the clamped destination and latches there through
     /// the settle -- the drawn center rising the last `lift` with
-    /// the morph alone -- and on dismissal stands at the bound for
-    /// the first `lift` of the fall, then walks back to nothing as
-    /// the drawn center returns to the slot.
+    /// the morph alone -- and on dismissal, once the latch releases,
+    /// stands at the bound for the first `lift` of the fall, then
+    /// walks back to nothing as the drawn center returns to the slot.
     @discardableResult
     private func followShift(bound: CGPoint, actual: CGPoint, target: CGPoint,
                              platter: UIView, window: UIWindow,
                              now: CFTimeInterval, horizon: CFTimeInterval) -> CGPoint {
+        // Latched on the locked bound: the morph has earned the whole
+        // shift, and its overshoot and settle are the system's spring
+        // alone. Following them would give shift back as the spring
+        // falls from its overshoot and re-earn it as it returns, and
+        // that loop's prediction error is the jitter a small retained
+        // lift used to be bought off with. Dismissal unlatches where
+        // the model is seen back at the slot, and the walk down is
+        // followed from there.
+        if shiftLatched, !isReleasing, lockedShift == bound {
+            if abs(bound.x - actual.x) > 0.01 || abs(bound.y - actual.y) > 0.01 {
+                apply(bound)
+            } else {
+                appliedShift = bound
+            }
+            return bound
+        }
         guard let drawn = Self.drawnCenter(of: platter, in: window) else {
             return appliedShift
         }
@@ -1214,17 +1260,28 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         if let previous = previousUnshiftedCenter {
             let elapsed = now - previousSampleAt
             if elapsed > 0.001, elapsed < 0.05, horizon > 0 {
-                // Faster than any clamp morph travels -- the bound
-                // over a twentieth of a second -- is a swap or a
+                // Faster than any clamp morph travels is a swap or a
                 // spike, not the morph, and is not extrapolated.
-                let fastest = Self.maximumShift * 20
+                let fastest = Self.maximumShift * 8
                 func velocity(_ travelled: CGFloat) -> CGFloat {
                     min(max(travelled / CGFloat(elapsed), -fastest), fastest)
                 }
+                let raw = CGPoint(x: velocity(unshifted.x - previous.x),
+                                  y: velocity(unshifted.y - previous.y))
+                // Half the frame before: the approach is monotonic,
+                // so averaging costs a fraction of a point of lag
+                // and halves the per-frame noise the shift would
+                // otherwise carry into the drawn center.
+                let smoothed = smoothedVelocity.map {
+                    CGPoint(x: ($0.x + raw.x) / 2, y: ($0.y + raw.y) / 2)
+                } ?? raw
+                smoothedVelocity = smoothed
                 predicted = CGPoint(
-                    x: unshifted.x + velocity(unshifted.x - previous.x) * CGFloat(horizon),
-                    y: unshifted.y + velocity(unshifted.y - previous.y) * CGFloat(horizon))
+                    x: unshifted.x + smoothed.x * CGFloat(horizon),
+                    y: unshifted.y + smoothed.y * CGFloat(horizon))
             }
+        } else {
+            smoothedVelocity = nil
         }
         previousUnshiftedCenter = unshifted
         previousSampleAt = now
@@ -1233,6 +1290,14 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         }
         let shift = CGPoint(x: bounded(target.x - predicted.x, by: bound.x),
                             y: bounded(target.y - predicted.y, by: bound.y))
+        // Saturated on the locked bound (never a provisional or
+        // preset candidate, which a measurement may still correct):
+        // latch, so the settle that follows is not followed.
+        if !isReleasing, lockedShift == bound,
+           abs(shift.x - bound.x) <= 0.01, abs(shift.y - bound.y) <= 0.01,
+           hypot(bound.x, bound.y) >= 1 {
+            shiftLatched = true
+        }
         if abs(shift.x - actual.x) > 0.01 || abs(shift.y - actual.y) > 0.01 {
             apply(shift)
         } else {

@@ -876,8 +876,8 @@ struct NCSourcesView: View {
         Task {
             await coordinator.enqueueSourceInstall(
                 bundleID: app.bundleIdentifier,
-                name: nil,
-                version: nil,
+                name: app.name,
+                version: version.version,
                 address: address,
                 iconURL: app.iconURL
             )
@@ -889,8 +889,8 @@ struct NCSourcesView: View {
         Task {
             await coordinator.enqueueSourceInstall(
                 bundleID: item.id,
-                name: nil,
-                version: nil,
+                name: item.app.name,
+                version: item.latestVersion,
                 address: address,
                 iconURL: item.app.iconURL,
                 policy: .sourceUpdate(bundleIdentifier: item.id)

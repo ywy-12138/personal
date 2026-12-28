@@ -39,7 +39,11 @@ extension EdgePinchDismissDriver {
             // arming line and then settled or rolled on its way
             // off the glass, so a pause the hand felt could be
             // disarmed by the lift itself.
-            if travel < 10 {
+            // The rim line rides the edge-trigger slider at the
+            // proportion it always stood to the desktop's trigger
+            // (10 at the 16-point default), so a longer trigger
+            // is not taken back by a shorter pull than it armed on.
+            if travel < zoomTuning.edgeTriggerDistance * 10 / 16 {
                 holdArmed = false
                 // Pulled back to the rim after the haptic: the
                 // pause is taken back, so a later haul across
@@ -80,8 +84,18 @@ extension EdgePinchDismissDriver {
         // pause in (their edge is the whole 34 points, a finger
         // landing deep in it had that much further to go, and
         // the release sprang straight back to full screen).
-        let armingTravel: CGFloat = 32
-        if travel < 18 {
+        // The arming line is the edge-trigger slider's, at twice
+        // the desktop's distance: this door's travel is measured
+        // from wherever inside the edge strip the finger landed,
+        // the desktop's from the rim, and 32 at the 16-point
+        // default is the line that was tuned here. It stood
+        // hardcoded, so the slider moved the desktop's pause
+        // trigger and left this one -- the one in apps -- exactly
+        // where it was, however the slider stood. The disarming
+        // line keeps its proportion of the arming line (18 of 32),
+        // so the hysteresis gap scales with the trigger.
+        let armingTravel = zoomTuning.edgeTriggerDistance * 2
+        if travel < armingTravel * 18 / 32 {
             cancelDwell(reason: "pulled back inside the line")
             return
         }
@@ -103,11 +117,19 @@ extension EdgePinchDismissDriver {
         }
         dwellGeneration += 1
         let generation = dwellGeneration
+        // The touch that armed this dwell, by generation and
+        // identity both: the timer answers for that finger
+        // alone, never for a later one that happens to stand
+        // tracked when it lands.
+        let touchGen = touchGeneration
+        let touch = trackedTouch
         dwellWork?.cancel()
         dwellAnchor = point
         var work: DispatchWorkItem?
         work = DispatchWorkItem { [weak self] in
-            guard let self, self.dwellGeneration == generation else { return }
+            guard let self, self.dwellGeneration == generation,
+                  self.touchGeneration == touchGen,
+                  self.trackedTouch === touch else { return }
             self.fireHold()
             _ = work
         }
@@ -196,9 +218,9 @@ extension EdgePinchDismissDriver {
         // its own clock where the release actually commits
         // to them (pinDesktopBlurForSwitcher), so a committed
         // pause loses nothing but the early start.
-        LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f; picture still the finger's",
+        LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f gen=%d; picture still the finger's",
                  diagnosticLabel, startEdge == .left ? "left" : "right",
-                 travel, currentScale)
+                 travel, currentScale, touchGeneration)
     }
 
     /// The pause armed, and then the hand carried on across
@@ -256,10 +278,19 @@ extension EdgePinchDismissDriver {
     /// and those doors keep the cards exactly as before.
     /// One line per armed lift, cards or home, so one device
     /// log convicts a threshold that read a hand wrong.
-    func holdTakenBackBySwipe(edge: LCEdgeSide, point: CGPoint,
-                                      timestamp: TimeInterval,
-                                      travel: CGFloat) -> Bool {
-        guard hasBegun, let window else { return false }
+    /// How an armed pause's release reads, whole: the cards, a
+    /// hand that carried on home, or a hand that plainly pulled
+    /// back toward the rim and let go travelling that way --
+    /// the pause taken back into a spring-back, never the
+    /// cards. One reading, one place, both directions.
+    enum HoldReleaseReading {
+        case cards, home, opening
+    }
+
+    func holdReleaseReading(edge: LCEdgeSide, point: CGPoint,
+                            timestamp: TimeInterval,
+                            travel: CGFloat) -> HoldReleaseReading {
+        guard hasBegun, let window else { return .cards }
         let width = max(window.bounds.width, 320)
         let outward: CGFloat = edge == .left ? 1 : -1
         var velocity = currentVelocity
@@ -273,18 +304,37 @@ extension EdgePinchDismissDriver {
                 * shrinkPerWidth
         }
         let delta = travel - armedTravel
-        let closes = travel >= width * min(zoomTuning.deepCloseShare, 0.22)
+        // Every line here rides its slider at the proportion it
+        // stood to that slider's default, so the defaults are the
+        // accepted numbers whole (deep 22% of the width, a 16-point
+        // flick past the pause, a 40-point haul) and no slider is
+        // capped or bypassed: the deep line was clamped at 22%
+        // however far the deep-pull slider went, and the flick and
+        // haul past the pause were fixed points the flick-distance
+        // slider never reached.
+        let closes = travel >= width * zoomTuning.deepCloseShare * 22 / 30
             || (travel >= zoomTuning.flickTravelPoints
                 && decisionVelocity(velocity) <= -zoomTuning.flickVelocity)
-        let flick = delta >= 16 && decisionVelocity(velocity) <= -zoomTuning.flickVelocity
-        let haul = delta >= 40
+        let flick = delta >= zoomTuning.flickTravelPoints * 16 / 36
+            && decisionVelocity(velocity) <= -zoomTuning.flickVelocity
+        let haul = delta >= zoomTuning.flickTravelPoints + 4
         let goesHome = closes && (flick || haul)
-        LCNavLog("[LCNav] %@ hold release edge=%@ armedTravel=%.0f travel=%.0f delta=%.0f v=%.2f closes=%@ decision=%@",
+        // Pulled plainly back from where the pause armed and
+        // let go still travelling that way: the mirror of the
+        // haul, same 40 points, direction the ordinary
+        // release's opening lane reads. A slow settle back
+        // inside it, or a still lift, stays the cards.
+        let opening = delta <= -40
+            && decisionVelocity(velocity) >= 0.35
+        LCNavLog("[LCNav] %@ hold release edge=%@ armedTravel=%.0f travel=%.0f delta=%.0f v=%.2f closes=%@ decision=%@ gen=%d",
                  diagnosticLabel, edge == .left ? "left" : "right",
                  armedTravel, travel, delta, velocity,
                  closes ? "yes" : "no",
-                 goesHome ? (flick ? "home-flick" : "home-haul") : "cards")
-        return goesHome
+                 goesHome ? (flick ? "home-flick" : "home-haul")
+                     : opening ? "opening-springback" : "cards",
+                 touchGeneration)
+        if goesHome { return .home }
+        return opening ? .opening : .cards
     }
 
     /// Let go still armed: now the cards. The switcher is asked
@@ -398,6 +448,17 @@ extension EdgePinchDismissDriver {
         cancelDwell()
         clearTracking()
         if wasTracking { onTouchAbandoned?() }
+        // A spring-back from the last swipe may still be
+        // reading this driver's geometry and state: zeroing
+        // the values, or dispatching a failed into the
+        // interaction already springing from its cancelled,
+        // snapped that picture mid-spring when a quick
+        // re-touch was abandoned (a second finger, a push
+        // standing up). The abandoned touch is simply not
+        // tracked; the spring's values stand until the next
+        // claimed touch overwrites them whole, exactly as
+        // `reset` leaves them.
+        guard !springBackInFlight else { return }
         startEdge = nil
         currentScale = 1
         currentVelocity = 0

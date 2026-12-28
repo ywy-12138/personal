@@ -54,7 +54,7 @@ struct NCDownloadActivityAttributes: ActivityAttributes {
     var version: String?
     /// File name (in the app group's `DownloadIcons` folder) the app
     /// writes the source's icon to for the island's leading side.
-    /// Nil when the source offered no icon; the phase symbol stands
+    /// Nil when the source offered no icon; the app's initial stands
     /// in until `ContentState.iconReady` says the file is there.
     var iconFileName: String?
 }

@@ -10,11 +10,12 @@ import UIKit
 /// gray that's lighter at the top, from (52, 52, 54) to (28, 28, 30) three
 /// quarters of the way down, measured from the iPad's widgets. That is
 /// Default and Dark, in the scheme the style resolved to. Under Clear
-/// and Tinted it draws nothing: the glass the widget stands on is the
-/// background, drawn once by the style treatment under the whole
-/// widget (`HomeWidgetStyleTreatment`), and an opaque ground here --
-/// inside the content, and again under it in the cell -- would cover
-/// the glass and the wallpaper through it.
+/// and Tinted it draws nothing, and no glass stands under the widget
+/// either: a widget has no glass background or glass edge in any of
+/// the four styles, so Clear and Tinted content stands straight on
+/// the wallpaper and an opaque ground here -- inside the content,
+/// and again under it in the cell -- would cover the wallpaper
+/// through it.
 struct HomeWidgetBackground: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.homeIconStyle) private var style
@@ -41,43 +42,6 @@ struct HomeWidgetBackground: View {
     /// A gray of `level` out of 255, a touch bluer, as iOS's dark grays are.
     private static func gray(_ level: Double) -> Color {
         Color(red: level / 255, green: level / 255, blue: (level + 2) / 255)
-    }
-}
-
-/// A widget's edge, drawn by the system glass itself rather than a
-/// stroke laid over the tile. Clear and Tinted already stand on glass
-/// (`HomeWidgetStyleTreatment` puts `HomeStyleGlass` under the whole
-/// widget), and that glass's own edge -- its refraction and specular
-/// highlight along the corners -- is the outline, so nothing is drawn
-/// here for them: a second glass over the content would double the
-/// tint and blur. Default and Dark stand on an opaque ground with no
-/// glass under them, so clear glass goes over the tile's edge alone,
-/// masked to a ring inside the outline: glass laid over the whole
-/// tile refracts and magnifies the content under it, cropping the
-/// calendar's text and swelling the clock's dial past the tile, so
-/// only the ring -- where the system's edge highlight lives -- may
-/// stand over content. It is not interactive and takes no touches,
-/// so a stack still scrolls and the menu still lifts under it.
-/// Before iOS 26, and with Liquid Glass off, there is no system
-/// glass edge to take, and the tile's rounded clip is its outline --
-/// no drawn stroke stands in for it.
-struct HomeWidgetGlassEdge: View {
-    let cornerRadius: Double
-
-    @Environment(\.homeIconStyle) private var style
-
-    var body: some View {
-        if style.kind == .standard || style.kind == .dark {
-            HomeStyleGlass(cornerRadius: cornerRadius,
-                           isDark: style.isDarkArtwork, tint: nil,
-                           isEdgeOnly: true)
-                .mask {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(lineWidth: 3)
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
     }
 }
 
@@ -185,19 +149,15 @@ enum HomeWidgetDesign {
 
     /// Customize's Clear and Tinted on a widget, matched to the icons'
     /// treatment of the same names but for a tile of text rather than
-    /// a glyph: Clear's content ghosts less than an icon's half, so
-    /// words stay read over the wallpaper through the glass, with the
-    /// same lift in contrast and the same brightness step toward the
-    /// appearance it resolved in. Tinted's content keeps a little
-    /// contrast under the tint, and its glass is the tint at a little
-    /// over half, shaded toward the dark ground tinted widgets stand
-    /// on where the glass is a material instead.
+    /// a glyph, and with no glass under it in either style: Clear's
+    /// content ghosts less than an icon's half, so words stay read
+    /// over the wallpaper itself, with the same lift in contrast and
+    /// the same brightness step toward the appearance it resolved in.
+    /// Tinted's content keeps a little contrast under the tint.
     static let clearContentOpacity = 0.75
     static let clearContentContrast = 1.08
     static let clearContentBrightness = 0.03
     static let tintedContentContrast = 1.05
-    static let tintedGlassTintOpacity = 0.55
-    static let tintedGlassShadeOpacity = 0.18
 
     /// Your location on the Maps widget: the white ring and the blue dot in
     /// it.

@@ -44,8 +44,8 @@ struct HomeWidgetCell: View {
             .contentShape(.contextMenuPreview, shape)
         // The widget and its menu preview draw in the scheme
         // Customize's style resolved to, as HomeWidgetView sets for
-        // the content itself: the background and glass edge the cell draws
-        // around it, and the platter the system lifts, are the same
+        // the content itself: the background the cell draws under it,
+        // and the platter the system lifts, are the same
         // Default, Dark, Clear or Tinted as the widget standing
         // there, not a dark tile under a light one. The name under
         // the widget and the badges are outside this and keep the
@@ -156,9 +156,6 @@ struct HomeWidgetCell: View {
         }
         .frame(width: shown.width, height: shown.height, alignment: .topLeading)
         .clipShape(shape)
-        .overlay {
-            HomeWidgetGlassEdge(cornerRadius: radius)
-        }
     }
 
     /// The widget's content laid out at `widgetSize`, stretched to `shown`.
@@ -170,10 +167,10 @@ struct HomeWidgetCell: View {
         return ZStack(alignment: .topLeading) {
             // The ground under the widget while it stretches: opaque
             // for Default and Dark, nothing for Clear and Tinted,
-            // whose glass the widget view draws once under its
-            // content -- a second glass here would double it.
+            // whose content stands straight on the wallpaper with no
+            // glass background under it in either style.
             HomeWidgetBackground()
-            HomeWidgetView(widget: laidOutWidget, size: laidOut, cornerRadius: metrics.widgetCornerRadius, shownKind: $shownKind, contentScale: metrics.widgetContentScale, showsGlassEdge: false, isVisible: isInSight)
+            HomeWidgetView(widget: laidOutWidget, size: laidOut, cornerRadius: metrics.widgetCornerRadius, shownKind: $shownKind, contentScale: metrics.widgetContentScale, isVisible: isInSight)
         }
         .frame(width: laidOut.width, height: laidOut.height)
         .scaleEffect(x: shown.width / max(laidOut.width, 1), y: shown.height / max(laidOut.height, 1), anchor: .topLeading)

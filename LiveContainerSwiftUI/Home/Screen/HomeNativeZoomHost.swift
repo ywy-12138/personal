@@ -45,6 +45,19 @@ final class EdgePinchGestureDelegate: NSObject, UIGestureRecognizerDelegate {
                 ? otherGestureRecognizer : gestureRecognizer
             if boundSystemPans.contains(other) { return false }
         }
+        // Two edge drivers never drive together: a cover
+        // dismissing under the next cover standing (Settings
+        // under Sources, a guest over a built-in screen) left
+        // both on the window, and simultaneous recognition --
+        // this delegate's ordinary yes -- let both claim the
+        // same edge touch and dispatch to two presentations'
+        // dismissal interactions at once. The first to begin
+        // owns the touch; the other fails, and its reset
+        // settles its owner as the spring-back it is.
+        if gestureRecognizer is EdgePinchDismissDriver,
+           otherGestureRecognizer is EdgePinchDismissDriver {
+            return false
+        }
         if let driver = driver(in: (gestureRecognizer, otherGestureRecognizer)),
            driver.isOverSectionIndex {
             // The letters' arbitration: simultaneous with the

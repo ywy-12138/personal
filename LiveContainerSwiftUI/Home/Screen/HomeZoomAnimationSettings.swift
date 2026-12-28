@@ -3,10 +3,7 @@
 //  LiveContainerSwiftUI
 //
 
-import SwiftUI
-import UIKit
-import ObjectiveC
-import Darwin
+import Foundation
 
 enum LCEdgeSide { case left, right }
 
@@ -20,8 +17,15 @@ enum LCEdgeSide { case left, right }
 /// the multitasking pause dwells, how far the picture moves
 /// per point of finger, where the multitasking stack stands
 /// (its settled card's left margin and size, and how much of
-/// the card behind peeks out), and how far in from a desktop
-/// edge a pause must travel before it arms. Off, the proven
+/// the card behind peeks out), and how far in from an edge a
+/// pause must travel before it arms -- the desktop's trigger
+/// whole, the in-app door's at twice it, its travel measured
+/// from inside the strip. Every lane the release reads (the
+/// haul past the deep line, the still-moving carried line, a
+/// pause taken back, the desktop's commit distance) rides its
+/// slider at the proportion it stood to that slider's default,
+/// so no slider is clamped dead or bypassed by a fixed number
+/// and the defaults are the proven values whole. Off, the proven
 /// values stand exactly
 /// as they did before the sliders existed,
 /// the rim margin a share of the width and all. Read once where a
@@ -102,9 +106,10 @@ enum HomeZoomAnimationSettings {
         /// to the room on the glass after it is applied.
         var followRatio: CGFloat
         /// The settled multitasking card's left margin, named
-        /// on a 402-point phone and scaled by the card's own
+        /// on a 402-point phone and scaled by the screen's
         /// width where it is read, so another screen keeps
-        /// the same proportions rather than the same points.
+        /// the same proportions rather than the same points,
+        /// and the card-width slider does not move it.
         var switcherLeftMargin: CGFloat
         /// How far behind the settled card the next card's
         /// centre stands, the peeking offset the stack's
@@ -113,8 +118,9 @@ enum HomeZoomAnimationSettings {
         /// The multitasking card's width as a share of the
         /// screen's.
         var switcherCardShare: CGFloat
-        /// How far in from a desktop edge a stopped hand must
-        /// have travelled before the multitasking pause arms.
+        /// How far in from an edge a stopped hand must have
+        /// travelled before the multitasking pause arms: the
+        /// desktop's line whole, the in-app door's at twice it.
         var edgeTriggerDistance: CGFloat
 
         func margin(width: CGFloat) -> CGFloat {

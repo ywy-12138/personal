@@ -407,12 +407,18 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                     ? gesture.translation(in: window).x
                     : -gesture.translation(in: window).x
                 // Distance alone commits, as on the cover's
-                // door: past 90 the cards commit at whatever
-                // speed the hand let go; short of it they
-                // retreat, however fast the swipe was. A pause
-                // still armed commits from wherever it armed,
-                // as before.
-                if peekUp, armed || releaseTravel >= 90 {
+                // door: past the commit line the cards commit at
+                // whatever speed the hand let go; short of it
+                // they retreat, however fast the swipe was. A
+                // pause still armed commits from wherever it
+                // armed, as before. The line rides the
+                // edge-trigger slider -- 90 at its 16-point
+                // default, 2.5 points per point of trigger -- so
+                // asking the trigger for a longer pull asks this
+                // door for one too, instead of the fixed 90
+                // committing under a slider set to 40.
+                let commitTravel = 50 + edgeTriggerDistance * 2.5
+                if peekUp, armed || releaseTravel >= commitTravel {
                     // The cards the finger was already holding a
                     // little way in, carried from there to the
                     // centre — no second entrance.
@@ -430,7 +436,7 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 } else if peekUp {
                     peekUp = false
                     HomeAppSwitcher.cancelPeek()
-                } else if armed || releaseTravel >= 90, isEligible, HomeAppSwitcher.hasRunningCards {
+                } else if armed || releaseTravel >= commitTravel, isEligible, HomeAppSwitcher.hasRunningCards {
                     let shown = HomeAppSwitcher.show()
                     if !shown {
                         HomeWallpaperLayer.setDesktopBlur(false, duration: 0.24)
@@ -484,7 +490,10 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             // first points, small and growing; the pause
             // only locks them. A quick swipe shows them
             // travelling and takes them back at the lift.
-            if !peekUp, travel > 6 {
+            // The peek shows at the edge trigger's proportion of
+            // its default (6 points at 16), so a longer trigger
+            // does not show the cards on a pull it would not arm on.
+            if !peekUp, travel > edgeTriggerDistance * 6 / 16 {
                 peekUp = HomeAppSwitcher.showPeek()
             }
             guard peekUp else { return }
@@ -509,15 +518,17 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             // A little way in is enough (the user asked for a
             // short pull and a pause, not a haul well across):
             // the tuning's trigger distance arms (16 points
-            // by default), half of it — never over the old 8 —
-            // disarms, so a shorter trigger never arms and
-            // disarms on the same line. A fast page swipe is
+            // by default), half of it disarms, so the trigger
+            // never arms and disarms on the same line and the
+            // hysteresis gap scales with the slider -- the cap
+            // at the old 8 left the gap fixed however long a
+            // trigger was asked for. A fast page swipe is
             // never stolen — it either keeps travelling (every
             // 12 points re-anchors and re-times the dwell) or
             // lifts well inside the dwell, which cancels
             // it whole; only a hand that actually stopped fires.
             let armingTravel = edgeTriggerDistance
-            let disarmingTravel = min(8, armingTravel / 2)
+            let disarmingTravel = armingTravel / 2
             if holdArmed {
                 // Armed and still down: the desktop stands still
                 // however far the hand travels, and only pulling

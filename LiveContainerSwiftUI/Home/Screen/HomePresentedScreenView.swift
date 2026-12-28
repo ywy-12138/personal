@@ -148,7 +148,7 @@ struct HomePresentedScreenView: View {
             cardSession?.screenDidAppear()
         }
         .onDisappear {
-            HomeNativeZoomMirror.tearDownActive()
+            HomeNativeZoomMirror.tearDownActive(label: diagnosticLabel)
             if countedForDock {
                 countedForDock = false
                 MultitaskDockManager.shared.presentedScreenCount =

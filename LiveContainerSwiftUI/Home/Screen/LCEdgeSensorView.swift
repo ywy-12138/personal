@@ -3,10 +3,7 @@
 //  LiveContainerSwiftUI
 //
 
-import SwiftUI
 import UIKit
-import ObjectiveC
-import Darwin
 
 /// A narrow sensor strip sitting *inside* a guest window's container, above
 /// the guest scene — the one spot proven to receive touches over a remote

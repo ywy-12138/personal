@@ -1528,16 +1528,22 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// The settled card's left margin where an older card
     /// stands settled — the tuning's `switcherLeftMargin`
     /// slider, named 42 points on a 402-point phone and scaled
-    /// by the card's own width, clamped inside the room the
+    /// by the screen's width, clamped inside the room the
     /// card leaves so no screen or slider stands it off either
     /// edge. This is also every card's base frame x
     /// (`positionCards`): the frame never travels, the anchor
     /// does, in the transform beside the stack offset.
     var settledLeftMargin: CGFloat {
         guard let metrics else { return 0 }
-        let cardWidth = metrics.pictureSize.width
-        let room = max(view.bounds.width - cardWidth, 0)
-        return min(max(tuning.switcherLeftMargin * cardWidth / 281, 0), room)
+        let room = max(view.bounds.width - metrics.pictureSize.width, 0)
+        // Scaled by the screen against the 402-point phone the
+        // slider is named on, not by the card's width: through
+        // the card, the card-width slider quietly moved this
+        // margin too, and the two sliders could not be set
+        // apart. At the defaults the two scalings agree to a
+        // fraction of a point (42 either way on a 402 phone).
+        return min(max(tuning.switcherLeftMargin
+                       * view.bounds.width / 402, 0), room)
     }
 
     /// How far right of its base frame the whole stack stands

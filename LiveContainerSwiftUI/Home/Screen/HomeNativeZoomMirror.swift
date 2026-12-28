@@ -204,7 +204,14 @@ final class HomeNativeZoomMirror {
     /// Home Screen and keep driving the old pinch-dismiss interaction.
     static weak var active: HomeNativeZoomMirror?
 
-    static func tearDownActive() {
+    /// Only the disappearing screen's own mirror: `active` is
+    /// whichever built-in screen installed last, and a stale
+    /// screen's disappear (a kept hierarchy leaving after the
+    /// next screen already stood) tore that screen's driver
+    /// off the window whole -- its edges dead until some later
+    /// install happened to remake them.
+    static func tearDownActive(label: String? = nil) {
+        if let label, active?.diagnosticLabel != label { return }
         active?.remove()
     }
     weak var presentedController: UIViewController?
@@ -544,7 +551,7 @@ final class HomeNativeZoomMirror {
 
     func attempt(in window: UIWindow) {
         guard !isInstalledFlag else { return }
-        if !strips.isEmpty, driver?.isTrackingTouch == true {
+        if driver?.isTrackingTouch == true {
             // Never join the system's targets to a driver a finger is
             // already on: the interaction's first sight of this gesture
             // would be a mid-swipe changed with no began behind it, its
@@ -555,6 +562,13 @@ final class HomeNativeZoomMirror {
             // unaffected: it runs inside `touchesBegan` before the touch
             // is tracked. The touch's own end asks again (see
             // `retryDeferredAttemptIfNeeded`), not a timer.
+            // Guest and built-in alike: this guard stood for the
+            // guest alone, so a built-in cover whose scan landed
+            // late (settled, the transition's completion, a
+            // re-install) joined its targets mid-swipe and the
+            // system anchored that swipe on geometry no began
+            // had named -- the picture flying on a repeat swipe
+            // that the first, targets long installed, never did.
             attemptDeferredUntilTouchEnds = true
             return
         }

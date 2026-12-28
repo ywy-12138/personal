@@ -13,8 +13,8 @@
 //  install state the single-install flow used.
 //
 
+import Foundation
 import Observation
-import SwiftUI
 
 /// One source app's download → wait → install lifecycle.
 @MainActor

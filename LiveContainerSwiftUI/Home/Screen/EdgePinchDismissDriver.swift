@@ -136,6 +136,14 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// ghost layer.
     weak var systemPinch: UIGestureRecognizer?
     var trackedTouch: UITouch?
+    /// Which claimed touch this driver is on, advanced at every
+    /// claim and every new presentation. Async doors (the dwell
+    /// timer, the reset fallback) capture it where they arm and
+    /// answer only for that same touch: a boolean alone cannot
+    /// tell the pause this finger armed from one a later finger
+    /// armed after it, and a stale door committing over a fresh
+    /// swipe is the picture flying to a place no hand held.
+    var touchGeneration = 0
     /// A finger is on this driver right now, swipe begun or not. The
     /// mirror must never add the system's pinch targets in this state
     /// (see `attempt`).
@@ -428,12 +436,18 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         pinchTargetsInstalled = false
         systemPinch = nil
         coordinateView = nil
-        if state == .began || state == .changed { state = .cancelled }
+        // The outcome flags settle before the state is touched:
+        // `hasBegun` standing means the owner has not been told
+        // an outcome yet (see `reset`), and this presentation's
+        // owner is told by the borrowing itself, never by a
+        // spring-back reported into the next one.
+        touchGeneration += 1
         hasBegun = false
+        holdArmed = false
+        if state == .began || state == .changed { state = .cancelled }
         springBackInFlight = false
         intentReported = false
         holdConsumed = false
-        holdArmed = false
         holdEligibleThisTouch = false
         pauseTakenBackThisTouch = false
         armedScale = 1
@@ -514,14 +528,14 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// back inside the disarming line, and carrying on across
     /// plainly — a flick or a long haul past where the pause
     /// armed, let go still meaning home (see
-    /// `holdTakenBackBySwipe`). Either way the swipe is simply
+    /// `holdReleaseReading`). Either way the swipe is simply
     /// the accepted one again. (The cards rising at the pause
     /// itself, picture growing and stack spreading under a
     /// finger still down, is what the device refused.)
     var holdArmed = false
     /// This hand armed the pause and then plainly took it
     /// back (pulled to the rim, or carried on past it meaning
-    /// home -- `holdTakenBackBySwipe`): the one release the
+    /// home -- `holdReleaseReading`): the one release the
     /// distance commit below must not re-read as the cards.
     /// A hand that never paused, or let go still armed, is
     /// judged by distance alone. Reset where the touch lands.
@@ -602,7 +616,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             return
         }
         guard let window else { return }
-        zoomTuning = HomeZoomAnimationSettings.tuning
         guard isTrackingEnabled else {
             // The entrance is still running. The strip has claimed the
             // touch, so nothing else gets it either; it simply does not
@@ -662,14 +675,19 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 return
             }
         }
-        latestPoint = point
-        reportedPoint = point
-        hasLocation = true
+        // Nothing of this touch is written into the driver yet:
+        // the claim below decides first. This recognizer stands
+        // on the window and is offered every touch on it -- a
+        // scroll starting mid-screen, a row tap inside a pushed
+        // page's left rim -- and writing the point, the reported
+        // centroid or the tuning here, before the claim refused
+        // it, rewrote the geometry a spring-back or a close
+        // still flying from the last swipe was reading through
+        // `location(in:)`: repeat swipes and taps between them
+        // sent the picture to wherever the unclaimed finger
+        // landed. Only a claimed touch initializes the driver.
         startOverSectionIndex = false
         indexHitView = nil
-        indexDiagMaxInboard = 0
-        indexDiagDyAtMax = 0
-        indexDiagMoves = 0
         if claimsOnlyStrips {
             // A sensor strip claimed it: its hit test already arbitrated
             // this touch (left unless the guest is confirmed able to go
@@ -742,6 +760,20 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 return
             }
         }
+        // Claimed: this touch initializes the driver whole, and
+        // only now -- tuning read where it lands, geometry its
+        // own, the pause's marks the last touch's no longer.
+        zoomTuning = HomeZoomAnimationSettings.tuning
+        latestPoint = point
+        reportedPoint = point
+        hasLocation = true
+        indexDiagMaxInboard = 0
+        indexDiagDyAtMax = 0
+        indexDiagMoves = 0
+        touchGeneration += 1
+        armedScale = 1
+        armedTravel = 0
+        armedEdge = nil
         // One line per claimed edge swipe, so a device log says which edge
         // the driver actually took, whether the window driver was offered
         // the strip's touch at all, and whether the system's targets are
@@ -1002,10 +1034,19 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // breath, which landed whole in one frame.
                 HomeWallpaperLayer.warmDesktopBlur()
             }
-            LCNavLog("[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f",
+            LCNavLog("[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f gen=%d",
                   edge == .left ? "left" : "right",
                   pinchTargetsInstalled ? "installed" : "MISSING",
-                  state.rawValue, currentScale)
+                  state.rawValue, currentScale, touchGeneration)
+            // A new swipe invalidates the last one's held
+            // geometry at its first frame, in the owner too: the
+            // rect noted under a previous pause stood until some
+            // later pause or distance commit overwrote it, and a
+            // commit that notes none of its own (a cancelled or
+            // reset release) started its card from that stale
+            // corner. This swipe notes its own where it arms or
+            // commits, or the centred fallback answers honestly.
+            onHoldArmedMoved?(currentScale, nil)
             onBegan?()
             // Began carries the finger's real scale, translation and
             // velocity, guest and Settings alike. The guest used to
@@ -1125,8 +1166,17 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // under 1 it trails the finger the whole way.
         let dx = dx * zoomTuning.followRatio
         let dy = dy * zoomTuning.followRatio
+        // The shrink's own step inboard, scaled by the margin
+        // slider against its default: at the default (and above)
+        // it stands whole as it always has, under it it gives
+        // back in proportion, and at zero the parked picture
+        // really stands on the rim the slider names -- the extra
+        // used to stand whole whatever the slider said, so zero
+        // still parked some 14 points in at the smallest scale.
         let marginX = zoomTuning.margin(width: width)
             + (1 - scale) * width * 0.05
+                * min(zoomTuning.marginPoints
+                      / HomeZoomAnimationSettings.defaultMarginPoints, 1)
         let minX = marginX - anchorX * (1 - scale)
         let maxX = (width - anchorX) * (1 - scale) - marginX
         let x: CGFloat
@@ -1157,7 +1207,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         cancelDwell(reason: "finger lifted")
         // The pause was armed and the hand then carried on
         // across meaning home, judged whole in
-        // `holdTakenBackBySwipe` below: the ordinary release
+        // `holdReleaseReading` below: the ordinary release
         // owes that hand its close outright, at whatever
         // travel the pause's own gate accepted -- which is
         // inside the deep line now, so the deep/flick reading
@@ -1180,14 +1230,23 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // did the hand plainly pull back to the rim in a
             // final frame no moved event carried, or carry on
             // across past the pause meaning home (see
-            // `holdTakenBackBySwipe`) — never into the geometry:
+            // `holdReleaseReading`) — never into the geometry:
             // the cards start from the last frame the hand
             // actually held. Anything else, a still lift or a
             // slight drift either way, is the cards. A refusal
             // falls through to the ordinary release below, whole.
             if let edge = startEdge, let point = point(of: touch) {
                 let travel = edge == .left ? point.x - startPoint.x : startPoint.x - point.x
-                if travel < 10 {
+                // The rim line as `updateDwell` reads it: the
+                // edge-trigger slider's proportion, 10 at default.
+                // One reading of this release, both directions,
+                // asked once (it logs its own line).
+                let rim = zoomTuning.edgeTriggerDistance * 10 / 16
+                let reading = travel < rim ? EdgePinchDismissDriver.HoldReleaseReading.cards
+                    : holdReleaseReading(edge: edge, point: point,
+                                         timestamp: touch.timestamp,
+                                         travel: travel)
+                if travel < rim {
                     holdArmed = false
                     // The pause claimed no blur; the cover's
                     // stands, un-re-asked (see the disarm in
@@ -1195,9 +1254,17 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     HomeAppSwitcher.cancelPrewarmedWindow()
                     LCNavLog("[LCNav] %@ hold cancelled at release: back on the rim travel=%.0f",
                              diagnosticLabel, travel)
-                } else if holdTakenBackBySwipe(edge: edge, point: point,
-                                               timestamp: touch.timestamp,
-                                               travel: travel) {
+                } else if reading == .opening {
+                    // Pulled back from the pause and let go
+                    // travelling back: the ordinary release
+                    // below springs it whole (its opening lane
+                    // reads the same direction), and the
+                    // distance commit must not re-read this
+                    // hand as the cards on its way through.
+                    pauseTakenBackThisTouch = true
+                    holdArmed = false
+                    HomeAppSwitcher.cancelPrewarmedWindow()
+                } else if reading == .home {
                     pauseTakenBackThisTouch = true
                     pauseCarriedHome = true
                     // Home, through the ordinary release below,
@@ -1337,17 +1404,62 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // falls through to that same close, so a refusal
                 // costs the hand nothing.
                 let switcherDoor = holdEnabled
-                let homeShare = min(max(zoomTuning.deepCloseShare + 0.20, 0.50), 0.62)
+                // The haul line rides the deep-pull slider whole,
+                // a fifth of the width past it, with no clamp: the
+                // clamp this stood under (0.50...0.62) left the
+                // slider dead below 30% and above 42%, so most of
+                // its travel changed nothing a hand could feel.
+                // At the 30% default the line is the accepted
+                // half-width haul exactly.
+                let homeShare = zoomTuning.deepCloseShare + 0.20
                 let hauledHome = travel >= width * homeShare
+                // The carried line is the dwell's crawl speed,
+                // scaled by the flick-speed slider against its
+                // default: how fast a hand must still be moving
+                // to mean home is the flick slider's question,
+                // and it used to bypass it whole -- a deep pull
+                // moving at a third of a width a second went
+                // home however hard the slider asked a flick to
+                // be. The old 0.18...0.30 clamp also left the
+                // pause slider dead outside about 0.12...0.22s.
+                // At both defaults this is the accepted 0.30
+                // line; only the far corners (shortest pause,
+                // hardest flick together) meet the wide bounds.
                 let dwellCrawl = 16 / (CGFloat(zoomTuning.holdDuration) * width)
-                let carriedLine = max(0.18, min(0.30, dwellCrawl * 0.9))
+                let carriedLine = min(max(dwellCrawl * 0.9
+                    * zoomTuning.flickVelocity
+                    / HomeZoomAnimationSettings.defaultFlickVelocity,
+                    0.05), 1.20)
                 let carriedHome = deep
                     && decisionVelocity(currentVelocity) <= -carriedLine
-                let goesHome = pauseCarriedHome
-                    || (!switcherDoor && (deep || flick))
-                    || (switcherDoor && (flick || hauledHome || carriedHome))
+                // The lanes read direction whole, monotonically.
+                // Between the flick line and the deep line stood
+                // a dead band: a swipe thrown plainly across
+                // (well in, still travelling at a throw's speed)
+                // but short of deep and short of the tuning's
+                // hard flick velocity sprang back, while a
+                // slower hand further in went home -- home was
+                // the hard thing to reach exactly for the
+                // ordinary thrown swipe. A throw is home at any
+                // travel past a plain swipe's.
+                let thrownHome = travel >= width * 0.18
+                    && decisionVelocity(currentVelocity) <= -0.80
+                // And the mirror reading: let go while plainly
+                // travelling back toward the rim is the hand
+                // taking the swipe back, at whatever travel it
+                // had reached -- deep included. Distance alone
+                // read that release as the cards (or a haul
+                // home), so pulling back in and letting go
+                // could not spring the picture back. The line
+                // sits just past the dwell's own stopped
+                // reading, symmetric with `carriedLine`.
+                let openingAtRelease = !pauseCarriedHome
+                    && decisionVelocity(currentVelocity) >= 0.35
+                let goesHome = !openingAtRelease && (pauseCarriedHome
+                    || (!switcherDoor && (deep || flick || thrownHome))
+                    || (switcherDoor && (flick || thrownHome || hauledHome || carriedHome)))
                 var switcherRefused = false
-                if switcherDoor, deep, !goesHome, !pauseTakenBackThisTouch {
+                if switcherDoor, deep, !goesHome, !openingAtRelease, !pauseTakenBackThisTouch {
                     armedScale = currentScale
                     armedEdge = edge
                     onHoldArmedMoved?(currentScale, heldRect())
@@ -1362,9 +1474,12 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     switcherRefused = true
                     LC37ALog.log("distance commit refused label=\(diagnosticLabel); ordinary close runs")
                 }
-                let committed = goesHome || switcherRefused
+                let committed = goesHome || (switcherRefused && !openingAtRelease)
                 if switcherDoor, committed, !pauseCarriedHome {
-                    LC37ALog.log("home lane label=\(diagnosticLabel) travel=\(Int(travel)) v=\(currentVelocity) lane=\(flick && !deep ? "flick" : hauledHome ? "haul" : carriedHome ? "carried" : "refused-cards")")
+                    LC37ALog.log("home lane label=\(diagnosticLabel) travel=\(Int(travel)) v=\(currentVelocity) lane=\(flick && !deep ? "flick" : thrownHome && !deep ? "thrown" : hauledHome ? "haul" : carriedHome ? "carried" : "refused-cards") gen=\(touchGeneration)")
+                }
+                if openingAtRelease, deep || hauledHome {
+                    LC37ALog.log("opening release label=\(diagnosticLabel) travel=\(Int(travel)) v=\(currentVelocity); pulled back at the lift, spring-back gen=\(touchGeneration)")
                 }
                 if committed {
                     outcome = flick && !deep ? .flickClose : .deepClose
@@ -1413,15 +1528,25 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 CATransaction.flush()
                 currentVelocity = 0
                 currentTranslationVelocity = .zero
+                // Settled before the dispatch, as every terminal
+                // door below: `hasBegun` standing is the one
+                // record that the owner is still owed an outcome
+                // (see `reset`), and this door owes none -- the
+                // owner took the close whole.
+                hasBegun = false
                 if state == .possible || state == .began || state == .changed {
                     state = .cancelled
                 }
-                hasBegun = false
                 diagFlush("cross-page")
                 clearTracking()
                 releaseSystemPinchIfNeeded()
                 return
             }
+            // The owner is told below, after the dispatch, with
+            // this outcome; `hasBegun` settles first so a reset
+            // arriving inside the dispatch cannot also report a
+            // spring-back for a gesture already answered.
+            hasBegun = false
             if outcome == .springBack {
                 // A cancellation at rest, exactly as an accepted
                 // pause hands the system: an `ended` carrying the
@@ -1469,7 +1594,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 }
                 state = .ended
             }
-            hasBegun = false
             onEnded?(outcome, releaseVelocity)
         } else {
             // A tap, or a hold that never swiped: whatever the
@@ -1484,7 +1608,17 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        if claimsOnlyStrips, let trackedTouch, !touches.contains(trackedTouch) { return }
+        // The tracked finger's cancellation only, guest and
+        // built-in alike -- the identity `touchesEnded` has
+        // always asked. A built-in driver stands on the window
+        // and is offered every cancellation on it (a scroll
+        // view taking its touches back, a second finger the
+        // system drops): answering one of those cancelled the
+        // swipe under the finger still driving it, cleared its
+        // tracking, and left that finger's moves and lift
+        // unheard -- the edge dead mid-drag, the picture
+        // springing under a hand still holding it.
+        guard let trackedTouch, touches.contains(trackedTouch) else { return }
         cancelDwell(reason: "touch cancelled")
         // A cancelled touch is a lifted one for an armed pause:
         // the system taking the finger (its own interaction
@@ -1520,10 +1654,10 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // As the spring-back release: no placement
             // follow chasing the root back mid-spring.
             HomeWallpaperLayer.cancelDesktopBlurPlacementFollow()
+            hasBegun = false
             if state == .possible || state == .began || state == .changed {
                 state = .cancelled
             }
-            hasBegun = false
             onEnded?(.springBack, 0)
         } else if trackedTouch != nil {
             // Cancelled before ever beginning, over the letters:
@@ -1540,6 +1674,28 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     override func reset() {
         super.reset()
         cancelDwell()
+        // Who still owes the owner an outcome, read before
+        // anything below clears it. Every ordinary door --
+        // ended, cancelled, the cards, cross-page, a new
+        // presentation -- settles `hasBegun` before it
+        // dispatches its terminal state, so a reset that finds
+        // it standing is a gesture no release ever answered:
+        // arbitration took the recognizer, or it was removed
+        // from its window, under a finger whose lift this
+        // driver will now never hear (`touchesEnded` asks for
+        // the tracked touch, and the tracking is cleared
+        // below). Left unreported, the owner stood armed over
+        // it -- guest paused, controls aside, interaction
+        // unsettled -- until a later swipe's intent settled it
+        // as stale: the edge that stopped answering after a
+        // few swipes. The reset that kills the gesture settles
+        // it, here, as the spring-back it is. An armed pause
+        // is the fallback's below, and a consumed hold is the
+        // switcher's; neither is reported twice.
+        let orphanedBegun = hasBegun && !holdArmed && !holdConsumed
+        let orphanedIntent = !hasBegun && intentReported
+            && trackedTouch != nil && !holdConsumed
+        let generation = touchGeneration
         // An armed pause stands through the reset, and is
         // committed a runloop later if no ended/cancelled ever
         // came for it: reset is UIKit tidying a terminal
@@ -1551,7 +1707,11 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // owner, whom no release ever told.
         if holdArmed {
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.holdArmed else { return }
+                // This touch's pause only: a new claimed touch
+                // in between advanced the generation and owns
+                // the driver now, whatever its own flags say.
+                guard let self, self.holdArmed,
+                      self.touchGeneration == generation else { return }
                 if !self.commitHoldOnRelease(source: "reset-fallback") {
                     self.onEnded?(.springBack, 0)
                 }
@@ -1588,6 +1748,17 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // left in this reset. The next touch re-names it
         // where it lands.
         releaseSystemPinchIfNeeded()
+        // Last, with the driver already whole for whatever the
+        // owner does next: the orphan's outcome, exactly once.
+        if orphanedBegun {
+            LCNavLog("[LCNav] %@ reset settled an unreported gesture gen=%d; spring-back reported",
+                     diagnosticLabel, generation)
+            onEnded?(.springBack, 0)
+        } else if orphanedIntent {
+            LCNavLog("[LCNav] %@ reset settled an unreported intent gen=%d; touch abandoned",
+                     diagnosticLabel, generation)
+            onTouchAbandoned?()
+        }
     }
 
     override var scale: CGFloat {

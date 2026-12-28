@@ -7,8 +7,11 @@ import SwiftUI
 
 /// What a widget shows, at its size, in Customize's style as the icons
 /// take it -- Default in colour, Dark on its dark ground, Clear ghosted
-/// over clear glass, Tinted in the one tint over tinted glass -- with
-/// its corners rounded as iOS rounds widgets. A stack's widgets sit one
+/// and Tinted in the one tint, those two straight on the wallpaper --
+/// with its corners rounded as iOS rounds widgets, and no glass
+/// background or glass edge around it in any of the four styles: the
+/// rounded clip is the widget's whole outline, so nothing refracts,
+/// crops or swells the content at its edges. A stack's widgets sit one
 /// above the next and swipe up and down, a page at a time, with dots at
 /// the side while they move, as iOS's Smart Stack does.
 struct HomeWidgetView: View {
@@ -22,9 +25,6 @@ struct HomeWidgetView: View {
     /// iPadOS draws a widget laid out at an iPhone's size, made smaller to
     /// fit its smaller places. 1 on iPhone.
     var contentScale = 1.0
-    /// Whether it draws the system glass edge along its outline, which a
-    /// view drawing the widget at another size draws itself.
-    var showsGlassEdge = true
     /// Whether the widget is in sight. One that isn't -- on a neighbouring
     /// page, or under a screen over the Home Screen -- keeps the picture it
     /// last drew instead of ticking (see `HomeWidgetTimelineSchedule`).
@@ -46,19 +46,14 @@ struct HomeWidgetView: View {
         }
         .frame(width: laidOut.width, height: laidOut.height)
         // The content is laid out at exactly this size and clipped to
-        // it before any glass or scaling touches it, so nothing in a
+        // it before any scaling touches it, so nothing in a
         // widget -- a dial, a line of text -- can draw past the tile
         // and be cropped by the tile's own clip further out.
         .clipShape(.rect(cornerRadius: cornerRadius / contentScale, style: .continuous))
-        .homeWidgetStyleTreatment(cornerRadius: cornerRadius / contentScale)
+        .homeWidgetStyleTreatment()
         .scaleEffect(contentScale)
         .frame(width: size.width, height: size.height)
         .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
-        .overlay {
-            if showsGlassEdge {
-                HomeWidgetGlassEdge(cornerRadius: cornerRadius)
-            }
-        }
         // The Home Screen's window stays dark for the status bar; a
         // widget draws in the scheme Customize's style resolved to --
         // Default light and Dark dark even against the phone's mode on

@@ -22,13 +22,16 @@ struct NCDownloadLiveActivity: Widget {
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
+                // Inset well past the island's curved glass corners:
+                // at 4pt the leading/trailing content sat under the
+                // corner curve and read as cropped.
                 DynamicIslandExpandedRegion(.leading) {
                     NCDownloadAppIcon(context: context, size: 28)
-                        .padding(.leading, 4)
+                        .padding(.leading, 12)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     NCDownloadProgressRing(state: context.state, size: 28)
-                        .padding(.trailing, 4)
+                        .padding(.trailing, 12)
                 }
                 DynamicIslandExpandedRegion(.center) {
                     Text(context.attributes.appName)
@@ -39,16 +42,23 @@ struct NCDownloadLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 4) {
                         NCDownloadProgressBar(state: context.state)
-                        HStack {
+                        HStack(spacing: 8) {
                             Text(context.state.phaseText)
-                            Spacer()
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
                             Text(context.state.bytesText)
                                 .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.75))
                     }
-                    .padding(.horizontal, 4)
+                    // The bottom row spans the island's full width,
+                    // so its ends need the same corner inset as the
+                    // leading/trailing regions or the phase text and
+                    // the MB count are clipped by the glass curve.
+                    .padding(.horizontal, 16)
                 }
             } compactLeading: {
                 NCDownloadAppIcon(context: context, size: 20)
@@ -99,8 +109,9 @@ private struct NCDownloadLockScreenView: View {
 }
 
 /// The downloading app's own icon, from the shared container file the
-/// app wrote for this activity; the phase symbol stands in until it
-/// lands (or when the source offered no icon at all).
+/// app wrote for this activity. Only a source that offered no icon at
+/// all falls back, and then to the app's initial -- never to a generic
+/// download symbol, which reads as Ncontainer's icon, not the app's.
 private struct NCDownloadAppIcon: View {
     let context: ActivityViewContext<NCDownloadActivityAttributes>
     let size: CGFloat
@@ -118,10 +129,14 @@ private struct NCDownloadAppIcon: View {
                 .frame(width: size, height: size)
                 .clipShape(RoundedRectangle(cornerRadius: size * 0.25, style: .continuous))
         } else {
-            Image(systemName: context.state.phase.symbolName)
-                .font(.system(size: size * 0.85))
-                .foregroundStyle(.white)
+            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                .fill(.white.opacity(0.2))
                 .frame(width: size, height: size)
+                .overlay {
+                    Text(String(context.attributes.appName.prefix(1)))
+                        .font(.system(size: size * 0.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
         }
     }
 }
@@ -168,19 +183,6 @@ private struct NCDownloadProgressBar: View {
 }
 
 private extension NCDownloadActivityAttributes.ContentState {
-    var percentText: String {
-        switch phase {
-        case .downloading, .waiting:
-            "\(Int((min(max(progress, 0), 1) * 100).rounded()))%"
-        case .installing:
-            "…"
-        case .done:
-            "100%"
-        case .failed, .cancelled:
-            "—"
-        }
-    }
-
     var phaseText: String {
         if isPaused, phase == .downloading {
             return "已暂停"
@@ -210,15 +212,3 @@ private extension NCDownloadActivityAttributes.ContentState {
     }
 }
 
-private extension NCDownloadActivityAttributes.ContentState.Phase {
-    var symbolName: String {
-        switch self {
-        case .downloading: return "arrow.down.circle.fill"
-        case .waiting: return "clock.fill"
-        case .installing: return "shippingbox.fill"
-        case .done: return "checkmark.circle.fill"
-        case .failed: return "exclamationmark.circle.fill"
-        case .cancelled: return "xmark.circle.fill"
-        }
-    }
-}
