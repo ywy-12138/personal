@@ -167,6 +167,7 @@ struct LCJITLessDiagnoseView : View {
     @State var certificateDataFound = false
     @State var certificatePasswordFound = false
     @State var appGroupAccessible = false
+    @State var store : NCInstalledStore = .sideStore
     @State var certTeamId : String?
     @State var expectedTeamId : String?
     @State var certLastUpdateDateStr : String? = nil
@@ -205,6 +206,23 @@ struct LCJITLessDiagnoseView : View {
                         Spacer()
                         Text(appGroupAccessible ? "lc.common.yes".loc : "lc.common.no".loc)
                             .foregroundStyle(appGroupAccessible ? .green : .red)
+                    }
+                    HStack {
+                        Text("lc.jitlessDiag.store".loc)
+                        Spacer()
+                        if store == .altStore {
+                            Text("AltStore")
+                                .foregroundStyle(.gray)
+                        } else if store == .sideStore {
+                            Text("SideStore")
+                                .foregroundStyle(.gray)
+                        } else if store == .developerCertificate {
+                            Text("lc.common.ADP".loc)
+                                .foregroundStyle(.gray)
+                        } else {
+                            Text("lc.common.unknown".loc)
+                                .foregroundStyle(.gray)
+                        }
                     }
                     NavigationLink {
                         LCEntitlementView(isLiveProcess: false)
@@ -345,6 +363,7 @@ struct LCJITLessDiagnoseView : View {
             appGroupIdColor = .red
         }
         
+        store = LCUtils.installedStore()
         appGroupAccessible = LCSharedUtils.appGroupPath() != nil
         certificateDataFound = LCUtils.certificateData() != nil
         certificatePasswordFound = LCSharedUtils.certificatePassword() != nil

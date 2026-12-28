@@ -220,8 +220,14 @@ final class NCSourceStore {
     /// past the slowest source. Decoding happens in the fetch tasks,
     /// off the main actor; only the finished copy is stored here.
     private func fetch(_ addresses: [String], timeout: TimeInterval) async {
+        // Asked again here, not only by the callers: a source
+        // switched off since its address was gathered is not
+        // fetched at all.
         let targets: [(address: String, url: URL)] = addresses.compactMap { address in
-            URL(string: address).map { (address, $0) }
+            guard entries.contains(where: { $0.address == address && $0.isEnabled }) else {
+                return nil
+            }
+            return URL(string: address).map { (address, $0) }
         }
         guard !targets.isEmpty else { return }
         for target in targets { update(target.address) { $0.isLoading = true } }
@@ -241,6 +247,14 @@ final class NCSourceStore {
             for await (address, result) in group {
                 // Removed while its fetch was out: its copy goes with it.
                 guard entries.contains(where: { $0.address == address }) else { continue }
+                // Switched off while its fetch was out: the copy
+                // that lands is not taken — a disabled source is
+                // neither shown nor refreshed — and its loading
+                // flag does not stand.
+                guard entries.contains(where: { $0.address == address && $0.isEnabled }) else {
+                    update(address) { $0.isLoading = false }
+                    continue
+                }
                 switch result {
                 case .success(let (source, data)):
                     let fetchedAt = Date()

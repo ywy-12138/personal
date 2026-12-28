@@ -25,6 +25,8 @@ extension SettingsPage {
             "lc.tabView.apps".loc
         case .advanced:
             "nc.settings.advanced".loc
+        case .addOns:
+            "nc.addOns.title".loc
         case .sourceManagement:
             "lc.settings.sourceManagement".loc
         }
@@ -35,7 +37,7 @@ extension SettingsPage {
     /// draw where the system has none. Nil for the certificate page and
     /// for an app, which
     /// show their own.
-    var rowIcon: (systemImage: String, color: Color, graphicIcon: String)? {
+    var rowIcon: (systemImage: String, color: Color, graphicIcon: String?)? {
         switch self {
         case .certificate, .attention, .app:
             nil
@@ -65,6 +67,12 @@ extension SettingsPage {
         case .advanced:
             // Developer's, where the Settings app keeps its own advanced settings.
             ("hammer.fill", .gray, "com.apple.graphic-icon.developer-tools")
+        case .addOns:
+            // No Settings-app graphic icon is asked for: a guessed
+            // type can answer with a blank image and leave the row
+            // iconless (see SettingsIcon), so the puzzle piece is
+            // drawn on its tile.
+            ("puzzlepiece.extension.fill", .purple, nil)
         case .sourceManagement:
             ("sparkles", .blue, SettingsIcon.bundledSourcesIcon)
         }

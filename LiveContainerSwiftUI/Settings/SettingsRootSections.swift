@@ -8,7 +8,8 @@ import SwiftUI
 /// The rows Settings opens on: the top is the plain NContainer brand
 /// card, and
 /// the functional pages (general, appearance, wallpaper, apps, sources,
-/// tweaks, signing and advanced) are filled in from the LiveContainer side.
+/// tweaks, signing, advanced and add-ons) are filled in from the
+/// LiveContainer side.
 /// Each row opens a page of its own. Adding an app is not a row here: it is
 /// the plus at the top right of Apps, and Sources sits under Apps in its
 /// place.
@@ -76,6 +77,16 @@ struct SettingsRootSections: View {
         Section {
             SettingsPageLink(page: .advanced) {
                 SettingsRow(page: .advanced)
+            }
+        }
+
+        // Below Advanced, its own section: the add-ons loaded into
+        // Ncontainer itself. A secondary container keeps this row —
+        // its UIAddOns is its own Documents', and the add-ons there
+        // load into it, not into the primary.
+        Section {
+            SettingsPageLink(page: .addOns) {
+                SettingsRow(page: .addOns)
             }
         }
     }

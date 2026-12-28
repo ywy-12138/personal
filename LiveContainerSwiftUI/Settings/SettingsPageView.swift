@@ -49,6 +49,9 @@ struct SettingsPageView: View {
         case .advanced:
             AdvancedSettingsView()
                 .settingsPageMargins()
+        case .addOns:
+            LCAddOnsView()
+                .settingsPageMargins()
         case .sourceManagement:
             NCSourceManagementView()
                 .settingsPageMargins()

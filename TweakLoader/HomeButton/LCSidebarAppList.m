@@ -196,7 +196,7 @@ static UIImage *LCSidebarIconAtPath(NSString *path) {
               path.lastPathComponent, pixelWidth, pixelHeight);
         return nil;
     }
-    UIImage *thumbnail = [full preparingThumbnailOfSize:
+    UIImage *thumbnail = [full imageByPreparingThumbnailOfSize:
         CGSizeMake(LCSidebarIconPointSize, LCSidebarIconPointSize)];
     if (!thumbnail) {
         NSLog(@"[LCSidebar] icon thumbnail failed: %@ (%.0fx%.0f px)",

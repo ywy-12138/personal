@@ -31,6 +31,10 @@ enum SettingsPage: Hashable {
     case apps
     /// Settings > Advanced.
     case advanced
+    /// Settings > Add-Ons, its own section below Advanced: the
+    /// UI add-ons loaded into Ncontainer itself, listed, switched,
+    /// imported and deleted there.
+    case addOns
     /// Settings > Source Management (downloads / saved packages).
     case sourceManagement
     /// An app's settings, by its Home Screen key, which search opens straight

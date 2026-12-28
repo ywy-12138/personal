@@ -36,10 +36,11 @@ enum SettingsSearch {
     /// Everything search can find.
     @MainActor
     private static func items(apps: [LCAppModel]) -> [SettingsSearchItem] {
-        var pages: [SettingsPage] = [.certificate, .general, .appearance, .wallpaper, .notifications, .multitasking, .apps, .advanced]
-        // Source management is a primary-container page.
+        var pages: [SettingsPage] = [.certificate, .general, .appearance, .wallpaper, .notifications, .multitasking, .apps, .advanced, .addOns]
+        // Source management is a primary-container page, searched
+        // before Advanced as it was before Add-Ons joined the end.
         if DataManager.shared.model.multiLCStatus != 2 {
-            pages.insert(.sourceManagement, at: pages.count - 1)
+            pages.insert(.sourceManagement, at: pages.count - 2)
         }
         var items = pages.map { page in
             SettingsSearchItem(id: "page.\(page.title)", title: page.title, location: nil, page: page)
@@ -118,6 +119,11 @@ enum SettingsSearch {
                 "lc.settings.FrameIcon",
                 "lc.settings.jitlessDiagnose",
                 "nc.settings.developer",
+            ]
+        case .addOns:
+            [
+                "nc.addOns.enable",
+                "nc.addOns.import",
             ]
         case .sourceManagement:
             [

@@ -3,12 +3,15 @@
 #import "utils.h"
 @import UIKit;
 
-/// The store that put this copy on the iPhone, for the certificate import
-/// row: SideStore and AltStore keep a signing certificate this app can take.
+/// How this copy was installed, shown as the installation method in the
+/// JIT-less diagnosis and read by the certificate import row: SideStore and
+/// AltStore keep a signing certificate this app can take, while a copy
+/// signed with a developer certificate (ADP) was put here by neither.
 typedef NS_ENUM(NSInteger, NCInstalledStore){
     NCInstalledStoreNone = -1,
     NCInstalledStoreSideStore = 0,
-    NCInstalledStoreAltStore = 1
+    NCInstalledStoreAltStore = 1,
+    NCInstalledStoreDeveloperCertificate = 2
 };
 
 int dyld_get_program_sdk_version(void);

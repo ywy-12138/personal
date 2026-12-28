@@ -9,6 +9,13 @@ import Foundation
 final class LCAddOn {
     static let folderName = "UIAddOns"
 
+    /// Where the external add-ons live: `Tweaks/UIAddOns` in this
+    /// container's own Documents, so a secondary container manages
+    /// the add-ons that load into itself.
+    static var folderURL: URL {
+        LCPath.tweakPath.appendingPathComponent(folderName, isDirectory: true)
+    }
+
     let name: String
     let title: String
     let fileURL: URL
@@ -32,9 +39,43 @@ final class LCAddOn {
         try FileManager.default.moveItem(at: fileURL, to: destination)
     }
 
+    /// Removes the add-on's file (or framework bundle) outright.
+    /// One already loaded stays loaded until Ncontainer restarts,
+    /// as with enabling and disabling.
+    func delete() throws {
+        try FileManager.default.removeItem(at: fileURL)
+    }
+
+    /// Moves a picked dylib or framework into `UIAddOns` and
+    /// returns where it landed, for the caller to patch and sign
+    /// the way the tweaks page does its imports. An add-on of the
+    /// same name already there — enabled or `.disabled` — is
+    /// replaced, so importing a newer build over the old one is
+    /// the update path and the list never holds both spellings of
+    /// one name.
+    static func importAddOn(from sourceURL: URL) throws -> URL {
+        let name = sourceURL.lastPathComponent
+        guard name.hasSuffix(".dylib") || name.hasSuffix(".framework") else {
+            throw NSError(domain: "LCAddOn", code: 0,
+                          userInfo: [NSLocalizedDescriptionKey: "nc.addOns.importUnsupported".loc])
+        }
+        let fm = FileManager.default
+        let root = folderURL
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        for existing in [name, name + LCTweakItem.disabledSuffix] {
+            let url = root.appendingPathComponent(existing)
+            if fm.fileExists(atPath: url.path) {
+                try fm.removeItem(at: url)
+            }
+        }
+        let destination = root.appendingPathComponent(name)
+        try fm.moveItem(at: sourceURL, to: destination)
+        return destination
+    }
+
     static func externalAddOns() throws -> [LCAddOn] {
         let fm = FileManager.default
-        let root = LCPath.tweakPath.appendingPathComponent(folderName, isDirectory: true)
+        let root = folderURL
         for directory in [LCPath.tweakPath, root] {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
             guard try fm.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {

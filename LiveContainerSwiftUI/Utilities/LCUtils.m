@@ -272,13 +272,16 @@
             }
         }
         // Fallback: the app group only these stores hand to what they install.
-        // A copy sideloaded by anything else keeps none of them, so the
-        // certificate row stays hidden.
+        // A copy neither store installed keeps a group of its own instead of
+        // the unknown one, which is how a developer-certificate install is
+        // told apart; the certificate row stays hidden for it either way.
         NSString *groupID = LCSharedUtils.appGroupID ?: @"";
         if ([groupID containsString:@"SideStore"]) {
             ans = NCInstalledStoreSideStore;
         } else if ([groupID containsString:@"AltStore"]) {
             ans = NCInstalledStoreAltStore;
+        } else if (![groupID containsString:@"Unknown"]) {
+            ans = NCInstalledStoreDeveloperCertificate;
         }
     });
     return ans;

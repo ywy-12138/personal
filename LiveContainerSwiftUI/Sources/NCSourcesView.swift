@@ -226,7 +226,18 @@ struct NCSourcesView: View {
     private var segment: Int {
         navigation.segment == 2 && !downloadsPageEnabled ? 0 : navigation.segment
     }
-    private var selectedSource: String? { navigation.selectedSource }
+    /// The chosen source, while it is still one that shows: a
+    /// source switched off (or removed) in Manage Sources stops
+    /// being the selection here, so the list falls back to every
+    /// enabled source instead of standing empty over a chip that
+    /// is no longer drawn. The stored choice itself is left alone,
+    /// so switching the source back on restores it.
+    private var selectedSource: String? {
+        guard let selected = navigation.selectedSource,
+              store.entries.contains(where: { $0.address == selected && $0.isEnabled })
+        else { return nil }
+        return selected
+    }
     private var query: String { navigation.query }
 
     @State private var isRefreshing = false
@@ -288,7 +299,9 @@ struct NCSourcesView: View {
                             Label("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise")
                         }
                         .tint(Color.primary)
-                        .disabled(store.entries.isEmpty)
+                        // Nothing enabled, nothing to refresh: a
+                        // switched-off source is not fetched.
+                        .disabled(enabledEntries.isEmpty)
                     }
                 }
                 // The sort menu keeps the trailing slot beside the add button,
@@ -793,15 +806,19 @@ struct NCSourcesView: View {
     // MARK: - Detail
 
     /// The app a kept route names, from the catalogue as it stands
-    /// now: the source it was opened from first (switched off or not —
-    /// the page was left open over it), then any source still carrying
-    /// the app, so a refresh or a removed mirror does not lose the page.
+    /// now: the source it was opened from first, then any other
+    /// source still carrying the app, so a refresh or a removed
+    /// mirror does not lose the page. Switched-off sources do not
+    /// show, here either: a detail left open over a source since
+    /// switched off resolves through an enabled source carrying
+    /// the app, or not at all.
     private func app(for route: NCSourcesRoute) -> AltStoreSourceApp? {
-        let opened = store.entries.first { $0.address == route.sourceAddress }
+        let opened = store.entries.first { $0.address == route.sourceAddress && $0.isEnabled }
         if let app = opened?.source?.apps.first(where: { $0.bundleIdentifier == route.bundleID }) {
             return app
         }
         return store.entries.lazy
+            .filter(\.isEnabled)
             .compactMap { $0.source?.apps.first { $0.bundleIdentifier == route.bundleID } }
             .first
     }
