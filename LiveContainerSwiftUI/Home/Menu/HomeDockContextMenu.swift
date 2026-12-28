@@ -166,7 +166,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         /// own drag would have: in edit mode, on an icon that can
         /// be moved. Outside edit mode the press is the menu's
         /// and the drag out of it, never this pan's.
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             coordinator?.canBeginEditPan ?? false
         }
 
