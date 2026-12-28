@@ -30,7 +30,10 @@ struct AppRootView: View {
             // fetch it starts are the store's own, unchanged, just begun
             // here instead of in the first frame.
             try? await Task.sleep(nanoseconds: 600_000_000)
-            guard !Task.isCancelled else {
+            // Off, the built-in add-on does not run: the monitor
+            // and the store behind it are not even created, so no
+            // catalogue is decoded and no source is fetched.
+            guard !Task.isCancelled, NCSourceStore.isBuiltInEnabled else {
                 return
             }
             NCSourceUpdateMonitor.shared.refresh()

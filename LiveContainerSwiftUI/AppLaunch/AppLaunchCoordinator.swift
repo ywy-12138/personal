@@ -53,6 +53,10 @@ final class AppLaunchCoordinator {
     var downloadJobs: [NCDownloadJob] = []
     /// Single drain task for downloaded jobs; nil when no pump is running.
     @ObservationIgnored var installPumpTask: Task<Void, Never>?
+    /// Follows the built-in App Sources switch, so switching it
+    /// off cancels the source downloads still in flight; see
+    /// `cancelSourceDownloads()`.
+    @ObservationIgnored private var sourcesSwitchObserver: NSObjectProtocol?
 
     /// A finished install waiting for its Home Screen icon to settle into its
     /// download slot. Holds the reservation blank past the queue job's removal.
@@ -111,6 +115,22 @@ final class AppLaunchCoordinator {
             app.delegate = self
         }
         Self.removeLeftoverInstallFolders()
+        // The download queue is where source downloads live, so
+        // it is the queue that follows the built-in switch: off,
+        // what is still downloading or waiting is cancelled in
+        // the same breath as the icon leaving the desktop. The
+        // notification is for every defaults change; with no
+        // source job active this costs one check of an empty
+        // list, and cancelling twice cancels nothing.
+        sourcesSwitchObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !NCSourceStore.isBuiltInEnabled else { return }
+                self.cancelSourceDownloads()
+            }
+        }
     }
 
     /// Carries out an app link, as HomeRouter hands them over.

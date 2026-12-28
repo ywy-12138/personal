@@ -155,7 +155,12 @@ final class LCNotificationManager {
     /// bundle-and-version pair is announced once, however often the
     /// sources are rechecked.
     func notifySourceUpdates(_ updates: [(bundleID: String, appName: String, version: String)]) {
-        guard isEnabled(.sourceUpdates), !updates.isEmpty else { return }
+        // The built-in add-on off means the feature does not
+        // run: nothing is posted, and nothing is marked seen
+        // either, so an update still waiting when it comes
+        // back on is announced then.
+        guard NCSourceStore.isBuiltInEnabled,
+              isEnabled(.sourceUpdates), !updates.isEmpty else { return }
         let seenKey = "LCNotify.sourceUpdatesSeen"
         var seen = Set(defaults.stringArray(forKey: seenKey) ?? [])
         var fresh: [(bundleID: String, appName: String, version: String)] = []

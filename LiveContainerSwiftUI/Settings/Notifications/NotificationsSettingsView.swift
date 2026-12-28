@@ -12,8 +12,15 @@ import UserNotifications
 /// scheduled ahead and arrive with Ncontainer killed; the rest
 /// report events as they happen and need it alive at that moment.
 /// Remote push is not on offer, for the reason the manager gives.
+/// The source-updates switch stands only while the built-in App
+/// Sources add-on is on: off, that feature does not run and
+/// there is nothing for the switch to govern, so the row goes
+/// with it and returns, its setting untouched, when the add-on
+/// comes back on.
 struct NotificationsSettingsView: View {
     private var manager: LCNotificationManager { .shared }
+
+    @AppStorage(NCSourceStore.builtInSettingKey) private var sourcesEnabled = true
 
     @State private var certificateExpiry = LCNotificationManager.shared.isEnabled(.certificateExpiry)
     @State private var installFinished = LCNotificationManager.shared.isEnabled(.installFinished)
@@ -62,10 +69,12 @@ struct NotificationsSettingsView: View {
                     .onChange(of: keepAliveStatus) { _, enabled in
                         manager.setEnabled(enabled, for: .keepAliveStatus)
                     }
-                Toggle("nc.notifications.source.toggle".loc, isOn: $sourceUpdates)
-                    .onChange(of: sourceUpdates) { _, enabled in
-                        manager.setEnabled(enabled, for: .sourceUpdates)
-                    }
+                if sourcesEnabled {
+                    Toggle("nc.notifications.source.toggle".loc, isOn: $sourceUpdates)
+                        .onChange(of: sourceUpdates) { _, enabled in
+                            manager.setEnabled(enabled, for: .sourceUpdates)
+                        }
+                }
             } footer: {
                 Text("nc.notifications.events.footer".loc)
             }

@@ -5,8 +5,6 @@
 
 import SwiftUI
 import UIKit
-import ObjectiveC
-import Darwin
 
 /// 允许边缘驱动与滚动/导航等其它识别器同时识别，避免手势途中被抢而取消回弹；
 /// 但绝不允许它和系统真正的双指捏合关闭识别器同时驱动同一个 zoom 关闭交互
@@ -124,7 +122,6 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         context.coordinator.mirror.onEdgeHoldArmedMoved = onHoldArmedMoved
         context.coordinator.mirror.onEdgeCrossPageClose = onCrossPageClose
         context.coordinator.onInstall = onInstall
-        context.coordinator.hostView = view
         return view
     }
 
@@ -134,7 +131,6 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         context.coordinator.mirror.onEdgeHoldArmedMoved = onHoldArmedMoved
         context.coordinator.mirror.onEdgeCrossPageClose = onCrossPageClose
         context.coordinator.onInstall = onInstall
-        context.coordinator.hostView = view
         view.attachIfNeeded()
         view.ensureOpaqueBacking()
     }
@@ -177,7 +173,6 @@ struct HomeNativeZoomHost: UIViewRepresentable {
 
     @MainActor
     final class Coordinator {
-        weak var hostView: HostView?
         var enabled = false
         let mirror = HomeNativeZoomMirror()
         /// Kept in step with the representable's, and handed to

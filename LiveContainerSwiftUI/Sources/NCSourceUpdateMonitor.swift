@@ -46,7 +46,24 @@ struct NCSourceUpdate: Identifiable, Hashable {
 @MainActor
 @Observable
 final class NCSourceUpdateMonitor {
-    static let shared = NCSourceUpdateMonitor()
+    private static var createdShared: NCSourceUpdateMonitor?
+
+    static var shared: NCSourceUpdateMonitor {
+        if let createdShared {
+            return createdShared
+        }
+        let monitor = NCSourceUpdateMonitor()
+        createdShared = monitor
+        return monitor
+    }
+
+    /// The monitor where it already stands, without creating it:
+    /// standing the feature down, or reading its badge, must not
+    /// bring the update check into being while the built-in App
+    /// Sources add-on is off.
+    static var sharedIfCreated: NCSourceUpdateMonitor? {
+        createdShared
+    }
 
     /// Updatable apps, in source order. Recomputed by ``refresh()``.
     private(set) var updates: [NCSourceUpdate] = []
@@ -72,6 +89,17 @@ final class NCSourceUpdateMonitor {
     @ObservationIgnored private var lastFingerprint: Int?
 
     private init() {
+        // Off, nothing is followed and nothing is checked, as
+        // official's source manager is not loaded at all while
+        // its add-on is off. The store revives this monitor when
+        // the switch comes back on.
+        if NCSourceStore.isBuiltInEnabled {
+            subscribe()
+        }
+    }
+
+    private func subscribe() {
+        guard cancellables.isEmpty else { return }
         // The installed list loads asynchronously after launch and changes on
         // every replace/removal; recompute whenever it does, so the badge is
         // right without waiting for a Sources-page visit.
@@ -83,10 +111,42 @@ final class NCSourceUpdateMonitor {
             .store(in: &cancellables)
     }
 
+    /// Stands the update check down with the built-in add-on:
+    /// the installed list is no longer followed, the updates
+    /// held -- and with them the icon's badge -- are cleared,
+    /// and the fingerprint goes, so switching back on checks
+    /// afresh rather than trusting a match made before. Nothing
+    /// is announced from here, and nothing was marked seen, so
+    /// an update still waiting when it comes back on is
+    /// announced then, as it would have been.
+    func suspend() {
+        cancellables.removeAll()
+        lastFingerprint = nil
+        if !updates.isEmpty {
+            updates = []
+        }
+    }
+
+    /// The built-in add-on came back on: follow the installed
+    /// list again and check against the catalogue the store
+    /// just reloaded.
+    func resume() {
+        guard NCSourceStore.isBuiltInEnabled else { return }
+        subscribe()
+        refresh()
+    }
+
     /// Recomputes the match between the shared source catalogue and the
     /// installed apps. Called when sources finish loading, when the Home
     /// Screen appears and after an install/replace changes the app list.
     func refresh() {
+        // Asked here, at the check itself, not only by callers:
+        // off, no match is computed and no notification is
+        // posted, whoever asked.
+        guard NCSourceStore.isBuiltInEnabled else {
+            suspend()
+            return
+        }
         let installed = DataManager.shared.model.apps
         var byBundleID: [String: LCAppModel] = [:]
         for model in installed where byBundleID[model.bundleIdentifier] == nil {

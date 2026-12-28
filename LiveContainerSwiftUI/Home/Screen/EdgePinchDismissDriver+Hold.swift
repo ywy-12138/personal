@@ -3,10 +3,7 @@
 //  LiveContainerSwiftUI
 //
 
-import SwiftUI
 import UIKit
-import ObjectiveC
-import Darwin
 
 extension EdgePinchDismissDriver {
     func cancelDwell(reason: String? = nil) {
@@ -23,7 +20,7 @@ extension EdgePinchDismissDriver {
     /// been driven. No log here, armed or re-anchored: a log line
     /// opens and closes a file, and this runs inside the gesture
     /// it would be describing.
-    func updateDwell(point: CGPoint, travel: CGFloat, width: CGFloat) {
+    func updateDwell(point: CGPoint, travel: CGFloat) {
         guard hasBegun, holdEnabled, !holdConsumed else {
             if dwellAnchor != nil { cancelDwell() }
             return
@@ -64,8 +61,7 @@ extension EdgePinchDismissDriver {
         // velocities are exactly the accepted ones; only where a
         // pause may be read moved in. 24 disarms, so a finger
         // resting near the line does not arm and disarm by
-        // trembling. `width` no longer enters into it.
-        _ = width
+        // trembling.
         // 32, was 40: Settings/Sources above all were hard to
         // pause in (their edge is the whole 34 points, a finger
         // landing deep in it had that much further to go, and
@@ -336,14 +332,12 @@ extension EdgePinchDismissDriver {
         return true
     }
 
-    /// Teardown's way out of a release completion: the cover is going
-    /// away under it, so the drive stops where it stands and nobody
-    /// is told a gesture ended — the owner tearing this down already
-    /// knows. A no-op on every ordinary path, which clears the
-    /// completion before it can be called.
+    /// Teardown's way out: the cover is going away, so any dwell
+    /// still armed for the pause is cancelled where it stands and
+    /// nobody is told a gesture ended — the owner tearing this
+    /// down already knows.
     func releaseSystemPinchIfNeeded() {
         cancelDwell()
-        releaseCompletion = nil
     }
 
     /// 尚未开始驱动系统关闭交互时悄悄放弃跟踪（例如第二根手指落下，这是

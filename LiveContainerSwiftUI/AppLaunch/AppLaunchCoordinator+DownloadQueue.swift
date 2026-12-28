@@ -119,6 +119,12 @@ extension AppLaunchCoordinator {
         iconURL: URL? = nil,
         policy requestedPolicy: AppInstallPolicy? = nil
     ) async -> Bool {
+        // The built-in App Sources add-on off means the feature
+        // does not run: no source download starts, by the queue
+        // or by the legacy path below, whoever asked. Installs
+        // that are not a source's -- a typed link, a picked IPA
+        // -- are not this entry point and are untouched.
+        guard NCSourceStore.isBuiltInEnabled else { return false }
         // A plist/itms manifest is resolved by the legacy installer; keep that
         // path untouched rather than trying to download its outer URL.
         let lower = address.lowercased()
@@ -205,6 +211,19 @@ extension AppLaunchCoordinator {
             // Signing/replacement already underway runs to its end, matching
             // the previous single-install behaviour.
             break
+        }
+    }
+
+    /// Cancels every source download still downloading or
+    /// waiting for its install turn, as the built-in App
+    /// Sources add-on switching off asks: the feature stops
+    /// where it stands. One already signing runs to its end,
+    /// as ``cancelJob(_:)`` has it -- unpacking and replacing
+    /// are not the download, and stopping there would leave
+    /// the app half-replaced.
+    func cancelSourceDownloads() {
+        for bundleID in downloadJobs.filter(\.isActive).map(\.bundleID) {
+            cancelJob(bundleID)
         }
     }
 
@@ -332,6 +351,12 @@ extension AppLaunchCoordinator {
                 // Share the single install critical section with file imports
                 // and other entry points.
                 await self.waitForInstallTurn()
+                // Switched off while this download waited its
+                // turn, and the cancellation somehow not landed:
+                // it does not install from a feature that is off.
+                if !NCSourceStore.isBuiltInEnabled, job.phase == .waiting {
+                    job.phase = .cancelled
+                }
                 if job.phase == .cancelled {
                     job.cleanupFiles()
                     self.downloadJobs.removeAll { $0.id == job.id }

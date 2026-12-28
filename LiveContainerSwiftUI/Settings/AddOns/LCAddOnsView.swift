@@ -7,9 +7,15 @@
 //  settings dress, in official's own order -- the master switch,
 //  the built-in add-ons, then the external ones. The one built-in
 //  add-on is App Sources itself, under its own switch: off, its
-//  icon leaves the Home Screen and the dock at once, and on again
-//  it returns where it stood (HomeScreenModel follows the same
-//  key). Each source's own switch is not here: managing sources
+//  icon leaves the Home Screen and the dock at once and the
+//  feature itself stops -- no source refresh, no update check,
+//  no source download, no source-update notification, and its
+//  switch in Settings > Notifications goes with it -- as
+//  official's source manager, a separate add-on, is simply not
+//  loaded while off; on again, the icon returns where it stood
+//  and the feature resumes (HomeScreenModel and the source
+//  store follow the same key). Each source's own switch is not
+//  here: managing sources
 //  belongs to the Sources page, whose + opens Manage Sources, as
 //  it always has. The external add-ons are the ones already
 //  synced underneath (LCAddOn): a dylib or framework in
@@ -38,8 +44,10 @@ struct LCAddOnsView: View {
     @AppStorage("LCAddOnsEnabled") private var enabled = true
 
     /// The built-in App Sources add-on's switch, the same key the
-    /// Home Screen follows: off, the Sources icon is gone from the
-    /// desktop and the dock in the same breath, with no restart.
+    /// Home Screen and the source feature itself follow: off, the
+    /// Sources icon is gone from the desktop and the dock in the
+    /// same breath and nothing source-shaped runs, with no
+    /// restart either way.
     @AppStorage(NCSourceStore.builtInSettingKey) private var sourcesEnabled = true
     // Sources belong to the primary container, as the Settings
     // root's source row is gated the same way: a secondary

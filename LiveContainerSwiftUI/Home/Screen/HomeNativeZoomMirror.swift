@@ -3,10 +3,7 @@
 //  LiveContainerSwiftUI
 //
 
-import SwiftUI
 import UIKit
-import ObjectiveC
-import Darwin
 
 /// 左右边缘滑动返回，驱动的是系统 zoom 全屏呈现自带的“捏合关闭”交互
 /// （`_UITransformGestureRecognizer` / `_UIPinchDismissSubInteraction.handlePinch:`）。
@@ -18,7 +15,6 @@ final class HomeNativeZoomMirror {
     weak var installedWindow: UIWindow?
     /// The one driver, on the window, guest and Settings alike.
     var driver: EdgePinchDismissDriver?
-    weak var nativePinch: UIGestureRecognizer?
     var strips: [LCEdgeSensorView] = []
     /// A close gesture has begun: whoever put a live view above the presented
     /// picture must step it aside now, or the system's scaling would be
@@ -516,13 +512,10 @@ final class HomeNativeZoomMirror {
             bindZoomEdgePans()
         }
         // The new base's driver wiring, guest and Settings alike: the
-        // presented view's coordinate space for translation, the system
-        // pinch the delegate must never run alongside, and its targets
-        // for the one last changed update on release.
+        // presented view's coordinate space for translation, and the
+        // system pinch the delegate must never run alongside.
         driver?.coordinateView = presentedController?.view ?? window
         driver?.systemPinch = source
-        driver?.systemTargets = pairs.map { (target: $0.target, action: $0.action) }
-        nativePinch = source
         LCNavLog("[LCNav] system pinch dismissal installed on window driver (%@), guest=%@",
               NSStringFromClass(type(of: source)), strips.isEmpty ? "no" : "yes")
         installedWindow = window
@@ -548,7 +541,6 @@ final class HomeNativeZoomMirror {
         // the window's own views and only a teardown takes them.
         driver?.releaseSystemPinchIfNeeded()
         if let driver { (driver.view ?? installedWindow)?.removeGestureRecognizer(driver) }
-        nativePinch = nil
         driver = nil
         if detachingStrips {
             for strip in strips { strip.removeFromSuperview() }

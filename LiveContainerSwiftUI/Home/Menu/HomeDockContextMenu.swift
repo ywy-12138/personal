@@ -91,9 +91,11 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         let drag = UIDragInteraction(delegate: context.coordinator)
         view.addInteraction(drag)
         view.dragInteraction = drag
+        // No delegate: the gate is UIView's own
+        // gestureRecognizerShouldBegin below, which UIKit asks
+        // the view under the touches about every recognizer.
         let pan = UIPanGestureRecognizer(
             target: view, action: #selector(AnchorView.editPanChanged(_:)))
-        pan.delegate = view
         view.editPanGesture = pan
         view.addGestureRecognizer(pan)
         return view
@@ -115,7 +117,6 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         view.layer.cornerRadius = metrics.iconCornerRadius
         view.layer.cornerCurve = .continuous
         view.layer.masksToBounds = true
-        view.clipsToBounds = true
     }
 
     /// The clear view filling the dock slot, over the icon it
@@ -124,7 +125,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
     /// mode's drag is its pan, each forwarded to the coordinator.
     /// The button under it draws the icon and keeps its
     /// accessibility; no press reaches it past this view.
-    final class AnchorView: UIView, UIGestureRecognizerDelegate {
+    final class AnchorView: UIView {
         weak var coordinator: Coordinator?
         weak var dragInteraction: UIDragInteraction?
         /// Edit mode's pick-up pan, the one recognizer this view
@@ -138,9 +139,8 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         private var editDragForwarded = false
 
         func setHighlighted(_ highlighted: Bool) {
-            // HomeDockIconButtonStyle's darkening, by the same
-            // amount, drawn over the icon and cut to its corners
-            // by this view's own clipping.
+            // The pressed darkening, drawn over the icon and
+            // cut to its corners by this view's own clipping.
             backgroundColor = highlighted ? UIColor.black.withAlphaComponent(0.3) : .clear
         }
 
@@ -458,6 +458,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             guard model?.dockMenuLiftedItem == item,
                   model?.dockMenuLiftedIsRecent == isRecent else { return }
             model?.dockMenuLiftedItem = nil
+            model?.dockMenuLiftedIsRecent = false
         }
 
         /// The icon as the system lifts it: a snapshot of the slot
@@ -741,12 +742,3 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
     }
 }
 
-/// A dock icon's button style: HomeIconButtonStyle's darkening, by
-/// the same amount, which the anchor view over the button draws
-/// for a press it takes. The menu itself is HomeDockMenuAnchor's.
-struct HomeDockIconButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .brightness(configuration.isPressed ? -0.3 : 0)
-    }
-}

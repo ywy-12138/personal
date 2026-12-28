@@ -417,8 +417,8 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// by bumping the count.
 @property(nonatomic) NSUInteger lightsTimerGeneration;
 /// When the controls last expanded or shrank, so the several
-/// paths a single touch can take (host hit test, guest touch
-/// notification) do not undo the transition it just caused.
+/// paths a single touch can take do not undo the transition it
+/// just caused.
 @property(nonatomic) NSTimeInterval lastLightsTransitionTime;
 /// Restored declarations the fixed14 merge dropped (the #246
 /// errors were the first three the compiler reached): every
@@ -433,8 +433,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) BOOL zoomFinishPending;
 @property(nonatomic) UIGestureRecognizer *topStripGesture;
 @property(nonatomic) NSInteger dragOriginSlot;
-@property(nonatomic) int guestTouchNotifyToken;
-@property(nonatomic) BOOL isListeningForGuestTouches;
 @property(nonatomic) BOOL lightsMenuUp;
 @property(nonatomic) UILongPressGestureRecognizer *lightsMenuLongPress;
 @property(nonatomic) LCLightsMenuButton *lightsMenuButton;
@@ -564,8 +562,10 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// change and not on every hit test.
 @property(nonatomic) uint64_t lastGuestNavState;
 @property(nonatomic) BOOL hasLastGuestNavState;
-/// The interface orientation the guest last asked for through its
-/// scene settings diff (a video player going landscape, then back
+/// The interface orientation the guest last asked for, published
+/// on its Darwin channel with the scene settings diff as the
+/// fallback for a guest whose hooks never publish (a video
+/// player going landscape, then back
 /// to portrait), and whether this window is the one that turned
 /// the host landscape for it. Portrait lock stops the host
 /// rotating on its own, so a full-screen guest's landscape ask

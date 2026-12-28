@@ -24,13 +24,21 @@ final class NCSourceStore {
     /// The defaults key of the built-in add-on switch for App Sources
     /// itself, as Settings > Add-Ons > Built-In Add-Ons flips it: on
     /// until it's turned off, when the Sources icon leaves the Home
-    /// Screen and the dock at once. This is the whole catalogue's
+    /// Screen and the dock at once and the feature itself stops, the
+    /// way official LiveContainer's source manager -- a separate
+    /// add-on -- simply is not loaded while it is off: no source is
+    /// fetched or refreshed, no update is checked for, no source
+    /// download starts and no source-update notification is posted,
+    /// until it is turned back on. This is the whole catalogue's
     /// switch, apart from each source's own switch in Manage Sources
     /// (the Sources page's +), which only takes that source out of
     /// the catalogue. The Home Screen reads the same key through
     /// `@AppStorage`, so flipping it refreshes the desktop in the
     /// same breath; the standard defaults are where `@AppStorage`
-    /// and the add-ons master switch already live.
+    /// and the add-ons master switch already live. This store, the
+    /// update monitor, the download queue and the notification
+    /// manager each follow the same key at their own boundary, so
+    /// no caller has to remember to ask.
     static let builtInSettingKey = "NCSourcesAddOnEnabled"
 
     /// Whether the built-in App Sources add-on is on.
@@ -82,20 +90,88 @@ final class NCSourceStore {
     private var autoAttemptedAt: [String: Date] = [:]
     private var isAutoRefreshing = false
     private var foregroundObserver: NSObjectProtocol?
+    private var defaultsObserver: NSObjectProtocol?
+    /// The built-in switch as this store last acted on it, so a
+    /// defaults change that is not the switch flipping -- the
+    /// notification is for every change -- does nothing.
+    private var builtInEnabled = NCSourceStore.isBuiltInEnabled
 
     init() {
-        loadStored()
-        // The store is first touched at launch (the root view recomputes
-        // the update badge from it), so this is the launch check; the
-        // observer is the same check on every return to the foreground.
-        // Both only look at dates already in memory when nothing is stale.
-        foregroundObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.didBecomeActiveNotification,
-            object: nil, queue: .main
+        // The switch itself is followed even while off, so turning
+        // it back on revives the feature in the same run, with no
+        // restart: that one observer is the whole of what stands
+        // while the add-on is off, as the add-on manager stands
+        // over a disabled add-on in official LiveContainer.
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in await self?.refreshIfStale() }
+            Task { @MainActor in self?.builtInSwitchChanged() }
+        }
+        if builtInEnabled {
+            activate()
+        }
+        // Off, the catalogue is not even decoded: entries stay
+        // empty, nothing is fetched and no foreground check is
+        // registered, until the switch comes back on.
+    }
+
+    /// The switch flipped, one way or the other.
+    private func builtInSwitchChanged() {
+        let enabled = Self.isBuiltInEnabled
+        guard enabled != builtInEnabled else { return }
+        builtInEnabled = enabled
+        if enabled {
+            activate()
+            // The monitor, where it already stands, checks again
+            // against the catalogue just loaded; where it was
+            // never created, the returning icon and the root view
+            // create it as they always have.
+            NCSourceUpdateMonitor.sharedIfCreated?.resume()
+        } else {
+            deactivate()
+        }
+    }
+
+    /// Loads the catalogue and starts the staleness checks: at
+    /// launch where the store is first touched (the root view
+    /// recomputes the update badge from it), and again whenever
+    /// the built-in switch comes back on.
+    private func activate() {
+        loadStored()
+        // The launch check, and the same check on every return to
+        // the foreground. Both only look at dates already in
+        // memory when nothing is stale.
+        if foregroundObserver == nil {
+            foregroundObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in await self?.refreshIfStale() }
+            }
         }
         Task { await refreshIfStale() }
+    }
+
+    /// Stops the feature where it stands: no foreground check, no
+    /// catalogue held, and the update monitor stood down with its
+    /// badge cleared, so nothing source-shaped runs or shows
+    /// while the add-on is off. What is stored -- the addresses,
+    /// each source's own switch and the cached copies -- is left
+    /// exactly as it was, so turning it back on restores the
+    /// catalogue as it stood. A fetch already out when the switch
+    /// flips lands nowhere: ``fetch(_:timeout:)`` asks again
+    /// before taking a copy, as it does for a source switched off
+    /// in Manage Sources.
+    private func deactivate() {
+        if let foregroundObserver {
+            NotificationCenter.default.removeObserver(foregroundObserver)
+            self.foregroundObserver = nil
+        }
+        entries = []
+        autoAttemptedAt = [:]
+        revision += 1
+        NCSourceUpdateMonitor.sharedIfCreated?.suspend()
     }
 
     // MARK: Stored
@@ -127,6 +203,10 @@ final class NCSourceStore {
     /// Adds a source by address and fetches it. Throws what went wrong so the
     /// add sheet can say so and stay open.
     func add(address rawAddress: String) async throws {
+        // Off, the feature does not run, and the page that asks
+        // this is gone with its icon; a call that still arrives
+        // adds nothing.
+        guard Self.isBuiltInEnabled else { return }
         let trimmed = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         // A source address typed without a scheme is taken as https, the way
@@ -147,6 +227,14 @@ final class NCSourceStore {
 
         do {
             let (source, data) = try await AltStoreSourceLoader.load(from: url)
+            // Switched off while the fetch was out: the copy is
+            // not taken, as in ``fetch(_:timeout:)``. The address
+            // itself stands stored, so switching back on fetches
+            // it with the rest of the stale catalogue.
+            guard Self.isBuiltInEnabled else {
+                update(normalized) { $0.isLoading = false }
+                return
+            }
             update(normalized) { entry in
                 entry.source = source
                 entry.error = nil
@@ -170,6 +258,7 @@ final class NCSourceStore {
     }
 
     func setEnabled(_ enabled: Bool, for address: String) {
+        guard Self.isBuiltInEnabled else { return }
         update(address) { $0.isEnabled = enabled }
         var disabled = Set(defaults.stringArray(forKey: Self.disabledKey) ?? [])
         if enabled { disabled.remove(address) } else { disabled.insert(address) }
@@ -182,6 +271,7 @@ final class NCSourceStore {
     }
 
     func remove(_ entry: Entry) {
+        guard Self.isBuiltInEnabled else { return }
         entries.removeAll { $0.address == entry.address }
         var disabled = Set(defaults.stringArray(forKey: Self.disabledKey) ?? [])
         disabled.remove(entry.address)
@@ -198,6 +288,7 @@ final class NCSourceStore {
     /// and only set the error, so the catalogue stays readable when a
     /// source is down.
     func refreshAll() async {
+        guard Self.isBuiltInEnabled else { return }
         await fetch(entries.filter(\.isEnabled).map(\.address), timeout: 30)
     }
 
@@ -207,7 +298,7 @@ final class NCSourceStore {
     /// runs in the background; a check that finds every copy fresh
     /// touches neither the network nor the disk.
     func refreshIfStale() async {
-        guard !isAutoRefreshing else { return }
+        guard Self.isBuiltInEnabled, !isAutoRefreshing else { return }
         let now = Date()
         let stale = entries.filter { entry in
             guard entry.isEnabled, !entry.isLoading, entry.url != nil else { return false }
@@ -237,6 +328,7 @@ final class NCSourceStore {
     /// past the slowest source. Decoding happens in the fetch tasks,
     /// off the main actor; only the finished copy is stored here.
     private func fetch(_ addresses: [String], timeout: TimeInterval) async {
+        guard Self.isBuiltInEnabled else { return }
         // Asked again here, not only by the callers: a source
         // switched off since its address was gathered is not
         // fetched at all.
@@ -262,6 +354,15 @@ final class NCSourceStore {
                 }
             }
             for await (address, result) in group {
+                // The whole add-on switched off while its fetch
+                // was out: the copy that lands is not taken and
+                // nothing is announced, exactly as for one source
+                // switched off below. Switching back on reloads
+                // the catalogue and fetches what is stale then.
+                guard Self.isBuiltInEnabled else {
+                    update(address) { $0.isLoading = false }
+                    continue
+                }
                 // Removed while its fetch was out: its copy goes with it.
                 guard entries.contains(where: { $0.address == address }) else { continue }
                 // Switched off while its fetch was out: the copy
@@ -291,11 +392,14 @@ final class NCSourceStore {
                 }
             }
         }
+        guard Self.isBuiltInEnabled else { return }
         revision += 1
         NCSourceUpdateMonitor.shared.refresh()
     }
 
     /// Every app of every source, the catalogue the page lists.
+    /// Empty while the built-in add-on is off, when no catalogue
+    /// is held at all.
     var allApps: [(source: Entry, app: AltStoreSourceApp)] {
         entries.filter(\.isEnabled).flatMap { entry in
             (entry.source?.apps ?? []).map { (entry, $0) }

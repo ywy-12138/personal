@@ -308,7 +308,7 @@ static UIImage *LCSidebarIconAtPath(NSString *path) {
     CGFloat pixelHeight = [header[(__bridge NSString *)kCGImagePropertyPixelHeight] doubleValue];
     LCSidebarLogF(@"[LCSidebar] icon header %@: %.0fx%.0f px, type %@",
                   path.lastPathComponent, pixelWidth, pixelHeight,
-                  header[(__bridge NSString *)kCGImagePropertyType] ?: @"?");
+                  (__bridge NSString *)CGImageSourceGetType(source) ?: @"?");
     if (pixelWidth > LCSidebarMaxIconPixels || pixelHeight > LCSidebarMaxIconPixels ||
         pixelWidth <= 0 || pixelHeight <= 0) {
         LCSidebarLogF(@"[LCSidebar] skipping icon %@ at %.0fx%.0f px",

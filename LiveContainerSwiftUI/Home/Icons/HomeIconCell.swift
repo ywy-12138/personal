@@ -196,7 +196,7 @@ struct HomeIconCell: View {
                 // won it over the menu. The button draws the icon
                 // under the anchor and keeps its accessibility.
                 button
-                    .buttonStyle(HomeDockIconButtonStyle())
+                    .buttonStyle(.plain)
                     .opacity(isDockMenuLifted ? 0 : 1)
                     .animation(nil, value: isDockMenuLifted)
                     // The button itself takes no touches past the
@@ -326,7 +326,11 @@ struct HomeIconCell: View {
     /// The lifted long-press preview of this icon; the Sources icon enlarges
     /// its shape to keep its update badge whole.
     private var previewShape: HomeIconPreviewShape {
-        let badgeCount = item == .sources ? NCSourceUpdateMonitor.shared.badgeCount : 0
+        // Read without creating the monitor: while the built-in
+        // add-on is off the update check does not run, and a
+        // preview shape must not bring it into being.
+        let badgeCount = item == .sources
+            ? (NCSourceUpdateMonitor.sharedIfCreated?.badgeCount ?? 0) : 0
         return HomeIconPreviewShape(iconSize: metrics.iconSize,
                                     cornerRadius: metrics.iconCornerRadius,
                                     badgeCount: badgeCount)

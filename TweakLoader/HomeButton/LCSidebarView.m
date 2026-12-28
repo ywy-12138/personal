@@ -130,7 +130,6 @@ static UIImage *LCSidebarLockImage(void) {
     UIButton *homeRow = [self rowWithIcon:homeIcon name:@"nc.home.homeButton".loc
                                   current:NO locked:NO action:@selector(homeTapped)];
     homeRow.frame = CGRectMake(0, y, LCSidebarStripWidth, LCSidebarRowHeight);
-    homeRow.tag = -1;
     homeRow.accessibilityHint = @"nc.guestTweak.homeButtonHint".loc;
     [self.scrollView addSubview:homeRow];
     y += LCSidebarRowHeight;
@@ -143,7 +142,6 @@ static UIImage *LCSidebarLockImage(void) {
     UIView *divider = [[UIView alloc] initWithFrame:
         CGRectMake(16, y + 2, LCSidebarStripWidth - 32, 1 / (scale > 0 ? scale : 2))];
     divider.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
-    divider.tag = -2;
     [self.scrollView addSubview:divider];
     self.scrollView.contentSize = CGSizeMake(LCSidebarStripWidth, [self chromeHeight]);
     LCSidebarLogF(@"[LCSidebar] strip chrome built: home row and divider");
@@ -240,17 +238,11 @@ static UIImage *LCSidebarLockImage(void) {
         LCSidebarLogF(@"[LCSidebar] row chunk dropped, list replaced");
         return;
     }
+    // Both callers guarantee rows remain: setApps: starts a
+    // non-empty list at 0, and a chunk schedules the next only
+    // while end < count.
     NSUInteger start = self.appRows.count;
     NSUInteger end = MIN(start + LCSidebarRowChunk, self.apps.count);
-    if (start >= end) {
-        if (self.apps.count > 0) {
-            LCSidebarLogF(@"[LCSidebar] strip built with %lu apps",
-                  (unsigned long)self.apps.count);
-            LCSidebarLogFootprint(@"rows built");
-            [self startIconLoadForGeneration:generation];
-        }
-        return;
-    }
     LCSidebarLogF(@"[LCSidebar] building rows %lu-%lu of %lu",
           (unsigned long)(start + 1), (unsigned long)end,
           (unsigned long)self.apps.count);
@@ -304,13 +296,11 @@ static UIImage *LCSidebarLockImage(void) {
     }
 }
 
-// The icon view a row starts with: the decoded icon when it has already
-// landed, else the name's first letter on a dark tile, as the desktop
-// draws an app whose icon hasn't been drawn yet.
+// The icon view a row starts with: the name's first letter on a
+// dark tile, as the desktop draws an app whose icon hasn't been
+// drawn yet. Decoding starts only after every row exists, and a
+// landed icon replaces the tile in showIcon:atIndex:.
 - (UIView *)iconViewForApp:(LCSidebarApp *)app {
-    if (app.icon) {
-        return [self imageViewForIcon:app.icon];
-    }
     UILabel *tile = [[UILabel alloc] init];
     // The first composed character, whole: a name starting with an
     // emoji or a combining mark cut at one UTF-16 unit is a lone

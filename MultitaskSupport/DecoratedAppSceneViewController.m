@@ -678,13 +678,13 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [lightsMenuButton removeFromSuperview];
         });
     }
-    if (self.isListeningForGuestTouches) {
-        self.isListeningForGuestTouches = NO;
-        notify_cancel(self.guestTouchNotifyToken);
-    }
     if (self.hasGuestNavNotifyToken) {
         self.hasGuestNavNotifyToken = NO;
         notify_cancel(self.guestNavNotifyToken);
+    }
+    if (self.hasGuestOrientationNotifyToken) {
+        self.hasGuestOrientationNotifyToken = NO;
+        notify_cancel(self.guestOrientationNotifyToken);
     }
     // A window that goes away without its cleanup landing (the guest
     // exited under a dismissal) must not leave its desktop icon hidden

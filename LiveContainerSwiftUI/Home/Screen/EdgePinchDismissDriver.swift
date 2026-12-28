@@ -3,10 +3,7 @@
 //  LiveContainerSwiftUI
 //
 
-import SwiftUI
 import UIKit
-import ObjectiveC
-import Darwin
 
 /// 左右边缘单指滑动，伪装成系统的“捏合缩小”：scale 从 1 递减、
 /// velocity 为负、中心点就是手指真实位置。它把系统的 `handlePinch:` 当作
@@ -378,35 +375,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// touch lands, which re-initialises every value whole.
     var springBackInFlight = false
     var currentTranslation: CGPoint = .zero
-    /// The native pinch-dismiss targets, also called directly with the
-    /// changed updates of a release completion (see below), which run
-    /// after the finger has left and so cannot ride a touch event.
-    var systemTargets: [(target: AnyObject, action: Selector)] = []
-
-    /// A committed release the hand did not carry far enough, being
-    /// driven the rest of the way.
-    /// While one stands, this recognizer is still mid-gesture as far
-    /// as the system is concerned: the tracked touch is kept, new
-    /// touches are turned away, and `reset` leaves the values alone.
-    struct ReleaseCompletion {
-        let edge: LCEdgeSide
-        let width: CGFloat
-        let height: CGFloat
-        /// Outward travel at release, and the travel being driven to.
-        let startTravel: CGFloat
-        let targetTravel: CGFloat
-        /// The hand's vertical offset at release, held: the screen
-        /// keeps the height it was let go at while it shrinks, the
-        /// fitted room under it only growing.
-        let dy: CGFloat
-        let startedAt: TimeInterval
-        let duration: TimeInterval
-        /// What the owner is told when the gesture really ends.
-        let progress: CGFloat
-        let releaseVelocity: CGFloat
-    }
-    var releaseCompletion: ReleaseCompletion?
-
     var window: UIWindow? {
         (view as? UIWindow) ?? view?.window ?? driverWindow
     }
@@ -468,11 +436,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// re-read, so a swipe that began mid-entrance cannot become
     /// eligible when the entrance lands under it.
     var holdEligibleThisTouch = false
-    /// The switcher refused this touch once (no cards to show, no
-    /// window to show them for): the swipe is unlocked whole and
-    /// not asked again under the same finger, or a hand resting
-    /// there would re-ask every half second.
-    var holdDeclinedThisTouch = false
     /// The switcher took the screen. Sticky for this driver's whole
     /// life on purpose: the cover it drove is torn down under the
     /// cards and this driver removed with it, and until then no
@@ -540,7 +503,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// they landed; nothing here widens that.
     var holdEnabled: Bool {
         holdSupported && !acceptsWindowEdges && holdEligibleThisTouch
-            && !holdDeclinedThisTouch && onHold != nil
+            && onHold != nil
     }
 
 
@@ -565,13 +528,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         // 不调用 super：单指捏合会被系统判失败，这里自己驱动状态。
-        // A release is still being driven to its close: a finger
-        // landing inside those few frames is landing on a cover that
-        // is already leaving, and must not restart the driver under it.
-        if releaseCompletion != nil {
-            for touch in touches { ignore(touch, for: event) }
-            return
-        }
         // The cards stand over this cover and it is being torn down
         // under them: no new finger drives it meanwhile.
         if holdConsumed {
@@ -749,7 +705,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         currentTranslation = .zero
         cancelDwell()
         holdArmed = false
-        holdDeclinedThisTouch = false
         // Either edge, and the levels come free from who claimed
         // this touch. A guest's left strip only claims at level 1
         // (its gate, and the window hiding it when the guest can
@@ -1049,7 +1004,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         // Last, after the system has this frame whole: the dwell
         // reads the finger and changes nothing it was handed.
-        updateDwell(point: point, travel: travel, width: width)
+        updateDwell(point: point, travel: travel)
     }
 
     /// Translation that keeps the scaled screen inside the display:
@@ -1318,10 +1273,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        // The tracked finger already lifted and its release is being
-        // driven home; a bystander touch cancelling now does not get
-        // to cancel a close the hand already committed to.
-        if releaseCompletion != nil { return }
         if claimsOnlyStrips, let trackedTouch, !touches.contains(trackedTouch) { return }
         cancelDwell(reason: "touch cancelled")
         // A cancelled touch is a lifted one for an armed pause:
@@ -1371,13 +1322,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override func reset() {
-        // Mid-completion the values are the gesture: a reset here
-        // (UIKit tidying up after the last touch left, say) must not
-        // hand the interaction scale 1 and no translation halfway
-        // through its close. The completion clears itself before it
-        // ends the gesture, so the reset that follows a real ended
-        // runs whole.
-        if releaseCompletion != nil { return }
         super.reset()
         cancelDwell()
         // An armed pause stands through the reset, and is
