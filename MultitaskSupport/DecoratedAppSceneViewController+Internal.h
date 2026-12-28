@@ -547,6 +547,10 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// notify_get_state synchronously and hears the guest post a change.
 @property(nonatomic) int guestNavNotifyToken;
 @property(nonatomic) BOOL hasGuestNavNotifyToken;
+/// The Darwin registration for guest touches, so expanded controls
+/// collapse when the guest app itself is touched.
+@property(nonatomic) int guestTouchNotifyToken;
+@property(nonatomic) BOOL isListeningForGuestTouches;
 /// The last navigation state read, so the diagnostic line prints on a
 /// change and not on every hit test.
 @property(nonatomic) uint64_t lastGuestNavState;
