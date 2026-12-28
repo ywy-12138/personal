@@ -486,7 +486,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             // under the drag's own lifted copy, which keeps the
             // cell hidden until the drop, as a page icon's does.
             if let animator {
-                animator.addCompletion { [weak self] _ in
+                animator.addCompletion { [weak self] in
                     // The animator completes on the main thread,
                     // as every UIKit animation does.
                     MainActor.assumeIsolated {
