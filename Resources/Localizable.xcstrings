@@ -28740,6 +28740,96 @@
         }
       }
     },
+    "nc.home.customize.iconStyle.tintHue": {
+      "comment": "Customize panel, Tinted's first slider: the tint's hue.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tint Hue"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "色调色相"
+          }
+        }
+      }
+    },
+    "nc.home.customize.iconStyle.tintIntensity": {
+      "comment": "Customize panel, Tinted's second slider: how strong the tint is.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tint Intensity"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "色调强度"
+          }
+        }
+      }
+    },
+    "nc.home.customize.iconStyle.tintPick": {
+      "comment": "Customize panel, Tinted's eyedropper button: pick the tint colour.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick Tint Colour"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取色"
+          }
+        }
+      }
+    },
+    "nc.home.customize.iconStyle.tintTransparent": {
+      "comment": "Customize panel, Tinted's most-transparent button.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Most Transparent"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最透明"
+          }
+        }
+      }
+    },
+    "nc.home.customize.iconStyle.tintWallpaper": {
+      "comment": "Customize panel, Tinted's wallpaper-colour button.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wallpaper Colour"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "壁纸色"
+          }
+        }
+      }
+    },
     "nc.home.deleteApp": {
       "comment": "Home Screen: deletes an app that has no data.",
       "extractionState": "manual",

@@ -34,7 +34,10 @@ struct HomeFolderMetrics: Equatable {
         iconSize = metrics.iconSize
         cellHeight = metrics.cellHeight
         pitch = metrics.pitch
-        inset = max(metrics.pitch.width - metrics.iconSize, 0)
+        // From the layout's icon size, not the drawn one: in large-icons
+        // mode the folder's icons grow and the panel grows around them,
+        // instead of the inset shrinking by the growth.
+        inset = max(metrics.pitch.width - metrics.baseIconSize, 0)
         cornerRadius = metrics.iconSize * HomeDesign.folderCornerRatio
         let columns = Double(HomeFolderMetrics.columns)
         let width = 2 * inset + (columns - 1) * pitch.width + iconSize

@@ -8,7 +8,7 @@ import UIKit
 
 /// How Home Screen icons and widgets draw, chosen in edit mode's Customize
 /// panel as on iOS: Default in colour, Dark on black, Clear as glass, or
-/// Tinted in one grey-blue. The choice is saved in the app group's
+/// Tinted in a chosen colour. The choice is saved in the app group's
 /// defaults, beside the app theme, and AppIconAppearance resolves it
 /// against Always/Automatic and Light or Dark Mode for every icon and
 /// widget view under it, so the four styles are the one choice everywhere
@@ -75,6 +75,67 @@ enum HomeIconStyleMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// Which shade Clear or Tinted draws in, the Light/Dark/Automatic capsule
+/// Customize shows under those styles as on iOS. Each style keeps its own
+/// choice, as iOS keeps them.
+enum HomeIconShadeMode: String, CaseIterable, Identifiable {
+    /// The light shade whatever the appearance.
+    case light
+    /// The dark shade whatever the appearance.
+    case dark
+    /// The shade follows Light and Dark Mode.
+    case automatic
+
+    /// The defaults key Clear's choice is saved under, in the app group's defaults.
+    static let clearStorageKey = "NCIconClearShade"
+    /// The defaults key Tinted's choice is saved under, in the same defaults.
+    static let tintedStorageKey = "NCIconTintedShade"
+
+    var id: Self {
+        self
+    }
+
+    /// The setting's name in Customize's capsule, as Settings > Appearance
+    /// names the same three.
+    var title: String {
+        switch self {
+        case .light:
+            AppAppearance.light.title
+        case .dark:
+            AppAppearance.dark.title
+        case .automatic:
+            AppAppearance.automatic.title
+        }
+    }
+
+    /// Whether the dark shade draws, against the appearance showing.
+    func isDark(systemIsDark: Bool) -> Bool {
+        switch self {
+        case .light:
+            false
+        case .dark:
+            true
+        case .automatic:
+            systemIsDark
+        }
+    }
+}
+
+/// Tinted's colour, as Customize's two sliders set it: the hue around the
+/// colour wheel and how strong the tint is, saved in the app group's
+/// defaults beside the style itself. The defaults are the grey-blue
+/// Tinted drew in before it could be chosen.
+enum HomeIconTint {
+    /// The defaults key the hue is saved under, 0 to 1 around the wheel.
+    static let hueStorageKey = "NCIconTintHue"
+    /// The defaults key the strength is saved under, 0 to 1.
+    static let intensityStorageKey = "NCIconTintIntensity"
+    /// The hue Tinted starts in, the grey-blue's.
+    static let defaultHue = 0.583
+    /// The strength Tinted starts at, the grey-blue's.
+    static let defaultIntensity = 0.5
+}
+
 /// The icon style as it draws right now: the choice and Always/Automatic
 /// resolved against Light or Dark Mode. `kind` is never a choice Automatic
 /// has swapped away -- Default in Dark Mode resolves to Dark, Dark in Light
@@ -87,31 +148,69 @@ struct HomeIconEffectiveStyle: Equatable {
     let kind: HomeIconStyleChoice
     /// Whether the artwork's dark version draws under the style.
     let isDarkArtwork: Bool
+    /// Tinted's hue, 0 to 1 around the colour wheel.
+    var tintHue = HomeIconTint.defaultHue
+    /// How strong Tinted's colour is, 0 for the most transparent to 1.
+    var tintIntensity = HomeIconTint.defaultIntensity
 
-    /// Default in colour, the style before any choice is made -- with
-    /// Automatic beside it, icons follow the appearance exactly as they
-    /// did before Customize offered the choice.
+    /// Default in colour, the style before any choice is made.
     static let standard = HomeIconEffectiveStyle(kind: .standard, isDarkArtwork: false)
 
-    /// Resolves a choice against Always/Automatic and the appearance.
-    static func resolve(choice: HomeIconStyleChoice, mode: HomeIconStyleMode, systemIsDark: Bool) -> HomeIconEffectiveStyle {
+    /// Resolves a choice against its own options and the appearance, as
+    /// iOS's Customize sets them: Default stands in colour with no option
+    /// under it, Dark takes Always/Automatic, and Clear and Tinted take
+    /// Light/Dark/Automatic for their shade.
+    static func resolve(choice: HomeIconStyleChoice,
+                        mode: HomeIconStyleMode,
+                        clearShade: HomeIconShadeMode = .automatic,
+                        tintedShade: HomeIconShadeMode = .automatic,
+                        tintHue: Double = HomeIconTint.defaultHue,
+                        tintIntensity: Double = HomeIconTint.defaultIntensity,
+                        systemIsDark: Bool) -> HomeIconEffectiveStyle {
         switch choice {
-        case .standard, .dark:
-            // On Automatic the pair follows the appearance; on Always the
-            // one chosen stands.
-            let dark = mode == .always ? choice == .dark : systemIsDark
-            return HomeIconEffectiveStyle(kind: dark ? .dark : .standard, isDarkArtwork: dark)
-        case .clear, .tinted:
-            return HomeIconEffectiveStyle(kind: choice, isDarkArtwork: systemIsDark)
+        case .standard:
+            return HomeIconEffectiveStyle(kind: .standard, isDarkArtwork: false,
+                                          tintHue: tintHue, tintIntensity: tintIntensity)
+        case .dark:
+            // On Automatic Dark follows the appearance, in colour in Light
+            // Mode; on Always the dark artwork stands.
+            let dark = mode == .always || systemIsDark
+            return HomeIconEffectiveStyle(kind: dark ? .dark : .standard, isDarkArtwork: dark,
+                                          tintHue: tintHue, tintIntensity: tintIntensity)
+        case .clear:
+            return HomeIconEffectiveStyle(kind: .clear,
+                                          isDarkArtwork: clearShade.isDark(systemIsDark: systemIsDark),
+                                          tintHue: tintHue, tintIntensity: tintIntensity)
+        case .tinted:
+            return HomeIconEffectiveStyle(kind: .tinted,
+                                          isDarkArtwork: tintedShade.isDark(systemIsDark: systemIsDark),
+                                          tintHue: tintHue, tintIntensity: tintIntensity)
         }
     }
 
-    /// The grey-blue Tinted draws in, light enough to read as a tint over
-    /// the artwork's own greys in either appearance.
-    static let tint = Color(red: 0.52, green: 0.64, blue: 0.80)
+    /// The colour Tinted draws in: the chosen hue, as saturated and as
+    /// deep as the strength asks. At the starting strength it is the
+    /// grey-blue Tinted always drew in; at no strength it is a pale grey
+    /// of the hue, the most transparent the tint goes.
+    var tint: Color {
+        Color(hue: tintHue,
+              saturation: tintIntensity * 0.7,
+              brightness: 0.95 - tintIntensity * 0.3)
+    }
 
     /// The same tint for UIKit's glass, which takes a `UIColor`.
-    static let tintUIColor = UIColor(red: 0.52, green: 0.64, blue: 0.80, alpha: 1)
+    var tintUIColor: UIColor {
+        UIColor(hue: tintHue,
+                saturation: tintIntensity * 0.7,
+                brightness: 0.95 - tintIntensity * 0.3,
+                alpha: 1)
+    }
+
+    /// How much of the tint the glass under a Tinted tile takes, from a
+    /// whisper at no strength to the full tinted glass at full strength.
+    var tintGlassOpacity: Double {
+        HomeWidgetDesign.tintedGlassTintOpacity * (0.25 + tintIntensity * 0.75)
+    }
 
     /// The colour scheme a widget's content draws in under this style.
     /// Default and Dark have already resolved against Always/Automatic,
@@ -175,7 +274,7 @@ struct HomeIconStyleTreatment: ViewModifier {
                     // the tint's hue, then a little black deepens it in
                     // Dark Mode as iOS's tinted ground does.
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(HomeIconEffectiveStyle.tint)
+                        .fill(style.tint)
                         .blendMode(.color)
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .fill(.black.opacity(style.isDarkArtwork ? 0.30 : 0.10))
@@ -224,16 +323,18 @@ struct HomeStyleGlass: View {
     let isDark: Bool
     /// The tint the glass is coloured with, or nil for clear glass.
     var tint: UIColor? = nil
+    /// How much of the tint the glass takes.
+    var tintOpacity = HomeWidgetDesign.tintedGlassTintOpacity
 
     var body: some View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-            HomeStyleGlassView(cornerRadius: cornerRadius, isDark: isDark, tint: tint)
+            HomeStyleGlassView(cornerRadius: cornerRadius, isDark: isDark, tint: tint, tintOpacity: tintOpacity)
         } else if let tint {
             ZStack {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(.ultraThinMaterial)
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(Color(uiColor: tint).opacity(HomeWidgetDesign.tintedGlassTintOpacity))
+                    .fill(Color(uiColor: tint).opacity(tintOpacity))
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(.black.opacity(HomeWidgetDesign.tintedGlassShadeOpacity))
             }
@@ -250,10 +351,11 @@ private struct HomeStyleGlassView: UIViewRepresentable {
     var cornerRadius: Double
     let isDark: Bool
     let tint: UIColor?
+    var tintOpacity = HomeWidgetDesign.tintedGlassTintOpacity
 
     func makeUIView(context: Context) -> UIVisualEffectView {
         let effect = UIGlassEffect(style: tint == nil ? .clear : .regular)
-        effect.tintColor = tint?.withAlphaComponent(CGFloat(HomeWidgetDesign.tintedGlassTintOpacity))
+        effect.tintColor = tint?.withAlphaComponent(CGFloat(tintOpacity))
         let view = UIVisualEffectView(effect: effect)
         view.isUserInteractionEnabled = false
         return view
@@ -270,8 +372,12 @@ private struct HomeStyleGlassView: UIViewRepresentable {
         let current = view.effect as? UIGlassEffect
         if (current?.tintColor == nil) != (tint == nil) {
             let effect = UIGlassEffect(style: tint == nil ? .clear : .regular)
-            effect.tintColor = tint?.withAlphaComponent(CGFloat(HomeWidgetDesign.tintedGlassTintOpacity))
+            effect.tintColor = tint?.withAlphaComponent(CGFloat(tintOpacity))
             view.effect = effect
+        } else if let tint {
+            // The tint's colour and strength follow Customize's sliders
+            // as they move, on the glass already standing.
+            current?.tintColor = tint.withAlphaComponent(CGFloat(tintOpacity))
         }
     }
 }
@@ -331,11 +437,12 @@ struct HomeWidgetStyleTreatment: ViewModifier {
                 // background gave way to stays transparent and the
                 // glass shows, instead of a solid tinted rectangle
                 // painted over it.
-                .colorMultiply(HomeIconEffectiveStyle.tint)
+                .colorMultiply(style.tint)
                 .background {
                     HomeStyleGlass(cornerRadius: cornerRadius,
                                    isDark: true,
-                                   tint: HomeIconEffectiveStyle.tintUIColor)
+                                   tint: style.tintUIColor,
+                                   tintOpacity: style.tintGlassOpacity)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }

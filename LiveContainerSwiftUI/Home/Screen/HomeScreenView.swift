@@ -17,6 +17,9 @@ struct HomeScreenView: View {
     @Environment(AppLaunchCoordinator.self) private var coordinator
     @Environment(WallpaperStore.self) private var wallpaper
     @Environment(SystemAppearance.self) private var system
+    /// Customize's large-icons, no-labels switch: the names go and the
+    /// icons, folders and widgets grow by 76/64 where they stand.
+    @AppStorage(HomeIconStyleChoice.hideLabelsKey, store: LCUtils.appGroupUserDefault) private var hideIconLabels = false
     /// Whether the photo is up in the window under the Home Screen, which it
     /// is drawn here in full until.
     @State private var isBackdropUp = false
@@ -82,7 +85,8 @@ struct HomeScreenView: View {
                         metrics: HomeMetrics(
                             size: screen.size,
                             safeArea: Self.insets(of: safeArea.size, within: screen.frame(in: .named(Self.safeAreaSpace))),
-                            isPhone: SharedModel.isPhone
+                            isPhone: SharedModel.isPhone,
+                            largeIcons: hideIconLabels
                         ),
                         zoomNamespace: zoomNamespace
                     )
@@ -133,6 +137,9 @@ struct HomeScreenView: View {
             }
         }
         .animation(HomeDesign.modeChange, value: model.isPickingSplitApp)
+        // Growing into large icons and back is one movement of every icon,
+        // folder and widget around its own centre, as on iOS.
+        .animation(.snappy, value: hideIconLabels)
         // The Home Screen is drawn for a dark wallpaper, whatever the
         // appearance setting. Screens opened over it keep the setting.
         .environment(\.colorScheme, .dark)

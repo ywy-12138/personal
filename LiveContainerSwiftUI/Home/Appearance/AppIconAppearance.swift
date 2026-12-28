@@ -20,13 +20,20 @@ struct AppIconAppearance: ViewModifier {
     @AppStorage(AppAppearance.storageKey, store: LCUtils.appGroupUserDefault) private var appearance = AppAppearance.automatic
     @AppStorage(HomeIconStyleChoice.storageKey, store: LCUtils.appGroupUserDefault) private var iconStyle = HomeIconStyleChoice.standard
     @AppStorage(HomeIconStyleMode.storageKey, store: LCUtils.appGroupUserDefault) private var iconStyleMode = HomeIconStyleMode.automatic
+    @AppStorage(HomeIconShadeMode.clearStorageKey, store: LCUtils.appGroupUserDefault) private var clearShade = HomeIconShadeMode.automatic
+    @AppStorage(HomeIconShadeMode.tintedStorageKey, store: LCUtils.appGroupUserDefault) private var tintedShade = HomeIconShadeMode.automatic
+    @AppStorage(HomeIconTint.hueStorageKey, store: LCUtils.appGroupUserDefault) private var tintHue = HomeIconTint.defaultHue
+    @AppStorage(HomeIconTint.intensityStorageKey, store: LCUtils.appGroupUserDefault) private var tintIntensity = HomeIconTint.defaultIntensity
     @AppStorage(HomeIconStyleChoice.hideLabelsKey, store: LCUtils.appGroupUserDefault) private var hideIconLabels = false
     @Environment(SystemAppearance.self) private var system
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var sceneDelegate: SceneDelegate
 
     func body(content: Content) -> some View {
-        let effective = HomeIconEffectiveStyle.resolve(choice: iconStyle, mode: iconStyleMode, systemIsDark: system.isDark)
+        let effective = HomeIconEffectiveStyle.resolve(choice: iconStyle, mode: iconStyleMode,
+                                                       clearShade: clearShade, tintedShade: tintedShade,
+                                                       tintHue: tintHue, tintIntensity: tintIntensity,
+                                                       systemIsDark: system.isDark)
         let prefersDark = effective.isDarkArtwork
 
         content

@@ -27,8 +27,13 @@ struct HomeMetrics: Equatable {
     private(set) var columns: Int
     /// How many rows a page has.
     private(set) var rows: Int
-    /// An icon's width and height.
+    /// An icon's width and height, as drawn: the layout's size, or that
+    /// size grown by 76/64 in Customize's large-icons, no-labels mode.
     private(set) var iconSize: Double
+    /// The layout's own icon size, before large-icons growth. The grid's
+    /// places, the dock's frame and a folder panel's inset are measured
+    /// from it, so growing the icons moves nothing else.
+    let baseIconSize: Double
     /// An icon's corner radius.
     private(set) var iconCornerRadius: Double
     /// The width an icon's name can use.
@@ -82,7 +87,7 @@ struct HomeMetrics: Equatable {
     /// Lays the Home Screen out for a screen of `size`, whose system bars
     /// cover `safeArea`. `isPhone` tells an iPhone from an iPad, since iPads
     /// and iPhones with a Home button each get their own layout.
-    init(size: CGSize, safeArea: EdgeInsets, isPhone: Bool = true) {
+    init(size: CGSize, safeArea: EdgeInsets, isPhone: Bool = true, largeIcons: Bool = false) {
         self.size = size
         let labelBlock = HomeDesign.labelSpacing + HomeDesign.labelLineHeight
         // Only iPhones stand the dock on the side; iPadOS keeps it at the bottom.
@@ -271,6 +276,17 @@ struct HomeMetrics: Equatable {
             editButtonSize = HomeDesign.editCapsuleHeight
         }
 
+        // Large icons, Customize's no-labels mode on an iPhone standing
+        // upright, as iOS grows them: the drawn icon -- and with it the
+        // dock's icons, a folder's tile and icons, and a widget's frame,
+        // which are all measured from it -- grows by 76/64 around the
+        // centre the layout gave it, while the places, pitches and frames
+        // the layout set stay where they were.
+        baseIconSize = iconSize
+        if largeIcons, isPhone, !isDockVertical {
+            iconSize *= 76.0 / 64.0
+        }
+
         iconCornerRadius = iconSize * HomeDesign.iconCornerFraction
         let nameWidth = max(pitch.width - 6, iconSize)
         // An iPad's columns are wide, and iPadOS cuts long names off near
@@ -290,7 +306,7 @@ struct HomeMetrics: Equatable {
         if isDockVertical {
             pillButtonScale = 1
         } else {
-            let lastNameBottom = firstIconCenter.y - iconSize / 2 + pitch.height * Double(rows - 1) + cellHeight
+            let lastNameBottom = firstIconCenter.y - baseIconSize / 2 + pitch.height * Double(rows - 1) + baseIconSize + labelBlock
             let room = min(pillCenter.y - lastNameBottom, dockFrame.minY - pillCenter.y) - 2
             pillButtonScale = min(max(room * 2 / HomeDesign.homeButtonSize, 0.5), 1)
         }
