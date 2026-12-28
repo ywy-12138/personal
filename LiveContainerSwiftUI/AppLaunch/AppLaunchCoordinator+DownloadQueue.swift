@@ -125,14 +125,24 @@ extension AppLaunchCoordinator {
         // that are not a source's -- a typed link, a picked IPA
         // -- are not this entry point and are untouched.
         guard NCSourceStore.isBuiltInEnabled else { return false }
-        // A plist/itms manifest is resolved by the legacy installer; keep that
-        // path untouched rather than trying to download its outer URL.
+        // A plist/itms manifest is resolved by the legacy installer rather
+        // than downloading its outer URL -- but it is still a source
+        // download, so it gets the same Live Activity: a synthetic job
+        // fed by the coordinator's helper, ended with the outcome. The
+        // legacy installer reports failure only through `errorMessage`,
+        // so a changed message is the failure signal.
         let lower = address.lowercased()
         guard let url = URL(string: address),
               (url.scheme == "http" || url.scheme == "https"),
               !lower.hasSuffix(".plist") else {
+            let legacyID = NCDownloadLiveActivityCenter.shared.startLegacy(
+                bundleID: bundleID, name: name, version: version,
+                iconURL: iconURL, helper: downloadHelper)
+            let errorBefore = errorMessage
             await install(fromAddress: address, showsDownloadCard: false,
                           policy: requestedPolicy ?? .ask)
+            NCDownloadLiveActivityCenter.shared.endLegacy(
+                legacyID, installed: errorMessage == errorBefore)
             return true
         }
 

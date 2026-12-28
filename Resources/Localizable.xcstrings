@@ -33230,13 +33230,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ is ready on the Home Screen."
+            "value": "%@ has finished installing."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 已装好，在桌面上。"
+            "value": "%@已安装完成。"
           }
         }
       }

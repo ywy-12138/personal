@@ -21,6 +21,20 @@ import ActivityKit
 import Combine
 import Foundation
 
+/// One switch for every Live Activity diagnostic line, under the
+/// [LCDLive] prefix in LCNav.log: why an activity did not start
+/// (switch off, request refused, icon fetch failed) is otherwise
+/// invisible, and the download itself never reports it. Flip
+/// `enabled` off -- or delete this enum and its call sites -- once
+/// the island is proven on device.
+enum LCDLiveLog {
+    static let enabled = true
+    static func log(_ message: String) {
+        guard enabled else { return }
+        LCNavLog("[LCDLive] %@", message)
+    }
+}
+
 @MainActor
 final class NCDownloadLiveActivityCenter {
     static let shared = NCDownloadLiveActivityCenter()
@@ -31,6 +45,7 @@ final class NCDownloadLiveActivityCenter {
         var lastSent: NCDownloadActivityAttributes.ContentState
         var lastSentAt: Date
         var cancellables: Set<AnyCancellable> = []
+        var iconReady = false
     }
 
     private var entries: [UUID: Entry] = [:]
@@ -42,8 +57,12 @@ final class NCDownloadLiveActivityCenter {
     /// off for Ncontainer in Settings, or the system refuses (the download
     /// itself is never held up by its activity).
     func start(for job: NCDownloadJob) {
-        guard entries[job.id] == nil,
-              ActivityAuthorizationInfo().areActivitiesEnabled else {
+        guard entries[job.id] == nil else {
+            LCDLiveLog.log("start skipped bundle=\(job.bundleID): activity already running")
+            return
+        }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            LCDLiveLog.log("start refused bundle=\(job.bundleID): Live Activities off for Ncontainer in Settings")
             return
         }
         // An earlier run of this app may have left an activity for the same
@@ -57,7 +76,8 @@ final class NCDownloadLiveActivityCenter {
         let attributes = NCDownloadActivityAttributes(
             appName: job.name ?? job.bundleID,
             bundleID: job.bundleID,
-            version: job.version
+            version: job.version,
+            iconFileName: job.iconURL == nil ? nil : Self.iconFileName(for: job.bundleID)
         )
         let state = contentState(for: job)
         do {
@@ -80,10 +100,100 @@ final class NCDownloadLiveActivityCenter {
                 }
                 .store(in: &entry.cancellables)
             entries[job.id] = entry
+            LCDLiveLog.log("started bundle=\(job.bundleID) icon=\(job.iconURL == nil ? "none" : "fetching")")
+            if let iconURL = job.iconURL {
+                fetchIcon(iconURL, bundleID: job.bundleID, jobID: job.id)
+            }
         } catch {
             // No activity (disabled, over the system's limit, ...): the
             // Home Screen pie and the source button still carry progress.
+            LCDLiveLog.log("start failed bundle=\(job.bundleID): \(error.localizedDescription)")
         }
+    }
+
+    /// The legacy (plist/itms manifest) install path has no queue job:
+    /// it downloads through the coordinator's own DownloadHelper and
+    /// installs in one await. It still gets an island -- a synthetic
+    /// job stands in for the queue's, fed by that helper, and the
+    /// caller ends it with the install's outcome. Returns the job id
+    /// to end, or nil when the activity did not start.
+    func startLegacy(bundleID: String, name: String?, version: String?,
+                     iconURL: URL?, helper: DownloadHelper) -> UUID? {
+        let job = NCDownloadJob(
+            bundleID: bundleID, name: name, version: version,
+            remoteURL: iconURL ?? URL(string: "about:blank")!,
+            policy: .ask, isUpdate: false, iconURL: iconURL
+        )
+        // The synthetic job's own helper never downloads; mirror the
+        // coordinator's helper into it so `contentState` and the
+        // progress sink read the real numbers.
+        helper.$downloadProgress
+            .combineLatest(helper.$downloadedSize, helper.$totalSize, helper.$isPaused)
+            .sink { [weak job] progress, downloaded, total, paused in
+                MainActor.assumeIsolated {
+                    guard let job else { return }
+                    job.download.downloadProgress = progress
+                    job.download.downloadedSize = downloaded
+                    job.download.totalSize = total
+                    job.download.isPaused = paused
+                }
+            }
+            .store(in: &legacyCancellables)
+        start(for: job)
+        guard entries[job.id] != nil else { return nil }
+        legacyJobs[job.id] = job
+        LCDLiveLog.log("legacy start bundle=\(bundleID)")
+        return job.id
+    }
+
+    /// Ends a legacy activity as installed or failed, from the
+    /// install call's outcome.
+    func endLegacy(_ jobID: UUID?, installed: Bool) {
+        guard let jobID, let job = legacyJobs.removeValue(forKey: jobID) else { return }
+        job.phase = installed ? .done : .failed
+        end(for: job)
+        if legacyJobs.isEmpty { legacyCancellables.removeAll() }
+        LCDLiveLog.log("legacy end bundle=\(job.bundleID) installed=\(installed)")
+    }
+
+    private var legacyJobs: [UUID: NCDownloadJob] = [:]
+    private var legacyCancellables: Set<AnyCancellable> = []
+
+    /// Fetches the source's icon into the shared container the widget
+    /// reads, then flips `iconReady` so the island redraws with it.
+    /// A failed fetch leaves the phase symbol standing in.
+    private func fetchIcon(_ iconURL: URL, bundleID: String, jobID: UUID) {
+        Task { @MainActor [weak self] in
+            do {
+                let (data, _) = try await URLSession.shared.data(from: iconURL)
+                guard let container = FileManager.default.containerURL(
+                    forSecurityApplicationGroupIdentifier: "group.com.kdt.ncontainer.shared")
+                else {
+                    LCDLiveLog.log("icon fetch bundle=\(bundleID): no app group container")
+                    return
+                }
+                let folder = container.appending(path: "DownloadIcons", directoryHint: .isDirectory)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try data.write(to: folder.appending(path: Self.iconFileName(for: bundleID)))
+                guard let self, var entry = self.entries[jobID] else { return }
+                entry.iconReady = true
+                self.entries[jobID] = entry
+                var state = entry.lastSent
+                state.iconReady = true
+                entry.lastSent = state
+                self.entries[jobID] = entry
+                let activity = entry.activity
+                await activity.update(ActivityContent(
+                    state: state, staleDate: Self.staleDate(), relevanceScore: 100))
+                LCDLiveLog.log("icon ready bundle=\(bundleID) bytes=\(data.count)")
+            } catch {
+                LCDLiveLog.log("icon fetch failed bundle=\(bundleID): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private static func iconFileName(for bundleID: String) -> String {
+        bundleID.replacingOccurrences(of: "/", with: "_") + ".png"
     }
 
     /// Sends the job's current phase and progress, unless the last update
@@ -96,6 +206,7 @@ final class NCDownloadLiveActivityCenter {
         let now = Date()
         let phaseChanged = state.phase != entry.lastSent.phase
             || state.isPaused != entry.lastSent.isPaused
+            || state.iconReady != entry.lastSent.iconReady
         let moved = abs(state.progress - entry.lastSent.progress) >= 0.01
         let waited = now.timeIntervalSince(entry.lastSentAt) >= 2
         guard phaseChanged || moved || waited else { return }
@@ -159,7 +270,8 @@ final class NCDownloadLiveActivityCenter {
             progress: min(max(progress, 0), 1),
             downloadedBytes: job.download.downloadedSize,
             totalBytes: job.download.totalSize,
-            isPaused: job.download.isPaused
+            isPaused: job.download.isPaused,
+            iconReady: entries[job.id]?.iconReady ?? false
         )
     }
 

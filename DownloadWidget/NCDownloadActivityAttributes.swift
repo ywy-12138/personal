@@ -40,6 +40,10 @@ struct NCDownloadActivityAttributes: ActivityAttributes {
         var totalBytes: Int64
         /// The download task is suspended by the person, not cancelled.
         var isPaused: Bool
+        /// The app's icon has landed in the shared container (see
+        /// `iconFileName`); flipping this is what redraws the island
+        /// with the icon once the fetch behind it finishes.
+        var iconReady: Bool = false
     }
 
     /// The app being brought in, as the source names it.
@@ -48,4 +52,9 @@ struct NCDownloadActivityAttributes: ActivityAttributes {
     var bundleID: String
     /// The version the source offered, when it said.
     var version: String?
+    /// File name (in the app group's `DownloadIcons` folder) the app
+    /// writes the source's icon to for the island's leading side.
+    /// Nil when the source offered no icon; the phase symbol stands
+    /// in until `ContentState.iconReady` says the file is there.
+    var iconFileName: String?
 }
