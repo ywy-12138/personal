@@ -68,7 +68,11 @@ static UIImage *LCSidebarLockImage(void) {
 
 @interface LCSidebarView ()
 @property (nonatomic) UIScrollView *scrollView;
-@property (nonatomic) NSArray<LCSidebarApp *> *apps;
+// Named apart from the public setApps: below on purpose: a property
+// called `apps` would make setApps: its setter, and assigning
+// self.apps inside it would recurse until the stack blows -- which is
+// exactly the crash the strip died with at apply time.
+@property (nonatomic) NSArray<LCSidebarApp *> *appliedApps;
 // The app rows built so far, in list order, and each row's current icon
 // view (letter tile until its icon lands). Rows are appended in chunks,
 // so these grow to the list's size over a few frames.
@@ -93,7 +97,7 @@ static UIImage *LCSidebarLockImage(void) {
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
-        _apps = @[];
+        _appliedApps = @[];
         _appRows = [NSMutableArray array];
         _appRowIcons = [NSMutableArray array];
         UIView *material = LCSidebarMaterial(LCSidebarCornerRadius);
@@ -166,16 +170,16 @@ static UIImage *LCSidebarLockImage(void) {
     [self.iconLoad cancel];
     self.iconLoad = nil;
     [self removeAppRows];
-    self.apps = apps ?: @[];
+    self.appliedApps = apps ?: @[];
     self.scrollView.contentOffset = CGPointZero;
     // The full height is set before any row exists, so the scroll range
     // never jumps as chunks land below the fold.
     self.scrollView.contentSize = CGSizeMake(LCSidebarStripWidth,
-        [self chromeHeight] + self.apps.count * LCSidebarRowHeight + 10);
+        [self chromeHeight] + self.appliedApps.count * LCSidebarRowHeight + 10);
     LCSidebarLogF(@"[LCSidebar] applying %lu apps: building rows in chunks of %lu",
-          (unsigned long)self.apps.count, (unsigned long)LCSidebarRowChunk);
+          (unsigned long)self.appliedApps.count, (unsigned long)LCSidebarRowChunk);
     LCSidebarLogFootprint(@"row building start");
-    if (self.apps.count == 0) {
+    if (self.appliedApps.count == 0) {
         LCSidebarLogF(@"[LCSidebar] strip applied with no apps");
         return;
     }
@@ -191,15 +195,15 @@ static UIImage *LCSidebarLockImage(void) {
 // Starts decoding this list's icons, one at a time, once its rows are
 // all built. A list replaced or cleared since does nothing.
 - (void)startIconLoadForGeneration:(NSUInteger)generation {
-    if (generation != self.generation || self.apps.count == 0) {
+    if (generation != self.generation || self.appliedApps.count == 0) {
         LCSidebarLogF(@"[LCSidebar] icon load dropped, list replaced or empty");
         return;
     }
     LCSidebarLogF(@"[LCSidebar] rows done, starting icon load for %lu apps",
-          (unsigned long)self.apps.count);
+          (unsigned long)self.appliedApps.count);
     LCSidebarLogFootprint(@"icon load start (rows done)");
     __weak LCSidebarView *weakSelf = self;
-    self.iconLoad = [LCSidebarAppList loadIconsForApps:self.apps
+    self.iconLoad = [LCSidebarAppList loadIconsForApps:self.appliedApps
         displayScale:self.traitCollection.displayScale
         progress:^(NSUInteger index, UIImage *icon) {
             LCSidebarView *strip = weakSelf;
@@ -223,7 +227,7 @@ static UIImage *LCSidebarLockImage(void) {
     self.iconLoad = nil;
     NSUInteger rows = self.appRows.count;
     [self removeAppRows];
-    self.apps = @[];
+    self.appliedApps = @[];
     self.scrollView.contentOffset = CGPointZero;
     self.scrollView.contentSize = CGSizeMake(LCSidebarStripWidth, [self chromeHeight]);
     LCSidebarLogF(@"[LCSidebar] strip cleared: %lu app rows and icons released",
@@ -249,25 +253,25 @@ static UIImage *LCSidebarLockImage(void) {
         return;
     }
     NSUInteger start = self.appRows.count;
-    if (start >= self.apps.count) {
+    if (start >= self.appliedApps.count) {
         // Rows already whole (a chunk that landed after the last
         // one built them): the list is finished, not a range to
         // build backwards from.
         LCSidebarLogF(@"[LCSidebar] row chunk found %lu rows for %lu apps, finishing",
-              (unsigned long)start, (unsigned long)self.apps.count);
-        if (self.apps.count > 0) {
+              (unsigned long)start, (unsigned long)self.appliedApps.count);
+        if (self.appliedApps.count > 0) {
             [self startIconLoadForGeneration:generation];
         }
         return;
     }
-    NSUInteger end = MIN(start + LCSidebarRowChunk, self.apps.count);
+    NSUInteger end = MIN(start + LCSidebarRowChunk, self.appliedApps.count);
     LCSidebarLogF(@"[LCSidebar] building rows %lu-%lu of %lu",
           (unsigned long)(start + 1), (unsigned long)end,
-          (unsigned long)self.apps.count);
+          (unsigned long)self.appliedApps.count);
     for (NSUInteger index = start; index < end; index++) {
-        LCSidebarApp *app = self.apps[index];
+        LCSidebarApp *app = self.appliedApps[index];
         LCSidebarLogF(@"[LCSidebar] building row %lu/%lu: %@ locked=%d current=%d",
-                      (unsigned long)(index + 1), (unsigned long)self.apps.count,
+                      (unsigned long)(index + 1), (unsigned long)self.appliedApps.count,
                       app.relativeBundlePath, app.isLocked, app.isCurrentApp);
         UIButton *row = nil;
         UIView *icon = nil;
@@ -299,7 +303,7 @@ static UIImage *LCSidebarLockImage(void) {
     }
     LCSidebarLogF(@"[LCSidebar] rows %lu-%lu built",
           (unsigned long)(start + 1), (unsigned long)end);
-    if (end < self.apps.count) {
+    if (end < self.appliedApps.count) {
         __weak LCSidebarView *weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                                      (int64_t)(LCSidebarRowChunkDelay * NSEC_PER_SEC)),
@@ -308,7 +312,7 @@ static UIImage *LCSidebarLockImage(void) {
         });
     } else {
         LCSidebarLogF(@"[LCSidebar] strip built with %lu apps",
-              (unsigned long)self.apps.count);
+              (unsigned long)self.appliedApps.count);
         LCSidebarLogFootprint(@"rows built");
         [self startIconLoadForGeneration:generation];
     }
@@ -448,12 +452,12 @@ static UIImage *LCSidebarLockImage(void) {
 }
 
 - (void)appTapped:(UIButton *)row {
-    if (row.tag < 0 || row.tag >= (NSInteger)self.apps.count) {
+    if (row.tag < 0 || row.tag >= (NSInteger)self.appliedApps.count) {
         LCSidebarLogF(@"[LCSidebar] app row tap ignored, tag %ld of %lu apps",
-              (long)row.tag, (unsigned long)self.apps.count);
+              (long)row.tag, (unsigned long)self.appliedApps.count);
         return;
     }
-    LCSidebarApp *app = self.apps[row.tag];
+    LCSidebarApp *app = self.appliedApps[row.tag];
     LCSidebarLogF(@"[LCSidebar] app row tapped: %@ current=%d locked=%d",
           app.relativeBundlePath, app.isCurrentApp, app.isLocked);
     @try {
