@@ -19,24 +19,37 @@ import UIKit
 /// offers exactly what a page icon does; only the anchoring differs,
 /// because only the dock sits against the safe area's edge.
 ///
-/// The interaction itself belongs to the view SwiftUI puts the
-/// anchors in -- one interaction for that host, shared by every
-/// dock icon in it, dispatching a press to the anchor whose slot
-/// it landed in. An interaction per icon on that same host left
-/// the icons' long presses competing with each other (and with
-/// the stale interactions of icons already gone, which nothing
-/// removed), so no dock menu opened at all; the page icons were
-/// unaffected because SwiftUI owns their interaction. The slot
-/// a press is tested against, and the preview's center, are the
-/// anchor's bounds converted into the host's coordinates: the
-/// cell is placed by offset, so the anchor's own frame does not
-/// say where on screen the slot stands.
+/// The interaction lives on the icon's own view, laid over the slot
+/// as the cell's overlay, and that view is the slot's hit view.
+/// Hanging the interaction on the anchor's superview instead -- a
+/// container SwiftUI chose, behind the button, which the anchor
+/// itself never took touches in -- left the long press to the
+/// SwiftUI drag interaction on the button: its lift preview, a
+/// square snapshot of the cell with the wallpaper showing at the
+/// icon's four corners, won the press and no menu opened. So the
+/// one view over the slot owns every press the slot takes, as a
+/// page icon's SwiftUI modifiers own its: the context menu, the
+/// drag out of that menu (the same item provider the page icons'
+/// `onDrag` hands over, on the same view as the menu so UIKit
+/// coordinates the two instead of letting them compete), the tap
+/// that opens the icon, and edit mode's pick-up drag, forwarded
+/// to the cell's own handlers. Nothing is left on the button
+/// underneath to take a press first.
 struct HomeDockMenuAnchor: UIViewRepresentable {
     let item: HomeItem
     let app: LCAppModel?
     let metrics: HomeMetrics
     let darkModeIcon: Bool
     let isRecent: Bool
+    /// A tap on the slot, as the cell's button would have taken it.
+    let onTap: @MainActor () -> Void
+    /// Edit mode's pick-up drag, in the Home Screen's coordinate
+    /// space: the finger now, and where it started.
+    let onEditDragChanged: @MainActor (CGPoint, CGPoint) -> Void
+    /// That drag let go.
+    let onEditDragEnded: @MainActor () -> Void
+    /// The item a drag out of the menu carries, the page icons' own.
+    let dragProvider: @MainActor () -> NSItemProvider
 
     @Environment(HomeScreenModel.self) private var model
 
@@ -47,154 +60,139 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
     func makeUIView(context: Context) -> AnchorView {
         let view = AnchorView()
         view.backgroundColor = .clear
-        view.isUserInteractionEnabled = false
+        view.isOpaque = false
+        view.isAccessibilityElement = false
         view.coordinator = context.coordinator
+        // Both interactions on the slot's own hit view, so a long
+        // press is the menu's and a drag out of the menu is the
+        // drag's, coordinated by UIKit on the one view.
+        view.addInteraction(UIContextMenuInteraction(delegate: context.coordinator))
+        let drag = UIDragInteraction(delegate: context.coordinator)
+        view.addInteraction(drag)
+        view.dragInteraction = drag
+        let pan = UIPanGestureRecognizer(
+            target: view, action: #selector(AnchorView.editPanChanged(_:)))
+        pan.delegate = view
+        view.addGestureRecognizer(pan)
         return view
     }
 
     func updateUIView(_ view: AnchorView, context: Context) {
         context.coordinator.configure(item: item, app: app, metrics: metrics,
                                       darkModeIcon: darkModeIcon, isRecent: isRecent,
-                                      model: model)
-        view.registerWithHost()
+                                      model: model, onTap: onTap,
+                                      onEditDragChanged: onEditDragChanged,
+                                      onEditDragEnded: onEditDragEnded,
+                                      dragProvider: dragProvider)
+        context.coordinator.anchorView = view
+        // A recent app's icon is never picked up or moved, as its
+        // page icon's drag is disabled the same way.
+        view.dragInteraction?.isEnabled = !isRecent
+        // The pressed darkening and the lifted preview are cut to
+        // the icon's own corners, never the slot's square ones.
+        view.layer.cornerRadius = metrics.iconCornerRadius
+        view.layer.cornerCurve = .continuous
+        view.layer.masksToBounds = true
+        view.clipsToBounds = true
     }
 
-    static func dismantleUIView(_ uiView: AnchorView, coordinator: Coordinator) {
-        uiView.unregisterFromHost()
-    }
-
-    /// The clear view filling the dock slot. It takes no touches
-    /// itself; it registers with the shared interaction on its
-    /// superview -- the host SwiftUI puts it in, whose gesture
-    /// recognizers hear touches landing on the icon -- and it
-    /// marks where the slot stands for the preview's anchor.
-    /// Leaving that host, or being dismantled, unregisters it,
-    /// so a gone icon leaves no interaction behind.
-    final class AnchorView: UIView {
+    /// The clear view filling the dock slot, over the icon it
+    /// belongs to. It is the slot's hit view: a tap opens the
+    /// icon, a long press is its menu's interaction, and edit
+    /// mode's drag is its pan, each forwarded to the coordinator.
+    /// The button under it draws the icon and keeps its
+    /// accessibility; no press reaches it past this view.
+    final class AnchorView: UIView, UIGestureRecognizerDelegate {
         weak var coordinator: Coordinator?
-        private var host: DockMenuHost?
+        weak var dragInteraction: UIDragInteraction?
 
-        override func willMove(toSuperview newSuperview: UIView?) {
-            super.willMove(toSuperview: newSuperview)
-            if newSuperview !== superview {
-                unregisterFromHost()
+        /// Where the finger landed, in the window, and whether
+        /// edit mode's drag has been handed a move from this
+        /// touch, so letting go after it is never read as a tap.
+        private var touchStart: CGPoint?
+        private var editDragForwarded = false
+
+        func setHighlighted(_ highlighted: Bool) {
+            // HomeDockIconButtonStyle's darkening, by the same
+            // amount, drawn over the icon and cut to its corners
+            // by this view's own clipping.
+            backgroundColor = highlighted ? UIColor.black.withAlphaComponent(0.3) : .clear
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesBegan(touches, with: event)
+            guard let touch = touches.first else { return }
+            touchStart = touch.location(in: nil)
+            editDragForwarded = false
+            setHighlighted(true)
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesMoved(touches, with: event)
+            guard let touch = touches.first, let touchStart else { return }
+            if hypot(touch.location(in: nil).x - touchStart.x,
+                     touch.location(in: nil).y - touchStart.y) > HomeDesign.tapSlop {
+                setHighlighted(false)
             }
         }
 
-        override func didMoveToSuperview() {
-            super.didMoveToSuperview()
-            registerWithHost()
-        }
-
-        deinit {
-            // A view is torn down on the main thread, and the host
-            // it unregisters from is the main actor's; deinit is
-            // the one entry the compiler cannot see that from.
-            MainActor.assumeIsolated {
-                host?.unregister(self)
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesEnded(touches, with: event)
+            setHighlighted(false)
+            defer {
+                touchStart = nil
+                editDragForwarded = false
             }
-        }
-
-        func registerWithHost() {
-            guard let superview else { return }
-            coordinator?.anchorView = self
-            if let host, host.view === superview { return }
-            unregisterFromHost()
-            host = DockMenuHost.register(self, in: superview)
-        }
-
-        func unregisterFromHost() {
-            host?.unregister(self)
-            host = nil
-        }
-    }
-
-    /// The one context-menu interaction on a host view, and the
-    /// dock anchors registered in that host. A press is handed
-    /// to the anchor whose slot it landed in; a press anywhere
-    /// else in the host is no dock icon's and opens nothing.
-    /// The last anchor leaving takes the interaction with it.
-    /// UIKit calls the delegate on the main actor and every
-    /// anchor registers from its view's life there, so the host
-    /// and its registry are the main actor's, like the model
-    /// the menus act on.
-    @MainActor
-    final class DockMenuHost: NSObject, UIContextMenuInteractionDelegate {
-        private static var hosts: [ObjectIdentifier: DockMenuHost] = [:]
-
-        private let key: ObjectIdentifier
-        private(set) weak var view: UIView?
-        private var interaction: UIContextMenuInteraction?
-        private var anchors: [WeakAnchor] = []
-        /// The icon whose menu is opening or open, kept until it
-        /// ends so its preview and actions stay alive with it.
-        private var active: Coordinator?
-
-        private struct WeakAnchor {
-            weak var anchor: AnchorView?
-        }
-
-        private init(view: UIView) {
-            key = ObjectIdentifier(view)
-            self.view = view
-            super.init()
-            let interaction = UIContextMenuInteraction(delegate: self)
-            view.addInteraction(interaction)
-            self.interaction = interaction
-        }
-
-        static func register(_ anchor: AnchorView, in view: UIView) -> DockMenuHost {
-            let key = ObjectIdentifier(view)
-            let host = hosts[key] ?? DockMenuHost(view: view)
-            hosts[key] = host
-            host.anchors.removeAll { $0.anchor == nil || $0.anchor === anchor }
-            host.anchors.append(WeakAnchor(anchor: anchor))
-            return host
-        }
-
-        func unregister(_ anchor: AnchorView) {
-            anchors.removeAll { $0.anchor == nil || $0.anchor === anchor }
-            guard anchors.isEmpty else { return }
-            if let interaction {
-                view?.removeInteraction(interaction)
+            // A press the menu or a drag took over is cancelled,
+            // never ended here, so an ended touch that stayed
+            // within a tap's slop and never became edit mode's
+            // drag is the icon's tap.
+            guard let touch = touches.first, let touchStart, !editDragForwarded else { return }
+            let end = touch.location(in: nil)
+            guard hypot(end.x - touchStart.x, end.y - touchStart.y) <= HomeDesign.tapSlop else {
+                return
             }
-            interaction = nil
-            Self.hosts[key] = nil
+            coordinator?.anchorTapped()
         }
 
-        func contextMenuInteraction(
-            _ interaction: UIContextMenuInteraction,
-            configurationForMenuAtLocation location: CGPoint
-        ) -> UIContextMenuConfiguration? {
-            guard let view = interaction.view else { return nil }
-            anchors.removeAll { $0.anchor == nil }
-            active = anchors.lazy
-                .compactMap { $0.anchor?.coordinator }
-                .first { $0.canOpen(at: location, in: view) }
-            return active?.makeConfiguration()
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesCancelled(touches, with: event)
+            setHighlighted(false)
+            touchStart = nil
+            editDragForwarded = false
         }
 
-        func contextMenuInteraction(
-            _ interaction: UIContextMenuInteraction,
-            previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
-        ) -> UITargetedPreview? {
-            interaction.view.flatMap { active?.targetedPreview(in: $0) }
+        /// Edit mode's pick-up pan may begin only where the cell's
+        /// own drag would have: in edit mode, on an icon that can
+        /// be moved. Outside edit mode the press is the menu's
+        /// and the drag out of it, never this pan's.
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            coordinator?.canBeginEditPan ?? false
         }
 
-        func contextMenuInteraction(
-            _ interaction: UIContextMenuInteraction,
-            previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration
-        ) -> UITargetedPreview? {
-            interaction.view.flatMap { active?.targetedPreview(in: $0) }
-        }
-
-        func contextMenuInteraction(
-            _ interaction: UIContextMenuInteraction,
-            willEndFor configuration: UIContextMenuConfiguration,
-            animator: UIContextMenuInteractionAnimating?
-        ) {
-            active?.menuWillEnd(animator: animator)
-            active = nil
+        @objc func editPanChanged(_ pan: UIPanGestureRecognizer) {
+            guard let coordinator else { return }
+            switch pan.state {
+            case .began, .changed:
+                // The Home Screen fills its window ignoring the
+                // safe area, so the window's coordinates are the
+                // named space the cell's drag gesture measured
+                // the finger in.
+                let finger = pan.location(in: nil)
+                let moved = pan.translation(in: nil)
+                guard hypot(moved.x, moved.y) >= HomeDesign.tapSlop else { return }
+                editDragForwarded = true
+                setHighlighted(false)
+                coordinator.onEditDragChanged?(
+                    finger, CGPoint(x: finger.x - moved.x, y: finger.y - moved.y))
+            case .ended, .cancelled, .failed:
+                if editDragForwarded {
+                    coordinator.onEditDragEnded?()
+                }
+                setHighlighted(false)
+            default:
+                break
+            }
         }
     }
 
@@ -204,7 +202,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
     /// main-actor model, and is the main actor's for the
     /// same reason.
     @MainActor
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIContextMenuInteractionDelegate, UIDragInteractionDelegate {
         weak var anchorView: AnchorView?
         private var item: HomeItem = .blank("")
         private var app: LCAppModel?
@@ -212,53 +210,172 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         private var darkModeIcon = false
         private var isRecent = false
         private var model: HomeScreenModel?
+        private(set) var onTap: (@MainActor () -> Void)?
+        private(set) var onEditDragChanged: (@MainActor (CGPoint, CGPoint) -> Void)?
+        private(set) var onEditDragEnded: (@MainActor () -> Void)?
+        private var dragProvider: (@MainActor () -> NSItemProvider)?
         /// The hosting controller behind the preview the system is
         /// lifting, kept until the menu is done with it.
         private var previewController: UIHostingController<AnyView>?
+        /// Whether the menu is up, so the press that opened it is
+        /// never also read as the icon's tap when it lets go.
+        private var menuIsUp = false
 
         func configure(item: HomeItem, app: LCAppModel?, metrics: HomeMetrics,
-                       darkModeIcon: Bool, isRecent: Bool, model: HomeScreenModel) {
+                       darkModeIcon: Bool, isRecent: Bool, model: HomeScreenModel,
+                       onTap: @escaping @MainActor () -> Void,
+                       onEditDragChanged: @escaping @MainActor (CGPoint, CGPoint) -> Void,
+                       onEditDragEnded: @escaping @MainActor () -> Void,
+                       dragProvider: @escaping @MainActor () -> NSItemProvider) {
             self.item = item
             self.app = app
             self.metrics = metrics
             self.darkModeIcon = darkModeIcon
             self.isRecent = isRecent
             self.model = model
+            self.onTap = onTap
+            self.onEditDragChanged = onEditDragChanged
+            self.onEditDragEnded = onEditDragEnded
+            self.dragProvider = dragProvider
         }
 
-        /// Whether a press at `location` in the host is this
-        /// icon's menu opening: on its slot -- the anchor's
-        /// bounds converted into the host's coordinates, since
-        /// the cell's offset placement is not in the anchor's
-        /// frame -- with the dock itself showing. In edit mode
-        /// a long press picks the icon up instead, as the page
-        /// icons' empty menu leaves it to their drag.
-        func canOpen(at location: CGPoint, in host: UIView) -> Bool {
-            guard let model, let anchorView, !item.isBlank else { return false }
-            guard anchorView.convert(anchorView.bounds, to: host).contains(location) else {
-                return false
-            }
+        func anchorTapped() {
+            guard !menuIsUp else { return }
+            onTap?()
+        }
+
+        /// Whether a long press on this slot opens its menu: the
+        /// dock itself showing, and not edit mode, where a long
+        /// press picks the icon up instead, as the page icons'
+        /// empty menu leaves it to their drag.
+        private var canOpenMenu: Bool {
+            guard let model, !item.isBlank else { return false }
             guard !model.isFolderShown, !model.isSearching else { return false }
             return !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions
         }
 
-        func makeConfiguration() -> UIContextMenuConfiguration {
-            UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        var canBeginEditPan: Bool {
+            guard let model, !item.isBlank, !isRecent else { return false }
+            guard !model.isFolderShown, !model.isSearching else { return false }
+            return model.isEditing
+        }
+
+        // MARK: - The menu interaction, on the slot's own view
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configurationForMenuAtLocation location: CGPoint
+        ) -> UIContextMenuConfiguration? {
+            guard canOpenMenu else { return nil }
+            anchorView?.setHighlighted(false)
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
                 self?.makeMenu()
             }
         }
 
-        func menuWillEnd(animator: UIContextMenuInteractionAnimating?) {
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
+        ) -> UITargetedPreview? {
+            targetedPreview()
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration
+        ) -> UITargetedPreview? {
+            targetedPreview()
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            willDisplayMenuFor configuration: UIContextMenuConfiguration,
+            animator: UIContextMenuInteractionAnimating?
+        ) {
+            menuIsUp = true
+            anchorView?.setHighlighted(false)
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            willEndFor configuration: UIContextMenuConfiguration,
+            animator: UIContextMenuInteractionAnimating?
+        ) {
+            menuIsUp = false
             animator?.addCompletion { [weak self] in
                 self?.previewController = nil
             }
         }
 
+        // MARK: - The drag out of the menu, on the same view
+
+        func dragInteraction(
+            _ interaction: UIDragInteraction,
+            itemsForBeginning session: UIDragSession
+        ) -> [UIDragItem] {
+            // The page icons' drag, in UIKit: the same provider,
+            // offered only where their `onDrag` would offer it --
+            // never a recent app, never in edit mode, where the
+            // pan above picks the icon up instead.
+            guard canOpenMenu, !isRecent, let dragProvider else { return [] }
+            anchorView?.setHighlighted(false)
+            return [UIDragItem(itemProvider: dragProvider())]
+        }
+
+        func dragInteraction(
+            _ interaction: UIDragInteraction,
+            previewForLifting item: UIDragItem,
+            session: UIDragSession
+        ) -> UITargetedPreview? {
+            // Nothing under the finger, as the page icons' drag
+            // preview is a clear point: the Home Screen's own
+            // lifted icon follows it, through HomeIconDropDelegate.
+            guard let anchorView else { return nil }
+            let clear = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            clear.backgroundColor = .clear
+            clear.isOpaque = false
+            let parameters = UIPreviewParameters()
+            parameters.backgroundColor = .clear
+            parameters.visiblePath = UIBezierPath(rect: clear.bounds)
+            let target = UIPreviewTarget(
+                container: anchorView,
+                center: CGPoint(x: anchorView.bounds.midX, y: anchorView.bounds.midY))
+            return UITargetedPreview(view: clear, parameters: parameters, target: target)
+        }
+
+        func dragInteraction(
+            _ interaction: UIDragInteraction,
+            previewForCancelling item: UIDragItem,
+            withDefault defaultPreview: UITargetedPreview
+        ) -> UITargetedPreview? {
+            // A drag let go nowhere puts the icon back in its slot.
+            targetedPreview() ?? defaultPreview
+        }
+
+        func dragInteraction(
+            _ interaction: UIDragInteraction,
+            sessionWillBegin session: UIDragSession
+        ) {
+            anchorView?.setHighlighted(false)
+        }
+
+        func dragInteraction(
+            _ interaction: UIDragInteraction,
+            sessionDidEnd session: UIDragSession
+        ) {
+            menuIsUp = false
+            anchorView?.setHighlighted(false)
+        }
+
         /// The icon as the system lifts it, anchored at the slot's
-        /// center in the host, so the menu grows from where the
-        /// icon stands instead of where the safe area would
-        /// clamp it.
-        func targetedPreview(in host: UIView) -> UITargetedPreview? {
+        /// center, so the menu grows from where the icon stands
+        /// instead of where the safe area would clamp it. The
+        /// preview is cut to the icon's corners three ways that
+        /// agree -- the hosting view's own clipping, the
+        /// parameters' visible path, and a clear background -- so
+        /// no square corner of the preview's bounds shows the
+        /// wallpaper past the icon's rounded ones.
+        private func targetedPreview() -> UITargetedPreview? {
             guard let model, let metrics, let anchorView else { return nil }
             let size = metrics.iconSize
             let content = HomeIconContent(item: item, app: app, metrics: metrics,
@@ -266,18 +383,25 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
                                           zoomNamespace: nil)
                 .environment(model)
                 .environment(\.colorScheme, .dark)
+                .ignoresSafeArea()
             let controller = UIHostingController(rootView: AnyView(content))
             controller.view.backgroundColor = .clear
+            controller.view.isOpaque = false
             controller.view.frame = CGRect(x: 0, y: 0, width: size, height: size)
+            controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            controller.view.layer.cornerRadius = metrics.iconCornerRadius
+            controller.view.layer.cornerCurve = .continuous
+            controller.view.layer.masksToBounds = true
+            controller.view.clipsToBounds = true
             previewController = controller
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
             parameters.visiblePath = UIBezierPath(
                 roundedRect: CGRect(x: 0, y: 0, width: size, height: size),
                 cornerRadius: metrics.iconCornerRadius)
-            let center = anchorView.convert(
-                CGPoint(x: anchorView.bounds.midX, y: anchorView.bounds.midY), to: host)
-            let target = UIPreviewTarget(container: host, center: center)
+            let target = UIPreviewTarget(
+                container: anchorView,
+                center: CGPoint(x: anchorView.bounds.midX, y: anchorView.bounds.midY))
             return UITargetedPreview(view: controller.view, parameters: parameters, target: target)
         }
 
@@ -302,11 +426,13 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
                 children.append(action("nc.home.renameFolder".loc, "pencil") {
                     model.renameFolderFromMenu(id)
                 })
-                children.append(action("nc.home.dissolveFolder".loc, "rectangle.split.2x2",
+                children.append(editHomeScreenAction(model: model))
+                // Last, with Remove App's own symbol and red, as
+                // the folder menu on the pages orders it.
+                children.append(action("nc.home.dissolveFolder".loc, "minus.circle",
                                        attributes: .destructive) {
                     model.requestRemoval(of: self.item)
                 })
-                children.append(editHomeScreenAction(model: model))
                 return UIMenu(children: children)
             case .settings, .sources:
                 return UIMenu(children: [editHomeScreenAction(model: model)])
@@ -447,7 +573,8 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
 }
 
 /// A dock icon's button style: HomeIconButtonStyle's darkening, by
-/// the same amount. The menu itself is HomeDockMenuAnchor's.
+/// the same amount, which the anchor view over the button draws
+/// for a press it takes. The menu itself is HomeDockMenuAnchor's.
 struct HomeDockIconButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

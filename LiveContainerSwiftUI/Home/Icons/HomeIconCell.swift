@@ -172,26 +172,42 @@ struct HomeIconCell: View {
                     // HomeIconDropDelegate. Whether a recent app has this is
                     // fixed; edit mode no longer swaps the modifier out.
                     .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
+                    .highPriorityGesture(editGesture, including: model.isEditing && !isRecent ? .all : .subviews)
             } else {
                 // The dock, the only place an icon shows no name. Its
                 // menu is a UIKit context-menu interaction anchored
                 // at the slot's center (HomeDockMenuAnchor), because
                 // the SwiftUI menu's own placement is clamped inside
                 // the bottom safe area the dock sits against; the
-                // actions are the page icons' own. The button style
-                // only darkens as HomeIconButtonStyle does.
+                // actions are the page icons' own. The anchor is
+                // the slot's hit view, over the button, owning the
+                // tap, the menu, the drag out of it and edit mode's
+                // pick-up drag alike -- leaving the drag on the
+                // button as a SwiftUI `onDrag` put two long presses
+                // on the slot, and the drag's square lift preview
+                // won it over the menu. The button draws the icon
+                // under the anchor and keeps its accessibility.
                 button
                     .buttonStyle(HomeDockIconButtonStyle())
-                    .background {
-                        HomeDockMenuAnchor(item: item, app: app, metrics: metrics,
-                                           darkModeIcon: darkModeIcon, isRecent: isRecent)
+                    // The button itself takes no touches past the
+                    // anchor over it, so a tap is forwarded once,
+                    // by the anchor, and never also by the button.
+                    .allowsHitTesting(false)
+                    .overlay {
+                        HomeDockMenuAnchor(
+                            item: item, app: app, metrics: metrics,
+                            darkModeIcon: darkModeIcon, isRecent: isRecent,
+                            onTap: dockTapped,
+                            onEditDragChanged: { finger, start in
+                                model.dragChanged(item, finger: finger, start: start)
+                            },
+                            onEditDragEnded: { model.iconReleased(item) },
+                            dragProvider: menuDragItem)
                     }
                     .environment(\.colorScheme, .dark)
                     .homeChosenColorScheme()
-                    .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
             }
         }
-        .highPriorityGesture(editGesture, including: model.isEditing && !isRecent ? .all : .subviews)
         .onChange(of: isHeld) { wasHeld, isHeld in
             if wasHeld && !isHeld {
                 model.iconReleased(item)
@@ -389,6 +405,20 @@ struct HomeIconCell: View {
 
     private func menuDragItem() -> NSItemProvider {
         model.menuDragProvider(for: item)
+    }
+
+    /// A tap on a dock icon, taken by its anchor view: edit
+    /// mode's tap, which opens a folder or joins a held icon, or
+    /// the button's own opening. The anchor forwards no tap that
+    /// became the menu, a drag or edit mode's pick-up, so the
+    /// held-icon check in `tappedWhileEditing` reads as it did
+    /// for a plain tap.
+    private func dockTapped() {
+        if model.isEditing {
+            tappedWhileEditing()
+        } else {
+            open()
+        }
     }
 
     private func open() {

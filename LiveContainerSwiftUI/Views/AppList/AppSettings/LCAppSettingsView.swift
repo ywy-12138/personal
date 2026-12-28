@@ -117,20 +117,25 @@ struct LCAppSettingsView: View {
             }
             
             Section {
-                // Plain, as it stood: this List lives inside a Form
-                // section, so the inset grouped style Settings pins
-                // on its pages must not card it inside the card.
-                List{
-                    ForEach(model.uiContainers.indices, id:\.self) { i in
-                        NavigationLink {
-                            LCContainerView(container: model.uiContainers[i], uiDefaultDataFolder: $model.uiDefaultDataFolder, delegate: self)
-                                .settingsPageMargins()
-                        } label: {
-                            Text(model.uiContainers[i].name)
-                        }
+                // The containers are rows of this section itself, like
+                // the buttons below them. A List nested in the Form
+                // section is one row holding a second list, whose own
+                // row background, insets and separators sit inside the
+                // section's card as a grey bar.
+                ForEach(model.uiContainers.indices, id:\.self) { i in
+                    NavigationLink {
+                        LCContainerView(container: model.uiContainers[i], uiDefaultDataFolder: $model.uiDefaultDataFolder, delegate: self)
+                            .settingsPageMargins()
+                    } label: {
+                        // A container that was never renamed is named
+                        // after its folder, a UUID too long for the row;
+                        // truncating in the middle keeps both ends, by
+                        // which containers are told apart, on one line.
+                        Text(model.uiContainers[i].name)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
-                .listStyle(.plain)
                 if(model.uiContainers.count < SharedModel.keychainAccessGroupCount) {
                     Button {
                         Task{ await createFolder() }

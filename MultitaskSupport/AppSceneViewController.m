@@ -508,6 +508,21 @@
     BOOL contentStandsAtViewSize = !self.contentView
         || CGSizeEqualToSize(self.contentView.frame.size,
                              self.view.bounds.size);
+    // Mid-rotation the transition coordinator owns the
+    // geometry: the decorated window is animating this
+    // view and the content view to the turned size
+    // alongside the turn, and a plain sync from a layout
+    // pass of the turn would write that size instantly
+    // (and, the standing orientation still naming the old
+    // one, send the guest a transposed settings frame).
+    // Standing down here leaves _lastQueued* naming the
+    // pre-turn size, so the coordinator's completion
+    // sync reads as the host turn it is and lands once,
+    // at the final size. A caller carrying its own
+    // settings still runs: its block is not ours to drop.
+    if (!block && self.lcRotationTransitionInFlight) {
+        return;
+    }
     if (!block && !_shouldSkipDebounceOnce && _hasQueuedFrame
         && contentStandsAtViewSize
         && CGSizeEqualToSize(self.view.frame.size, _lastQueuedFrameSize)
@@ -639,12 +654,28 @@
             // Anchor and position stand at the top-left the
             // scale transform grows from, re-asserted before
             // the frame so a hosting-controller reset of
-            // either cannot offset the content.
-            self.contentView.layer.anchorPoint = CGPointMake(0, 0);
-            self.contentView.layer.position = CGPointMake(0, 0);
-            self.contentView.frame = CGRectMake(0, 0,
-                                                bounds.size.width,
-                                                bounds.size.height);
+            // either cannot offset the content. Only a real
+            // change writes: re-writing the model frame a
+            // presentation animation is flying to -- the
+            // rotation coordinator animating this view
+            // alongside the turn, above all -- can cut the
+            // flight and snap the picture to its landed
+            // size anchored top-left, which on the way back
+            // to portrait read as shrinking to the left
+            // with the right side flashing. The log above
+            // already stands on the same change check.
+            CGRect contentFrame = CGRectMake(0, 0,
+                                             bounds.size.width,
+                                             bounds.size.height);
+            if (!CGRectEqualToRect(self.contentView.frame, contentFrame)
+                || !CGPointEqualToPoint(self.contentView.layer.anchorPoint,
+                                        CGPointMake(0, 0))
+                || !CGPointEqualToPoint(self.contentView.layer.position,
+                                        CGPointMake(0, 0))) {
+                self.contentView.layer.anchorPoint = CGPointMake(0, 0);
+                self.contentView.layer.position = CGPointMake(0, 0);
+                self.contentView.frame = contentFrame;
+            }
             return;
         }
         // Bounds not laid out yet (early setup): fall through
@@ -662,9 +693,14 @@
         frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
     }
     if (self.contentView) {
-        // Discard position
+        // Discard position. An unchanged frame writes
+        // nothing, for the same reason as the hosting
+        // path above: a model re-write can cut a
+        // presentation animation flying to that frame.
         frame.origin = CGPointZero;
-        self.contentView.frame = frame;
+        if (!CGRectEqualToRect(self.contentView.frame, frame)) {
+            self.contentView.frame = frame;
+        }
     } else {
         // This method can be called while contentView is nil to set up initial frame
         self.view.frame = frame;

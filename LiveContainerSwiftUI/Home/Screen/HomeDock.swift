@@ -62,6 +62,14 @@ struct HomeDock: View {
                 }
             }
             .contentShape(.rect)
+            // The glass between the icons is empty Home Screen,
+            // as the wallpaper is: a long press there starts edit
+            // mode and a tap ends it. Without this the glass,
+            // lying over the wallpaper, swallowed both and a
+            // long press on the bar did nothing. A press on an
+            // icon is the icon's, above the glass, as on the pages.
+            .onTapGesture(perform: model.wallpaperTapped)
+            .onLongPressGesture(perform: model.beginEditing)
             .position(x: glass.midX, y: glass.midY)
             .accessibilityHidden(true)
 
@@ -112,6 +120,10 @@ struct HomeDock: View {
             Color.clear
                 .homeGlass(.rounded(dock.cornerRadius), style: .dock)
                 .contentShape(.rect)
+                // Empty glass reacts as the wallpaper does, as the
+                // iPhone's dock glass does above.
+                .onTapGesture(perform: model.wallpaperTapped)
+                .onLongPressGesture(perform: model.beginEditing)
                 .padDockResizing { glass in
                     glass
                         .frame(width: dock.platter.width, height: dock.platter.height)

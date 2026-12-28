@@ -309,21 +309,43 @@
         if (hostOrientation == UIInterfaceOrientationUnknown) {
             hostOrientation = baseSettings.interfaceOrientation;
         }
-        settings.interfaceOrientation = hostOrientation;
         CGSize boundsSize = self.view.bounds.size;
-        if (UIInterfaceOrientationIsLandscape(hostOrientation)) {
-            settings.frame = CGRectMake(0, 0, boundsSize.height, boundsSize.width);
+        if (self.isMaximized && self.lcRotationTransitionInFlight) {
+            // Mid-rotation the coordinator owns the
+            // geometry (see viewWillTransitionToSize):
+            // this window's model bounds already stand at
+            // the turned size while the standing interface
+            // orientation may still name the old one, so
+            // the swap below would hand the guest a
+            // transposed frame under the old orientation --
+            // the shrink-to-the-left on the way back to
+            // portrait, sent by whichever diff landed
+            // first in the turn. The diff still answers
+            // everything else (foreground, insets, style);
+            // frame and orientation stand as the guest
+            // has them until the coordinator completes
+            // and the landing sync tells it the final
+            // size once. On the hosting path the content
+            // frame, animated alongside the rotation, is
+            // already the guest's turned size.
         } else {
-            settings.frame = CGRectMake(0, 0, boundsSize.width, boundsSize.height);
+            settings.interfaceOrientation = hostOrientation;
+            if (UIInterfaceOrientationIsLandscape(hostOrientation)) {
+                settings.frame = CGRectMake(0, 0, boundsSize.height, boundsSize.width);
+            } else {
+                settings.frame = CGRectMake(0, 0, boundsSize.width, boundsSize.height);
+            }
         }
         if (UIInterfaceOrientationIsLandscape(hostOrientation)
-            || UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
-            LCNavLogF(@"[LCNav] frame-sync diff guest=%ld host=%ld bounds=%@ settingsFrame=%@ maximized=%@ bundleId=%@",
+            || UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)
+            || self.lcRotationTransitionInFlight) {
+            LCNavLogF(@"[LCNav] frame-sync diff guest=%ld host=%ld bounds=%@ settingsFrame=%@ maximized=%@ rotation=%@ bundleId=%@",
                       (long)baseSettings.interfaceOrientation,
                       (long)hostOrientation,
                       NSStringFromCGSize(boundsSize),
                       NSStringFromCGRect(settings.frame),
                       self.isMaximized ? @"YES" : @"NO",
+                      self.lcRotationTransitionInFlight ? @"YES" : @"NO",
                       self.appSceneVC.bundleId);
         }
     }];
@@ -973,9 +995,21 @@
     // the maximized window off its own stage. The safe
     // area still goes to the guest as periphery insets.
     [self updateMaximizedSafeAreaWithSettings:settings];
+    // Mid-rotation the coordinator owns the frame and is
+    // animating it alongside the turn; a diff answering
+    // here used to write the turned host bounds instantly,
+    // anchored top-left, over that animation -- the
+    // picture shrank to the left and the right side
+    // flashed. The safe area above still answers. An
+    // unchanged frame writes nothing either: re-writing
+    // the model value a presentation animation is flying
+    // to can cut the flight short.
+    if (self.lcRotationTransitionInFlight) return;
     CGRect hostBounds = self.view.superview ? self.view.superview.bounds : CGRectZero;
     CGRect frame = CGRectIsEmpty(hostBounds) ? self.view.window.frame : hostBounds;
-    self.view.frame = frame;
+    if (!CGRectEqualToRect(self.view.frame, frame)) {
+        self.view.frame = frame;
+    }
 }
 
 /// What a windowed guest is told about the screen around it: a

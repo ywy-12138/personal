@@ -114,6 +114,7 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
         if (self.window) {
             self.window.windowScene = scene;
             self.window.hidden = NO;
+            NSLog(@"[LCSidebar] overlay window moved to the active scene");
             return;
         }
 
@@ -134,6 +135,8 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
         self.buttonController = buttonController;
         self.window = window;
         window.hidden = NO;
+        NSLog(@"[LCSidebar] overlay window shown: level=%.0f homeButton=%d sidebar=%d",
+              window.windowLevel, self.showsHomeButton, self.showsSidebar);
     } @catch (NSException *exception) {
         NSLog(@"[LC] The Home button couldn't show: %@", exception);
     }

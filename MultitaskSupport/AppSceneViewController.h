@@ -31,6 +31,19 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) id<AppSceneViewControllerDelegate> delegate;
 @property(nonatomic) BOOL isAppRunning;
 @property(nonatomic) BOOL shouldIgnoreSceneUpdates, shouldSkipDebounceOnce;
+/// A host rotation transition is in flight and its
+/// coordinator owns this scene's geometry: the decorated
+/// window animates the window, this view and the content
+/// view to the turned size alongside the rotation, and
+/// plain frame syncs stand down until it lands, when the
+/// window syncs the guest once at the final size. Without
+/// this, layout and diffs arriving mid-turn wrote the
+/// turned size instantly, anchored top-left, while the
+/// screen was still turning -- landscape back to portrait
+/// the picture shrank to the left first and the desktop
+/// flashed on the right. Set and cleared by the decorated
+/// window around the transition coordinator.
+@property(nonatomic) BOOL lcRotationTransitionInFlight;
 @property(nonatomic) CGFloat scaleRatio;
 @property(nonatomic) UIView* contentView;
 @property(nonatomic) _UIScenePresenter *presenter;

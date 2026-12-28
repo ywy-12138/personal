@@ -7,7 +7,8 @@ import SwiftUI
 
 /// The menu a long press on an icon opens, as on the iOS Home Screen. An app's
 /// menu has its own actions first, then Face ID, Edit Home Screen and Remove
-/// App; a folder's has Rename and Edit Home Screen; Settings' has only Edit
+/// App; a folder's has Rename, Edit Home Screen and, last, Dissolve
+/// Folder with Remove App's own symbol in red; Settings' has only Edit
 /// Home Screen. In edit mode the menu is empty, so a long press picks the
 /// icon up instead. A drag out of the menu starts edit mode while the menu is
 /// still closing, and changing a closing menu crashes UIKit, so the menus keep
@@ -50,14 +51,14 @@ struct HomeIconMenu: View {
                     model.renameFolderFromMenu(id)
                 }
                 .tint(.primary)
-                Button("nc.home.dissolveFolder".loc, systemImage: "rectangle.split.2x2", role: .destructive) {
-                    model.requestRemoval(of: item)
-                }
-                .tint(.red)
                 Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
                     model.beginEditingAfterMenu(item: item, isRecent: isRecent)
                 }
                 .tint(.primary)
+                Button("nc.home.dissolveFolder".loc, systemImage: "minus.circle", role: .destructive) {
+                    model.requestRemoval(of: item)
+                }
+                .tint(.red)
             case .settings, .sources:
                 Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
                     model.beginEditingAfterMenu(item: item, isRecent: isRecent)

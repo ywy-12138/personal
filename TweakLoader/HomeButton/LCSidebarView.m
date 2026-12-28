@@ -8,44 +8,39 @@ static const CGFloat LCSidebarStripWidth = 84;
 static const CGFloat LCSidebarIconSize = 52;
 static const CGFloat LCSidebarRowHeight = 78;
 static const CGFloat LCSidebarCornerRadius = 28;
-// How dark the glass is tinted and how white its rim is, as the Home
+// How dark the material is tinted and how white its rim is, as the Home
 // button's own (HomeDesign.homeButtonTint / homeButtonRim).
 static const CGFloat LCSidebarTint = 0.32;
 static const CGFloat LCSidebarRim = 0.22;
 
-// The glass both the strip and its handle are made of, exactly as
-// LCHomeButtonView makes the button's: Liquid Glass when the app runs with
-// it, a dark blur with a tint, a light rim and a soft shadow otherwise.
-// `radius` rounds it; a capsule passes half its smaller side.
-static UIVisualEffectView *LCSidebarGlass(CGFloat radius) {
-    UIVisualEffect *effect = nil;
-    if (@available(iOS 26.0, *)) {
-        if (LCHomeButtonView.appUsesLiquidGlass) {
-            UIGlassEffect *glass = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
-            glass.tintColor = [UIColor colorWithWhite:0 alpha:LCSidebarTint];
-            effect = glass;
-        }
-    }
-    UIVisualEffectView *glassView = [[UIVisualEffectView alloc] initWithEffect:effect];
-    glassView.userInteractionEnabled = NO;
-    glassView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    if (effect) {
-        if (@available(iOS 26.0, *)) {
-            glassView.cornerConfiguration =
-                [UICornerConfiguration configurationWithRadius:[UICornerRadius fixedRadius:radius]];
-        }
-    } else {
-        glassView.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
-        glassView.layer.cornerRadius = radius;
-        glassView.clipsToBounds = YES;
-        glassView.layer.borderWidth = 1;
-        glassView.layer.borderColor = [UIColor colorWithWhite:1 alpha:LCSidebarRim].CGColor;
-        UIView *tint = [[UIView alloc] initWithFrame:glassView.contentView.bounds];
-        tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        tint.backgroundColor = [UIColor colorWithWhite:0 alpha:LCSidebarTint];
-        [glassView.contentView addSubview:tint];
-    }
-    return glassView;
+// The material both the strip and its handle are made of, exactly as
+// LCHomeButtonView makes the button's: a dark blur with a tint and a light
+// rim, drawn here. `radius` rounds it; a capsule passes half its smaller
+// side.
+//
+// Deliberately not Liquid Glass, on any iOS. This code is injected into a
+// guest app's process, where whether the process counts as running with
+// Liquid Glass is decided by the guest's linked (or spoofed) SDK version
+// and its design-compatibility setting, and the strip's backdrop would be
+// a UIGlassEffect in an alert-level, never-key window sampling another
+// window's content while it slides. That is not a surface UIKit offers an
+// injected overlay, and the first slide-out is exactly when it would first
+// render at full size. A blur material renders the same in every guest on
+// every iOS, so the strip, the handle and the button are made of it alike.
+static UIVisualEffectView *LCSidebarMaterial(CGFloat radius) {
+    UIVisualEffectView *materialView = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
+    materialView.userInteractionEnabled = NO;
+    materialView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    materialView.layer.cornerRadius = radius;
+    materialView.clipsToBounds = YES;
+    materialView.layer.borderWidth = 1;
+    materialView.layer.borderColor = [UIColor colorWithWhite:1 alpha:LCSidebarRim].CGColor;
+    UIView *tint = [[UIView alloc] initWithFrame:materialView.contentView.bounds];
+    tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    tint.backgroundColor = [UIColor colorWithWhite:0 alpha:LCSidebarTint];
+    [materialView.contentView addSubview:tint];
+    return materialView;
 }
 
 @interface LCSidebarView ()
@@ -66,15 +61,16 @@ static UIVisualEffectView *LCSidebarGlass(CGFloat radius) {
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
-        UIVisualEffectView *glass = LCSidebarGlass(LCSidebarCornerRadius);
-        glass.frame = self.bounds;
-        [self addSubview:glass];
-        if (!glass.effect || [glass.effect isKindOfClass:UIBlurEffect.class]) {
-            self.layer.shadowColor = UIColor.blackColor.CGColor;
-            self.layer.shadowOpacity = 0.25;
-            self.layer.shadowRadius = 16;
-            self.layer.shadowOffset = CGSizeMake(0, 4);
-        }
+        UIVisualEffectView *material = LCSidebarMaterial(LCSidebarCornerRadius);
+        material.frame = self.bounds;
+        [self addSubview:material];
+        self.layer.shadowColor = UIColor.blackColor.CGColor;
+        self.layer.shadowOpacity = 0.25;
+        self.layer.shadowRadius = 16;
+        self.layer.shadowOffset = CGSizeMake(0, 4);
+        // layoutSubviews gives the shadow its path; without one Core
+        // Animation derives it from the whole subtree's alpha, scroll
+        // content included, and re-derives it while the strip slides.
 
         _scrollView = [[UIScrollView alloc] initWithFrame:self.bounds];
         _scrollView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -92,11 +88,24 @@ static UIVisualEffectView *LCSidebarGlass(CGFloat radius) {
     self.apps = apps ?: @[];
     self.builtSize = CGSizeZero;
     [self rebuildItems];
+    // The list is applied after the slide-out finishes (the controller
+    // holds it until then), so the rows fade in over the material instead
+    // of popping in under the person's finger mid-slide.
+    if (self.window && self.apps.count > 0) {
+        self.scrollView.alpha = 0;
+        [UIView animateWithDuration:0.2 animations:^{
+            self.scrollView.alpha = 1;
+        }];
+    }
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (!CGSizeEqualToSize(self.bounds.size, self.builtSize)) {
+        NSLog(@"[LCSidebar] strip layout %.0fx%.0f, rebuilding rows",
+              self.bounds.size.width, self.bounds.size.height);
+        self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds
+                                                            cornerRadius:LCSidebarCornerRadius].CGPath;
         [self rebuildItems];
     }
 }
@@ -245,11 +254,12 @@ static UIVisualEffectView *LCSidebarGlass(CGFloat radius) {
         // and sits against the edge side of it; the controller flips the
         // frame's alignment by setting the pill's autoresizing. Here it is
         // centered, and the controller insets the frame to the edge.
-        UIVisualEffectView *glass = LCSidebarGlass(3);
-        glass.frame = CGRectMake((frame.size.width - 6) / 2, 0, 6, frame.size.height);
-        glass.autoresizingMask = UIViewAutoresizingFlexibleHeight |
+        UIVisualEffectView *material = LCSidebarMaterial(3);
+        material.frame = CGRectMake((frame.size.width - 6) / 2, 0, 6, frame.size.height);
+        material.autoresizingMask = UIViewAutoresizingFlexibleHeight |
             UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
-        [self addSubview:glass];
+        [self addSubview:material];
+        NSLog(@"[LCSidebar] handle created (blur material)");
         self.isAccessibilityElement = YES;
         self.accessibilityLabel = @"nc.guestTweak.sidebar".loc;
         self.accessibilityHint = @"nc.guestTweak.sidebarHandleHint".loc;

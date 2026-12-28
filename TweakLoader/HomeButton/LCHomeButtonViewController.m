@@ -50,6 +50,18 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
 // finger off the button doesn't also press it and go Home.
 @property (nonatomic) BOOL suppressNextPress;
 @property (nonatomic, nullable) UISwipeGestureRecognizer *sidebarCloseSwipe;
+// The handle's pan, kept so the strip opening under the finger doesn't hide
+// the handle (and cancel the touch) while that pan is still tracking.
+@property (nonatomic, nullable) UIPanGestureRecognizer *sidebarHandlePan;
+// An app list that landed while the strip was still sliding out. It is
+// applied when the slide finishes, so reading every installed app and
+// building every row never happens at the same moment as the first
+// full-size render of the strip.
+@property (nonatomic, nullable) NSArray<LCSidebarApp *> *pendingSidebarApps;
+@property (nonatomic) BOOL sidebarOpeningAnimationRunning;
+// Counts slide animations, so a superseded animation's completion doesn't
+// clear the running flag or apply a list for the slide that replaced it.
+@property (nonatomic) NSUInteger sidebarSlideGeneration;
 // Set by the handle pan that slid the strip out, so the rest of that same
 // pan (the finger still travelling inward) is not read again as a drag
 // along the edge. Cleared when the pan ends.
@@ -149,8 +161,11 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
         CGRectMake(0, 0, LCSidebarHandleWidth, LCSidebarHandleHeight)];
     [handle addTarget:self action:@selector(sidebarHandleTapped)
      forControlEvents:UIControlEventTouchUpInside];
-    [handle addGestureRecognizer:[[UIPanGestureRecognizer alloc]
-        initWithTarget:self action:@selector(sidebarHandleDragged:)]];
+    UIPanGestureRecognizer *handlePan = [[UIPanGestureRecognizer alloc]
+        initWithTarget:self action:@selector(sidebarHandleDragged:)];
+    [handle addGestureRecognizer:handlePan];
+    self.sidebarHandlePan = handlePan;
+    NSLog(@"[LCSidebar] sidebar set up: strip, scrim and handle created");
     [self.view addSubview:handle];
     self.sidebarHandle = handle;
 }
@@ -183,6 +198,50 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
     return CGRectMake(x, y, width, height);
 }
 
+// How far the strip sits from its open place while it is away, as a
+// transform. The strip is placed at its open frame once and slides by
+// transform, never by frame: animating the frame of a view holding a
+// visual-effect backdrop and a scroll view makes UIKit re-lay-out and
+// re-sample that backdrop at every step of the slide, while a transform
+// moves the already-rendered strip. The distance is the old closed
+// frame's offset, so the strip rests fully off its edge either way.
+- (CGAffineTransform)sidebarClosedTransform {
+    CGFloat dx = CGRectGetMinX([self sidebarFrameOpen:NO]) -
+                 CGRectGetMinX([self sidebarFrameOpen:YES]);
+    return CGAffineTransformMakeTranslation(dx, 0);
+}
+
+// Whether the finger that is opening the strip is still on the handle.
+- (BOOL)sidebarHandlePanIsTracking {
+    UIGestureRecognizerState state = self.sidebarHandlePan.state;
+    return state == UIGestureRecognizerStateBegan ||
+           state == UIGestureRecognizerStateChanged;
+}
+
+// Puts the strip where its state says, without animating: at its open
+// frame, transformed away when closed. Frame is only ever set with the
+// transform at identity, as UIKit requires.
+- (void)placeSidebarAtRest {
+    if (!self.sidebar) {
+        return;
+    }
+    CGRect openFrame = [self sidebarFrameOpen:YES];
+    self.sidebar.transform = CGAffineTransformIdentity;
+    self.sidebar.frame = openFrame;
+    if (!self.sidebarIsOpen) {
+        self.sidebar.transform = [self sidebarClosedTransform];
+    }
+    NSLog(@"[LCSidebar] strip placed at rest: open=%d openFrame=%@",
+          self.sidebarIsOpen, NSStringFromCGRect(openFrame));
+}
+
+// Applies a landed app list to the strip.
+- (void)applySidebarApps:(NSArray<LCSidebarApp *> *)apps {
+    NSLog(@"[LCSidebar] applying %lu apps to the strip", (unsigned long)apps.count);
+    [self.sidebar setApps:apps];
+    NSLog(@"[LCSidebar] apps applied");
+}
+
 - (void)layoutSidebar {
     if (!self.sidebarHandle) {
         return;
@@ -198,7 +257,10 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
         ? 0 : CGRectGetWidth(bounds) - LCSidebarHandleWidth;
     self.sidebarHandle.frame = CGRectMake(x, centerY - half,
                                           LCSidebarHandleWidth, LCSidebarHandleHeight);
-    self.sidebarHandle.hidden = self.sidebarIsOpen;
+    // While the opening finger is still on the handle, hiding it would
+    // cancel that touch mid-slide; the pan's end lays out again and hides
+    // it then.
+    self.sidebarHandle.hidden = self.sidebarIsOpen && !self.sidebarHandlePanIsTracking;
 }
 
 - (void)openSidebar {
@@ -211,11 +273,16 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
     self.sidebarCloseSwipe.direction = self.sidebarEdge == LCHomeButtonEdgeLeft
         ? UISwipeGestureRecognizerDirectionLeft : UISwipeGestureRecognizerDirectionRight;
     [self brighten];
-    NSLog(@"[LCSidebar] opening from the %@ edge",
-          self.sidebarEdge == LCHomeButtonEdgeLeft ? @"left" : @"right");
+    NSLog(@"[LCSidebar] opening from the %@ edge, view=%@ safeArea=%@",
+          self.sidebarEdge == LCHomeButtonEdgeLeft ? @"left" : @"right",
+          NSStringFromCGRect(self.view.bounds),
+          NSStringFromUIEdgeInsets(self.view.safeAreaInsets));
     // Read the apps fresh each time: one installed or opened since the
-    // strip last showed belongs in it, in its new place. The strip slides
-    // out at once and fills in when the read lands.
+    // strip last showed belongs in it, in its new place. The read runs
+    // while the strip slides, but the list is only applied once the slide
+    // has finished (or at once, if the read outlasts the slide): building
+    // every row is not work to stack onto the strip's first full-size
+    // render.
     NSUInteger generation = ++self.sidebarLoadGeneration;
     __weak LCHomeButtonViewController *weakSelf = self;
     [LCSidebarAppList loadWithCompletion:^(NSArray<LCSidebarApp *> *apps) {
@@ -223,19 +290,35 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
         if (!controller || controller.sidebarLoadGeneration != generation) {
             return;
         }
-        NSLog(@"[LCSidebar] app list landed: %lu apps, strip open=%d",
-              (unsigned long)apps.count, controller.sidebarIsOpen);
-        [controller.sidebar setApps:apps];
+        NSLog(@"[LCSidebar] app list landed: %lu apps, strip open=%d slide running=%d",
+              (unsigned long)apps.count, controller.sidebarIsOpen,
+              controller.sidebarOpeningAnimationRunning);
+        if (!controller.sidebarIsOpen) {
+            NSLog(@"[LCSidebar] app list dropped: strip already closed");
+            return;
+        }
+        if (controller.sidebarOpeningAnimationRunning) {
+            controller.pendingSidebarApps = apps;
+            NSLog(@"[LCSidebar] app list held until the slide finishes");
+            return;
+        }
+        [controller applySidebarApps:apps];
     }];
+    // Placed and transformed away before it is unhidden, so its first
+    // rendered frame is already off its edge, never at its open place.
+    [self placeSidebarAtRest];
+    self.sidebar.transform = [self sidebarClosedTransform];
     self.sidebar.hidden = NO;
     self.sidebarScrim.hidden = NO;
-    self.sidebar.frame = [self sidebarFrameOpen:NO];
     [self.view bringSubviewToFront:self.sidebarScrim];
     [self.view bringSubviewToFront:self.sidebar];
     if (self.cover) {
         [self.view bringSubviewToFront:self.cover];
     }
     BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    NSUInteger slide = ++self.sidebarSlideGeneration;
+    self.sidebarOpeningAnimationRunning = YES;
+    NSLog(@"[LCSidebar] slide-out animation starting (transform)");
     [UIView animateWithDuration:reduceMotion ? 0.15 : 0.45
                           delay:0
          usingSpringWithDamping:0.85
@@ -243,12 +326,26 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
                         options:UIViewAnimationOptionBeginFromCurrentState |
                                 UIViewAnimationOptionAllowUserInteraction
                      animations:^{
-        self.sidebar.frame = [self sidebarFrameOpen:YES];
+        self.sidebar.transform = CGAffineTransformIdentity;
         self.sidebarScrim.alpha = 1;
         self.sidebarHandle.alpha = 0;
     } completion:^(BOOL finished) {
-        self.sidebarHandle.hidden = self.sidebarIsOpen;
-        NSLog(@"[LCSidebar] opening animation finished=%d", finished);
+        if (self.sidebarSlideGeneration != slide) {
+            NSLog(@"[LCSidebar] superseded slide-out completion ignored");
+            return;
+        }
+        self.sidebarOpeningAnimationRunning = NO;
+        NSLog(@"[LCSidebar] opening animation finished=%d open=%d",
+              finished, self.sidebarIsOpen);
+        if (!self.sidebarIsOpen) {
+            return;
+        }
+        [self layoutSidebar];
+        NSArray<LCSidebarApp *> *pending = self.pendingSidebarApps;
+        self.pendingSidebarApps = nil;
+        if (pending) {
+            [self applySidebarApps:pending];
+        }
     }];
 }
 
@@ -257,17 +354,24 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
         return;
     }
     self.sidebarIsOpen = NO;
-    NSLog(@"[LCSidebar] closing");
+    self.pendingSidebarApps = nil;
+    NSUInteger slide = ++self.sidebarSlideGeneration;
+    self.sidebarOpeningAnimationRunning = NO;
+    NSLog(@"[LCSidebar] closing animated=%d", animated);
+    // The handle fades back in with the slide, so it is unhidden before
+    // the animation rather than popping in at its end.
+    self.sidebarHandle.hidden = NO;
     void (^changes)(void) = ^{
-        self.sidebar.frame = [self sidebarFrameOpen:NO];
+        self.sidebar.transform = [self sidebarClosedTransform];
         self.sidebarScrim.alpha = 0;
         self.sidebarHandle.alpha = 1;
     };
     void (^done)(BOOL) = ^(BOOL finished) {
-        if (!self.sidebarIsOpen) {
+        if (self.sidebarSlideGeneration == slide && !self.sidebarIsOpen) {
             self.sidebar.hidden = YES;
             self.sidebarScrim.hidden = YES;
             [self layoutSidebar];
+            NSLog(@"[LCSidebar] closing finished=%d, strip hidden", finished);
         }
     };
     if (animated) {
@@ -294,6 +398,7 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
 }
 
 - (void)sidebarHandleTapped {
+    NSLog(@"[LCSidebar] handle tapped");
     [self openSidebar];
 }
 
@@ -309,6 +414,7 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
     switch (pan.state) {
         case UIGestureRecognizerStateBegan:
             self.sidebarOpenedByHandlePan = NO;
+            NSLog(@"[LCSidebar] handle pan began");
             [self brighten];
             break;
         case UIGestureRecognizerStateChanged:
@@ -322,6 +428,7 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
             }
             if (inward) {
                 self.sidebarOpenedByHandlePan = YES;
+                NSLog(@"[LCSidebar] handle pan crossed the open distance");
                 [self openSidebar];
             } else if (fabs(translation.y) > fabs(translation.x)) {
                 CGRect safeArea = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
@@ -337,8 +444,13 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
         case UIGestureRecognizerStateCancelled:
         case UIGestureRecognizerStateFailed:
             self.sidebarOpenedByHandlePan = NO;
+            NSLog(@"[LCSidebar] handle pan ended state=%ld strip open=%d",
+                  (long)pan.state, self.sidebarIsOpen);
             [NSUserDefaults.lcUserDefaults setObject:@(self.sidebarHandleFraction)
                                               forKey:LCSidebarHandleFractionKey];
+            // The finger is off the handle now, so an open strip may hide
+            // it (layoutSidebar kept it while the pan tracked).
+            [self layoutSidebar];
             if (!self.sidebarIsOpen) {
                 [self dimSoon];
             }
@@ -372,10 +484,10 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
                                                         self.sidebarLayoutSafeAreaInsets))) {
         // First layout, or the device turned: place the strip where its
         // state says, open or away. At the same size the slide animation
-        // owns the frame and layout must not snap it to either end.
+        // owns the transform and layout must not snap it to either end.
         self.sidebarLayoutSize = self.view.bounds.size;
         self.sidebarLayoutSafeAreaInsets = self.view.safeAreaInsets;
-        self.sidebar.frame = [self sidebarFrameOpen:self.sidebarIsOpen];
+        [self placeSidebarAtRest];
     }
 }
 

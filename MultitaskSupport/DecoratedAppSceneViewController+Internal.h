@@ -436,6 +436,24 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) BOOL lastLightsLayoutExpanded;
 @property(nonatomic) BOOL hasLaidOutLights;
 @property(nonatomic) BOOL isWindowFrameTransitioning;
+/// A host rotation transition is in flight for this
+/// maximized window and its coordinator owns the frame:
+/// viewWillTransitionToSize animates the window, the
+/// scene view and the content view to the turned size
+/// alongside the rotation, and every other frame writer
+/// (the layout/trait repin, the settings-diff answer)
+/// stands down until the coordinator completes and the
+/// landing re-pins and re-syncs once. The writers used
+/// to land the turned size instantly, anchored top-left,
+/// mid-turn: landscape back to portrait the picture
+/// shrank to the left first and the right side flashed
+/// whatever stood under the window.
+@property(nonatomic) BOOL lcRotationTransitionInFlight;
+/// Which rotation transition stands, so the completion
+/// of a turn superseded by a second turn cannot clear
+/// the flag (and resume the instant frame writers) while
+/// its successor is still flying.
+@property(nonatomic) NSUInteger lcRotationTransitionGeneration;
 @property(nonatomic) CGPoint lastResizeLocation;
 
 // Split-screen snap: 0 = floating small window, 1 = first half

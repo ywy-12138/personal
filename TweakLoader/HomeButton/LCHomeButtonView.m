@@ -1,23 +1,19 @@
 #import "LCHomeButtonView.h"
 #import "Localization.h"
 
-// The SDK version the app counts as linked against, which can be spoofed.
-// iOS gives an app Liquid Glass from the iOS 26 SDK (0x1a0000) on.
-extern uint32_t dyld_get_program_sdk_version(void);
-
 static const CGFloat LCHomeButtonDiameter = 52;
 // The rings from the outside in, as HomeDesign.homeButtonRings: each one's
 // width and how white it is.
 static const CGFloat LCHomeButtonRings[][2] = {{40, 0.12}, {32, 0.22}, {24, 0.92}};
-// How dark the glass is tinted, as HomeDesign.homeButtonTint.
+// How dark the material is tinted, as HomeDesign.homeButtonTint.
 static const CGFloat LCHomeButtonTint = 0.32;
-// How white the rim is where Liquid Glass isn't used, as HomeDesign.homeButtonRim.
+// How white the rim is, as HomeDesign.homeButtonRim.
 static const CGFloat LCHomeButtonRim = 0.22;
 // How much the button shrinks while pressed, as HomeDesign.homeButtonPressedScale.
 static const CGFloat LCHomeButtonPressedScale = 0.9;
 
 @interface LCHomeButtonView ()
-// The glass and the rings, which shrink while the button is pressed. The
+// The material and the rings, which shrink while the button is pressed. The
 // button itself is left alone, since the controller dims it when idle.
 @property (nonatomic) UIView *face;
 @end
@@ -28,29 +24,13 @@ static const CGFloat LCHomeButtonPressedScale = 0.9;
     return LCHomeButtonDiameter;
 }
 
-// Whether the app runs with Liquid Glass: on iOS 26 or later, linked against
-// the iOS 26 SDK or later (or spoofing it), and not asking for the earlier design.
-+ (BOOL)appUsesLiquidGlass {
-    if (@available(iOS 26.0, *)) {
-        if (dyld_get_program_sdk_version() < 0x1a0000) {
-            return NO;
-        }
-        id compatibility = NSBundle.mainBundle.infoDictionary[@"UIDesignRequiresCompatibility"];
-        if ([compatibility respondsToSelector:@selector(boolValue)] && [compatibility boolValue]) {
-            return NO;
-        }
-        return YES;
-    }
-    return NO;
-}
-
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:CGRectMake(frame.origin.x, frame.origin.y, LCHomeButtonDiameter, LCHomeButtonDiameter)];
     if (self) {
         _face = [[UIView alloc] initWithFrame:self.bounds];
         _face.userInteractionEnabled = NO;
         [self addSubview:_face];
-        [self addGlass];
+        [self addMaterial];
         [self addRings];
 
         self.isAccessibilityElement = YES;
@@ -61,45 +41,35 @@ static const CGFloat LCHomeButtonPressedScale = 0.9;
     return self;
 }
 
-- (void)addGlass {
-    UIVisualEffect *effect = nil;
-    if (@available(iOS 26.0, *)) {
-        if (LCHomeButtonView.appUsesLiquidGlass) {
-            UIGlassEffect *glass = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
-            glass.tintColor = [UIColor colorWithWhite:0 alpha:LCHomeButtonTint];
-            effect = glass;
-        }
-    }
+// A dark blur with a dark tint and a light rim, and a soft shadow to lift
+// it off light screens. Drawn the same in every guest on every iOS rather
+// than as Liquid Glass: this view is injected into the guest's process,
+// where Liquid Glass availability follows the guest's linked (or spoofed)
+// SDK and design-compatibility setting, and its backdrop would sample
+// another window's content from an alert-level, never-key window. The
+// sidebar's strip and handle are made of the same material
+// (LCSidebarMaterial in LCSidebarView.m).
+- (void)addMaterial {
+    UIVisualEffectView *materialView = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
+    materialView.frame = self.face.bounds;
+    materialView.userInteractionEnabled = NO;
+    materialView.layer.cornerRadius = LCHomeButtonDiameter / 2;
+    materialView.clipsToBounds = YES;
+    materialView.layer.borderWidth = 1;
+    materialView.layer.borderColor = [UIColor colorWithWhite:1 alpha:LCHomeButtonRim].CGColor;
 
-    UIVisualEffectView *glassView = [[UIVisualEffectView alloc] initWithEffect:effect];
-    glassView.frame = self.face.bounds;
-    glassView.userInteractionEnabled = NO;
+    UIView *tint = [[UIView alloc] initWithFrame:materialView.contentView.bounds];
+    tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    tint.backgroundColor = [UIColor colorWithWhite:0 alpha:LCHomeButtonTint];
+    [materialView.contentView addSubview:tint];
 
-    if (effect) {
-        if (@available(iOS 26.0, *)) {
-            glassView.cornerConfiguration = [UICornerConfiguration capsuleConfiguration];
-        }
-    } else {
-        // A dark blur with a dark tint and a light rim, and a soft shadow to
-        // lift it off light screens.
-        glassView.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
-        glassView.layer.cornerRadius = LCHomeButtonDiameter / 2;
-        glassView.clipsToBounds = YES;
-        glassView.layer.borderWidth = 1;
-        glassView.layer.borderColor = [UIColor colorWithWhite:1 alpha:LCHomeButtonRim].CGColor;
-
-        UIView *tint = [[UIView alloc] initWithFrame:glassView.contentView.bounds];
-        tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        tint.backgroundColor = [UIColor colorWithWhite:0 alpha:LCHomeButtonTint];
-        [glassView.contentView addSubview:tint];
-
-        self.face.layer.shadowColor = UIColor.blackColor.CGColor;
-        self.face.layer.shadowOpacity = 0.2;
-        self.face.layer.shadowRadius = 8;
-        self.face.layer.shadowOffset = CGSizeMake(0, 2);
-        self.face.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:self.face.bounds].CGPath;
-    }
-    [self.face addSubview:glassView];
+    self.face.layer.shadowColor = UIColor.blackColor.CGColor;
+    self.face.layer.shadowOpacity = 0.2;
+    self.face.layer.shadowRadius = 8;
+    self.face.layer.shadowOffset = CGSizeMake(0, 2);
+    self.face.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:self.face.bounds].CGPath;
+    [self.face addSubview:materialView];
 }
 
 - (void)addRings {

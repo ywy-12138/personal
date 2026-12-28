@@ -66,9 +66,16 @@ struct LCContainerView : View {
                     }
                     HStack {
                         Text("lc.container.containerFolderName".loc)
+                            .layoutPriority(1)
                         Spacer()
+                        // The folder name is a UUID, too long beside its
+                        // label; it truncates in the middle, keeping both
+                        // ends, instead of squeezing the label.
                         Text(container.folderName)
-                            .foregroundStyle(.gray)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
                     }
                     Toggle(isOn: $container.isolateAppGroup) {
                         Text("lc.container.isolateAppGroup".loc)

@@ -26,7 +26,24 @@
 // every app ever installed, including half-installed and hand-edited ones,
 // and one bad entry must cost that entry, not the process showing the
 // sidebar over a running app.
+// The largest plist / icon file the strip will read. Real ones are far
+// smaller; a folder can hold anything a person or a half-finished install
+// left there, and this read happens inside a running app, so one bloated
+// or corrupt file must cost that entry, not the process.
+static const unsigned long long LCSidebarMaxPlistBytes = 1 << 20;
+static const unsigned long long LCSidebarMaxIconBytes = 4 << 20;
+
+static BOOL LCSidebarFileIsReadable(NSString *path, unsigned long long maxBytes) {
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+    NSNumber *size = attributes[NSFileSize];
+    return ![size isKindOfClass:NSNumber.class] || size.unsignedLongLongValue <= maxBytes;
+}
+
 static NSDictionary *LCSidebarPlistDictionary(NSString *path) {
+    if (!LCSidebarFileIsReadable(path, LCSidebarMaxPlistBytes)) {
+        NSLog(@"[LCSidebar] skipping oversized plist %@", path.lastPathComponent);
+        return nil;
+    }
     NSData *data = [NSData dataWithContentsOfFile:path];
     if (!data) {
         return nil;
@@ -99,6 +116,10 @@ static NSString *LCSidebarBundleIconPath(NSString *bundlePath, NSDictionary *inf
 // never shown; a file ImageIO can't decode gives nil and the row falls
 // back to the name's first letter.
 static UIImage *LCSidebarIconAtPath(NSString *path) {
+    if (!LCSidebarFileIsReadable(path, LCSidebarMaxIconBytes)) {
+        NSLog(@"[LCSidebar] skipping oversized icon %@", path.lastPathComponent);
+        return nil;
+    }
     CGImageSourceRef source = CGImageSourceCreateWithURL(
         (__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
     if (!source) {
@@ -135,58 +156,87 @@ static UIImage *LCSidebarIcon(NSString *bundlePath, NSDictionary *infoPlist, BOO
     return path ? LCSidebarIconAtPath(path) : nil;
 }
 
+// One installed app from its bundle folder, or nil when the folder isn't
+// a readable, visible app. Everything read here is untrusted (see
+// LCSidebarPlistDictionary), so the caller isolates each entry: an
+// exception or a memory spike from one bundle costs that entry only.
+static LCSidebarApp *LCSidebarReadApp(NSString *applicationsPath, NSString *entry,
+                                      NSString *currentPath, BOOL dark) {
+    NSString *bundlePath = [applicationsPath stringByAppendingPathComponent:entry];
+    BOOL isDirectory = NO;
+    if (![NSFileManager.defaultManager fileExistsAtPath:bundlePath isDirectory:&isDirectory] ||
+        !isDirectory) {
+        return nil;
+    }
+    NSDictionary *infoPlist = LCSidebarPlistDictionary(
+        [bundlePath stringByAppendingPathComponent:@"Info.plist"]);
+    if (!infoPlist) {
+        return nil;
+    }
+    NSDictionary *appInfo = LCSidebarPlistDictionary(
+        [bundlePath stringByAppendingPathComponent:@"LCAppInfo.plist"]) ?: @{};
+    if (LCSidebarBoolValue(appInfo[@"isHidden"])) {
+        return nil;
+    }
+    NSString *name = nil;
+    for (NSString *key in @[@"CFBundleDisplayName", @"CFBundleName", @"CFBundleExecutable"]) {
+        id value = infoPlist[key];
+        if ([value isKindOfClass:NSString.class] && [value length] > 0) {
+            name = value;
+            break;
+        }
+    }
+    LCSidebarApp *app = [[LCSidebarApp alloc] init];
+    app.relativeBundlePath = entry;
+    app.displayName = name ?: entry.stringByDeletingPathExtension;
+    id container = appInfo[@"LCDataUUID"];
+    app.containerFolderName = [container isKindOfClass:NSString.class] && [container length] > 0
+        ? container : nil;
+    app.isLocked = LCSidebarBoolValue(appInfo[@"isLocked"]);
+    app.isCurrentApp = [entry isEqualToString:currentPath];
+    id lastLaunched = appInfo[@"lastLaunched"];
+    if ([lastLaunched isKindOfClass:NSDate.class]) {
+        app.lastLaunched = lastLaunched;
+    } else if ([lastLaunched isKindOfClass:NSNumber.class]) {
+        app.lastLaunched = [NSDate dateWithTimeIntervalSince1970:[lastLaunched doubleValue]];
+    }
+    app.icon = LCSidebarIcon(bundlePath, infoPlist, dark);
+    return app;
+}
+
 // The apps in one Applications folder, by folder name. `dark` picks the
 // icon appearance; it is read on the main thread before the load starts.
-static void LCSidebarReadFolder(NSString *applicationsPath, BOOL dark,
+// Each entry is read in its own autorelease pool, so the plists and icon
+// data of every app installed are never all alive at once inside the
+// running guest; only the finished LCSidebarApp (with its thumbnail icon)
+// is kept.
+static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOOL dark,
                                NSMutableDictionary<NSString *, LCSidebarApp *> *appsByPath) {
     NSArray<NSString *> *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:applicationsPath error:nil];
     NSString *currentPath = NSBundle.mainBundle.bundlePath.lastPathComponent;
+    NSLog(@"[LCSidebar] reading %@ applications folder: %lu entries",
+          label, (unsigned long)entries.count);
+    NSUInteger added = 0;
     for (NSString *entry in entries) {
         if (![entry isKindOfClass:NSString.class] ||
             ![entry.pathExtension isEqualToString:@"app"] || appsByPath[entry]) {
             continue;
         }
-        NSString *bundlePath = [applicationsPath stringByAppendingPathComponent:entry];
-        BOOL isDirectory = NO;
-        if (![NSFileManager.defaultManager fileExistsAtPath:bundlePath isDirectory:&isDirectory] ||
-            !isDirectory) {
-            continue;
-        }
-        NSDictionary *infoPlist = LCSidebarPlistDictionary(
-            [bundlePath stringByAppendingPathComponent:@"Info.plist"]);
-        if (!infoPlist) {
-            continue;
-        }
-        NSDictionary *appInfo = LCSidebarPlistDictionary(
-            [bundlePath stringByAppendingPathComponent:@"LCAppInfo.plist"]) ?: @{};
-        if (LCSidebarBoolValue(appInfo[@"isHidden"])) {
-            continue;
-        }
-        NSString *name = nil;
-        for (NSString *key in @[@"CFBundleDisplayName", @"CFBundleName", @"CFBundleExecutable"]) {
-            id value = infoPlist[key];
-            if ([value isKindOfClass:NSString.class] && [value length] > 0) {
-                name = value;
-                break;
+        @autoreleasepool {
+            @try {
+                LCSidebarApp *app = LCSidebarReadApp(applicationsPath, entry, currentPath, dark);
+                if (app) {
+                    appsByPath[entry] = app;
+                    added += 1;
+                }
+            } @catch (NSException *exception) {
+                NSLog(@"[LCSidebar] skipping %@ app %@: %@",
+                      label, entry, exception.name);
             }
         }
-        LCSidebarApp *app = [[LCSidebarApp alloc] init];
-        app.relativeBundlePath = entry;
-        app.displayName = name ?: entry.stringByDeletingPathExtension;
-        id container = appInfo[@"LCDataUUID"];
-        app.containerFolderName = [container isKindOfClass:NSString.class] && [container length] > 0
-            ? container : nil;
-        app.isLocked = LCSidebarBoolValue(appInfo[@"isLocked"]);
-        app.isCurrentApp = [entry isEqualToString:currentPath];
-        id lastLaunched = appInfo[@"lastLaunched"];
-        if ([lastLaunched isKindOfClass:NSDate.class]) {
-            app.lastLaunched = lastLaunched;
-        } else if ([lastLaunched isKindOfClass:NSNumber.class]) {
-            app.lastLaunched = [NSDate dateWithTimeIntervalSince1970:[lastLaunched doubleValue]];
-        }
-        app.icon = LCSidebarIcon(bundlePath, infoPlist, dark);
-        appsByPath[entry] = app;
     }
+    NSLog(@"[LCSidebar] %@ applications folder read: %lu apps added",
+          label, (unsigned long)added);
 }
 
 @implementation LCSidebarAppList
@@ -195,21 +245,27 @@ static void LCSidebarReadFolder(NSString *applicationsPath, BOOL dark,
     if (!completion) {
         return;
     }
-    NSLog(@"[LCSidebar] reading installed apps");
+    // Everything that touches UIKit or the process's own state is read
+    // here, on the caller's (main) thread; the background block only
+    // reads folders and files from the paths it is handed.
     BOOL dark = UITraitCollection.currentTraitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    const char *home = getenv("LC_HOME_PATH");
+    NSString *privatePath = (home && home[0])
+        ? [NSString stringWithFormat:@"%s/Documents/Applications", home] : nil;
+    NSString *appGroupPath = NSUserDefaults.lcAppGroupPath;
+    NSString *sharedPath = appGroupPath.length > 0
+        ? [appGroupPath stringByAppendingPathComponent:@"Ncontainer/Applications"] : nil;
+    NSLog(@"[LCSidebar] reading installed apps: private=%d shared=%d dark=%d",
+          privatePath != nil, sharedPath != nil, dark);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSMutableDictionary<NSString *, LCSidebarApp *> *appsByPath = [NSMutableDictionary dictionary];
         // Private apps first, so one wins over a shared app with the same
         // folder name, as a launch finds it.
-        const char *home = getenv("LC_HOME_PATH");
-        if (home && home[0]) {
-            LCSidebarReadFolder([NSString stringWithFormat:@"%s/Documents/Applications", home],
-                                dark, appsByPath);
+        if (privatePath) {
+            LCSidebarReadFolder(privatePath, @"private", dark, appsByPath);
         }
-        NSString *appGroupPath = NSUserDefaults.lcAppGroupPath;
-        if (appGroupPath.length > 0) {
-            LCSidebarReadFolder([appGroupPath stringByAppendingPathComponent:@"Ncontainer/Applications"],
-                                dark, appsByPath);
+        if (sharedPath) {
+            LCSidebarReadFolder(sharedPath, @"shared", dark, appsByPath);
         }
         NSArray<LCSidebarApp *> *apps = [appsByPath.allValues sortedArrayUsingComparator:
             ^NSComparisonResult(LCSidebarApp *a, LCSidebarApp *b) {

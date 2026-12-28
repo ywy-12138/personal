@@ -715,7 +715,16 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// growing window's model frame is already the host's bounds,
 /// and a shrinking one is no longer maximized.
 - (void)lc_repinMaximizedWindowToHostIfNeeded {
+    // Mid-rotation the transition coordinator owns the
+    // frame (see viewWillTransitionToSize below): the
+    // trait change and the layout passes of the turn reach
+    // here with the host already standing at the turned
+    // size, and writing it from here landed the window at
+    // that size instantly, anchored top-left, while the
+    // screen was still turning. The coordinator's
+    // completion clears the flag and re-pins to settle.
     if (!self.isMaximized || self.isWindowFrameTransitioning
+        || self.lcRotationTransitionInFlight
         || self.isMinimizing || self.isStashed || self.view.hidden
         || !CGAffineTransformIsIdentity(self.view.transform)) return;
     CGRect hostBounds = self.view.superview.bounds;
@@ -743,6 +752,158 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             != self.lc_lightsLandscapeSuppressedApplied) {
         [self updateLightsVisibility];
     }
+}
+
+/// The host turning, taken part in instead of answered
+/// after the fact. Nothing here used to join the rotation:
+/// the maximized window's frame is written by hand
+/// (autoresizing stands at None), so UIKit's rotation
+/// animation turned the host and the desktop while this
+/// window, the scene view pinned inside it and the guest
+/// content view inside that kept their landscape size --
+/// until the trait change, a layout pass or a guest diff
+/// wrote the portrait size in one instant write, anchored
+/// top-left. On screen: the picture shrank to the left
+/// first, and the right side flashed the desktop under it
+/// for the rest of the turn. (Portrait to landscape hid
+/// the same write off the right edge, which is why only
+/// the way back showed it.)
+///
+/// A maximized window fills its host, so its turned frame
+/// is the host's turned bounds, and the scene and content
+/// views fill the window: all three frames are written
+/// inside the coordinator's alongside block, where UIKit
+/// interpolates their presentation with the rotation
+/// itself, and every other frame writer stands down
+/// (lcRotationTransitionInFlight) until the completion
+/// re-pins and re-syncs the guest once at the landed
+/// size. The guest still relayouts at the turned size
+/// from the content frame, as it did; what changes is
+/// that its picture is stretched through the turn by the
+/// presentation layer instead of snapping to the left.
+///
+/// The turned size is read off the host, not the size
+/// argument: this window's frame is manual, so the size
+/// UIKit hands a child whose view it does not resize need
+/// not be the host's. Inside the alongside block the
+/// host's bounds may already stand turned (the model
+/// value lands before the presentation turns); when they
+/// do not yet, the target is the pre-turn host bounds
+/// transposed exactly when the turn changes orientation
+/// class, which the size argument and the standing
+/// interface orientation each witness. A half-turn
+/// (landscape to landscape) transposes nothing and the
+/// alongside block writes the frame it already stands
+/// at. Small and
+/// snapped windows keep their own layout answers: their
+/// size is not the host's to turn.
+- (void)viewWillTransitionToSize:(CGSize)size
+       withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    if (!coordinator || !self.isMaximized || self.isWindowFrameTransitioning
+        || self.isMinimizing || self.isStashed || self.view.hidden
+        || !CGAffineTransformIsIdentity(self.view.transform)) return;
+    CGRect hostBounds = self.view.superview.bounds;
+    if (CGRectIsEmpty(hostBounds)) return;
+    UIInterfaceOrientation hostOrientation =
+        self.view.window.windowScene.interfaceOrientation;
+    BOOL hostLandscape = hostBounds.size.width > hostBounds.size.height;
+    BOOL sizeTurnsClass = !CGSizeEqualToSize(size, CGSizeZero)
+        && (size.width > size.height) != hostLandscape;
+    BOOL orientationTurnsClass =
+        hostOrientation != UIInterfaceOrientationUnknown
+        && UIInterfaceOrientationIsLandscape(hostOrientation) != hostLandscape;
+    CGRect targetFrame = hostBounds;
+    if (sizeTurnsClass) {
+        // The size argument is this window's own turned
+        // size when UIKit computed one for it; maximized,
+        // that is the host's turned bounds.
+        targetFrame = CGRectMake(hostBounds.origin.x, hostBounds.origin.y,
+                                 size.width, size.height);
+    } else if (orientationTurnsClass) {
+        targetFrame = CGRectMake(hostBounds.origin.x, hostBounds.origin.y,
+                                 hostBounds.size.height, hostBounds.size.width);
+    }
+    LCNavLogF(@"[LCNav] frame-sync rotation willTransition size=%@ frame=%@ host=%@ target=%@ hostOrientation=%ld duration=%.3f bundleId=%@",
+              NSStringFromCGSize(size),
+              NSStringFromCGRect(self.view.frame),
+              NSStringFromCGRect(hostBounds),
+              NSStringFromCGRect(targetFrame),
+              (long)hostOrientation,
+              coordinator.transitionDuration,
+              self.appSceneVC.bundleId);
+    // No early return when the derived target still
+    // stands at the current frame: neither witness above
+    // may have turned yet at this call (the size of a
+    // manually framed child, the standing orientation),
+    // and the alongside block below reads the host's
+    // bounds again, where the turned model value stands.
+    // Registering either way also keeps the other frame
+    // writers down for the turn, so the worst case is the
+    // completion's settle, never the mid-turn snap.
+    self.lcRotationTransitionInFlight = YES;
+    self.appSceneVC.lcRotationTransitionInFlight = YES;
+    NSUInteger generation = ++self.lcRotationTransitionGeneration;
+    __weak typeof(self) weakSelf = self;
+    [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        // The host's model bounds, when they have already
+        // turned, are the ground truth over the size
+        // derived above.
+        CGRect turnedHostBounds = strongSelf.view.superview.bounds;
+        CGRect frame = targetFrame;
+        if (!CGRectIsEmpty(turnedHostBounds)
+            && !CGRectEqualToRect(turnedHostBounds, hostBounds)) {
+            frame = turnedHostBounds;
+        }
+        strongSelf.view.frame = frame;
+        // The scene view is pinned to the window by
+        // constraints, but constraint layout after this
+        // block would snap its model frame -- and its
+        // clipping with it -- while the window's
+        // presentation is still turning. Writing it here,
+        // to the same rect the constraints land on, puts
+        // its presentation on the rotation's curve too;
+        // the content view likewise, anchored top-left as
+        // the scale transform grows from.
+        strongSelf.appSceneVC.view.frame =
+            CGRectMake(0, 0, frame.size.width, frame.size.height);
+        UIView *contentView = strongSelf.appSceneVC.contentView;
+        if (contentView) {
+            contentView.layer.anchorPoint = CGPointMake(0, 0);
+            contentView.layer.position = CGPointMake(0, 0);
+            contentView.frame =
+                CGRectMake(0, 0, frame.size.width, frame.size.height);
+        }
+        LCNavLogF(@"[LCNav] frame-sync rotation alongside frame=%@ host=%@ bundleId=%@",
+                  NSStringFromCGRect(frame),
+                  NSStringFromCGRect(turnedHostBounds),
+                  strongSelf.appSceneVC.bundleId);
+    } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        // A second turn superseded this one and owns the
+        // flag now; its completion settles and syncs.
+        if (generation != strongSelf.lcRotationTransitionGeneration) return;
+        strongSelf.lcRotationTransitionInFlight = NO;
+        strongSelf.appSceneVC.lcRotationTransitionInFlight = NO;
+        // Settle on the host as it landed (a cancelled
+        // turn lands back where it started, and the repin
+        // puts the window there), then tell the guest the
+        // landed size once: plain syncs stood down for
+        // the whole turn, and the dedup would otherwise
+        // call this size already told.
+        [strongSelf lc_repinMaximizedWindowToHostIfNeeded];
+        strongSelf.appSceneVC.shouldSkipDebounceOnce = YES;
+        [strongSelf.appSceneVC updateFrameWithSettingsBlock:nil];
+        LCNavLogF(@"[LCNav] frame-sync rotation completed cancelled=%@ frame=%@ host=%@ hostOrientation=%ld bundleId=%@",
+                  context.isCancelled ? @"YES" : @"NO",
+                  NSStringFromCGRect(strongSelf.view.frame),
+                  NSStringFromCGRect(strongSelf.view.superview.bounds),
+                  (long)strongSelf.view.window.windowScene.interfaceOrientation,
+                  strongSelf.appSceneVC.bundleId);
+    }];
 }
 
 - (void)viewDidLayoutSubviews {
