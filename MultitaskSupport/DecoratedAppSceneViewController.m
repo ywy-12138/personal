@@ -844,23 +844,53 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (CGRectIsEmpty(hostBounds)) return;
     UIInterfaceOrientation hostOrientation =
         self.view.window.windowScene.interfaceOrientation;
-    BOOL hostLandscape = hostBounds.size.width > hostBounds.size.height;
-    BOOL sizeTurnsClass = !CGSizeEqualToSize(size, CGSizeZero)
-        && (size.width > size.height) != hostLandscape;
-    BOOL orientationTurnsClass =
-        hostOrientation != UIInterfaceOrientationUnknown
-        && UIInterfaceOrientationIsLandscape(hostOrientation) != hostLandscape;
-    CGRect targetFrame = hostBounds;
-    if (sizeTurnsClass) {
-        // The size argument is this window's own turned
-        // size when UIKit computed one for it; maximized,
-        // that is the host's turned bounds.
-        targetFrame = CGRectMake(hostBounds.origin.x, hostBounds.origin.y,
-                                 size.width, size.height);
-    } else if (orientationTurnsClass) {
-        targetFrame = CGRectMake(hostBounds.origin.x, hostBounds.origin.y,
-                                 hostBounds.size.height, hostBounds.size.width);
+    // The turned class, named deterministically. The
+    // guest's own ask is the turn's reason wherever it
+    // stands: landscape asked, landscape target, whatever
+    // either witness (the size argument of a manually
+    // framed child, the host's model bounds, the standing
+    // orientation) has or has not turned yet at this call.
+    // The witness arithmetic this replaces transposed a
+    // second time exactly when the host bounds had already
+    // turned and the orientation had not -- bounds
+    // landscape, orientation portrait read as "turns
+    // class", target portrait -- so the alongside block
+    // wrote a portrait window and content into a landscape
+    // host, and a player sending no diff after the turn
+    // was handed landscape only at the settle, after its
+    // fullscreen commit had already been decided portrait.
+    // With no ask standing, a witness already in the other
+    // class than this window's standing frame is the
+    // turned size; neither witness turned is a half-turn
+    // or a turn whose model values land in the alongside
+    // block, which re-reads the host there.
+    // Only a landscape ask names the target outright: it
+    // is a landscape-only mask, a landscape preference or
+    // an explicit request. A standing portrait is also
+    // what a mixed-mask guest publishes by default, and
+    // keying a manual turn on it would hold the window
+    // portrait in a landscape host. Portrait targets are
+    // the witnesses' to name, as below.
+    BOOL desiredLandscape = UIInterfaceOrientationIsLandscape(
+        self.lc_guestDesiredOrientation);
+    BOOL targetLandscape = desiredLandscape
+        ? YES
+        : self.view.frame.size.width > self.view.frame.size.height;
+    if (!desiredLandscape) {
+        if (!CGSizeEqualToSize(size, CGSizeZero)
+            && (size.width > size.height) != targetLandscape) {
+            targetLandscape = size.width > size.height;
+        } else if ((hostBounds.size.width > hostBounds.size.height)
+                       != targetLandscape) {
+            targetLandscape =
+                hostBounds.size.width > hostBounds.size.height;
+        }
     }
+    CGFloat longSide = MAX(hostBounds.size.width, hostBounds.size.height);
+    CGFloat shortSide = MIN(hostBounds.size.width, hostBounds.size.height);
+    CGRect targetFrame = CGRectMake(hostBounds.origin.x, hostBounds.origin.y,
+                                    targetLandscape ? longSide : shortSide,
+                                    targetLandscape ? shortSide : longSide);
     LCNavLogF(@"[LCNav] frame-sync rotation willTransition size=%@ frame=%@ host=%@ target=%@ hostOrientation=%ld duration=%.3f bundleId=%@",
               NSStringFromCGSize(size),
               NSStringFromCGRect(self.view.frame),
@@ -894,6 +924,15 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             && !CGRectEqualToRect(turnedHostBounds, hostBounds)) {
             frame = turnedHostBounds;
         }
+        // The target's class stands whichever witness the
+        // frame came from: a host whose model bounds have
+        // not turned in this breath yet must not hand the
+        // guest back the old class for the whole turn.
+        if (desiredLandscape
+            && (frame.size.width > frame.size.height) != targetLandscape) {
+            frame = CGRectMake(frame.origin.x, frame.origin.y,
+                               frame.size.height, frame.size.width);
+        }
         strongSelf.view.frame = frame;
         // The scene view is pinned to the window by
         // constraints, but constraint layout after this
@@ -925,7 +964,13 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         if (contentView && !CGRectIsEmpty(contentView.bounds)) {
             CGFloat baseScale = strongSelf.appSceneVC.usesHostingControllerAPI
                 ? strongSelf.appSceneVC.scaleRatio : 1.0;
-            if (frame.size.width < contentView.frame.size.width - 1) {
+            // The squeeze is the narrowing door only, named
+            // by the target's class: a widening frame that
+            // happens to stand narrower than a scaled
+            // content frame is still widening, and squeezing
+            // it would withhold the landscape size whole.
+            if (!targetLandscape
+                && frame.size.width < contentView.frame.size.width - 1) {
                 contentView.layer.anchorPoint = CGPointMake(0, 0);
                 contentView.layer.position = CGPointMake(0, 0);
                 contentView.transform = CGAffineTransformMakeScale(
@@ -1010,6 +1055,20 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self lc_repinMaximizedWindowToHostIfNeeded];
     self.appSceneVC.shouldSkipDebounceOnce = YES;
     [self.appSceneVC updateFrameWithSettingsBlock:nil];
+    // A turn that landed back portrait (cancelled, or the
+    // geometry request refused under it) while the guest's
+    // landscape ask still stands: re-issue it here, once
+    // per settled turn. The player that sends no diff
+    // after a turn sends no fresh ask either, so without
+    // this door a refused first turn was the last word.
+    // No loop: this runs only where a turn settled, and a
+    // refusal that never turns settles nothing again.
+    if (!cancelled
+        && UIInterfaceOrientationIsLandscape(self.lc_guestDesiredOrientation)
+        && !UIInterfaceOrientationIsLandscape(
+               self.view.window.windowScene.interfaceOrientation)) {
+        [self lc_reapplyGuestOrientationIfNeeded];
+    }
     LCNavLogF(@"[LCNav] frame-sync rotation completed cancelled=%@ source=%@ frame=%@ host=%@ content=%@ hostOrientation=%ld bundleId=%@",
               cancelled ? @"YES" : @"NO",
               source,

@@ -914,9 +914,22 @@ final class LCZoomSnapshotViewController: UIViewController {
             installMirror(in: window, from: "viewWillAppear")
         }
         // The desktop blur follows the root by transition
-        // event, not by timed re-placement.
-        HomeWallpaperLayer.noteCoverTransition(
-            transitionCoordinator ?? coverAncestor.transitionCoordinator)
+        // event, not by timed re-placement. Not on a
+        // spring-back's reappearance: the blur already
+        // stands where the driver's began placed it, wanted
+        // whole, and re-placing it here -- plus the bounded
+        // follow at 60/140/300ms, mid-spring -- reparents
+        // the effect view under the still-scaled picture,
+        // which rebuilds its animator and resamples the
+        // backdrop for a frame: the flash round the picture
+        // on sliding in and back out. The root's return
+        // needs no placement; the blur is under this cover
+        // either way, and the next swipe's began places it
+        // again before anything shrinks.
+        if !(didPresent && interactionUnsettled) {
+            HomeWallpaperLayer.noteCoverTransition(
+                transitionCoordinator ?? coverAncestor.transitionCoordinator)
+        }
         // The coordinator's completion beside the appearance
         // report; a cancelled entrance reports nothing, and
         // a spring-back's answers to `didPresent` already true.

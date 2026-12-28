@@ -44,6 +44,17 @@ API_AVAILABLE(ios(16.0))
 /// flashed on the right. Set and cleared by the decorated
 /// window around the transition coordinator.
 @property(nonatomic) BOOL lcRotationTransitionInFlight;
+/// The orientation the guest last asked for itself (its
+/// published ask, relayed by the decorated window), or
+/// Unknown where it never asked. The frame sync reads it
+/// when the host's standing orientation still names the
+/// old class while this view's bounds already stand turned:
+/// the orientation handed to the guest must be of the
+/// bounds' class, on the side the guest asked for, or a
+/// player that sends no diff after the turn is left with a
+/// landscape frame under a portrait orientation and never
+/// commits its fullscreen.
+@property(nonatomic) UIInterfaceOrientation lcGuestDesiredOrientation;
 @property(nonatomic) CGFloat scaleRatio;
 @property(nonatomic) UIView* contentView;
 @property(nonatomic) _UIScenePresenter *presenter;

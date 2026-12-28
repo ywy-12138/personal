@@ -417,7 +417,18 @@ struct HomeLayout: Codable, Equatable, Sendable {
     /// back if it went missing. Icons listed twice keep their first place.
     /// Folders left with nothing in them go, as do any no icon stands for, and
     /// widgets no item stands for. Widgets stay on the pages.
-    mutating func reconcile(withAppKeys keys: [String]) {
+    ///
+    /// Sources is a built-in add-on with its own switch, so it is kept
+    /// only while `showsSources` says so -- off, it leaves its slot,
+    /// folder or dock place here, the icons around it closing up, the
+    /// way a hidden app's icon goes; on again, it comes back at
+    /// `restoringSourcesAt`, the place it left, where that place
+    /// still stands. The caller owns both answers: the switch, and
+    /// whether this copy of Ncontainer carries Sources at all (a
+    /// secondary container does not), so the layout itself reads no
+    /// setting.
+    mutating func reconcile(withAppKeys keys: [String], showsSources: Bool,
+                            restoringSourcesAt rememberedSlot: HomeSlot? = nil) {
         let shown = Set(keys)
         var placed = Set<HomeItem>()
         let savedFolders = folders
@@ -426,8 +437,10 @@ struct HomeLayout: Codable, Equatable, Sendable {
             switch item {
             case .app(let key):
                 shown.contains(key) && placed.insert(item).inserted
-            case .settings, .sources:
+            case .settings:
                 placed.insert(item).inserted
+            case .sources:
+                showsSources && placed.insert(item).inserted
             case .folder, .widget, .blank:
                 false
             }
@@ -436,8 +449,10 @@ struct HomeLayout: Codable, Equatable, Sendable {
             switch item {
             case .app(let key):
                 return shown.contains(key) && placed.insert(item).inserted
-            case .settings, .sources:
+            case .settings:
                 return placed.insert(item).inserted
+            case .sources:
+                return showsSources && placed.insert(item).inserted
             case .folder(let id):
                 guard keptFolders[id] == nil, var folder = savedFolders[id] else {
                     return false
@@ -476,17 +491,37 @@ struct HomeLayout: Codable, Equatable, Sendable {
         // A folder left holding one icon, as after an app inside it is gone,
         // isn't a folder any more.
         dissolveSingleIconFolders()
-        // LC2/LC3 are app containers only: the Sources page and its desktop
-        // icon belong to the primary container.
-        let isSecondaryContainer = DataManager.shared.model.multiLCStatus == 2
-        let defaultSystemItems: [HomeItem] = isSecondaryContainer
-            ? [.settings]
-            : [.settings, .sources]
-        for systemItem in defaultSystemItems where !placed.contains(systemItem) {
+        if !placed.contains(.settings) {
             if dock.count < Self.dockCapacity {
-                dock.append(systemItem)
+                dock.append(.settings)
             } else {
-                append(systemItem)
+                append(.settings)
+            }
+        }
+        if showsSources, !placed.contains(.sources) {
+            // Back where it stood when it was switched off, where
+            // that place still stands: its folder may have dissolved
+            // without it and the dock may have filled since, and a
+            // page it left may be gone, so the page is held to the
+            // last one standing rather than a new empty one made
+            // for it. Where the place is gone, it takes the dock's
+            // free place, else the next free slot, as a system icon
+            // first placed does.
+            var restored = false
+            if let rememberedSlot {
+                restored = switch rememberedSlot {
+                case .dock, .folder:
+                    insert(.sources, at: rememberedSlot)
+                case .page(let page, let index):
+                    insert(.sources, at: .page(min(page, pages.count - 1), index: index))
+                }
+            }
+            if !restored {
+                if dock.count < Self.dockCapacity {
+                    dock.append(.sources)
+                } else {
+                    append(.sources)
+                }
             }
         }
         for key in keys where placed.insert(.app(key)).inserted {

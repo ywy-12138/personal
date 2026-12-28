@@ -11,6 +11,7 @@
     // The ask died with the guest: a relaunch in this window starts
     // from unknown, not from the dead run's landscape.
     self.lc_guestDesiredOrientation = UIInterfaceOrientationUnknown;
+    self.appSceneVC.lcGuestDesiredOrientation = UIInterfaceOrientationUnknown;
     self.hasGuestOrientationState = NO;
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
@@ -134,6 +135,10 @@
     if (orientation == UIInterfaceOrientationUnknown) return;
     BOOL changed = orientation != self.lc_guestDesiredOrientation;
     self.lc_guestDesiredOrientation = orientation;
+    // The scene sync reads the same ask where the host's
+    // standing orientation lags the turned bounds (see
+    // AppSceneViewController's frame sync).
+    self.appSceneVC.lcGuestDesiredOrientation = orientation;
     if (changed) {
         LCNavLogF(@"[LCNav] guest desired orientation=%ld maximized=%@ host=%ld source=%@ bundleId=%@",
                   (long)orientation, self.isMaximized ? @"YES" : @"NO",
@@ -310,6 +315,29 @@
             hostOrientation = baseSettings.interfaceOrientation;
         }
         CGSize boundsSize = self.view.bounds.size;
+        // The widening half of that split, which the host
+        // signal alone still made: bounds already turned
+        // landscape while the standing orientation still
+        // named portrait, so the answer below handed over
+        // the landscape bounds unswapped under a portrait
+        // orientation. A player that sends no diff after
+        // the turn (the Mango shape) never got a corrected
+        // answer and its fullscreen never committed, however
+        // whole the widening door answered. Where this
+        // window stands maximized at landscape bounds and
+        // the guest's own ask is landscape, the orientation
+        // handed over is that ask, on its side, and the
+        // frame swaps with it: one class, both halves.
+        // The ask still never sizes the scene -- the bounds
+        // do -- it only names the orientation the turned
+        // bounds already stand in. Narrowing keeps its
+        // gate below whole.
+        if (self.isMaximized
+            && boundsSize.width > boundsSize.height
+            && UIInterfaceOrientationIsLandscape(
+                   self.lc_guestDesiredOrientation)) {
+            hostOrientation = self.lc_guestDesiredOrientation;
+        }
         // Mid-rotation, by direction (see
         // viewWillTransitionToSize). Narrowing: this
         // window's model bounds already stand at the

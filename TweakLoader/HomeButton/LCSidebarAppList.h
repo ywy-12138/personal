@@ -78,4 +78,16 @@ NS_ASSUME_NONNULL_BEGIN
 // is the guest process's own, which the strip shares.
 void LCSidebarLogFootprint(NSString *stage);
 
+// One sidebar stage line, written durably before it returns: appended to
+// Documents/LCSidebar.log under LC_HOME_PATH (the same Documents LCNav.log
+// lives in) with a synchronous write and fsync, and mirrored to NSLog.
+// NSLog alone dies with the guest process, which is exactly when the last
+// stage matters: the strip opens over a running app and a crash there
+// leaves no console to read. Every line carries a millisecond timestamp,
+// the pid, whether it ran on the main thread, and the process footprint,
+// so the file's last line after a crash names the stage that was running,
+// when, and how much memory the process held. Stage lines are logged
+// before the work they name, never only after it.
+void LCSidebarLogF(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+
 NS_ASSUME_NONNULL_END

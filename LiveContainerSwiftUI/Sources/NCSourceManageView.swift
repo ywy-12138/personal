@@ -115,9 +115,9 @@ struct NCSourceManageView: View {
     }
 }
 
-/// One source and its switch, as Manage Sources and the add-ons
-/// page both list them: the switch is NCSourceStore's own, so
-/// flipping it in either place is the same write.
+/// One source and its switch, as Manage Sources lists them --
+/// reached from the Sources page's +, the one place sources are
+/// managed. The switch is NCSourceStore's own.
 struct NCSourceToggleRow: View {
     let entry: NCSourceStore.Entry
     let store: NCSourceStore

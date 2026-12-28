@@ -1419,8 +1419,14 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             currentScale = 1
             currentVelocity = 0
             currentTranslation = .zero
+            startEdge = nil
         }
-        startEdge = nil
+        // `startEdge` stands with the values above through
+        // the spring: it is part of the gesture the system
+        // is still reading, and clearing it here while
+        // scale/translation stand was the one asymmetry
+        // left in this reset. The next touch re-names it
+        // where it lands.
         releaseSystemPinchIfNeeded()
     }
 
@@ -1475,7 +1481,15 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
 
     override var numberOfTouches: Int {
-        get { trackedTouch != nil ? 2 : 0 }
+        // Two through the spring-back as under the finger:
+        // `touchesEnded` clears the tracked touch in the
+        // same breath it hands the system its cancelled,
+        // so this read 0 for the whole spring while scale,
+        // translation and location still stood as the
+        // gesture's -- one input collapsing under an
+        // animation still reading the others. The next
+        // touch clears the flag where it lands.
+        get { trackedTouch != nil || springBackInFlight ? 2 : 0 }
     }
 
     override func location(ofTouch touchIndex: Int, in view: UIView?) -> CGPoint {

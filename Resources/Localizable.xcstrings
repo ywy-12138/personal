@@ -29676,38 +29676,56 @@
         }
       }
     },
-    "nc.addOns.sourcesFooter": {
-      "comment": "Settings > Add-Ons: footer under the app sources and their switches at the top of the page.",
+    "nc.addOns.builtIn": {
+      "comment": "Settings > Add-Ons: header over the built-in add-ons.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A source switched off is not shown in App Sources and is not refreshed. Manage Sources adds and removes sources."
+            "value": "Built-In Add-Ons"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关闭的源不会显示在应用源中，也不会刷新。在「管理应用源」中可添加或删除源。"
+            "value": "内置插件"
           }
         }
       }
     },
-    "nc.addOns.installed": {
-      "comment": "Settings > Add-Ons: header over the installed add-ons, with their count.",
+    "nc.addOns.builtInFooter": {
+      "comment": "Settings > Add-Ons: footer under the built-in App Sources switch.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Installed Add-Ons"
+            "value": "Turning App Sources off removes its icon from the Home Screen and the Dock at once. Turning it back on puts the icon back where it was. Sources themselves are managed from the + on the App Sources page."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已安装插件"
+            "value": "关闭应用源后，桌面和 Dock 中的应用源图标会立即消失；重新打开后，图标会回到原来的位置。应用源本身在应用源页点「+」管理。"
+          }
+        }
+      }
+    },
+    "nc.addOns.external": {
+      "comment": "Settings > Add-Ons: header over the external add-ons, with their count.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "External Add-Ons"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部插件"
           }
         }
       }

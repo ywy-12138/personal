@@ -21,6 +21,23 @@ final class NCSourceStore {
     /// so adding/refreshing in one place updates the other.
     static let shared = NCSourceStore()
 
+    /// The defaults key of the built-in add-on switch for App Sources
+    /// itself, as Settings > Add-Ons > Built-In Add-Ons flips it: on
+    /// until it's turned off, when the Sources icon leaves the Home
+    /// Screen and the dock at once. This is the whole catalogue's
+    /// switch, apart from each source's own switch in Manage Sources
+    /// (the Sources page's +), which only takes that source out of
+    /// the catalogue. The Home Screen reads the same key through
+    /// `@AppStorage`, so flipping it refreshes the desktop in the
+    /// same breath; the standard defaults are where `@AppStorage`
+    /// and the add-ons master switch already live.
+    static let builtInSettingKey = "NCSourcesAddOnEnabled"
+
+    /// Whether the built-in App Sources add-on is on.
+    static var isBuiltInEnabled: Bool {
+        UserDefaults.standard.object(forKey: builtInSettingKey) as? Bool ?? true
+    }
+
     /// One source, by the address it was added with.
     struct Entry: Identifiable {
         let address: String

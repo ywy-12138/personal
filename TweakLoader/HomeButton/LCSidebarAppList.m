@@ -1,7 +1,13 @@
 #import "LCSidebarAppList.h"
 #import "../../LiveContainer/utils.h"
+#import <ImageIO/ImageIO.h>
 #import <mach/mach.h>
+#include <fcntl.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
 
 @interface LCSidebarApp ()
 @property (nonatomic) NSString *relativeBundlePath;
@@ -29,11 +35,105 @@
 @implementation LCSidebarIconLoad
 - (void)cancel {
     if (!self.isCancelled) {
-        NSLog(@"[LCSidebar] icon load cancel requested");
+        LCSidebarLogF(@"[LCSidebar] icon load cancel requested");
     }
     self.isCancelled = YES;
 }
 @end
+
+// The durable stage log (see LCSidebarAppList.h). The descriptor is kept
+// open between lines, as LCNav.log's is, and reopened only if LC_HOME_PATH
+// has moved or a write fails; every line is one O_APPEND write followed by
+// fsync, so it is on disk before the stage it names begins. A log that has
+// grown past the cap is truncated in place when first opened in a process,
+// never mid-open, so a crash's last lines are never the ones trimmed.
+static const off_t LCSidebarLogMaxBytes = 4 << 20;
+
+static double LCSidebarFootprintMB(void) {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO,
+                  (task_info_t)&info, &count) != KERN_SUCCESS) {
+        return -1;
+    }
+    return (double)info.phys_footprint / (1024.0 * 1024.0);
+}
+
+void LCSidebarLogF(NSString *format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    NSLog(@"%@", message);
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    struct tm tm;
+    localtime_r(&tv.tv_sec, &tm);
+    char stamp[32];
+    strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
+    double footprint = LCSidebarFootprintMB();
+    NSString *full = [NSString stringWithFormat:
+        @"%s.%03d pid=%d %@ fp=%@ %@\n", stamp, (int)(tv.tv_usec / 1000),
+        (int)getpid(), NSThread.isMainThread ? @"main" : @"bg",
+        footprint >= 0 ? [NSString stringWithFormat:@"%.1fMB", footprint] : @"?",
+        message];
+    NSData *data = [full dataUsingEncoding:NSUTF8StringEncoding];
+    static int logFD = -1;
+    static NSString *logFDHome = nil;
+    @synchronized ([LCSidebarAppList class]) {
+        const char *home = getenv("LC_HOME_PATH");
+        NSString *homeKey = (home && home[0]) ? @(home) : @"";
+        if (logFD >= 0 && ![logFDHome isEqualToString:homeKey]) {
+            close(logFD);
+            logFD = -1;
+        }
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (logFD < 0) {
+                NSString *base = homeKey.length > 0 ? homeKey : NSHomeDirectory();
+                NSString *path = [[base stringByAppendingPathComponent:@"Documents"]
+                    stringByAppendingPathComponent:@"LCSidebar.log"];
+                logFD = open(path.fileSystemRepresentation,
+                             O_WRONLY | O_APPEND | O_CREAT, 0644);
+                if (logFD < 0) {
+                    mkdir(path.stringByDeletingLastPathComponent.fileSystemRepresentation, 0755);
+                    logFD = open(path.fileSystemRepresentation,
+                                 O_WRONLY | O_APPEND | O_CREAT, 0644);
+                }
+                if (logFD < 0) {
+                    return;
+                }
+                struct stat st;
+                if (fstat(logFD, &st) == 0 && st.st_size > LCSidebarLogMaxBytes) {
+                    ftruncate(logFD, 0);
+                }
+                logFDHome = homeKey;
+                NSString *header = [NSString stringWithFormat:
+                    @"%s.%03d pid=%d main fp=? [LCSidebar] stage log opened: %@\n",
+                    stamp, (int)(tv.tv_usec / 1000), (int)getpid(), path];
+                NSData *headerData = [header dataUsingEncoding:NSUTF8StringEncoding];
+                write(logFD, headerData.bytes, headerData.length);
+            }
+            const uint8_t *bytes = data.bytes;
+            NSUInteger remaining = data.length;
+            BOOL written = YES;
+            while (remaining > 0) {
+                ssize_t count = write(logFD, bytes, remaining);
+                if (count <= 0) {
+                    written = NO;
+                    break;
+                }
+                bytes += count;
+                remaining -= (NSUInteger)count;
+            }
+            if (written) {
+                fsync(logFD);
+                return;
+            }
+            close(logFD);
+            logFD = -1;
+        }
+    }
+}
 
 void LCSidebarLogFootprint(NSString *stage) {
     task_vm_info_data_t info;
@@ -41,10 +141,10 @@ void LCSidebarLogFootprint(NSString *stage) {
     kern_return_t result = task_info(mach_task_self(), TASK_VM_INFO,
                                      (task_info_t)&info, &count);
     if (result == KERN_SUCCESS) {
-        NSLog(@"[LCSidebar] footprint at %@: %.1f MB", stage,
+        LCSidebarLogF(@"[LCSidebar] footprint at %@: %.1f MB", stage,
               (double)info.phys_footprint / (1024.0 * 1024.0));
     } else {
-        NSLog(@"[LCSidebar] footprint at %@: unavailable (%d)", stage, result);
+        LCSidebarLogF(@"[LCSidebar] footprint at %@: unavailable (%d)", stage, result);
     }
 }
 
@@ -67,10 +167,11 @@ static const unsigned long long LCSidebarMaxIconBytes = 1 << 20;
 // past that is not an icon, and
 // decoding it at full size inside a running guest is a memory spike for
 // pixels that are never shown. Checked from the image header's size
-// before any thumbnail is prepared.
+// before any thumbnail is decoded.
 static const CGFloat LCSidebarMaxIconPixels = 1024;
-// The size the strip draws an icon at, in points. Thumbnails are prepared
-// at this size so no full-size icon bitmap is ever retained.
+// The size the strip draws an icon at, in points. Thumbnails are decoded
+// at three times this in pixels so no full-size icon bitmap is ever
+// retained.
 static const CGFloat LCSidebarIconPointSize = 52;
 
 static BOOL LCSidebarFileIsReadable(NSString *path, unsigned long long maxBytes) {
@@ -81,7 +182,7 @@ static BOOL LCSidebarFileIsReadable(NSString *path, unsigned long long maxBytes)
 
 static NSDictionary *LCSidebarPlistDictionary(NSString *path) {
     if (!LCSidebarFileIsReadable(path, LCSidebarMaxPlistBytes)) {
-        NSLog(@"[LCSidebar] skipping oversized plist %@", path.lastPathComponent);
+        LCSidebarLogF(@"[LCSidebar] skipping oversized plist %@", path.lastPathComponent);
         return nil;
     }
     NSData *data = [NSData dataWithContentsOfFile:path];
@@ -170,44 +271,96 @@ static NSArray<NSString *> *LCSidebarIconPaths(NSString *bundlePath,
     return paths;
 }
 
-// One icon file decoded at the size the strip draws it, through UIKit's
-// own thumbnail preparation. Deliberately no direct ImageIO use: this code
-// runs injected in a guest process, and the strip's first expand should
-// not be the first time a framework the guest may never have loaded is
-// touched for every installed app at once. UIKit is already loaded and
-// rendering the strip; its thumbnail path downsamples before the bitmap
-// is retained, and the header size is checked first so an oversized file
-// is refused before any full-size decode. A file that can't be decoded
-// gives nil and the row keeps the name's first letter.
+// One icon file decoded at the size the strip draws it, as an ImageIO
+// thumbnail straight from the file: the header's pixel size is read and
+// checked before anything is decoded, and the thumbnail decode itself
+// downsamples from the compressed data, so no full-size bitmap is ever
+// materialized inside the running guest -- not on this queue, and not
+// later on the main thread when the row first draws. (UIImage
+// imageWithContentsOfFile: plus imageByPreparingThumbnailOfSize: left
+// both of those to UIKit's lazy decode, whose timing and thread are not
+// this code's to see, and the size cap could only be checked after the
+// image object existed.) ImageIO is already loaded wherever UIKit is;
+// the host reads its own drawn icons through it the same way
+// (loadCGImageFromURL). Each step is logged before it runs, so a decode
+// that kills the process leaves the file and the step as the log's last
+// line. A file that can't be decoded gives nil and the row keeps the
+// name's first letter.
 static UIImage *LCSidebarIconAtPath(NSString *path) {
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+    unsigned long long bytes = [attributes[NSFileSize] unsignedLongLongValue];
+    LCSidebarLogF(@"[LCSidebar] icon file %@ (%llu bytes): reading header",
+                  path.lastPathComponent, bytes);
     if (!LCSidebarFileIsReadable(path, LCSidebarMaxIconBytes)) {
-        NSLog(@"[LCSidebar] skipping oversized icon %@", path.lastPathComponent);
+        LCSidebarLogF(@"[LCSidebar] skipping oversized icon %@", path.lastPathComponent);
         return nil;
     }
-    UIImage *full = [UIImage imageWithContentsOfFile:path];
-    if (!full) {
-        NSLog(@"[LCSidebar] icon file unreadable: %@", path.lastPathComponent);
+    CGImageSourceRef source = CGImageSourceCreateWithURL(
+        (__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+    if (!source) {
+        LCSidebarLogF(@"[LCSidebar] icon file unreadable: %@", path.lastPathComponent);
         return nil;
     }
-    CGFloat pixelWidth = full.size.width * full.scale;
-    CGFloat pixelHeight = full.size.height * full.scale;
+    UIImage *thumbnail = nil;
+    CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
+    NSDictionary *header = (__bridge_transfer NSDictionary *)properties;
+    CGFloat pixelWidth = [header[(__bridge NSString *)kCGImagePropertyPixelWidth] doubleValue];
+    CGFloat pixelHeight = [header[(__bridge NSString *)kCGImagePropertyPixelHeight] doubleValue];
+    LCSidebarLogF(@"[LCSidebar] icon header %@: %.0fx%.0f px, type %@",
+                  path.lastPathComponent, pixelWidth, pixelHeight,
+                  header[(__bridge NSString *)kCGImagePropertyType] ?: @"?");
     if (pixelWidth > LCSidebarMaxIconPixels || pixelHeight > LCSidebarMaxIconPixels ||
         pixelWidth <= 0 || pixelHeight <= 0) {
-        NSLog(@"[LCSidebar] skipping icon %@ at %.0fx%.0f px",
-              path.lastPathComponent, pixelWidth, pixelHeight);
+        LCSidebarLogF(@"[LCSidebar] skipping icon %@ at %.0fx%.0f px",
+                      path.lastPathComponent, pixelWidth, pixelHeight);
+        CFRelease(source);
         return nil;
     }
-    UIImage *thumbnail = [full imageByPreparingThumbnailOfSize:
-        CGSizeMake(LCSidebarIconPointSize, LCSidebarIconPointSize)];
-    if (!thumbnail) {
-        NSLog(@"[LCSidebar] icon thumbnail failed: %@ (%.0fx%.0f px)",
-              path.lastPathComponent, pixelWidth, pixelHeight);
+    CGFloat maxPixels = LCSidebarIconPointSize * 3;
+    NSDictionary *options = @{
+        (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(maxPixels),
+        (__bridge NSString *)kCGImageSourceShouldCacheImmediately: @YES,
+    };
+    LCSidebarLogF(@"[LCSidebar] icon decoding thumbnail: %@ (max %.0f px)",
+                  path.lastPathComponent, maxPixels);
+    CGImageRef image = CGImageSourceCreateThumbnailAtIndex(
+        source, 0, (__bridge CFDictionaryRef)options);
+    CFRelease(source);
+    if (!image) {
+        LCSidebarLogF(@"[LCSidebar] icon thumbnail failed: %@ (%.0fx%.0f px)",
+                      path.lastPathComponent, pixelWidth, pixelHeight);
         return nil;
     }
-    NSLog(@"[LCSidebar] icon decoded: %@ %.0fx%.0f px -> %.0fx%.0f pt @%.0fx",
-          path.lastPathComponent, pixelWidth, pixelHeight,
-          thumbnail.size.width, thumbnail.size.height, thumbnail.scale);
+    CGFloat decodedWidth = CGImageGetWidth(image);
+    CGFloat decodedHeight = CGImageGetHeight(image);
+    CGFloat scale = MAX(1, MIN(3, MAX(decodedWidth, decodedHeight) / LCSidebarIconPointSize));
+    thumbnail = [UIImage imageWithCGImage:image scale:scale orientation:UIImageOrientationUp];
+    CGImageRelease(image);
+    LCSidebarLogF(@"[LCSidebar] icon decoded: %@ %.0fx%.0f px -> %.0fx%.0f px @%.2fx",
+                  path.lastPathComponent, pixelWidth, pixelHeight,
+                  decodedWidth, decodedHeight, scale);
     return thumbnail;
+}
+
+// A display name cut to at most 64 UTF-16 units without splitting a
+// composed character sequence: a plain substringToIndex: can leave a lone
+// surrogate at the cut, and that string is then handed to a label, an
+// accessibility element and the sort comparator inside the guest.
+static NSString *LCSidebarTruncatedName(NSString *name) {
+    if (name.length <= 64) {
+        return name;
+    }
+    NSUInteger end = 0;
+    while (end < name.length) {
+        NSRange sequence = [name rangeOfComposedCharacterSequenceAtIndex:end];
+        if (NSMaxRange(sequence) > 64) {
+            break;
+        }
+        end = NSMaxRange(sequence);
+    }
+    return end > 0 ? [name substringToIndex:end] : @"?";
 }
 
 // One installed app from its bundle folder, or nil when the folder isn't
@@ -246,8 +399,7 @@ static LCSidebarApp *LCSidebarReadApp(NSString *applicationsPath, NSString *entr
     // A name far longer than any row shows is cut here, once, rather than
     // handed whole to a label and an accessibility element in the guest.
     NSString *displayName = name ?: entry.stringByDeletingPathExtension;
-    app.displayName = displayName.length > 64
-        ? [displayName substringToIndex:64] : displayName;
+    app.displayName = LCSidebarTruncatedName(displayName);
     id container = appInfo[@"LCDataUUID"];
     app.containerFolderName = [container isKindOfClass:NSString.class] && [container length] > 0
         ? container : nil;
@@ -272,7 +424,7 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
                                NSMutableDictionary<NSString *, LCSidebarApp *> *appsByPath) {
     NSArray<NSString *> *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:applicationsPath error:nil];
     NSString *currentPath = NSBundle.mainBundle.bundlePath.lastPathComponent;
-    NSLog(@"[LCSidebar] reading %@ applications folder: %lu entries",
+    LCSidebarLogF(@"[LCSidebar] reading %@ applications folder: %lu entries",
           label, (unsigned long)entries.count);
     NSUInteger added = 0;
     NSUInteger index = 0;
@@ -282,7 +434,7 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
             ![entry.pathExtension isEqualToString:@"app"] || appsByPath[entry]) {
             continue;
         }
-        NSLog(@"[LCSidebar] reading %@ entry %lu/%lu: %@",
+        LCSidebarLogF(@"[LCSidebar] reading %@ entry %lu/%lu: %@",
               label, (unsigned long)index, (unsigned long)entries.count, entry);
         @autoreleasepool {
             @try {
@@ -290,19 +442,19 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
                 if (app) {
                     appsByPath[entry] = app;
                     added += 1;
-                    NSLog(@"[LCSidebar] read %@: locked=%d current=%d iconCandidates=%lu",
+                    LCSidebarLogF(@"[LCSidebar] read %@: locked=%d current=%d iconCandidates=%lu",
                           entry, app.isLocked, app.isCurrentApp,
                           (unsigned long)app.iconPaths.count);
                 } else {
-                    NSLog(@"[LCSidebar] skipped unreadable or hidden app %@", entry);
+                    LCSidebarLogF(@"[LCSidebar] skipped unreadable or hidden app %@", entry);
                 }
             } @catch (NSException *exception) {
-                NSLog(@"[LCSidebar] skipping %@ app %@: %@",
+                LCSidebarLogF(@"[LCSidebar] skipping %@ app %@: %@",
                       label, entry, exception.name);
             }
         }
     }
-    NSLog(@"[LCSidebar] %@ applications folder read: %lu apps added",
+    LCSidebarLogF(@"[LCSidebar] %@ applications folder read: %lu apps added",
           label, (unsigned long)added);
 }
 
@@ -315,6 +467,7 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
     // Everything that touches UIKit or the process's own state is read
     // here, on the caller's (main) thread; the background block only
     // reads folders and files from the paths it is handed.
+    LCSidebarLogF(@"[LCSidebar] resolving app list paths on main thread");
     BOOL dark = UITraitCollection.currentTraitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     const char *home = getenv("LC_HOME_PATH");
     NSString *privatePath = (home && home[0])
@@ -322,10 +475,11 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
     NSString *appGroupPath = NSUserDefaults.lcAppGroupPath;
     NSString *sharedPath = appGroupPath.length > 0
         ? [appGroupPath stringByAppendingPathComponent:@"Ncontainer/Applications"] : nil;
-    NSLog(@"[LCSidebar] reading installed apps (metadata only): private=%d shared=%d dark=%d",
+    LCSidebarLogF(@"[LCSidebar] reading installed apps (metadata only): private=%d shared=%d dark=%d",
           privatePath != nil, sharedPath != nil, dark);
     LCSidebarLogFootprint(@"list load start");
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        LCSidebarLogF(@"[LCSidebar] app list read starting on background queue");
         NSArray<LCSidebarApp *> *apps = @[];
         @try {
             NSMutableDictionary<NSString *, LCSidebarApp *> *appsByPath = [NSMutableDictionary dictionary];
@@ -337,7 +491,7 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
             if (sharedPath) {
                 LCSidebarReadFolder(sharedPath, @"shared", dark, appsByPath);
             }
-            NSLog(@"[LCSidebar] sorting %lu installed apps",
+            LCSidebarLogF(@"[LCSidebar] sorting %lu installed apps",
                   (unsigned long)appsByPath.count);
             apps = [appsByPath.allValues sortedArrayUsingComparator:
                 ^NSComparisonResult(LCSidebarApp *a, LCSidebarApp *b) {
@@ -347,16 +501,18 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
                 return byDate != NSOrderedSame ? byDate
                     : [a.displayName localizedStandardCompare:b.displayName];
             }];
+            LCSidebarLogF(@"[LCSidebar] sorted %lu installed apps",
+                          (unsigned long)apps.count);
         } @catch (NSException *exception) {
-            NSLog(@"[LCSidebar] app list read failed: %@, showing empty strip",
+            LCSidebarLogF(@"[LCSidebar] app list read failed: %@, showing empty strip",
                   exception.name);
             apps = @[];
         }
-        NSLog(@"[LCSidebar] read %lu installed apps (metadata only)",
+        LCSidebarLogF(@"[LCSidebar] read %lu installed apps (metadata only)",
               (unsigned long)apps.count);
         LCSidebarLogFootprint(@"list load done");
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSLog(@"[LCSidebar] delivering app list on main queue: %lu apps",
+            LCSidebarLogF(@"[LCSidebar] delivering app list on main queue: %lu apps",
                   (unsigned long)apps.count);
             completion(apps);
         });
@@ -367,7 +523,7 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
                                progress:(void (^)(NSUInteger index, UIImage * _Nullable icon))progress
                              completion:(void (^)(NSUInteger loaded, NSUInteger missing, BOOL cancelled))completion {
     LCSidebarIconLoad *load = [[LCSidebarIconLoad alloc] init];
-    NSLog(@"[LCSidebar] icon load starting: %lu apps, one at a time",
+    LCSidebarLogF(@"[LCSidebar] icon load starting: %lu apps, one at a time",
           (unsigned long)apps.count);
     LCSidebarLogFootprint(@"icon load start");
     // One serial utility queue for every icon load, so two loads (a strip
@@ -387,11 +543,11 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
         NSUInteger index = 0;
         for (LCSidebarApp *app in apps) {
             if (load.isCancelled) {
-                NSLog(@"[LCSidebar] icon load stopped at %lu/%lu",
+                LCSidebarLogF(@"[LCSidebar] icon load stopped at %lu/%lu",
                       (unsigned long)index, (unsigned long)apps.count);
                 break;
             }
-            NSLog(@"[LCSidebar] icon %lu/%lu decoding: %@ (%lu candidates)",
+            LCSidebarLogF(@"[LCSidebar] icon %lu/%lu decoding: %@ (%lu candidates)",
                   (unsigned long)(index + 1), (unsigned long)apps.count,
                   app.relativeBundlePath, (unsigned long)app.iconPaths.count);
             UIImage *icon = nil;
@@ -404,7 +560,7 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
                         }
                     }
                 } @catch (NSException *exception) {
-                    NSLog(@"[LCSidebar] icon decode failed for %@: %@",
+                    LCSidebarLogF(@"[LCSidebar] icon decode failed for %@: %@",
                           app.relativeBundlePath, exception.name);
                     icon = nil;
                 }
@@ -413,7 +569,7 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
                 loaded += 1;
             } else {
                 missing += 1;
-                NSLog(@"[LCSidebar] icon %lu/%lu missing, letter tile stays: %@",
+                LCSidebarLogF(@"[LCSidebar] icon %lu/%lu missing, letter tile stays: %@",
                       (unsigned long)(index + 1), (unsigned long)apps.count,
                       app.relativeBundlePath);
             }
@@ -421,12 +577,12 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
             UIImage *deliveredIcon = icon;
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (load.isCancelled) {
-                    NSLog(@"[LCSidebar] icon %lu dropped, load cancelled",
+                    LCSidebarLogF(@"[LCSidebar] icon %lu dropped, load cancelled",
                           (unsigned long)(deliveredIndex + 1));
                     return;
                 }
                 app.icon = deliveredIcon;
-                NSLog(@"[LCSidebar] icon %lu delivered on main queue",
+                LCSidebarLogF(@"[LCSidebar] icon %lu delivered on main queue",
                       (unsigned long)(deliveredIndex + 1));
                 if (progress) {
                     progress(deliveredIndex, deliveredIcon);
@@ -435,7 +591,7 @@ static void LCSidebarReadFolder(NSString *applicationsPath, NSString *label, BOO
             index += 1;
         }
         BOOL cancelled = load.isCancelled;
-        NSLog(@"[LCSidebar] icon load finished: loaded=%lu missing=%lu cancelled=%d",
+        LCSidebarLogF(@"[LCSidebar] icon load finished: loaded=%lu missing=%lu cancelled=%d",
               (unsigned long)loaded, (unsigned long)missing, cancelled);
         LCSidebarLogFootprint(@"icon load done");
         dispatch_async(dispatch_get_main_queue(), ^{

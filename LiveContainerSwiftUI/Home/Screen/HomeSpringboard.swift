@@ -29,6 +29,9 @@ struct HomeSpringboard: View {
     @EnvironmentObject private var sceneDelegate: SceneDelegate
     /// Whether the iPad's dock shows recent apps, as Settings > Appearance says.
     @AppStorage(HomeDockRecents.settingKey) private var showsDockRecents = true
+    /// Whether the built-in App Sources add-on is on, as Settings >
+    /// Add-Ons > Built-In Add-Ons says.
+    @AppStorage(NCSourceStore.builtInSettingKey) private var sourcesAddOnEnabled = true
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -113,6 +116,12 @@ struct HomeSpringboard: View {
         }
         .onChange(of: showsDockRecents) {
             model.setShowsDockRecents(showsDockRecents)
+        }
+        // From the first standing too: the switch may have been
+        // flipped while this view was not standing to hear it, and
+        // the model following it is a no-op where it already does.
+        .onChange(of: sourcesAddOnEnabled, initial: true) {
+            model.setSourcesAddOnEnabled(sourcesAddOnEnabled)
         }
         .onAppear(perform: registerBuiltInCardOpener)
     }

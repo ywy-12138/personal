@@ -567,7 +567,36 @@
         }
         [self updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             settings.deviceOrientation = UIDevice.currentDevice.orientation;
-            settings.interfaceOrientation = self.view.window.windowScene.interfaceOrientation;
+            // One class decides the orientation handed over
+            // and the frame's axes, and it is the standing
+            // bounds' class. The host's standing orientation
+            // lags the bounds through a turn (bounds already
+            // landscape, orientation still portrait, or the
+            // reverse coming back), and keying the pair on
+            // it handed the guest a landscape frame under a
+            // portrait orientation -- the asymmetric answer
+            // a player that sends no diff after the turn
+            // (the Mango shape) could never correct, so its
+            // fullscreen never committed. Where the classes
+            // disagree, the guest's own published ask names
+            // the side.
+            UIInterfaceOrientation hostOrientation =
+                self.view.window.windowScene.interfaceOrientation;
+            BOOL boundsLandscape =
+                self.view.bounds.size.width > self.view.bounds.size.height;
+            // Only where the guest's own ask stands in the
+            // bounds' class: a wide small window under a
+            // portrait host is windowed geometry, not a
+            // turn, and its guest keeps the host's portrait.
+            if (boundsLandscape
+                && UIInterfaceOrientationIsLandscape(
+                       self.lcGuestDesiredOrientation)
+                && (hostOrientation == UIInterfaceOrientationUnknown
+                    || UIInterfaceOrientationIsLandscape(hostOrientation)
+                        != boundsLandscape)) {
+                hostOrientation = self.lcGuestDesiredOrientation;
+            }
+            settings.interfaceOrientation = hostOrientation;
             CGRect frame = self.view.frame;
             if(!self.usesHostingControllerAPI) {
                 frame.size.width /= self.scaleRatio;

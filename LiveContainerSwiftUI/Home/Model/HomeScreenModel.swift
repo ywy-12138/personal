@@ -137,13 +137,13 @@ final class HomeScreenModel {
     var menuJiggleIsRecent = false
     /// The dock icon whose long-press menu is up, and whether it
     /// is its place among the dock's recent apps rather than its
-    /// own icon. The dock menu's preview is a copy the system
+    /// own icon. The dock menu's preview is a snapshot the system
     /// lifts (HomeDockMenuAnchor), not the icon view itself, so
     /// nothing hides the icon in its slot the way the page
     /// icons' own preview hides theirs: the cell reads this and
     /// draws nothing in the slot while the menu stands, from
-    /// the menu's willDisplay until its dismissal lands, so the
-    /// lifted copy is the only icon there is.
+    /// the highlight that takes the snapshot until its dismissal
+    /// lands, so the lifted picture is the only icon there is.
     var dockMenuLiftedItem: HomeItem?
     var dockMenuLiftedIsRecent = false
     var menuJiggleRampStart: TimeInterval?
@@ -226,6 +226,21 @@ final class HomeScreenModel {
     /// Whether the iPad's dock shows recent apps, as Settings > Appearance
     /// says. The Home Screen view keeps it up to date.
     var showsDockRecents = HomeDockRecents.isEnabled
+    /// Whether the built-in App Sources add-on is on, as Settings >
+    /// Add-Ons > Built-In Add-Ons says. The Home Screen view keeps
+    /// it up to date, the way it keeps `showsDockRecents`: flipping
+    /// the switch there lands here in the same breath, and the icon
+    /// leaves or returns through the layout itself, so the pages
+    /// and the dock close up around where it stood.
+    var sourcesAddOnEnabled = NCSourceStore.isBuiltInEnabled
+
+    /// Whether the Sources icon stands on the Home Screen at all:
+    /// the built-in add-on on, in the primary container -- LC2/LC3
+    /// are app containers only, and the Sources page and its icon
+    /// belong to the primary one.
+    var showsSourcesIcon: Bool {
+        sourcesAddOnEnabled && DataManager.shared.model.multiLCStatus != 2
+    }
     /// How many times the iPad's dock has bounced, for being full when an
     /// icon was held over it. The dock bounces each time it goes up.
     var dockBounces = 0
@@ -598,13 +613,30 @@ final class HomeScreenModel {
         }
         apps = lookup
 
+        // The Sources icon about to leave remembers where it
+        // stood, so switching the built-in add-on back on puts it
+        // back there rather than wherever a system icon first
+        // lands. Captured here, where every removal passes, and
+        // only while it still stands: once gone, nothing here
+        // overwrites the place it left.
+        if !showsSourcesIcon, let slot = layout.slot(of: .sources) {
+            Self.rememberSourcesSlot(slot)
+        }
+
         var updated = layout
         // Settle finished downloads BEFORE reconciling: the blank becomes its
         // app in place, so reconcile sees that key as already placed and does
         // not append it at the end first (which moved every icon and replayed
         // a second animation — the "installed icon jumps and icons scatter").
         settleInstallReservations(in: &updated, apps: newApps)
-        updated.reconcile(withAppKeys: keys)
+        updated.reconcile(withAppKeys: keys, showsSources: showsSourcesIcon,
+                          restoringSourcesAt: Self.rememberedSourcesSlot())
+        if showsSourcesIcon, updated.slot(of: .sources) != nil {
+            // It stands again, wherever it landed; the remembered
+            // place has done its work and the next switch-off
+            // remembers afresh.
+            Self.forgetSourcesSlot()
+        }
         applyInstallReservations(in: &updated)
         if updated != layout {
             withAnimation(HomeDesign.reflow) {
@@ -632,6 +664,66 @@ final class HomeScreenModel {
             drag.preview = updated.moving(drag.item, with: drag.extras, to: drag.target)
             self.drag = drag
         }
+    }
+
+    /// Turns the built-in App Sources add-on on or off, as
+    /// Settings > Add-Ons asks: the layout is brought in line at
+    /// once, under the same reflow a hidden app's icon leaves
+    /// with, so the desktop behind Settings already shows the
+    /// icon gone -- or back where it stood -- when Settings
+    /// closes. The switch's own persistence is the `@AppStorage`
+    /// that reports here; this only follows it.
+    func setSourcesAddOnEnabled(_ enabled: Bool) {
+        guard enabled != sourcesAddOnEnabled else {
+            return
+        }
+        sourcesAddOnEnabled = enabled
+        syncApps(sharedModel.apps)
+    }
+
+    /// The defaults key of the place the Sources icon left when
+    /// its add-on was switched off, beside the switch's own key.
+    private static let sourcesSlotKey = "NCSourcesIconSlot"
+
+    /// Remembers where the Sources icon stood, across launches:
+    /// switched off, Ncontainer may quit and return many times
+    /// before it is switched back on.
+    private static func rememberSourcesSlot(_ slot: HomeSlot) {
+        let text = switch slot {
+        case .dock(let index):
+            "dock:\(index)"
+        case .page(let page, let index):
+            "page:\(page):\(index)"
+        case .folder(let id, let index):
+            "folder:\(id):\(index)"
+        }
+        UserDefaults.standard.set(text, forKey: sourcesSlotKey)
+    }
+
+    /// The place remembered for the Sources icon, or nil where
+    /// none was, or what was kept no longer reads as a place.
+    private static func rememberedSourcesSlot() -> HomeSlot? {
+        guard let text = UserDefaults.standard.string(forKey: sourcesSlotKey) else {
+            return nil
+        }
+        let parts = text.split(separator: ":", maxSplits: 2).map(String.init)
+        switch parts.first {
+        case "dock" where parts.count == 2:
+            return Int(parts[1]).map(HomeSlot.dock)
+        case "page" where parts.count == 3:
+            guard let page = Int(parts[1]), let index = Int(parts[2]) else {
+                return nil
+            }
+            return .page(page, index: index)
+        case "folder" where parts.count == 3:
+            return Int(parts[2]).map { HomeSlot.folder(parts[1], index: $0) }
+        default:
+            return nil
+        }
+    }
+
+    private static func forgetSourcesSlot() {
+        UserDefaults.standard.removeObject(forKey: sourcesSlotKey)
     }
 
     /// Ends edit mode, closes search and closes the screen open over the Home

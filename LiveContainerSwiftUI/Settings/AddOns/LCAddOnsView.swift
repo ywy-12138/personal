@@ -4,22 +4,24 @@
 //
 //  Settings > Add-Ons, below Advanced: the add-on management page
 //  official LiveContainer keeps in its settings, in Ncontainer's
-//  settings dress. The add-ons themselves are the external ones
-//  already synced underneath (LCAddOn): a dylib or framework in
+//  settings dress, in official's own order -- the master switch,
+//  the built-in add-ons, then the external ones. The one built-in
+//  add-on is App Sources itself, under its own switch: off, its
+//  icon leaves the Home Screen and the dock at once, and on again
+//  it returns where it stood (HomeScreenModel follows the same
+//  key). Each source's own switch is not here: managing sources
+//  belongs to the Sources page, whose + opens Manage Sources, as
+//  it always has. The external add-ons are the ones already
+//  synced underneath (LCAddOn): a dylib or framework in
 //  Tweaks/UIAddOns, loaded into Ncontainer itself at launch and
-//  registering through LCUITweakHelper, a `.disabled` suffix turning
-//  one off. The page opens with the app sources and each one's
-//  switch, as official's add-ons page carries Sources among its
-//  add-ons: the switches are NCSourceStore's own, the same ones
-//  Manage Sources flips, so a source switched off here is off
-//  everywhere at once and there is no second copy of the state.
-//  Below them the installed add-ons, each with its switch, its
-//  own settings page where it registered one, and
-//  swipe/context-menu delete, under the master switch
-//  LCBootstrap reads at launch. Importing is the tweaks
-//  page's own path: the file moves into UIAddOns, its rpath is
-//  patched and it is signed now, because an add-on loaded into
-//  Ncontainer itself is not signed again before it loads.
+//  registering through LCUITweakHelper, a `.disabled` suffix
+//  turning one off, each with its switch, its own settings page
+//  where it registered one, and swipe/context-menu delete, under
+//  the master switch LCBootstrap reads at launch. Importing is
+//  the tweaks page's own path: the file moves into UIAddOns, its
+//  rpath is patched and it is signed now, because an add-on
+//  loaded into Ncontainer itself is not signed again before it
+//  loads.
 //
 
 import SwiftUI
@@ -35,13 +37,14 @@ struct LCAddOnsView: View {
     /// order before it is turned back on.
     @AppStorage("LCAddOnsEnabled") private var enabled = true
 
-    /// The catalogue whose switches head the page, shared with
-    /// the Sources screen and Manage Sources.
-    @State private var sourceStore = NCSourceStore.shared
-    @State private var showingManageSources = false
-    // Source catalogs belong to the primary container, as the
-    // Settings root's source row is gated the same way: a
-    // secondary container has no sources section here either.
+    /// The built-in App Sources add-on's switch, the same key the
+    /// Home Screen follows: off, the Sources icon is gone from the
+    /// desktop and the dock in the same breath, with no restart.
+    @AppStorage(NCSourceStore.builtInSettingKey) private var sourcesEnabled = true
+    // Sources belong to the primary container, as the Settings
+    // root's source row is gated the same way: a secondary
+    // container has no Sources icon, and no built-in section here
+    // either.
     @ObservedObject private var dataModel = DataManager.shared.model
 
     @State private var addOns: [LCAddOn] = []
@@ -52,32 +55,27 @@ struct LCAddOnsView: View {
 
     var body: some View {
         List {
-            if dataModel.multiLCStatus != 2 {
-                Section {
-                    if sourceStore.entries.isEmpty {
-                        Text("lc.sources.empty".loc)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(sourceStore.entries) { entry in
-                            NCSourceToggleRow(entry: entry, store: sourceStore)
-                        }
-                    }
-                    Button {
-                        showingManageSources = true
-                    } label: {
-                        Label("nc.sources.manage.title".loc, systemImage: "slider.horizontal.3")
-                    }
-                } header: {
-                    Text("nc.sources.manage.current".loc + " (\(sourceStore.entries.count))")
-                } footer: {
-                    Text("nc.addOns.sourcesFooter".loc)
-                }
-            }
-
             Section {
                 Toggle("nc.addOns.enable".loc, isOn: $enabled)
             } footer: {
                 Text("nc.addOns.restart".loc)
+            }
+
+            if dataModel.multiLCStatus != 2 {
+                Section {
+                    HStack(spacing: 12) {
+                        HomeSourcesArtwork(size: 29, cornerRadius: 7)
+                        Text("nc.sources.title".loc)
+                        Spacer()
+                        Toggle("", isOn: $sourcesEnabled)
+                            .labelsHidden()
+                            .accessibilityLabel("nc.sources.title".loc)
+                    }
+                } header: {
+                    Text("nc.addOns.builtIn".loc)
+                } footer: {
+                    Text("nc.addOns.builtInFooter".loc)
+                }
             }
 
             Section {
@@ -109,7 +107,7 @@ struct LCAddOnsView: View {
                     }
                 }
             } header: {
-                Text("nc.addOns.installed".loc + " (\(addOns.count))")
+                Text("nc.addOns.external".loc + " (\(addOns.count))")
             } footer: {
                 Text("nc.addOns.importFooter".loc)
             }
@@ -143,9 +141,6 @@ struct LCAddOnsView: View {
                     }
                 }
             }
-        }
-        .sheet(isPresented: $showingManageSources) {
-            NCSourceManageView()
         }
         .betterFileImporter(isPresented: $choosingAddOn, types: [.dylib, .lcFramework], multiple: true, callback: { fileUrls in
             Task { await importAddOns(fileUrls) }

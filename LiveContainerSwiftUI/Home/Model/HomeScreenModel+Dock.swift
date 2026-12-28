@@ -36,8 +36,14 @@ extension HomeScreenModel {
     /// folder there.
     func isShowableRecent(_ item: HomeItem) -> Bool {
         switch item {
-        case .settings, .sources:
+        case .settings:
             break
+        case .sources:
+            // Switched off in Add-Ons, the icon is gone from the
+            // dock's own places; its recent place goes with it.
+            guard showsSourcesIcon else {
+                return false
+            }
         case .app(let key):
             guard apps[key] != nil else {
                 return false

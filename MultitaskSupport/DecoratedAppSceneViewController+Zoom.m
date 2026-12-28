@@ -500,7 +500,13 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     // system scaled the cover). Every return passes here — spring-back,
     // entrance, cleanup — and a nil controller simply has no strips.
     [self.zoomSnapshotVC setEdgeSensorTintVisible:YES];
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    // Only a real change writes: re-writing the standing
+    // background in the unhide's own transaction is one
+    // more layer invalidation in the frame the remote
+    // scene is compositing back over the still.
+    if (![self.view.backgroundColor isEqual:UIColor.systemBackgroundColor]) {
+        self.view.backgroundColor = UIColor.systemBackgroundColor;
+    }
     // The corners and border stand as the state says, on
     // every return: cleanup home leaves the hidden window
     // at the display radius for its next entrance picture,
@@ -511,15 +517,41 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     [self updateWindowCornerMask];
     [self updateLightsVisibility];
     if (self.zoomEdgeStrips.count == 2) {
-        // updateLightsVisibility re-orders the strip, scrim and controls; the
-        // sensors stay above the scene and under the lights either way.
+        // The sensors above the scene and under the lights,
+        // re-asserted only where the order actually stands
+        // wrong. A spring-back never moved them -- the swap
+        // hid the scene and the controls, not the strips --
+        // and re-inserting both strips and re-fronting the
+        // scrim, lights and handle in the unhide's own
+        // transaction reparented four layers in the frame
+        // the remote scene composites back over the still:
+        // a flash with no hierarchy change to show for it.
+        // updateLightsVisibility above may itself have
+        // re-ordered; the check reads the order as it
+        // stands after it.
+        NSArray<UIView *> *subviews = self.view.subviews;
+        NSInteger sceneIndex =
+            [subviews indexOfObject:self.appSceneVC.view];
+        NSInteger lightsIndex = self.lightsView
+            ? [subviews indexOfObject:self.lightsView] : NSNotFound;
+        BOOL stripsPlaced = sceneIndex != NSNotFound;
         for (UIView *strip in self.zoomEdgeStrips) {
-            [self.view insertSubview:strip aboveSubview:self.appSceneVC.view];
+            NSInteger stripIndex = [subviews indexOfObject:strip];
+            if (stripIndex == NSNotFound || stripIndex < sceneIndex
+                || (lightsIndex != NSNotFound
+                    && stripIndex > lightsIndex)) {
+                stripsPlaced = NO;
+            }
+        }
+        if (!stripsPlaced) {
+            for (UIView *strip in self.zoomEdgeStrips) {
+                [self.view insertSubview:strip aboveSubview:self.appSceneVC.view];
+            }
+            if (self.tapOutsideScrim) [self.view bringSubviewToFront:self.tapOutsideScrim];
+            [self.view bringSubviewToFront:self.lightsView];
+            if (self.resizeHandle) [self.view bringSubviewToFront:self.resizeHandle];
         }
         [self lc_layoutZoomEdgeStrips];
-        if (self.tapOutsideScrim) [self.view bringSubviewToFront:self.tapOutsideScrim];
-        [self.view bringSubviewToFront:self.lightsView];
-        if (self.resizeHandle) [self.view bringSubviewToFront:self.resizeHandle];
     }
 }
 
@@ -1242,16 +1274,17 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 
 - (void)lc_resumeLiveAfterZoomCancel {
     self.zoomInteractionInFlight = NO;
-    // Sprung back: the guest plays again, whichever state the cover
-    // is in below.
-    [self lc_resumeGuestAfterZoomInteraction];
-    if (!self.zoomSnapshotVC) return;
+    if (!self.zoomSnapshotVC) {
+        [self lc_resumeGuestAfterZoomInteraction];
+        return;
+    }
     if (self.zoomFinishPending) {
         // The entrance landed under this gesture; its deferred
         // finish is the whole restore — live window, settled report,
         // prewarm — in the order an uninterrupted opening runs it.
         self.zoomFinishPending = NO;
         [self lc_finishZoomPresentation:self.zoomSnapshotVC];
+        [self lc_resumeGuestAfterZoomInteraction];
         return;
     }
     if (self.zoomPresenting) {
@@ -1262,6 +1295,7 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         // layer shown mid-zoom is what the snapshot exists to avoid.
         // The strips' tint back on for that finish to inherit.
         [self.zoomSnapshotVC setEdgeSensorTintVisible:YES];
+        [self lc_resumeGuestAfterZoomInteraction];
         return;
     }
     [self lc_restoreSiblingsAfterZoom];
@@ -1271,6 +1305,16 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     // Whatever the guest published under the finger applies now.
     [self lc_applyLeftEdgeStripVisibility];
     [[MultitaskDockManager shared] updateStatusBarFix];
+    // The guest plays again last, over a live window already
+    // standing above the still. Resuming first let it become
+    // active -- redraw, status-bar style, player controls --
+    // while its scene was still hidden, so the unhide then
+    // swapped the still for a frame the guest had already
+    // moved on from: a content flash at the landing, however
+    // long the still stood under it. Unhidden first, its
+    // first active frame composites over the still it was
+    // paused on, which is the same picture.
+    [self lc_resumeGuestAfterZoomInteraction];
 }
 
 /// The live window has to sit above the snapshot the system is presenting,

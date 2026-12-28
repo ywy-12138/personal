@@ -14,19 +14,31 @@ import UIKit
 /// watching the presented menu and shifting it back, the dock icon
 /// carries a UIKit context-menu interaction whose targeted preview
 /// names the slot's center as its anchor: the system lifts the icon
-/// from where the preview says it stands. The preview is a copy,
-/// though -- a hosting view of the icon, not the icon view in its
-/// slot -- so the system has nothing of the slot's to hide, and
-/// left alone the icon stood in its slot under its own lifted
-/// copy. The menu's willDisplay therefore names the icon in the
-/// model (dockMenuLiftedItem) and its cell draws nothing in the
-/// slot until the dismissal lands, which is the page icons' own
-/// arrangement -- their preview is the icon view, hidden in place
-/// by the system -- reached by naming the state instead of
-/// shifting anything after the fact. The menu's actions mirror
-/// HomeIconMenu's, calling the same model methods, so a dock icon
-/// offers exactly what a page icon does; only the anchoring differs,
-/// because only the dock sits against the safe area's edge.
+/// from where the preview says it stands.
+///
+/// The preview itself is the page icons' preview, reached the
+/// other way round. SwiftUI's context menu lifts a snapshot of the
+/// icon view, cut to HomeIconPreviewShape, and the system scales
+/// that picture as one around the icon's center, hiding the icon
+/// in its place as it goes. A live hosting view of the icon is
+/// none of that: handed the platter's grown bounds, it lays its
+/// fixed-size icon out again inside them -- the icon standing at
+/// its own size in the middle of a larger, shadowed box, its
+/// center wherever that box's layout put it -- which is the dock
+/// icon raising and growing unlike a page icon. So the preview
+/// here is a snapshot of the slot as it stands, cut to the same
+/// HomeIconPreviewShape the page icons name (badge overhang and
+/// all), in an image view that scales with its bounds: one
+/// picture, one visible path, one shadow. The system has nothing
+/// of the slot's to hide, though, so the highlight names the
+/// icon in the model (dockMenuLiftedItem) as the snapshot is
+/// taken and its cell draws nothing in the slot until the
+/// dismissal lands -- the page icons' arrangement, reached by
+/// naming the state instead of shifting anything after the fact.
+/// The menu's actions mirror HomeIconMenu's, calling the same
+/// model methods, so a dock icon offers exactly what a page icon
+/// does; only the anchoring differs, because only the dock sits
+/// against the safe area's edge.
 ///
 /// The interaction lives on the icon's own view, laid over the slot
 /// as the cell's overlay, and that view is the slot's hit view.
@@ -245,9 +257,13 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
         private(set) var onEditDragChanged: (@MainActor (CGPoint, CGPoint) -> Void)?
         private(set) var onEditDragEnded: (@MainActor () -> Void)?
         private var dragProvider: (@MainActor () -> NSItemProvider)?
-        /// The hosting controller behind the preview the system is
-        /// lifting, kept until the menu is done with it.
-        private var previewController: UIHostingController<AnyView>?
+        /// The snapshot the system is lifting, kept until the menu
+        /// is done with it: the dismissal and a cancelled drag land
+        /// the same picture the highlight lifted, and by then the
+        /// slot it was taken from stands empty.
+        private var previewSnapshot: (item: HomeItem, isRecent: Bool,
+                                      size: Double, badgeCount: Int,
+                                      image: UIImage)?
         /// Whether the menu is up, so the press that opened it is
         /// never also read as the icon's tap when it lets go.
         private var menuIsUp = false
@@ -319,7 +335,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             _ interaction: UIContextMenuInteraction,
             previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
         ) -> UITargetedPreview? {
-            targetedPreview()
+            targetedPreview(hidingSlot: true)
         }
 
         func contextMenuInteraction(
@@ -337,9 +353,10 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             LCNavLog("[LCNav] dock menu willDisplay item=%@", item.id)
             menuIsUp = true
             anchorView?.setHighlighted(false)
-            // The lifted preview is a copy; the icon in its slot
-            // hides for as long as the menu stands, so the copy
-            // above the dock is the only icon showing.
+            // The lifted preview is a snapshot; the icon in its
+            // slot hid as the highlight took it, and stays hidden
+            // for as long as the menu stands, so the picture above
+            // the dock is the only icon showing.
             model?.dockMenuLiftedItem = item
             model?.dockMenuLiftedIsRecent = isRecent
         }
@@ -358,12 +375,12 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             // No animator, no landing to wait for.
             guard let animator else {
                 clearDockMenuLifted()
-                previewController = nil
+                previewSnapshot = nil
                 return
             }
             animator.addCompletion { [weak self] in
                 self?.clearDockMenuLifted()
-                self?.previewController = nil
+                self?.previewSnapshot = nil
             }
         }
 
@@ -431,6 +448,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             // the drag runs the cell is hidden by the drag's own
             // lifted state, so clearing here shows nothing early.
             clearDockMenuLifted()
+            previewSnapshot = nil
         }
 
         /// The slot's icon back, where this menu is the one that
@@ -442,48 +460,90 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             model?.dockMenuLiftedItem = nil
         }
 
-        /// The icon as the system lifts it, anchored at the slot's
-        /// center, so the menu grows from where the icon stands
-        /// instead of where the safe area would clamp it. The
-        /// preview is cut to the icon's corners three ways that
-        /// agree -- the hosting view's own clipping, the
-        /// parameters' visible path, and a clear background -- so
-        /// no square corner of the preview's bounds shows the
-        /// wallpaper past the icon's rounded ones.
-        private func targetedPreview() -> UITargetedPreview? {
-            guard let model, let metrics, let anchorView else {
-                LCNavLog("[LCNav] dock menu preview nil item=%@ model=%@ metrics=%@ anchor=%@",
+        /// The icon as the system lifts it: a snapshot of the slot
+        /// as it stands, anchored at the slot's center, cut to the
+        /// page icons' own preview shape. The canvas carries the
+        /// Sources badge's overhang above and beside the icon, as
+        /// that shape does, so the badge lifts whole instead of
+        /// being cut at the icon's corner; the target center is
+        /// then the canvas's center, offset from the slot's by the
+        /// overhang, so the icon itself lands on its slot. Nothing
+        /// clips or shadows the picture but the parameters'
+        /// visible path -- the image view carries no corner radius
+        /// or mask of its own -- so the lifted icon wears the one
+        /// shadow a page icon's preview does.
+        ///
+        /// `hidingSlot` is the highlight's: the snapshot is taken
+        /// first, then the slot's icon hides, in the same breath
+        /// the system starts lifting the picture from exactly
+        /// where the icon stood, so the two never show together
+        /// and no second shadow stands under the first. The
+        /// dismissal and a cancelled drag reuse the snapshot and
+        /// leave the slot hidden until they land.
+        private func targetedPreview(hidingSlot: Bool = false) -> UITargetedPreview? {
+            guard let model, let metrics, let anchorView, let window = anchorView.window else {
+                LCNavLog("[LCNav] dock menu preview nil item=%@ model=%@ metrics=%@ anchor=%@ window=%@",
                          item.id, model == nil ? "nil" : "set",
                          metrics == nil ? "nil" : "set",
-                         anchorView == nil ? "nil" : "set")
+                         anchorView == nil ? "nil" : "set",
+                         anchorView?.window == nil ? "nil" : "set")
                 return nil
             }
             let size = metrics.iconSize
-            let content = HomeIconContent(item: item, app: app, metrics: metrics,
-                                          showsLabel: false, darkModeIcon: darkModeIcon,
-                                          zoomNamespace: nil)
-                .environment(model)
-                .environment(\.colorScheme, .dark)
-                .ignoresSafeArea()
-            let controller = UIHostingController(rootView: AnyView(content))
-            controller.view.backgroundColor = .clear
-            controller.view.isOpaque = false
-            controller.view.frame = CGRect(x: 0, y: 0, width: size, height: size)
-            controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            controller.view.layer.cornerRadius = metrics.iconCornerRadius
-            controller.view.layer.cornerCurve = .continuous
-            controller.view.layer.masksToBounds = true
-            controller.view.clipsToBounds = true
-            previewController = controller
+            let badgeCount = item == .sources ? NCSourceUpdateMonitor.shared.badgeCount : 0
+            let outset = badgeCount > 0
+                ? HomeSourcesCountBadge.outset(iconSize: size) : 0
+            let canvas = CGSize(width: size + outset, height: size + outset)
+            let anchorFrame = anchorView.convert(anchorView.bounds, to: window)
+
+            let image: UIImage
+            if let previewSnapshot, previewSnapshot.item == item,
+               previewSnapshot.isRecent == isRecent,
+               previewSnapshot.size == size,
+               previewSnapshot.badgeCount == badgeCount {
+                image = previewSnapshot.image
+            } else {
+                anchorView.setHighlighted(false)
+                // The icon in the canvas's lower leading corner,
+                // its badge in the overhang above and beside it:
+                // the window drawn shifted by the canvas's place
+                // over the slot, clipped to the canvas.
+                let capture = CGRect(x: anchorFrame.minX,
+                                     y: anchorFrame.minY - outset,
+                                     width: canvas.width, height: canvas.height)
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = window.screen.scale
+                format.opaque = false
+                image = UIGraphicsImageRenderer(size: canvas, format: format).image { context in
+                    context.cgContext.translateBy(x: -capture.minX, y: -capture.minY)
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+                }
+                previewSnapshot = (item, isRecent, size, badgeCount, image)
+            }
+
+            if hidingSlot {
+                model.dockMenuLiftedItem = item
+                model.dockMenuLiftedIsRecent = isRecent
+            }
+
+            let picture = UIImageView(image: image)
+            picture.frame = CGRect(origin: .zero, size: canvas)
+            picture.contentMode = .scaleToFill
+            picture.backgroundColor = .clear
+            picture.isOpaque = false
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
-            parameters.visiblePath = UIBezierPath(
-                roundedRect: CGRect(x: 0, y: 0, width: size, height: size),
-                cornerRadius: metrics.iconCornerRadius)
-            let target = UIPreviewTarget(
-                container: anchorView,
-                center: CGPoint(x: anchorView.bounds.midX, y: anchorView.bounds.midY))
-            return UITargetedPreview(view: controller.view, parameters: parameters, target: target)
+            parameters.visiblePath = UIBezierPath(cgPath: HomeIconPreviewShape(
+                iconSize: size, cornerRadius: metrics.iconCornerRadius,
+                badgeCount: badgeCount
+            ).path(in: CGRect(x: 0, y: outset, width: size, height: size)).cgPath)
+            let center = CGPoint(x: anchorView.bounds.midX + outset / 2,
+                                 y: anchorView.bounds.midY - outset / 2)
+            LCNavLog("[LCNav] dock menu preview item=%@ anchor=%@ size=%.1f outset=%.1f targetWindow=(%.1f,%.1f)",
+                     item.id, NSStringFromCGRect(anchorFrame), size, outset,
+                     anchorFrame.midX + outset / 2, anchorFrame.midY - outset / 2)
+            let target = UIPreviewTarget(container: anchorView, center: center)
+            return UITargetedPreview(view: picture, parameters: parameters, target: target)
         }
 
         // MARK: - The menu, mirroring HomeIconMenu
