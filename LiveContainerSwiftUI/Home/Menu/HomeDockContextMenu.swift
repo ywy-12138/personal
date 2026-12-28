@@ -541,7 +541,7 @@ struct HomeDockMenuAnchor: UIViewRepresentable {
             let center = CGPoint(x: anchorView.bounds.midX + outset / 2,
                                  y: anchorView.bounds.midY - outset / 2)
             LCNavLog("[LCNav] dock menu preview item=%@ anchor=%@ size=%.1f outset=%.1f targetWindow=(%.1f,%.1f)",
-                     item.id, NSStringFromCGRect(anchorFrame), size, outset,
+                     item.id, NSCoder.string(for: anchorFrame), size, outset,
                      anchorFrame.midX + outset / 2, anchorFrame.midY - outset / 2)
             let target = UIPreviewTarget(container: anchorView, center: center)
             return UITargetedPreview(view: picture, parameters: parameters, target: target)
