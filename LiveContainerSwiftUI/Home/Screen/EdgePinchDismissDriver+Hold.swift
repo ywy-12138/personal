@@ -8,7 +8,7 @@ import UIKit
 extension EdgePinchDismissDriver {
     func cancelDwell(reason: String? = nil) {
         if dwellAnchor != nil, let reason {
-            LCNavLog("[LCNav] %@ hold dwell cancelled: %@", diagnosticLabel, reason)
+            logAsync("[LCNav] %@ hold dwell cancelled: %@", diagnosticLabel, reason)
         }
         dwellGeneration += 1
         dwellWork?.cancel()
@@ -309,7 +309,7 @@ extension EdgePinchDismissDriver {
         var velocity = currentVelocity
         var windowSamples = samples
         windowSamples.append((timestamp, point))
-        windowSamples.removeAll { timestamp - $0.time > 0.06 }
+        while let first = windowSamples.first, timestamp - first.time > 0.06 { windowSamples.removeFirst() }
         if let last = windowSamples.last, let first = windowSamples.first,
            last.time - first.time > 0.008 {
             let dt = CGFloat(last.time - first.time)
@@ -339,7 +339,7 @@ extension EdgePinchDismissDriver {
         // inside it, or a still lift, stays the cards.
         let opening = delta <= -40
             && decisionVelocity(velocity) >= 0.35
-        LCNavLog("[LCNav] %@ hold release edge=%@ armedTravel=%.0f travel=%.0f delta=%.0f v=%.2f closes=%@ decision=%@ gen=%d",
+        logAsync("[LCNav] %@ hold release edge=%@ armedTravel=%.0f travel=%.0f delta=%.0f v=%.2f closes=%@ decision=%@ gen=%d",
                  diagnosticLabel, edge == .left ? "left" : "right",
                  armedTravel, travel, delta, velocity,
                  closes ? "yes" : "no",
@@ -398,7 +398,7 @@ extension EdgePinchDismissDriver {
         // right-edge pause whose card sprang to the opposite
         // side. Logged beside the source, so one device log
         // separates the doors and proves which edge each took.
-        LCNavLog("[LCNav] %@ hold commit source=%@ edge=%@ state=%d begun=%@ armedScale=%.3f",
+        logAsync("[LCNav] %@ hold commit source=%@ edge=%@ state=%d begun=%@ armedScale=%.3f",
                  diagnosticLabel, source,
                  armedEdge == .right ? "right" : armedEdge == .left ? "left" : "none",
                  state.rawValue,
@@ -438,7 +438,7 @@ extension EdgePinchDismissDriver {
         if state == .possible || state == .began || state == .changed {
             state = .cancelled
         }
-        LCNavLog("[LCNav] %@ hold accepted at release; driver cancelled at rest under the cards", diagnosticLabel)
+        logAsync("[LCNav] %@ hold accepted at release; driver cancelled at rest under the cards", diagnosticLabel)
         return true
     }
 

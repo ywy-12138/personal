@@ -345,7 +345,13 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             // Last chance before this touch is arbitrated: a pan
             // rebuilt since the throttled walk (the pages above
             // all) gets its requirement now, on an edge touch only.
-            if let window = view as? UIWindow { bindRequirements(in: window) }
+            // Throttled as install's walk is: unthrottled, this
+            // walked the whole window tree -- every page, icon
+            // and parked cover -- at every edge touch-down,
+            // inside the first frames of the very swipe it
+            // arbitrates, to re-find pans already bound.
+            if CFAbsoluteTimeGetCurrent() - lastBindAt > 1,
+               let window = view as? UIWindow { bindRequirements(in: window) }
             return true
         }
 
@@ -474,20 +480,13 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             }
         }
 
-        /// Cards behind the desktop, drawn a little way in from
-        /// the left — either edge, the stack always lives on the
-        /// left — capped well short of the centre, the desktop
-        /// itself unmoved. Only once the pause has tapped in the
-        /// hand, never from the drag's first points: a peek that
-        /// rose with any edge pull showed the cards long before
-        /// the pause meant them, quick swipes included. The
-        /// haptic is where they first show (`fireHold` stands
-        /// them and draws them in); from there the finger carries
-        /// them exactly as far as it always could, the same
-        /// share of the travel under the same cap, and letting
-        /// go armed carries them on to the centre. Nothing
-        /// behind, nothing peeks; the pause's two taps still
-        /// say so.
+        /// Cards behind the desktop, drawn in from the left
+        /// with the finger from its first points — either
+        /// edge, the stack always lives on the left — the
+        /// desktop itself unmoved; the pause only locks
+        /// them, and letting go armed carries them on to
+        /// the centre. Nothing behind, nothing peeks; the
+        /// pause's two taps still say so.
         func updatePeek(_ gesture: EdgePan, in window: UIView) {
             guard peekHasCards else { return }
             let translation = gesture.translation(in: window)

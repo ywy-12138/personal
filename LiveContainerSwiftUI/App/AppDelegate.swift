@@ -13,6 +13,24 @@ import SwiftUI
                 UserDefaults.standard.removeObject(forKey: "selected")
                 UserDefaults.standard.removeObject(forKey: "selectedContainer")
             }
+            // The downloads stop with this process, so their Live
+            // Activities end with it too, instead of freezing on
+            // the Dynamic Island at their last percentage. A
+            // force-quit from the app switcher never sends this;
+            // the launch sweep below is that case's cleanup.
+            MainActor.assumeIsolated {
+                NCDownloadLiveActivityCenter.shared.endAllActivities()
+            }
+        }
+
+        // A download left running when Ncontainer was last closed
+        // stopped with that process -- the jobs are memory-only
+        // and nothing restores them -- but its Live Activity is
+        // the system's and is still on the island, frozen. This
+        // process owns no download yet, so every activity still
+        // standing is that leftover and ends now.
+        MainActor.assumeIsolated {
+            NCDownloadLiveActivityCenter.shared.endOrphanedActivities()
         }
         
         // allow new scene pop up as a new fullscreen window

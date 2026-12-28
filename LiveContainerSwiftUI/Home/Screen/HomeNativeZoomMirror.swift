@@ -104,6 +104,20 @@ final class HomeNativeZoomMirror {
     let boundSystemPans = NSHashTable<UIGestureRecognizer>.weakObjects()
     var didLogSettledRecognizers = false
     var didLogRefusedStalePinch = false
+    /// The previous presentation's dismissal recognizer, spent:
+    /// a card-opened app installs before its own interaction
+    /// stands, and the scan then finds this one -- left
+    /// mid-dismissal by the pause that became the cards, on
+    /// the window or on a container the new cover also stands
+    /// in, so branch and window checks both pass it. Copying
+    /// its targets resumes that progress: the picture is
+    /// pushed to the corner in a few frames and saturates
+    /// there, not following the hand (the multitasking-open
+    /// then edge-home case). Identity is the one witness
+    /// that cannot pass a spent interaction off as a fresh
+    /// one; `attempt` refuses this object and the existing
+    /// retries ask again once this presentation's own stands.
+    weak var spentPinch: UIGestureRecognizer?
 
     /// The strips' tint off while the system scales the cover (they are
     /// inside it and would scale along as a visible band), back on when
@@ -266,7 +280,11 @@ final class HomeNativeZoomMirror {
     /// the system installs later than this.
     func prewarm(in window: UIWindow) {
         guard !strips.isEmpty else { return }
-        bindZoomEdgePans()
+        // Binding is per-presentation (see `onBindSystemPans`):
+        // prewarm, settled and install each re-walked every
+        // ancestor's recognizers to re-find the pans already
+        // bound, inside the entrance the hand is watching.
+        if boundSystemPans.count == 0 { bindZoomEdgePans() }
         attempt(in: window)
     }
 
@@ -297,6 +315,28 @@ final class HomeNativeZoomMirror {
     /// its old shape — its driver is made in `attempt`, with the targets.
     func ensureWindowDriver(in window: UIWindow) {
         if let driver {
+            // A driver whose pause became the cards, or one
+            // still carrying targets this mirror no longer
+            // stands installed behind, is the last
+            // presentation's whole -- targets, sticky
+            // consumption and held geometry included. Reusing
+            // it as it stands is the card-opened app whose
+            // first edge swipe resumed the old dismissal to
+            // the corner instead of following the finger.
+            // Prepared here, at the one door every guest
+            // install and attempt passes, so no caller has
+            // to remember a teardown that never came.
+            if driver.holdConsumed
+                || (driver.pinchTargetsInstalled && !isInstalledFlag) {
+                if let pinch = driver.systemPinch { spentPinch = pinch }
+                (driver.view ?? installedWindow)?.removeGestureRecognizer(driver)
+                driver.prepareForNewPresentation()
+                driver.isTrackingEnabled = edgeInteractionEnabled
+                driver.holdSupported = onEdgeInteractionHeld != nil
+                driver.diagnosticLabel = diagnosticLabel
+                driver.acceptsWindowEdges = entranceInProgress
+                boundSystemPans.removeAllObjects()
+            }
             if driver.view === window { return }
             if driver.view == nil {
                 // Prepared for this presentation by the reset
@@ -462,6 +502,7 @@ final class HomeNativeZoomMirror {
         attemptDeferredUntilTouchEnds = false
         if let driver {
             driver.cancelDwell()
+            if let pinch = driver.systemPinch { spentPinch = pinch }
             (driver.view ?? installedWindow)?.removeGestureRecognizer(driver)
             driver.prepareForNewPresentation()
             // The mirror's own settings re-said to the reused
@@ -496,6 +537,20 @@ final class HomeNativeZoomMirror {
            let presentedController,
            previous !== presentedController {
             resetForNewPresentation(previous: previous,
+                                    next: presentedController)
+        } else if driver?.holdConsumed == true,
+                  let presentedController {
+            // Same controller, new life: the pause became
+            // the cards and this screen was reopened from
+            // its card under the very controller that was
+            // swiped away, so the identity check above saw
+            // no new presentation and the early return below
+            // answered with the spent driver whole -- dead
+            // targets, sticky consumption, held geometry.
+            // A consumed hold can only be answered by a
+            // reopen; nothing of the presentation that
+            // paused is still the hand's to swipe.
+            resetForNewPresentation(previous: presentedController,
                                     next: presentedController)
         }
         // Who is presented, and whose coordinates the driver reports in,
@@ -610,6 +665,24 @@ final class HomeNativeZoomMirror {
             return
         }
         guard let source = findPinchDismiss(in: window) else { return }
+        // The spent interaction itself, by identity (see
+        // `spentPinch`), and any source standing in another
+        // window -- the switcher's above all, where the
+        // last presentation's dismissal can outlive its
+        // cover: neither is this presentation's, whatever
+        // branch it stands on. Refused whole; settled, the
+        // transition's completion and touch-down ask again.
+        if source === spentPinch
+            || (source.view != nil && source.view !== window
+                && source.view?.window !== window) {
+            if !didLogRefusedStalePinch {
+                didLogRefusedStalePinch = true
+                LCNavLog("[LCNav] pinch scan refused a spent dismissal: source on %@ label=%@",
+                         source.view.map { NSStringFromClass(type(of: $0)) } ?? "none",
+                         diagnosticLabel)
+            }
+            return
+        }
         // This presentation's interaction, nobody else's. The scan
         // reaches past this screen's ancestors into the whole
         // window and every other window, and a screen reopened
@@ -718,6 +791,7 @@ final class HomeNativeZoomMirror {
         // window change remakes it at the next `install`; the strips are
         // the window's own views and only a teardown takes them.
         driver?.cancelDwell()
+        if let pinch = driver?.systemPinch { spentPinch = pinch }
         if let driver { (driver.view ?? installedWindow)?.removeGestureRecognizer(driver) }
         driver = nil
         if detachingStrips {

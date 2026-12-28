@@ -70,11 +70,6 @@ struct HomeIconCell: View {
     @Environment(AppLaunchCoordinator.self) private var installCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
-    /// Whether a finger is on a dock icon. The one moment its context
-    /// menu can be about to open, so the calibrator below starts and
-    /// ends its watch with this press. Always false off the dock,
-    /// where HomeDockPressStyle never reports.
-    @State private var isDockPressed = false
     /// Keeps the system's own context-menu platter over this dock
     /// icon's slot, one press at a time; see
     /// HomeDockContextMenuCalibrator. Carried by every cell, started
@@ -254,7 +249,23 @@ struct HomeIconCell: View {
         // beside it is the separate `.contextMenuPreview` kind
         // and is untouched.
         return button
-            .modifier(HomeDockPressStyle(isDock: isDock, isPressed: $isDockPressed))
+            // The press is reported straight to the calibrator by
+            // the button style, never through cell state: writing
+            // state as the finger lands -- and again as the system
+            // cancels the press to present the menu -- rebuilt this
+            // cell and its `contextMenu` content in the very moments
+            // the system was building the menu to present, so it
+            // presented the menu it already had (the previous
+            // icon's, checkmarks and all) and swapped this icon's
+            // in late, with the icon jumping as the subtree was
+            // rebuilt under the morph. Edit mode has no menu and
+            // neither does a dock gated by a folder or search, so
+            // no watch starts for a menu that cannot open.
+            .modifier(HomeDockPressStyle(
+                isDock: isDock,
+                canOpenMenu: !model.isEditing && !isDockGated,
+                calibrator: dockMenuCalibrator
+            ))
             .contentShape(Rectangle())
             .contentShape(.contextMenuPreview, previewShape)
             // The icon keeps the desktop's dark environment, named
@@ -282,21 +293,6 @@ struct HomeIconCell: View {
             .onChange(of: isHeld) { wasHeld, isHeld in
                 if wasHeld && !isHeld {
                     model.iconReleased(item)
-                }
-            }
-            // A finger landing on a dock icon is the one moment its
-            // menu can be about to open, so the calibrator's watch
-            // starts and ends with that press. Edit mode has no menu
-            // -- its items are empty, and its gesture above owns the
-            // finger anyway -- and neither does a dock gated by a
-            // folder or search (`isDockGated`), so no watch starts
-            // for a menu that cannot open.
-            .onChange(of: isDockPressed) { _, pressed in
-                if pressed {
-                    guard isDock, !model.isEditing, !isDockGated else { return }
-                    dockMenuCalibrator.pressBegan()
-                } else {
-                    dockMenuCalibrator.pressEnded()
                 }
             }
             // Dragging the icon out of its menu hands the platter to
@@ -370,7 +366,6 @@ struct HomeIconCell: View {
             .animation(nil, value: isFormingGhost)
             .animation(nil, value: isOpenFolder)
             .onDisappear {
-                isDockPressed = false
                 dockMenuCalibrator.stop()
                 if isHeld { model.iconReleased(item) }
             }
@@ -878,6 +873,9 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     /// The finger left, or the system cancelled the press as it presented
     /// the menu. The watch goes on a little longer for the second.
     func pressEnded() {
+        // A press that never started a watch -- edit mode, or a
+        // gated dock -- ends nothing.
+        guard displayLink != nil else { return }
         if pressEndedAt == nil { pressEndedAt = CACurrentMediaTime() }
     }
 
@@ -1421,16 +1419,25 @@ private final class HomeDockContextMenuCalibrator: NSObject {
         // onto a view the platter search could never succeed in, with
         // no second look. Large, below, so a hold's highlight is never
         // taken for the menu.
-        let views = descendants(of: window, depth: 3, limit: 400)
-        if let named = views.first(where: { name(of: $0.view).contains("ContextMenuContainer") }) {
-            return named.view
+        // One pass, each view's class named once: this search runs
+        // on the display link from the finger landing until the
+        // container stands, in the frames the menu is presenting
+        // in. The named container still wins over a large one
+        // found earlier in the walk, as before.
+        var large: UIView?
+        for entry in descendants(of: window, depth: 3, limit: 400) {
+            let viewName = name(of: entry.view)
+            if viewName.contains("ContextMenuContainer") {
+                return entry.view
+            }
+            if large == nil, viewName.contains("ContextMenu"),
+               entry.view.bounds.width >= window.bounds.width / 2,
+               entry.view.bounds.height >= window.bounds.height / 2 {
+                large = entry.view
+            }
         }
-        if let large = views.first(where: {
-            name(of: $0.view).contains("ContextMenu")
-                && $0.view.bounds.width >= window.bounds.width / 2
-                && $0.view.bounds.height >= window.bounds.height / 2
-        }) {
-            return large.view
+        if let large {
+            return large
         }
         var controller = window.rootViewController?.presentedViewController
         while let presented = controller {
@@ -1549,10 +1556,19 @@ private final class HomeDockContextMenuCalibrator: NSObject {
     }
 
     private func descendants(of root: UIView, depth: Int, limit: Int = 200) -> [(view: UIView, depth: Int)] {
+        // Breadth first by index, not by removing from the front:
+        // this runs on the display link while the menu is being
+        // presented, and shifting the whole queue on every view
+        // made the search quadratic in the hierarchy it walked --
+        // main-thread work in the very frames the morph and the
+        // menu's own update needed, which read as delay and jitter.
         var result: [(view: UIView, depth: Int)] = []
+        result.reserveCapacity(limit)
         var queue = root.subviews.map { (view: $0, depth: 1) }
-        while !queue.isEmpty, result.count < limit {
-            let next = queue.removeFirst()
+        var head = 0
+        while head < queue.count, result.count < limit {
+            let next = queue[head]
+            head += 1
             result.append(next)
             if next.depth < depth {
                 queue += next.view.subviews.map { (view: $0, depth: next.depth + 1) }
@@ -1587,17 +1603,27 @@ private final class HomeDockContextMenuCalibrator: NSObject {
 }
 
 /// A dock icon's button style: HomeIconButtonStyle's darkening, by the
-/// same amount, and a report of whether the finger is on it, which is
-/// when HomeDockContextMenuCalibrator starts and ends its watch. Only a
-/// dock cell (`isDock`) carries it; a page or folder cell
-/// keeps HomeIconButtonStyle itself, so the pages' press is untouched.
+/// same amount, and a report of the finger landing and leaving, which
+/// is when HomeDockContextMenuCalibrator starts and ends its watch.
+/// The report goes straight to the calibrator, never through the
+/// cell's state: a state write as the finger lands, and again as the
+/// system cancels the press to present the menu, rebuilt the cell
+/// and its `contextMenu` content while the system was building the
+/// menu to present, so the previous icon's menu stood first and this
+/// icon's -- checkmarks included -- swapped in late. Only a dock
+/// cell (`isDock`) carries it; a page or folder cell keeps
+/// HomeIconButtonStyle itself, so the pages' press is untouched.
 private struct HomeDockPressStyle: ViewModifier {
     let isDock: Bool
-    @Binding var isPressed: Bool
+    /// Whether this press can open a menu at all: not in edit mode,
+    /// and not while a folder or search gates the dock.
+    let canOpenMenu: Bool
+    let calibrator: HomeDockContextMenuCalibrator
 
     func body(content: Content) -> some View {
         if isDock {
-            content.buttonStyle(HomeDockIconButtonStyle(isPressed: $isPressed))
+            content.buttonStyle(HomeDockIconButtonStyle(canOpenMenu: canOpenMenu,
+                                                        calibrator: calibrator))
         } else {
             content.buttonStyle(HomeIconButtonStyle())
         }
@@ -1606,13 +1632,18 @@ private struct HomeDockPressStyle: ViewModifier {
 
 /// The reporting half of HomeDockPressStyle.
 private struct HomeDockIconButtonStyle: ButtonStyle {
-    @Binding var isPressed: Bool
+    let canOpenMenu: Bool
+    let calibrator: HomeDockContextMenuCalibrator
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .brightness(configuration.isPressed ? -0.3 : 0)
             .onChange(of: configuration.isPressed) { _, pressed in
-                isPressed = pressed
+                if pressed {
+                    if canOpenMenu { calibrator.pressBegan() }
+                } else {
+                    calibrator.pressEnded()
+                }
             }
     }
 }

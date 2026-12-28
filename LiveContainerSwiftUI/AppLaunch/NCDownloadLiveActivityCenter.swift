@@ -16,6 +16,18 @@
 //  what the stale date says -- iOS dims an activity whose state is stale
 //  instead of presenting an old percentage as current.
 //
+//  Closing Ncontainer stops the download with it -- the jobs live only
+//  in this process's memory and nothing restores them -- but the
+//  activity is the system's and outlives the process, frozen at its
+//  last percentage. A force-quit runs no code here to end it, so the
+//  cleanup stands at the two moments code does run: the next launch
+//  ends every activity this process does not own
+//  (`endOrphanedActivities`, from AppDelegate), and a termination the
+//  process is told about ends them all (`endAllActivities`). Between
+//  the close and the next launch the stale date is all that speaks:
+//  the island dims rather than presenting the frozen percentage as
+//  current, until the launch sweep removes it outright.
+//
 
 import ActivityKit
 import Combine
@@ -356,6 +368,70 @@ final class NCDownloadLiveActivityCenter {
                 dismissalPolicy: dismissal
             )
         }
+    }
+
+    /// Ends every download activity this process does not own, at
+    /// once, with its icon file. Called once at launch, when
+    /// `entries` is empty and every activity the system still
+    /// holds is a leftover: the download it described stopped
+    /// when the previous process closed, and no job here will
+    /// ever feed or end it, so without this it sat on the island
+    /// at its last percentage until the system reaped it hours
+    /// later -- the same-bundle sweep in `start` only ever
+    /// reached it if that one app was downloaded again. An
+    /// activity this process does own is never touched, so the
+    /// sweep is also safe to call again later.
+    func endOrphanedActivities() {
+        let owned = Set(entries.values.map { $0.activity.id })
+        let orphans = Activity<NCDownloadActivityAttributes>.activities
+            .filter { !owned.contains($0.id) }
+        guard !orphans.isEmpty else { return }
+        for activity in orphans {
+            LCDLiveLog.log("orphan end bundle=\(activity.attributes.bundleID): download stopped with the previous process")
+            Task {
+                await activity.end(nil, dismissalPolicy: .immediate)
+                self.removeIcon(for: activity.attributes)
+            }
+        }
+    }
+
+    /// Ends every download activity now, owned or not, as this
+    /// process terminates: the jobs stop with it, so no activity
+    /// may keep presenting their progress as current. A
+    /// force-quit from the app switcher never reaches this --
+    /// the launch sweep above is that case's cleanup -- but a
+    /// termination the process is told about leaves nothing
+    /// behind for the island to freeze on.
+    func endAllActivities() {
+        entries.removeAll()
+        legacyJobs.removeAll()
+        legacyCancellables.removeAll()
+        for activity in Activity<NCDownloadActivityAttributes>.activities {
+            LCDLiveLog.log("terminate end bundle=\(activity.attributes.bundleID)")
+            Task {
+                await activity.end(nil, dismissalPolicy: .immediate)
+                self.removeIcon(for: activity.attributes)
+            }
+        }
+    }
+
+    /// Removes an ended activity's icon from the shared
+    /// container, so a cleaned-up download leaves no file
+    /// behind either. Only ever called once the activity is
+    /// dismissed for good: a finished install's card lingers a
+    /// few seconds on its icon (`end`), and that icon stays.
+    /// A new download of the same app may already have written
+    /// its icon to the same file while the old activity was
+    /// ending; that file is the live activity's now and stays.
+    private func removeIcon(for attributes: NCDownloadActivityAttributes) {
+        guard !entries.values.contains(where: {
+                  $0.activity.attributes.bundleID == attributes.bundleID
+              }),
+              let fileName = attributes.iconFileName,
+              let groupID = attributes.iconGroupID,
+              let url = NCDownloadIconStore.iconURL(groupID: groupID, fileName: fileName)
+        else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     private func contentState(for job: NCDownloadJob,

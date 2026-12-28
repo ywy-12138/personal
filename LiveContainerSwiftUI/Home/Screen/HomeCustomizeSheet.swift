@@ -113,7 +113,7 @@ struct HomeCustomizeSheet: View {
         .accessibilityAddTraits(hideIconLabels ? .isSelected : [])
     }
 
-    /// The four styles, each previewed on the Settings artwork in that
+    /// The four styles, each previewed on the Sources artwork in that
     /// style -- its colour, its black, its glass, its tint -- with its name
     /// under it and a ring around the one chosen.
     private var styles: some View {
@@ -148,12 +148,14 @@ struct HomeCustomizeSheet: View {
         }
     }
 
-    /// One style's preview: the Settings tile in that style, resolved as
+    /// One style's preview: the Sources tile in that style, resolved as
     /// Always so Dark previews dark in Light Mode and Default in colour in
-    /// Dark Mode, with Clear and Tinted in the shade showing.
+    /// Dark Mode, with Clear and Tinted in the shade showing. The Sources
+    /// artwork, not Settings': its colour is what Default and Dark have
+    /// to show, where the grey gears read near-alike in every style.
     private func preview(of choice: HomeIconStyleChoice) -> some View {
         let effective = HomeIconEffectiveStyle.resolve(choice: choice, mode: .always, systemIsDark: system.isDark)
-        return HomeSettingsArtwork(size: 58, cornerRadius: 15)
+        return HomeSourcesArtwork(size: 58, cornerRadius: 15)
             .environment(\.prefersDarkAppIcons, effective.isDarkArtwork)
             .homeIconStyleTreatment(cornerRadius: 15, style: effective)
     }

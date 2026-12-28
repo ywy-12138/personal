@@ -211,6 +211,85 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     var diagFrames: [DiagFrame] = []
     var diagGetters: [(kind: String, view: String, near: UInt, far: UInt)] = []
 
+    /// A diagnostic line off the gesture's path: `LCNavLog`
+    /// formats and appends to a file synchronously, and the
+    /// release's decision lines ran inside `touchesEnded`,
+    /// before the ended/cancelled dispatch the landing
+    /// waits on -- a file write the picture paid for at
+    /// the exact frame it should start home. The line is
+    /// formatted here, where its numbers stand, and only
+    /// the write moves a runloop on, as began's already did.
+    func logAsync(_ format: String, _ args: CVarArg...) {
+        let line = String(format: format, arguments: args)
+        DispatchQueue.main.async { LCNavLog("%@", line) }
+    }
+
+    /// The last getter conversion, whole: the system reads
+    /// translation, velocity and location several times
+    /// per dispatched frame, and each read converted
+    /// through the presented view -- a walk up the tree
+    /// whose answer cannot change while the frame's own
+    /// numbers (scale, translation, centroid) stand. Keyed
+    /// on those numbers and the view asked, so a moved
+    /// frame or a different view converts fresh exactly
+    /// as before; only the repeated reads of one frame
+    /// are spared, which is where the hitch was.
+    weak var conversionCacheView: UIView?
+    var conversionCache: (scale: CGFloat,
+                          translation: CGPoint, reported: CGPoint,
+                          velocity: CGPoint,
+                          convertedTranslation: CGPoint,
+                          convertedVelocity: CGPoint,
+                          convertedLocation: CGPoint)?
+
+    enum ConversionKind { case translation, velocity, location }
+
+    func converted(_ kind: ConversionKind, in view: UIView) -> CGPoint {
+        guard let window else {
+            switch kind {
+            case .translation: return currentTranslation
+            case .velocity: return currentTranslationVelocity
+            case .location: return reportedPoint
+            }
+        }
+        // Only while the finger drives: then the cover's
+        // transform is a function of these numbers, and a
+        // repeated read in one frame has one answer. After
+        // the lift the system animates that transform on
+        // its own clock while the numbers stand, and a
+        // cached conversion would freeze the landing's
+        // reading where the finger left it.
+        if hasBegun, let cache = conversionCache, conversionCacheView === view,
+           cache.scale == currentScale,
+           cache.translation == currentTranslation,
+           cache.reported == reportedPoint,
+           cache.velocity == currentTranslationVelocity {
+            switch kind {
+            case .translation: return cache.convertedTranslation
+            case .velocity: return cache.convertedVelocity
+            case .location: return cache.convertedLocation
+            }
+        }
+        let origin = window.convert(CGPoint.zero, to: view)
+        func vector(_ p: CGPoint) -> CGPoint {
+            let moved = window.convert(p, to: view)
+            return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
+        }
+        let cache = (scale: currentScale,
+                     translation: currentTranslation,
+                     reported: reportedPoint,
+                     velocity: currentTranslationVelocity,
+                     convertedTranslation: vector(currentTranslation),
+                     convertedVelocity: vector(currentTranslationVelocity),
+                     convertedLocation: window.convert(reportedPoint, to: view))
+        if hasBegun { conversionCache = cache; conversionCacheView = view }
+        switch kind {
+        case .translation: return cache.convertedTranslation
+        case .velocity: return cache.convertedVelocity
+        case .location: return cache.convertedLocation
+        }
+    }
+
     @inline(never)
     func diagRecordGetter(_ kind: String, view: UIView?) {
         guard hasBegun, diagGetters.count < 8 else { return }
@@ -702,6 +781,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // sent the picture to wherever the unclaimed finger
         // landed. Only a claimed touch initializes the driver.
         startOverSectionIndex = false
+        sectionIndexShowingAtClaim = nil
         indexHitView = nil
         if claimsOnlyStrips {
             // A sensor strip claimed it: its hit test already arbitrated
@@ -737,9 +817,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // 左缘手指刚落下就再绑一次系统左缘 pan，防止它晚到抢手势。
                 onBindSystemPans?(window)
                 startEdge = .left
-            } else if point.x >= width - (appsSectionIndexShowing
-                                            ? AppsSectionIndexEdge.claimWidth
-                                            : edgeWidth) {
+            } else if point.x >= width - edgeWidth
+                        || (point.x > width / 2 && appsSectionIndexShowing
+                            && point.x >= width - AppsSectionIndexEdge.claimWidth) {
                 // The letters of Settings > Apps, when they show,
                 // stand inboard of the ordinary rim and their touch
                 // target further inboard still, so the rim claimed
@@ -758,7 +838,12 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // it too, harmlessly: the gate is the ordinary
                 // page's own, and the chain is only stopped once a
                 // hand has plainly come across, then restored.
-                startOverSectionIndex = appsSectionIndexShowing
+                // Read once for this touch: the getter walks
+                // the navigation tree, and it was asked three
+                // times in this one touch-down (claim width,
+                // here, and the claim cache below).
+                sectionIndexShowingAtClaim = appsSectionIndexShowing
+                startOverSectionIndex = (sectionIndexShowingAtClaim ?? false)
                     || (diagnosticLabel == "settings"
                         && SettingsNavigationStore.shared.path.last == .apps)
                 if startOverSectionIndex, let hitView = touch.view {
@@ -795,8 +880,10 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         lastArmedRectSent = nil
         if state != .possible { state = .possible }
-        sectionIndexShowingAtClaim = startOverSectionIndex
-            ? appsSectionIndexShowing : false
+        if sectionIndexShowingAtClaim == nil {
+            sectionIndexShowingAtClaim = startOverSectionIndex
+                ? appsSectionIndexShowing : false
+        }
         latestPoint = point
         reportedPoint = point
         hasLocation = true
@@ -1020,7 +1107,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
 
         samples.append((time, point))
-        samples.removeAll { time - $0.time > 0.06 }
+        while let first = samples.first, time - first.time > 0.06 { samples.removeFirst() }
 
         // Outward only, signed by the edge: identical to `abs(dx)` for
         // every frame of a swipe heading across, but a hand pulled
@@ -1347,7 +1434,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // (landing included) diluted a flick to a drag, and
                 // the last moved event can be a frame stale.
                 samples.append((touch.timestamp, latestPoint))
-                samples.removeAll { touch.timestamp - $0.time > 0.06 }
+                while let first = samples.first, touch.timestamp - first.time > 0.06 { samples.removeFirst() }
                 if let last = samples.last, let first = samples.first,
                    last.time - first.time > 0.008 {
                     let dt = CGFloat(last.time - first.time)
@@ -1517,20 +1604,20 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     // close below, mathematics untouched.
                     crossPageTook = onCrossPageClose?(heldRect()) == true
                     if crossPageTook {
-                        LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f decision=cross-page-shrink-fade",
+                        logAsync("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f decision=cross-page-shrink-fade",
                                  diagnosticLabel, edge == .left ? "left" : "right",
                                  travel, currentScale)
                     } else {
                         onCommitted?()
                         currentVelocity = min(currentVelocity, -2.5)
-                        LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f tv=(%.0f,%.0f) decision=close-now",
+                        logAsync("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f tv=(%.0f,%.0f) decision=close-now",
                                  diagnosticLabel, edge == .left ? "left" : "right",
                                  travel, currentScale, currentVelocity,
                                  currentTranslationVelocity.x, currentTranslationVelocity.y)
                     }
                 } else {
                     outcome = .springBack
-                    LCNavLog("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f decision=spring-back",
+                    logAsync("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f decision=spring-back",
                              diagnosticLabel, edge == .left ? "left" : "right",
                              travel, currentScale, currentVelocity)
                 }
@@ -1799,9 +1886,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     func translation(in view: UIView?) -> CGPoint {
         diagRecordGetter("translation", view: view)
         guard let window, let view, view !== window else { return currentTranslation }
-        let origin = window.convert(CGPoint.zero, to: view)
-        let moved = window.convert(currentTranslation, to: view)
-        return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
+        return converted(.translation, in: view)
     }
 
     @objc func setTranslation(_ translation: CGPoint, in view: UIView?) {
@@ -1817,9 +1902,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // The finger's own velocity, correct sign per edge, converted
         // through the requested view like the translation is.
         guard let window, let view, view !== window else { return currentTranslationVelocity }
-        let origin = window.convert(CGPoint.zero, to: view)
-        let moved = window.convert(currentTranslationVelocity, to: view)
-        return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
+        return converted(.velocity, in: view)
     }
 
     override var velocity: CGFloat {
@@ -1845,13 +1928,13 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         diagRecordGetter("locationOfTouch", view: view)
         guard hasLocation, let window else { return super.location(ofTouch: touchIndex, in: view) }
         guard let view, view !== window else { return reportedPoint }
-        return window.convert(reportedPoint, to: view)
+        return converted(.location, in: view)
     }
 
     override func location(in view: UIView?) -> CGPoint {
         diagRecordGetter("location", view: view)
         guard hasLocation, let window else { return super.location(in: view) }
         guard let view, view !== window else { return reportedPoint }
-        return window.convert(reportedPoint, to: view)
+        return converted(.location, in: view)
     }
 }
