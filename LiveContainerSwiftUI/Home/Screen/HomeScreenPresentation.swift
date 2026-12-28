@@ -6,21 +6,31 @@
 import SwiftUI
 import UIKit
 
-/// Built-in card grow/open diagnostics, in one place on
-/// purpose: every line this investigation adds goes through
-/// here under the one [LC35C] prefix, and this one switch
-/// silences the whole set. Once the card open is proven on
-/// device, flip `enabled` off here -- or delete this enum
-/// and its call sites, which the prefix finds in one search.
+/// Built-in card open diagnostics, in one place on purpose:
+/// every line this investigation adds goes through here
+/// under the one [LCCard] prefix, and this one switch
+/// silences the whole set -- the card tap, the opener, the
+/// presenter, the session's appearance reports, the settle
+/// polls, the waiter and the handoff alike, so one device
+/// log read top to bottom names the exact door a tapped
+/// card left by. Once the card open is proven on device,
+/// flip `enabled` off here -- or delete this enum and its
+/// call sites, which the prefix finds in one search.
 /// Nothing else in the app may log through it.
-enum LC35CDebugLog {
+enum LCCardLog {
     static let enabled = true
 
     static func log(_ message: String) {
         guard enabled else { return }
-        LCNavLog("[LC35C] %@", message)
+        LCNavLog("[LCCard] %@", message)
     }
 }
+
+/// The same log under its earlier name: the call sites that
+/// already said `LC35CDebugLog` are this investigation's,
+/// and the alias keeps them on the one switch and prefix
+/// above instead of a second set beside it.
+typealias LC35CDebugLog = LCCardLog
 
 /// Opens Settings or an app's settings over the Home Screen. On iOS 18 and
 /// later the screen zooms out of its icon and covers the Home Screen, the way
@@ -67,6 +77,11 @@ struct HomeScreenPresentation: ViewModifier {
                     LC35CDebugLog.log("cover binding write ignored: presenter owns \(owned), write=\(newValue?.id ?? "nil")")
                     return
                 }
+                // Every accepted write too, not only the
+                // refused one: a nil landing here after a card
+                // tap is a whole road back to the desktop, and
+                // the log must say it arrived and was taken.
+                LCCardLog.log("cover binding write accepted: write=\(newValue?.id ?? "nil") state=\(model.presentedScreen?.id ?? "nil") presenterOwns=\(HomeCardScreenPresenter.presentedScreenID ?? "none")")
                 model.presentedScreen = newValue
             })
     }
@@ -137,7 +152,7 @@ struct HomeScreenPresentation: ViewModifier {
         // a close; a state naming any other screen leaves the
         // presenter nothing to stand for.
         .onChange(of: model.presentedScreen?.id) { _, screenID in
-            LC35CDebugLog.log("presentedScreen changed to \(screenID ?? "nil"), presenter owns \(HomeCardScreenPresenter.presentedScreenID ?? "none")")
+            LC35CDebugLog.log("presentedScreen changed to \(screenID ?? "nil"), presenter owns \(HomeCardScreenPresenter.presentedScreenID ?? "none"), pending \(HomeCardScreenPresenter.pendingDescription)")
             if screenID != HomeCardScreenPresenter.presentedScreenID {
                 HomeCardScreenPresenter.dismissIfStanding()
             }
@@ -227,11 +242,60 @@ enum HomeCardScreenPresenter {
     /// leaving, never this open failing.
     static func isPending(id: String) -> Bool { pendingID == id }
 
+    /// The chained ask, for the one log: which screen, at
+    /// which pending generation, or none.
+    static var pendingDescription: String {
+        pendingID.map { "\($0) gen=\(pendingGeneration)" } ?? "none"
+    }
+
     /// Whether this presenter's screen for `id` stands
     /// healthy on the glass now -- the fact a disappearance
     /// report from some other session must not overrule.
     static func isStanding(id: String) -> Bool {
         presentedScreenID == id && presented.map(isHealthy) == true
+    }
+
+    /// Whether this presenter owns `id`'s presentation or
+    /// has it chained, by ownership alone, never by
+    /// geometry: a hosting issued but not yet in its window,
+    /// or hidden a beat by a quarantine, is still this
+    /// presenter's screen arriving, and a previous
+    /// session's disappearance landing in that beat must
+    /// not answer its waiter NO. `isStanding`'s geometry
+    /// read answered exactly that beat not-standing, the
+    /// waiter failed, and the screen that then stood was
+    /// dismissed by the failure's own state rollback -- or
+    /// left standing over cards already restored, either
+    /// way not the screen the tap asked for. A hosting
+    /// already being dismissed is not owned here: its own
+    /// dismissal report is the ending, and it must be
+    /// allowed to say so.
+    static func isOwnedOrPending(id: String) -> Bool {
+        if pendingID == id { return true }
+        guard presentedScreenID == id, let presented else { return false }
+        return !presented.isBeingDismissed
+    }
+
+    /// The presented chain above the root, one line: every
+    /// link's type, whether it is being dismissed, hidden
+    /// or out of its window, and which built-in screen it
+    /// is known to stand for, by registry or by the kept
+    /// screen standing in it. Logged at every card ask, so
+    /// a presentation that later leaves with an ancestor
+    /// names that ancestor in the log instead of leaving
+    /// the dismissal to be guessed at.
+    static func chainDescription(from root: UIViewController) -> String {
+        var links: [String] = []
+        var current: UIViewController? = root
+        while let controller = current {
+            let view = controller.viewIfLoaded
+            let known = (controller as? HomeCardScreenHostingController)?.builtInScreenID
+                ?? HomeBuiltInCardSession.screenID(forCoverController: controller)
+                ?? HomeBuiltInScreenKeepAlive.builtInID(standingIn: controller)
+            links.append("\(type(of: controller))[id=\(known ?? "-") dismissing=\(controller.isBeingDismissed) hidden=\(view?.isHidden == true) inWindow=\(view?.window != nil)]")
+            current = controller.presentedViewController
+        }
+        return links.joined(separator: " -> ")
     }
 
     /// Raises `screen` over whatever stands. True where the
@@ -268,7 +332,7 @@ enum HomeCardScreenPresenter {
             // registered for this tap, whose registration the
             // stale-entry clear at the tap may have left
             // waiting on an appearance that already happened.
-            HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id)
+            HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id, source: "present already standing")
             return true
         }
         guard let root = MainWindow.window?.rootViewController else {
@@ -291,7 +355,7 @@ enum HomeCardScreenPresenter {
         HomeBuiltInCardSession.advancePresentationGeneration(
             id: screen.id, reason: "card present asked")
         let top = presentingController(from: root)
-        LC35CDebugLog.log("present id=\(screen.id) animated=\(animated) root=\(type(of: root)) top=\(type(of: top)) topInWindow=\(top.viewIfLoaded?.window != nil) topBeingDismissed=\(top.isBeingDismissed) topBeingPresented=\(top.isBeingPresented) coordinator=\(top.transitionCoordinator != nil) state=\(environment.model.presentedScreen?.id ?? "nil") presenterOwns=\(presentedScreenID ?? "none")")
+        LC35CDebugLog.log("present id=\(screen.id) animated=\(animated) root=\(type(of: root)) top=\(type(of: top)) topInWindow=\(top.viewIfLoaded?.window != nil) topBeingDismissed=\(top.isBeingDismissed) topBeingPresented=\(top.isBeingPresented) coordinator=\(top.transitionCoordinator != nil) state=\(environment.model.presentedScreen?.id ?? "nil") presenterOwns=\(presentedScreenID ?? "none") generation=\(HomeBuiltInCardSession.currentGeneration(id: screen.id)) chain=\(chainDescription(from: root))")
         if let coordinator = top.transitionCoordinator {
             // A presentation or dismissal is mid-flight at the
             // top of the chain. Presenting into it is the one
@@ -305,11 +369,11 @@ enum HomeCardScreenPresenter {
             pendingGeneration += 1
             let generation = pendingGeneration
             pendingID = screen.id
-            LC37ALog.log("present id=\(screen.id) chained behind transition gen=\(generation)")
+            LCCardLog.log("present id=\(screen.id) chained behind transition gen=\(generation)")
             coordinator.animate(alongsideTransition: nil) { _ in
                 guard pendingID == screen.id,
                       pendingGeneration == generation else {
-                    LC37ALog.log("chained present id=\(screen.id) gen=\(generation) cancelled before landing")
+                    LCCardLog.log("chained present id=\(screen.id) gen=\(generation) cancelled before landing")
                     return
                 }
                 pendingID = nil
@@ -330,7 +394,7 @@ enum HomeCardScreenPresenter {
         if presentedScreenID == screen.id, let presented,
            isHealthy(presented) {
             LC35CDebugLog.log("presentNow id=\(screen.id): already standing, answering waiter")
-            HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id)
+            HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id, source: "presentNow already standing")
             return
         }
         guard let root = MainWindow.window?.rootViewController else {
@@ -367,7 +431,7 @@ enum HomeCardScreenPresenter {
             // suffix; past it the open fails in so many
             // words and the cards stand back up.
             guard doomedRetries < 3 else {
-                LC37ALog.log("present id=\(screen.id): doomed chain still standing after \(doomedRetries) dismissals; failing")
+                LCCardLog.log("present id=\(screen.id): doomed chain still standing after \(doomedRetries) dismissals; failing")
                 fail(screen: screen, environment: environment,
                      reason: "doomed presentation chain would not clear")
                 return
@@ -375,11 +439,11 @@ enum HomeCardScreenPresenter {
             pendingGeneration += 1
             let generation = pendingGeneration
             pendingID = screen.id
-            LC37ALog.log("present id=\(screen.id): dismissing doomed chain above \(type(of: stable)) first gen=\(generation)")
+            LCCardLog.log("present id=\(screen.id): dismissing doomed chain above \(type(of: stable)) first gen=\(generation)")
             stable.dismiss(animated: false) {
                 guard pendingID == screen.id,
                       pendingGeneration == generation else {
-                    LC37ALog.log("present id=\(screen.id) gen=\(generation) cancelled while doomed chain dismissed")
+                    LCCardLog.log("present id=\(screen.id) gen=\(generation) cancelled while doomed chain dismissed")
                     return
                 }
                 pendingID = nil
@@ -430,7 +494,7 @@ enum HomeCardScreenPresenter {
             // report answers the waiter once; the set makes
             // the second a no-op.
             LC35CDebugLog.log("hosting didAppear id=\(screen.id) inWindow=\(hosting.viewIfLoaded?.window != nil) presenting=\(hosting.presentingViewController != nil)")
-            HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id)
+            HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id, source: "hosting didAppear")
         }
         hosting.onDismissed = { [weak model] hosting in
             // Identity, not the id alone: a previous hosting
@@ -446,7 +510,7 @@ enum HomeCardScreenPresenter {
             presentedScreenID = nil
             presented = nil
             LCNavLog("[LCNav] built-in card screen dismissed id=%@", screen.id)
-            LC35CDebugLog.log("hosting dismissed id=\(screen.id), state=\(model?.presentedScreen?.id ?? "nil")")
+            LC35CDebugLog.log("hosting dismissed id=\(screen.id), state=\(model?.presentedScreen?.id ?? "nil") pending=\(pendingDescription) generation=\(HomeBuiltInCardSession.currentGeneration(id: screen.id))")
             // A fresh presentation of this same screen is
             // already chained behind this dismissal (the
             // doomed-chain door above): the state still
@@ -456,13 +520,23 @@ enum HomeCardScreenPresenter {
             // pending ask, and leave the waiter with no
             // appearance ever coming.
             if pendingID == screen.id {
-                LC37ALog.log("hosting dismissed id=\(screen.id) with fresh present pending; state kept")
+                LCCardLog.log("hosting dismissed id=\(screen.id) with fresh present pending; state kept")
                 return
             }
             if model?.presentedScreen?.id == screen.id {
                 model?.presentedScreen = nil
             }
             model?.presentedScreenDidClose()
+            // The hosting's own dismissal is a terminal
+            // report in its own right: a grown card still
+            // waiting on this open is told standing NO here,
+            // by identity, where the SwiftUI session's
+            // disappearance may rightly be suppressed as a
+            // previous presentation's. Ownership is already
+            // cleared above, so the switcher's guard lets
+            // this one through.
+            HomeAppSwitcher.noteBuiltInOffScreen(
+                id: screen.id, source: "hosting dismissed")
         }
         // Ours before the state moves, so the cover modifier
         // reading the new state already knows to stand aside.
@@ -473,7 +547,7 @@ enum HomeCardScreenPresenter {
         LCNavLog("[LCNav] built-in card present id=%@ animated=%@ over %@",
                  screen.id, animated ? "yes" : "no",
                  String(describing: type(of: top)))
-        LC35CDebugLog.log("presentNow id=\(screen.id) animated=\(animated) over=\(type(of: top)) topInWindow=\(top.viewIfLoaded?.window != nil) topBeingDismissed=\(top.isBeingDismissed) state=\(model.presentedScreen?.id ?? "nil")")
+        LC35CDebugLog.log("presentNow id=\(screen.id) animated=\(animated) over=\(type(of: top)) topInWindow=\(top.viewIfLoaded?.window != nil) topBeingDismissed=\(top.isBeingDismissed) state=\(model.presentedScreen?.id ?? "nil") generation=\(HomeBuiltInCardSession.currentGeneration(id: screen.id)) chain=\(chainDescription(from: root))")
         top.present(hosting, animated: animated) {
             LC35CDebugLog.log("present completion id=\(screen.id) inWindow=\(hosting.viewIfLoaded?.window != nil) presenting=\(hosting.presentingViewController != nil) current=\(presented === hosting) state=\(model.presentedScreen?.id ?? "nil")")
             if hosting.view.window != nil {
@@ -507,8 +581,8 @@ enum HomeCardScreenPresenter {
         // hosting and left the desktop under it.
         if hosting == nil, let presented, presentedScreenID == screen.id,
            isHealthy(presented) {
-            LC37ALog.log("present FAILED id=\(screen.id) ignored: healthy hosting already standing")
-            HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id)
+            LCCardLog.log("present FAILED id=\(screen.id) ignored: healthy hosting already standing")
+            HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id, source: "fail ignored, standing")
             return
         }
         if hosting == nil || presented === hosting {
@@ -524,7 +598,7 @@ enum HomeCardScreenPresenter {
             model.presentedScreen = nil
             model.presentedScreenDidClose()
         }
-        HomeAppSwitcher.noteBuiltInOffScreen(id: screen.id)
+        HomeAppSwitcher.noteBuiltInOffScreen(id: screen.id, source: "present failed")
     }
 
     /// The state left the card screen (go home, edge-pause
@@ -538,7 +612,7 @@ enum HomeCardScreenPresenter {
         // the state left this screen, so nothing may land
         // for it afterwards.
         if pendingID != nil {
-            LC37ALog.log("dismissIfStanding: cancelling pending present id=\(pendingID ?? "none")")
+            LCCardLog.log("dismissIfStanding: cancelling pending present id=\(pendingID ?? "none")")
             pendingID = nil
             pendingGeneration += 1
         }
@@ -614,7 +688,7 @@ enum HomeCardScreenPresenter {
             let sourceDoomed = sourceDoomedLink(controller, model: model,
                                                 targetID: targetID)
             if geometryDoomed || sourceDoomed {
-                LC37ALog.log("doomed chain link \(type(of: controller)) source=\(sourceDoomed) dismissing=\(controller.isBeingDismissed) hidden=\(view?.isHidden == true) alpha=\(view?.alpha ?? -1) inWindow=\(view?.window != nil) state=\(model.presentedScreen?.id ?? "nil") presenterOwns=\(presentedScreenID ?? "none") target=\(targetID)")
+                LCCardLog.log("doomed chain link \(type(of: controller)) source=\(sourceDoomed) dismissing=\(controller.isBeingDismissed) hidden=\(view?.isHidden == true) alpha=\(view?.alpha ?? -1) inWindow=\(view?.window != nil) state=\(model.presentedScreen?.id ?? "nil") presenterOwns=\(presentedScreenID ?? "none") target=\(targetID)")
                 return chain[index - 1]
             }
         }
@@ -643,8 +717,20 @@ enum HomeCardScreenPresenter {
                 || presentedScreenID != hosting.builtInScreenID
                 || model.presentedScreen?.id != hosting.builtInScreenID
         }
+        // The registry first, then the kept screen itself:
+        // the registry names the controller the zoom host
+        // happened to enclose, which SwiftUI can stand a
+        // level below the chain link UIKit presents, and a
+        // link the registry cannot name was judged by
+        // geometry alone -- healthy, presented over, and
+        // its owed dismissal then took this screen down
+        // with it whole. The kept screen standing in the
+        // link is that link's identity said live, whichever
+        // level the host enclosed.
         guard let coverID = HomeBuiltInCardSession.screenID(
-            forCoverController: controller) else { return false }
+                forCoverController: controller)
+                ?? HomeBuiltInScreenKeepAlive.builtInID(
+                    standingIn: controller) else { return false }
         // A cover for a screen the state has left is a
         // dismissal still to land. A cover for the screen
         // the presenter owns, has chained, or is in this

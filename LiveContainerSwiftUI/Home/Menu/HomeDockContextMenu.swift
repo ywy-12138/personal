@@ -11,7 +11,7 @@ import Foundation
 /// `[LCDockMenu]` prefix, into the same Documents/LCNav.log the
 /// rest of the Home Screen's diagnostics use. To silence them,
 /// turn `isEnabled` off; to remove them once the dock's menu is
-/// settled on device, delete this enum and its call site in
+/// settled on device, delete this enum and its call sites in
 /// HomeIconCell -- nothing else logs for the dock menu, and
 /// nothing reads these lines.
 enum HomeDockMenuLog {
@@ -35,7 +35,10 @@ enum HomeDockMenuLog {
 // UIContextMenuInteraction anchor that stood here -- its own
 // preview view, targeted by hand at the slot, with the slot's
 // icon hidden and returned by hand -- is gone, and with it the
-// lifted ghost and the menu that could be another icon's. This
-// file stays only for the log above, because a snapshot push
-// cannot delete it; nothing in it draws, presents or handles a
-// touch.
+// lifted ghost and the menu that could be another icon's. What
+// stands in HomeIconCell beside that one mechanism is only the
+// calibrator that undoes the safe-area clamp lifting the
+// system's platter out of a dock slot: it presents nothing,
+// draws nothing and takes no touch. This file stays only for
+// the log above, because a snapshot push cannot delete it;
+// nothing in it draws, presents or handles a touch.

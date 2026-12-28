@@ -273,6 +273,29 @@ enum HomeBuiltInScreenKeepAlive {
         LCNavLog("[LCNav] keepalive reset id=%@: card swiped away, screen and stack dropped whole", id)
     }
 
+    /// Which built-in screen stands in this chain link, by
+    /// the kept controller's own parent chain, said live:
+    /// the card presenter's doomed-chain read asks a link
+    /// who it is, and the cover registry can only name the
+    /// controller the zoom host enclosed, which SwiftUI may
+    /// stand below the link UIKit actually presents. The
+    /// kept screen's ancestors are the container, the cover
+    /// or hosting standing it, and the root -- the caller
+    /// never asks about the root, which is the desktop.
+    /// Nil where no kept screen stands in the link: a
+    /// sheet, an alert, a guest's cover, judged by geometry
+    /// alone exactly as before.
+    static func builtInID(standingIn link: UIViewController) -> String? {
+        for (id, kept) in controllers {
+            var current: UIViewController? = kept
+            while let controller = current {
+                if controller === link { return id }
+                current = controller.parent
+            }
+        }
+        return nil
+    }
+
     // MARK: Borrowing and graph ownership
 
     /// The kept screen into this cover's container, transferred

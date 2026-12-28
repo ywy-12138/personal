@@ -431,23 +431,28 @@ static void LCScheduleGuestOrientationEvaluation(NSString *source) {
     });
 }
 
-// MARK: - Guest true pause (maximized commit away)
+// MARK: - Guest true pause (maximized edge gesture and commit away)
 //
-// The host's scene-settings background hold never reaches a player
-// keeping its own time: committed into the switcher or back to the
-// desktop, a maximized guest's video and sound played on under the
-// cards. So the host says so in so many words, as the *state* of a
-// Darwin notification named for this container (the guestNavState
-// pattern in the other direction): held means truly pause, clear
-// means coming back. Only a maximized window ever posts held; a
-// small or split window keeps playing wherever it goes and no
-// signal is made for it, so nothing here can pause one.
+// The host's scene settings never reach a player keeping its own
+// time, and the deactivated half of them cannot even be written
+// the first time: the host will not invent deactivation reasons,
+// and none have been observed on a scene that has never been
+// through a host deactivation, so a fresh maximized guest played
+// on under the edge finger until the commit paused it. So the
+// host says so in so many words, as the *state* of a Darwin
+// notification named for this container (the guestNavState
+// pattern in the other direction), from the moment the edge
+// gesture takes the finger: held means truly pause, clear means
+// coming back -- a spring-back, a card or icon tapped. Only a
+// maximized window ever posts held; a small or split window
+// keeps playing wherever it goes and no signal is made for it,
+// so nothing here can pause one.
 //
 // Pausing is the players themselves plus the audio session. Every
 // AVPlayer that plays is remembered (weakly) through hooks on
 // play / playImmediatelyAtRate: / setRate:, installed when
 // AVFoundation loads -- nothing here links it into guests that do
-// not use it, the WebKit lookup's rule. At the commit, players
+// not use it, the WebKit lookup's rule. At the hold, players
 // standing in a layer on screen are found too, for one that was
 // already playing before the hooks landed. A player that was
 // playing is paused and remembered; one the app tries to start
@@ -491,7 +496,7 @@ static NSObject *LCGuestPauseLock(void) {
     return lock;
 }
 
-/// Held in the background by a maximized commit, as the host last
+/// Held by a maximized edge gesture or commit, as the host last
 /// said. Read by the player hooks on whatever thread the app
 /// plays from, so every access is under the lock.
 static BOOL LCGuestBackgroundHeld = NO;
@@ -720,37 +725,90 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
     }
 }
 
-static void LCInstallGuestBackgroundHold(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        int token = 0;
-        if (notify_register_dispatch(LCGuestBackgroundStateName(), &token,
-                dispatch_get_main_queue(), ^(int receivedToken) {
-                    uint64_t state = LC_GUEST_BACKGROUND_STATE_FOREGROUND;
-                    if (notify_get_state(receivedToken, &state) == NOTIFY_STATUS_OK) {
-                        LCGuestApplyBackgroundState(state);
-                    }
-                }) == NOTIFY_STATUS_OK) {
-            // A hold already standing when this process started
-            // (relaunched at the desktop): obey it from the
-            // first play, without pausing an app that has not
-            // started anything yet.
-            uint64_t state = LC_GUEST_BACKGROUND_STATE_FOREGROUND;
-            if (notify_get_state(token, &state) == NOTIFY_STATUS_OK
-                    && state == LC_GUEST_BACKGROUND_STATE_HELD) {
-                @synchronized (LCGuestPauseLock()) {
-                    LCGuestBackgroundHeld = YES;
+/// The registration token, kept so the standing state can be
+/// read back synchronously, not only when a post is delivered.
+/// Main queue only (the constructor, the dispatch handler and
+/// the becoming-active observers all run there), so no lock.
+static int LCGuestBackgroundStateToken = 0;
+
+/// Listen for the host's word. Retryable, not dispatch_once: a
+/// registration that failed at launch used to leave this channel
+/// dead for the life of the process, with the first pause simply
+/// never arriving. `applyStanding` is for a retry once the app
+/// is up and possibly playing; at launch a hold already standing
+/// (relaunched at the desktop) is obeyed from the first play,
+/// without pausing an app that has not started anything yet.
+static BOOL LCGuestRegisterBackgroundHold(BOOL applyStanding) {
+    if (LCGuestBackgroundStateToken != 0) return YES;
+    int token = 0;
+    if (notify_register_dispatch(LCGuestBackgroundStateName(), &token,
+            dispatch_get_main_queue(), ^(int receivedToken) {
+                uint64_t state = LC_GUEST_BACKGROUND_STATE_FOREGROUND;
+                if (notify_get_state(receivedToken, &state) == NOTIFY_STATUS_OK) {
+                    LCGuestApplyBackgroundState(state);
                 }
+            }) != NOTIFY_STATUS_OK) {
+        LCGuestNavLog(@"[LCNav] guest background hold: notify registration failed, will retry on becoming active");
+        return NO;
+    }
+    LCGuestBackgroundStateToken = token;
+    uint64_t state = LC_GUEST_BACKGROUND_STATE_FOREGROUND;
+    if (notify_get_state(token, &state) == NOTIFY_STATUS_OK) {
+        if (applyStanding) {
+            LCGuestApplyBackgroundState(state);
+        } else if (state == LC_GUEST_BACKGROUND_STATE_HELD) {
+            @synchronized (LCGuestPauseLock()) {
+                LCGuestBackgroundHeld = YES;
             }
         }
+    }
+    return YES;
+}
+
+/// The standing state, applied now rather than when its post is
+/// delivered. A Darwin post is not a queue: on a spring-back the
+/// clear and the scene's becoming active race on this same main
+/// queue, and reading only the cached flag there re-paused a
+/// guest the host had already released -- a pause/resume beat on
+/// the landing, the flash sliding back. The state is the truth
+/// either way, so becoming active asks it. NO when there is no
+/// registration to read, and the caller falls back to the flag.
+static BOOL LCGuestSyncBackgroundStateFromStanding(void) {
+    if (LCGuestBackgroundStateToken == 0) return NO;
+    uint64_t state = LC_GUEST_BACKGROUND_STATE_FOREGROUND;
+    if (notify_get_state(LCGuestBackgroundStateToken, &state) != NOTIFY_STATUS_OK) {
+        return NO;
+    }
+    LCGuestApplyBackgroundState(state);
+    return YES;
+}
+
+static void LCInstallGuestBackgroundHold(void) {
+    LCGuestRegisterBackgroundHold(NO);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
         void (^becameActive)(NSNotification *) = ^(NSNotification *note) {
             (void)note;
-            if (LCGuestIsBackgroundHeld()) {
-                // Active under a standing hold is the cards'
+            // A registration that failed at launch is retried
+            // here, applying whatever stands; otherwise the
+            // standing state is synced before any decision, so
+            // a clear already posted is never answered with a
+            // re-pause. Syncing a standing hold pauses in the
+            // apply itself; syncing an unchanged clear does
+            // nothing, and a resume left pending by a clear
+            // that landed before activation is run below.
+            BOOL synced = LCGuestBackgroundStateToken != 0
+                ? LCGuestSyncBackgroundStateFromStanding()
+                : LCGuestRegisterBackgroundHold(YES);
+            if (!synced && LCGuestIsBackgroundHeld()) {
+                // No state to read, and the flag says held:
+                // active under a standing hold is the cards'
                 // spring-back replay or a reopen the clear has
-                // not reached yet: the hold answers it.
+                // not reached yet, and the hold answers it.
                 LCGuestPauseForBackgroundHold();
-            } else {
+                return;
+            }
+            if (!LCGuestIsBackgroundHeld()) {
                 BOOL pending;
                 @synchronized (LCGuestPauseLock()) {
                     pending = LCGuestResumePending;

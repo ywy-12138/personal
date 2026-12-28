@@ -56,6 +56,16 @@ struct HomeIconCell: View {
     @Environment(AppLaunchCoordinator.self) private var installCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
+    /// Whether a finger is on a dock icon. The one moment its context
+    /// menu can be about to open, so the calibrator below starts and
+    /// ends its watch with this press. Always false off the dock,
+    /// where HomeDockPressStyle never reports.
+    @State private var isDockPressed = false
+    /// Keeps the system's own context-menu platter over this dock
+    /// icon's slot, one press at a time; see
+    /// HomeDockContextMenuCalibrator. Carried by every cell, started
+    /// only by a dock cell's press.
+    @State private var dockMenuCalibrator = HomeDockContextMenuCalibrator()
 
     /// Whether this cell stands in the dock, the one place an
     /// icon shows no name. The dock's icons are the pages' icons
@@ -169,9 +179,14 @@ struct HomeIconCell: View {
         // name on a page, the bare icon in the dock, as a folder's
         // and a widget's menus lift only their tile (their names
         // are overlays, outside the tile's bounds). In the dock
-        // these bounds are the slot itself, so the system's
-        // context-menu preview is taken from the slot and
-        // anchored to it, never from a screen-sized frame.
+        // these bounds are the slot itself -- placed in real layout
+        // by HomeDock's `dockPlaced`, so this frame's center is the
+        // slot's -- and the system's context-menu preview is taken
+        // from the slot and anchored to it, never from a
+        // screen-sized frame. Even so the system lays the lifted
+        // platter out inside the safe area, which pushes a dock
+        // icon about 18 points up out of its slot; the calibrator
+        // below undoes that clamp on the presented menu itself.
         .frame(width: showsLabel ? metrics.cellWidth : metrics.iconSize,
                height: showsLabel ? metrics.cellHeight : metrics.iconSize,
                alignment: .top)
@@ -197,8 +212,22 @@ struct HomeIconCell: View {
         // view that was pressed. The subtree's explicit identity
         // is this icon's alone (`menuIdentity`), so no other
         // icon's interaction or menu is ever reused for it.
+        //
+        // A dock cell adds two things, neither drawn or touched,
+        // and neither swapping the mechanism above: a button style
+        // that darkens as HomeIconButtonStyle does and also says
+        // when the finger lands, which is when the calibrator's
+        // watch starts, and a clear probe view filling the slot,
+        // which is how the calibrator knows where the slot is in
+        // the window when the press begins. The probe sits outside
+        // the `contextMenu`, so it stays in the slot while the
+        // system lifts the icon out of it, and its frame is the
+        // slot `dockPlaced` laid out, so its center is the slot's.
+        // Which branch a cell takes never changes: `dockIdentity`
+        // is part of the cell's identity, so a dock cell is always
+        // a dock cell and a page cell never gains either.
         return button
-            .buttonStyle(HomeIconButtonStyle())
+            .modifier(HomeDockPressStyle(isDock: isDock, isPressed: $isDockPressed))
             .contentShape(.contextMenuPreview, previewShape)
             // The icon keeps the desktop's dark environment, named
             // again inside; the system's menu follows Settings >
@@ -217,10 +246,42 @@ struct HomeIconCell: View {
             .highPriorityGesture(editGesture,
                                  including: model.isEditing && !isRecent && !isDockGated ? .all : .subviews)
             .id(menuIdentity)
+            .background {
+                if isDock {
+                    HomeDockIconProbe(calibrator: dockMenuCalibrator)
+                }
+            }
             .onChange(of: isHeld) { wasHeld, isHeld in
                 if wasHeld && !isHeld {
                     model.iconReleased(item)
                 }
+            }
+            // A finger landing on a dock icon is the one moment its
+            // menu can be about to open, so the calibrator's watch
+            // starts and ends with that press. Edit mode has no menu
+            // -- its items are empty, and its gesture above owns the
+            // finger anyway -- and neither does a dock gated by a
+            // folder or search (`isDockGated`), so no watch starts
+            // for a menu that cannot open.
+            .onChange(of: isDockPressed) { _, pressed in
+                if pressed {
+                    guard isDock, !model.isEditing, !isDockGated else { return }
+                    dockMenuCalibrator.pressBegan()
+                } else {
+                    dockMenuCalibrator.pressEnded()
+                }
+            }
+            // Dragging the icon out of its menu hands the platter to
+            // the finger: the calibrator stops holding it over the
+            // slot at once, leaving the shift it had as it was -- the
+            // menu is on its way out and the Home Screen's own lifted
+            // icon takes over -- and only watches for the menu to
+            // leave the window, to put its container back as it found
+            // it. Edit mode arriving any other way (Edit Home Screen
+            // in the menu) is left alone: the menu morphs back into
+            // the slot, and the locked shift is released as it does.
+            .onChange(of: model.isMenuDragging) { _, dragging in
+                if dragging, isDock { dockMenuCalibrator.freeze(reason: "menu drag") }
             }
             // The badge sits over the icon, outside the drag gesture, so a tap on
             // it isn't taken for the start of a drag.
@@ -281,6 +342,8 @@ struct HomeIconCell: View {
             .animation(nil, value: isFormingGhost)
             .animation(nil, value: isOpenFolder)
             .onDisappear {
+                isDockPressed = false
+                dockMenuCalibrator.stop()
                 if isHeld { model.iconReleased(item) }
             }
             .accessibilityHidden(isLifted || isFormingGhost)
@@ -461,6 +524,719 @@ struct HomeIconCell: View {
 
     private func requestRemoval() {
         model.requestRemoval(of: item)
+    }
+}
+
+/// The clear, untouched view filling a dock icon's slot, so the
+/// calibrator can ask UIKit where the slot is in the window. A
+/// GeometryReader would answer in SwiftUI's global space, which is the
+/// scene's, not necessarily this window's once multitasking windows are
+/// about; a real view converts exactly.
+private struct HomeDockIconProbe: UIViewRepresentable {
+    let calibrator: HomeDockContextMenuCalibrator
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        calibrator.probeView = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        calibrator.probeView = view
+    }
+}
+
+/// Holds the system's own context menu over a dock icon's slot, undoing
+/// the safe-area clamp that lifts the platter out of the dock.
+///
+/// The menu is entirely the system's -- the real icon carries the same
+/// `contextMenu` a page icon does -- so the platter's growth, glass,
+/// shadow and morph are the system's own. What the system also does,
+/// with no public opt-out in SwiftUI's menu or UIKit's
+/// `UIContextMenuInteraction` (no margins, anchor or clamp switch; a
+/// targeted preview is laid out by the same platter, and padding inside
+/// the preview is clamped with it), is lay the lifted copy out inside
+/// the safe area with padding of its own around it. A dock icon ends
+/// 2.7 points inside the bottom safe area on a 402x874 screen, so the
+/// grown platter is always pushed about 18 points up out of its slot,
+/// and the menu with it. Moving the dock's layout to suit was ruled
+/// out, an invisible trigger with the icon grown by hand under it never
+/// looked like the platter, and a `Menu` lost the icon to the drag
+/// interaction beside it.
+///
+/// So the presented menu is shifted back, by measurement rather than by
+/// a guessed 18 points. From the press, a display link watches the
+/// windows for the container the system presents the menu in and finds
+/// the platter inside it. The shift is positioned once, on the first
+/// frames the platter is found, from the platter's model-layer center:
+/// the model already stands where the morph is going, clamped about 18
+/// points out of the slot, so the locked shift is the slot's center
+/// recorded when the finger landed less that destination, confirmed
+/// unchanged on a second frame so a destination still being laid out is
+/// never locked half-way. From then on the shift is not chased: no
+/// frame re-measures where the platter is drawn mid-morph and re-aims
+/// at the slot, which is a feedback loop a frame behind the system's
+/// own animation and read on device as jitter. Each frame only
+/// re-asserts the one locked shift if the system's layout or animation
+/// has reset the container's transform -- pulled back to the same
+/// value, never to a new one -- while the system's morph carries the
+/// platter, and the menu in the same container with its own spacing to
+/// it, into the slot under that fixed shift. The one exception is the
+/// hand-back: when the platter's model destination returns to the slot
+/// the menu is dismissing, and the shift is released toward nothing,
+/// bounded between nothing and the locked value, as the platter morphs
+/// into the slot, so it lands in the slot instead of a clamp's width
+/// past it and then snapping back when the container leaves. The container is the view shifted
+/// because it is the one view the system is not animating: a frame or
+/// transform set on the platter or the menu mid-morph would sit in the
+/// model under the system's animation and only land, as a jump, when
+/// the animation ended. The full-screen backdrop in the container is
+/// shifted back by the same amount, so the dimming and the tap-to-close
+/// area still cover the whole screen and no undimmed strip opens at the
+/// top. Both axes are held, which is the same clamp on a landscape
+/// dock's trailing edge and on a dock's end icons, not only the bottom.
+///
+/// The private hierarchy is found by name where it can be and by shape
+/// where it cannot, in tiers, so a rename degrades rather than breaks:
+/// a presented controller or container view named for the context menu,
+/// then any large context-menu view; a platter-named view of about the
+/// icon's size near the slot, then a preview-named one, then any
+/// shallow icon-sized square near the slot that is not inside the menu's
+/// list. If nothing is found, or the slot cannot be measured, nothing
+/// is touched at all and the menu is exactly the system's, clamp and
+/// all. Every outcome is written to the [LCNav] log -- what was found,
+/// the shift it settled at, or the hierarchy that defeated the search
+/// -- since none of this can be seen from anywhere but the device.
+///
+/// The platter is handed back the moment it is no longer the menu's:
+/// dragging the icon out of its menu freezes the shift where it is
+/// (HomeIconCell says so, and a shift asked to grow past what any clamp
+/// could need freezes itself, for a drag the model has not heard of
+/// yet), after which the link only waits for the container to leave the
+/// window and then restores every transform it set, in case the system
+/// presents the next menu in the same container. A tap, a hold slid off
+/// the icon and edit mode never get as far as a container, and the watch
+/// gives up soon after the finger leaves. Nothing here takes a touch,
+/// so the tap, the menu's own items, the drag out of it and edit mode's
+/// gesture are untouched whatever the search finds.
+@MainActor
+private final class HomeDockContextMenuCalibrator: NSObject {
+    /// The clear view in the slot; see HomeDockIconProbe.
+    weak var probeView: UIView?
+
+    private var displayLink: CADisplayLink?
+    private weak var sourceWindow: UIWindow?
+    /// The slot's center in the source window, as the finger landed --
+    /// fixed for the press, so jiggle or a reflow behind the menu cannot
+    /// move the target.
+    private var slotCenter = CGPoint.zero
+    private var iconSize: CGFloat = 0
+    private var pressedAt: CFTimeInterval = 0
+    private var pressEndedAt: CFTimeInterval?
+
+    private weak var container: UIView?
+    private weak var platter: UIView?
+    private var containerSeenAt: CFTimeInterval = 0
+    private var didDumpHierarchy = false
+    private var containerBase = CGAffineTransform.identity
+    /// The container's full-screen backdrop views and the transforms
+    /// they were found with, held strongly only until cleanup.
+    private var backdrops: [(view: UIView, base: CGAffineTransform)] = []
+    private var appliedShift = CGPoint.zero
+    private var peakShift = CGPoint.zero
+    /// The one shift this press positioned on its first frames (see
+    /// above), or nil while it is still being positioned. Once set it
+    /// never changes for this platter: frames re-assert it, they do
+    /// not re-aim it.
+    private var lockedShift: CGPoint?
+    /// A candidate shift seen on one frame, waiting to be confirmed
+    /// unchanged on the next before it locks.
+    private var pendingShift: CGPoint?
+    /// The model destination has returned to the slot: the shift is
+    /// being released toward nothing with the dismissal morph.
+    private var isReleasing = false
+    /// How many frames had to pull a reset transform back to the
+    /// locked shift, for the settled log line.
+    private var reasserts = 0
+    private var isFrozen = false
+    private var platterSeenAt: CFTimeInterval = 0
+    private var didLogSettled = false
+    private var didLogWildShift = false
+    /// How many times a container left the window soon after appearing
+    /// and was looked for again: the highlight's container being swapped
+    /// for the menu's must not end the watch, but a dismissal must.
+    private var containerLosses = 0
+
+    /// The most shift any safe-area clamp could ask for: the dock needs
+    /// about 18 points, a landscape dock's edge or an end icon less.
+    /// Asked for more, the platter is following the finger, not being
+    /// clamped, and is let go.
+    private static let maximumShift: CGFloat = 44
+
+    // MARK: The press
+
+    func pressBegan() {
+        stop()
+        guard let probe = probeView, let window = probe.window, probe.bounds.width > 1 else {
+            log("dock menu: no probe in a window, leaving the system menu alone")
+            return
+        }
+        sourceWindow = window
+        slotCenter = probe.convert(CGPoint(x: probe.bounds.midX, y: probe.bounds.midY), to: window)
+        iconSize = probe.bounds.width
+        pressedAt = CACurrentMediaTime()
+        pressEndedAt = nil
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        // Logged for every dock press, taps included: if a long press
+        // leaves no such line, the button's pressed state never fired
+        // and the watch never started, which no later line could show.
+        log("dock menu: press, slot \(describe(slotCenter)) icon \(Int(iconSize))")
+    }
+
+    /// The finger left, or the system cancelled the press as it presented
+    /// the menu. The watch goes on a little longer for the second.
+    func pressEnded() {
+        if pressEndedAt == nil { pressEndedAt = CACurrentMediaTime() }
+    }
+
+    /// Stops holding the platter over the slot, leaving the shift as it
+    /// is until the container leaves the window and is restored.
+    func freeze(reason: String) {
+        guard displayLink != nil, !isFrozen else { return }
+        guard container != nil else {
+            stop()
+            return
+        }
+        isFrozen = true
+        log("dock menu: frozen (\(reason)) at shift \(describe(appliedShift))")
+    }
+
+    /// Ends the watch now, restoring anything shifted: the icon is going
+    /// away, or a new press is starting over.
+    func stop() {
+        restore()
+        displayLink?.invalidate()
+        displayLink = nil
+        container = nil
+        platter = nil
+        backdrops = []
+        appliedShift = .zero
+        peakShift = .zero
+        lockedShift = nil
+        pendingShift = nil
+        isReleasing = false
+        reasserts = 0
+        isFrozen = false
+        didDumpHierarchy = false
+        didLogSettled = false
+        didLogWildShift = false
+        containerLosses = 0
+        pressEndedAt = nil
+    }
+
+    @objc private nonisolated func tick() {
+        MainActor.assumeIsolated { step() }
+    }
+
+    // MARK: Each frame
+
+    private func step() {
+        let now = CACurrentMediaTime()
+
+        guard let container else {
+            if let found = findContainer() {
+                self.container = found
+                containerBase = found.transform
+                containerSeenAt = now
+                log("dock menu: container \(name(of: found)) frame \(describe(found.frame)) "
+                    + "in \(found.window === sourceWindow ? "source" : "other") window, "
+                    + "slot \(describe(slotCenter)) icon \(Int(iconSize)) "
+                    + "safeInsets t\(Int(found.safeAreaInsets.top)) b\(Int(found.safeAreaInsets.bottom)) "
+                    + "l\(Int(found.safeAreaInsets.left)) r\(Int(found.safeAreaInsets.right))")
+            } else if let ended = pressEndedAt, now - ended > 1.2 {
+                // Always logged, with how long the button said it was
+                // pressed: a hold whose pressed state the system cancelled
+                // early, before the menu appeared, is exactly the case a
+                // duration threshold here would have hidden.
+                log("dock menu: no context-menu container found "
+                    + "(pressed \(Int((ended - pressedAt) * 1000))ms), system menu left alone")
+                stop()
+            } else if now - pressedAt > 15 {
+                stop()
+            }
+            return
+        }
+
+        guard let window = container.window else {
+            // A container that leaves soon after appearing may be the
+            // highlight's, swapped for the menu's own; ending the watch
+            // there would leave the real menu uncalibrated with nothing
+            // in the log but this line. Look again a couple of times --
+            // the press-ended grace above bounds each look, and the
+            // platter still has to be found near this slot -- and only
+            // a container that lived a while is taken for a dismissal.
+            if !isFrozen, containerLosses < 2, now - containerSeenAt < 2 {
+                containerLosses += 1
+                log("dock menu: container left after \(Int((now - containerSeenAt) * 1000))ms, looking again")
+                restore()
+                self.container = nil
+                platter = nil
+                backdrops = []
+                appliedShift = .zero
+                lockedShift = nil
+                pendingShift = nil
+                isReleasing = false
+                didDumpHierarchy = false
+                didLogSettled = false
+                pressEndedAt = now
+                return
+            }
+            log("dock menu: gone, peak shift \(describe(peakShift)), transforms restored")
+            stop()
+            return
+        }
+        if isFrozen { return }
+
+        if platter == nil {
+            adoptPlatter(in: container, window: window)
+            if platter == nil {
+                if !didDumpHierarchy, now - containerSeenAt > 0.5 {
+                    didDumpHierarchy = true
+                    log("dock menu: no platter recognised; hierarchy: \(dump(container))")
+                }
+                return
+            }
+        }
+        guard let platter, platter.window === window else {
+            // The platter left without the container. That is the drag
+            // taking it -- which HomeIconCell freezes through the model
+            // -- or the system swapping the highlight's platter for the
+            // menu's, and freezing here would leave the real menu
+            // uncalibrated for good. Look again instead: a drag's
+            // container is on its way out, and nothing found near the
+            // slot means nothing is shifted. The next platter positions
+            // its own shift on its first frames, measured clear of the
+            // shift already on the container, so a swap to the same
+            // clamp locks the same value and nothing jumps.
+            log("dock menu: platter left the container, looking again")
+            self.platter = nil
+            lockedShift = nil
+            pendingShift = nil
+            isReleasing = false
+            didLogSettled = false
+            return
+        }
+
+        let target = targetCenter(in: window)
+        // Feedback from the transform the container actually has, not
+        // the one last applied: if the system's layout or animation
+        // resets it, the shift already on the container is not the one
+        // remembered, and every measurement below is taken clear of
+        // the actual one.
+        let actual = CGPoint(x: container.transform.tx - containerBase.tx,
+                             y: container.transform.ty - containerBase.ty)
+        // Where the platter's model stands: the destination the morph
+        // is going to, clamped out of the slot while the menu stands
+        // and the slot itself once it dismisses, clear of our shift.
+        let model = platter.convert(CGPoint(x: platter.bounds.midX, y: platter.bounds.midY),
+                                    to: window)
+        let candidate = CGPoint(x: target.x - (model.x - actual.x),
+                                y: target.y - (model.y - actual.y))
+
+        guard let locked = lockedShift else {
+            position(candidate: candidate, actual: actual, target: target, now: now)
+            return
+        }
+
+        if !didLogSettled, now - platterSeenAt > 0.7 {
+            didLogSettled = true
+            log("dock menu: settled locked \(describe(locked)) applied \(describe(appliedShift)) "
+                + "actual \(describe(actual)) reasserts \(reasserts) "
+                + "platter bounds \(describe(platter.bounds)) frame \(describe(platter.frame)) "
+                + "container frame \(describe(container.frame))")
+        }
+
+        if isReleasing {
+            // The clamp is back -- the model destination stands where
+            // the locked shift was measured from -- so the dismissal
+            // this release was answering is not happening after all.
+            if hypot(candidate.x - locked.x, candidate.y - locked.y) < 1 {
+                isReleasing = false
+                log("dock menu: release called off, clamp back at \(describe(candidate))")
+            } else {
+                release(locked: locked, actual: actual, target: target,
+                        platter: platter, window: window)
+                return
+            }
+        }
+
+        // The model destination is the slot again while a shift is
+        // locked: the menu is dismissing (or the clamp has gone, which
+        // wants the same answer). Release the shift with the morph
+        // instead of holding the platter a clamp's width past the slot.
+        if hypot(candidate.x, candidate.y) < 1, hypot(locked.x, locked.y) >= 1 {
+            isReleasing = true
+            log("dock menu: releasing locked shift \(describe(locked)), model back at the slot")
+            release(locked: locked, actual: actual, target: target,
+                    platter: platter, window: window)
+            return
+        }
+
+        // Standing: re-assert the locked shift and nothing else. The
+        // drawn center is never measured here, so the morph's own
+        // animation is the only thing moving the platter and there is
+        // no frame-late feedback to jitter. A reset transform is
+        // pulled back to the same locked value.
+        if abs(actual.x - locked.x) > 0.01 || abs(actual.y - locked.y) > 0.01 {
+            reasserts += 1
+            apply(locked)
+        }
+    }
+
+    /// Positions and locks this platter's shift on its first frames,
+    /// from the model destination (`candidate`), never from where the
+    /// platter is drawn mid-morph. The candidate must stand unchanged
+    /// on two consecutive frames before it locks, so a destination the
+    /// system is still laying out is not locked half-way; the model
+    /// destination does not move during a morph, so in practice this
+    /// costs one frame. A candidate of nothing is the highlight before
+    /// the menu, or a dock the clamp does not reach: it locks only
+    /// once the press has been over a while, by when a real menu's
+    /// clamp would have shown itself, and until then nothing is
+    /// applied at all.
+    private func position(candidate: CGPoint, actual: CGPoint, target: CGPoint, now: CFTimeInterval) {
+        guard abs(candidate.x) <= Self.maximumShift, abs(candidate.y) <= Self.maximumShift else {
+            // One wild frame -- the platter measured mid-swap, or a
+            // neighbouring icon's menu -- must not lock or freeze the
+            // watch; the frame is skipped and positioning tries again
+            // on the next. A real drag out is frozen through the model.
+            if !didLogWildShift {
+                didLogWildShift = true
+                log("dock menu: candidate shift \(describe(candidate)) past any clamp, frame skipped "
+                    + "slot \(describe(target)) actual \(describe(actual))")
+            }
+            pendingShift = nil
+            return
+        }
+        if hypot(candidate.x, candidate.y) < 1 {
+            pendingShift = nil
+            guard let ended = pressEndedAt, now - ended > 0.8 else { return }
+            lockedShift = .zero
+            if actual != .zero { apply(.zero) }
+            log("dock menu: locked shift (0.0,0.0), no clamp on this dock, system menu left alone")
+            return
+        }
+        guard let pending = pendingShift,
+              abs(pending.x - candidate.x) <= 0.1, abs(pending.y - candidate.y) <= 0.1 else {
+            pendingShift = candidate
+            return
+        }
+        lockedShift = candidate
+        pendingShift = nil
+        apply(candidate)
+        log("dock menu: locked shift \(describe(candidate)) on first frames "
+            + "(\(Int((now - platterSeenAt) * 1000))ms after platter, "
+            + "\(Int((now - pressedAt) * 1000))ms after press), slot \(describe(target))")
+    }
+
+    /// Lets the locked shift walk back to nothing with the dismissal
+    /// morph, so the platter lands in the slot. This is the one place
+    /// the drawn center is measured, and the answer is bounded between
+    /// nothing and the locked shift on each axis, so it can only ever
+    /// give the shift back, never chase past it or grow it.
+    private func release(locked: CGPoint, actual: CGPoint, target: CGPoint,
+                         platter: UIView, window: UIWindow) {
+        guard let drawn = Self.drawnCenter(of: platter, in: window) else { return }
+        let wanted = CGPoint(x: actual.x + target.x - drawn.x,
+                             y: actual.y + target.y - drawn.y)
+        func bounded(_ value: CGFloat, by limit: CGFloat) -> CGFloat {
+            min(max(value, min(0, limit)), max(0, limit))
+        }
+        let shift = CGPoint(x: bounded(wanted.x, by: locked.x),
+                            y: bounded(wanted.y, by: locked.y))
+        guard abs(shift.x - actual.x) > 0.01 || abs(shift.y - actual.y) > 0.01 else { return }
+        apply(shift)
+    }
+
+    private func apply(_ shift: CGPoint) {
+        guard let container else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        container.transform = containerBase.concatenating(
+            CGAffineTransform(translationX: shift.x, y: shift.y))
+        for backdrop in backdrops {
+            backdrop.view.transform = backdrop.base.concatenating(
+                CGAffineTransform(translationX: -shift.x, y: -shift.y))
+        }
+        CATransaction.commit()
+        appliedShift = shift
+        if hypot(shift.x, shift.y) > hypot(peakShift.x, peakShift.y) { peakShift = shift }
+    }
+
+    private func restore() {
+        guard container != nil || !backdrops.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        container?.transform = containerBase
+        for backdrop in backdrops { backdrop.view.transform = backdrop.base }
+        CATransaction.commit()
+    }
+
+    private func targetCenter(in window: UIWindow) -> CGPoint {
+        guard let sourceWindow, sourceWindow !== window else { return slotCenter }
+        return sourceWindow.convert(slotCenter, to: window)
+    }
+
+    /// Where a view's center is drawn this frame, through the
+    /// presentation layers: each layer's animated bounds, anchor,
+    /// transform and position, from the view up to the window. Read
+    /// only while releasing the locked shift on dismissal, where the
+    /// drawn center is what has to land in the slot; positioning and
+    /// standing never read it, which is what keeps the morph free of
+    /// frame-late feedback. Sublayer transforms are not read; the
+    /// menu's hierarchy has none worth the name, and one appearing would
+    /// only bias the measurement, not break it.
+    private static func drawnCenter(of view: UIView, in window: UIWindow) -> CGPoint? {
+        let first = view.layer.presentation() ?? view.layer
+        var point = CGPoint(x: first.bounds.midX, y: first.bounds.midY)
+        var current: UIView? = view
+        while let step = current, step !== window {
+            let layer = step.layer.presentation() ?? step.layer
+            let bounds = layer.bounds
+            let anchor = CGPoint(x: bounds.minX + layer.anchorPoint.x * bounds.width,
+                                 y: bounds.minY + layer.anchorPoint.y * bounds.height)
+            let turned = CGPoint(x: point.x - anchor.x, y: point.y - anchor.y)
+                .applying(CATransform3DGetAffineTransform(layer.transform))
+            point = CGPoint(x: turned.x + layer.position.x, y: turned.y + layer.position.y)
+            current = step.superview
+        }
+        return current === window ? point : nil
+    }
+
+    // MARK: Finding the system's menu
+
+    /// The container the menu is presented in, in the icon's window
+    /// first, then its scene's, then any other: multitasking has several
+    /// windows and the desktop is not always the key one. Only one
+    /// context menu is ever on screen, and this watch runs only from a
+    /// press on this icon, so a menu found now is this icon's.
+    private func findContainer() -> UIView? {
+        var windows: [UIWindow] = []
+        if let sourceWindow {
+            windows.append(sourceWindow)
+            windows += sourceWindow.windowScene?.windows.filter { $0 !== sourceWindow } ?? []
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let scene = scene as? UIWindowScene else { continue }
+            windows += scene.windows.filter { window in !windows.contains { $0 === window } }
+        }
+        for window in windows {
+            if let found = findContainer(in: window) { return found }
+        }
+        return nil
+    }
+
+    private func findContainer(in window: UIWindow) -> UIView? {
+        // The container the system adds to the window itself
+        // (_UIContextMenuContainerView, still so named on iOS 27) is
+        // asked for first. A presented controller named for the context
+        // menu may also exist, but its view need not be that container
+        // -- it can be the actions' or the preview's own, with no
+        // platter inside it -- and taking it first locked the watch
+        // onto a view the platter search could never succeed in, with
+        // no second look. Large, below, so a hold's highlight is never
+        // taken for the menu.
+        let views = descendants(of: window, depth: 3, limit: 400)
+        if let named = views.first(where: { name(of: $0.view).contains("ContextMenuContainer") }) {
+            return named.view
+        }
+        if let large = views.first(where: {
+            name(of: $0.view).contains("ContextMenu")
+                && $0.view.bounds.width >= window.bounds.width / 2
+                && $0.view.bounds.height >= window.bounds.height / 2
+        }) {
+            return large.view
+        }
+        var controller = window.rootViewController?.presentedViewController
+        while let presented = controller {
+            let presentation = presented.presentationController.map { name(of: $0) } ?? ""
+            if name(of: presented).contains("ContextMenu") || presentation.contains("ContextMenu"),
+               presented.view.window === window,
+               presented.view.bounds.width >= window.bounds.width / 2,
+               presented.view.bounds.height >= window.bounds.height / 2 {
+                return presented.view
+            }
+            controller = presented.presentedViewController
+        }
+        return nil
+    }
+
+    private func adoptPlatter(in container: UIView, window: UIWindow) {
+        let target = targetCenter(in: window)
+        let views = descendants(of: container, depth: 8, limit: 500).filter { !$0.view.isHidden }
+
+        func center(of view: UIView) -> CGPoint {
+            view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+        }
+        /// About the icon's size -- the platter's own bounds may carry its
+        /// glass and shadow padding, and its growth is a transform over
+        /// them -- roughly square, and near the slot it was clamped from.
+        func isIconSized(_ view: UIView, reach: CGFloat, most: CGFloat = 2.2) -> Bool {
+            let size = view.bounds.size
+            guard size.width >= iconSize * 0.7, size.width <= iconSize * most,
+                  size.height >= iconSize * 0.7, size.height <= iconSize * most,
+                  size.width / max(size.height, 1) > 0.65,
+                  size.width / max(size.height, 1) < 1.5 else { return false }
+            let middle = center(of: view)
+            return hypot(middle.x - target.x, middle.y - target.y) <= reach
+        }
+
+        // Breadth first throughout, so the shallowest match wins: the
+        // platter itself, not the snapshot inside it.
+        var found: (view: UIView, tier: String)?
+        // A platter by name is allowed to be larger: its bounds may
+        // carry a wide soft shadow around a 68-point icon, and its
+        // center is the icon's however much padding is symmetric
+        // around it. The shift limit still refuses anything whose
+        // center is not really the slot's.
+        if let match = views.first(where: { name(of: $0.view).contains("Platter") && isIconSized($0.view, reach: 200, most: 3.2) }) {
+            found = (match.view, "platter name")
+        } else if let match = views.first(where: {
+            name(of: $0.view).contains("ContextMenu") && name(of: $0.view).contains("Preview")
+                && isIconSized($0.view, reach: 160)
+        }) {
+            found = (match.view, "preview name")
+        } else if let match = views.first(where: {
+            isIconSized($0.view, reach: 90) && !isInsideMenuList($0.view, container: container)
+        }) {
+            found = (match.view, "icon-sized square")
+        }
+        guard let found else { return }
+
+        platter = found.view
+        platterSeenAt = CACurrentMediaTime()
+        // On a second adoption the old backdrops still carry the
+        // inverse shift; put them back before their transforms are
+        // read as bases again, then re-apply the shift in force so the
+        // new set is held against it from this frame.
+        for backdrop in backdrops { backdrop.view.transform = backdrop.base }
+        backdrops = []
+        collectBackdrops(in: container, depth: 3, window: window, platter: found.view)
+        if appliedShift != .zero { apply(appliedShift) }
+        log("dock menu: platter \(name(of: found.view)) (\(found.tier)) "
+            + "bounds \(describe(found.view.bounds)) center \(describe(center(of: found.view))) "
+            + "slot \(describe(target)), backdrops "
+            + (backdrops.isEmpty ? "none" : backdrops.map { name(of: $0.view) }.joined(separator: ",")))
+    }
+
+    private func isInsideMenuList(_ view: UIView, container: UIView) -> Bool {
+        var current: UIView? = view
+        while let step = current, step !== container {
+            let stepName = name(of: step)
+            if stepName.contains("Actions") || stepName.contains("MenuList") || stepName.contains("ListView")
+                || step is UICollectionView || step is UITableView {
+                return true
+            }
+            current = step.superview
+        }
+        return false
+    }
+
+    /// The container's full-screen backdrop views, shallowest only, so a
+    /// wrapper and the blur inside it are never both shifted back. A
+    /// backdrop is named for one, is an effect view, or draws nothing
+    /// but itself -- a full-screen wrapper holding the menu must not be
+    /// taken for one, or the menu would stay where the clamp put it.
+    private func collectBackdrops(in view: UIView, depth: Int, window: UIWindow, platter: UIView) {
+        guard depth > 0 else { return }
+        for child in view.subviews where !child.isHidden {
+            let childName = name(of: child)
+            let isBackdrop = !platter.isDescendant(of: child)
+                && child.bounds.width >= window.bounds.width * 0.9
+                && child.bounds.height >= window.bounds.height * 0.9
+                && (child is UIVisualEffectView || child.subviews.isEmpty
+                    || childName.contains("Background") || childName.contains("Backdrop")
+                    || childName.contains("Blur") || childName.contains("Dim") || childName.contains("Effect"))
+            if isBackdrop {
+                backdrops.append((child, child.transform))
+            } else {
+                collectBackdrops(in: child, depth: depth - 1, window: window, platter: platter)
+            }
+        }
+    }
+
+    private func descendants(of root: UIView, depth: Int, limit: Int = 200) -> [(view: UIView, depth: Int)] {
+        var result: [(view: UIView, depth: Int)] = []
+        var queue = root.subviews.map { (view: $0, depth: 1) }
+        while !queue.isEmpty, result.count < limit {
+            let next = queue.removeFirst()
+            result.append(next)
+            if next.depth < depth {
+                queue += next.view.subviews.map { (view: $0, depth: next.depth + 1) }
+            }
+        }
+        return result
+    }
+
+    // MARK: The log
+
+    private func log(_ message: String) {
+        HomeDockMenuLog.log(message)
+    }
+
+    private func name(of object: AnyObject) -> String {
+        NSStringFromClass(type(of: object))
+    }
+
+    private func describe(_ point: CGPoint) -> String {
+        String(format: "(%.1f,%.1f)", point.x, point.y)
+    }
+
+    private func describe(_ rect: CGRect) -> String {
+        String(format: "(%.0f,%.0f %.0fx%.0f)", rect.minX, rect.minY, rect.width, rect.height)
+    }
+
+    private func dump(_ root: UIView) -> String {
+        ([(view: root, depth: 0)] + descendants(of: root, depth: 4, limit: 50))
+            .map { "\(String(repeating: ".", count: $0.depth))\(name(of: $0.view))\(describe($0.view.frame))" }
+            .joined(separator: " | ")
+    }
+}
+
+/// A dock icon's button style: HomeIconButtonStyle's darkening, by the
+/// same amount, and a report of whether the finger is on it, which is
+/// when HomeDockContextMenuCalibrator starts and ends its watch. Only a
+/// dock cell (`dockIdentity` set) carries it; a page or folder cell
+/// keeps HomeIconButtonStyle itself, so the pages' press is untouched.
+private struct HomeDockPressStyle: ViewModifier {
+    let isDock: Bool
+    @Binding var isPressed: Bool
+
+    func body(content: Content) -> some View {
+        if isDock {
+            content.buttonStyle(HomeDockIconButtonStyle(isPressed: $isPressed))
+        } else {
+            content.buttonStyle(HomeIconButtonStyle())
+        }
+    }
+}
+
+/// The reporting half of HomeDockPressStyle.
+private struct HomeDockIconButtonStyle: ButtonStyle {
+    @Binding var isPressed: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .brightness(configuration.isPressed ? -0.3 : 0)
+            .onChange(of: configuration.isPressed) { _, pressed in
+                isPressed = pressed
+            }
     }
 }
 

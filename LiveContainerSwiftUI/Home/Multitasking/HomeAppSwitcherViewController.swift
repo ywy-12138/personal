@@ -2298,10 +2298,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // Read at execution, never at the tap: queued behind a
         // cover's teardown, the zoom window standing at the tap
         // is that very cover, home and gone by the time this runs.
-        commitToStage("ground tap home") {
+        commitToStage("ground tap home") { [weak self] in
             let zoomWindow = DecoratedAppSceneViewController.lc_zoomPresentedWindow()
             LCNavLog("[LCNav] switcher ground tapped: zoom window behind=%@",
                      zoomWindow != nil ? "yes, closing it home" : "no, desktop already")
+            LCCardLog.log("ground tapped zoomWindow=\(zoomWindow != nil) coverStanding=\(self?.coverStillStanding == true)")
             HomeAppSwitcher.dismiss(animated: true) {
                 zoomWindow?.lc_closeFullScreenWithZoom(animated: true, completion: {})
             }
@@ -2338,7 +2339,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         if let id = card.builtInID {
             LCNavLog("[LCNav] switcher built-in card tapped: %@ opener=%@",
                      id, HomeAppSwitcher.builtInOpener != nil ? "set" : "MISSING")
-            LC35CDebugLog.log("built-in card tapped id=\(id) opener=\(HomeAppSwitcher.builtInOpener != nil) coverStanding=\(coverStillStanding) picture=\(card.picture != nil)")
+            LC35CDebugLog.log("built-in card tapped id=\(id) opener=\(HomeAppSwitcher.builtInOpener != nil) coverStanding=\(coverStillStanding) picture=\(card.picture != nil) generation=\(HomeBuiltInCardSession.currentGeneration(id: id))")
             // Before any waiter registers inside the growth:
             // a previous session's on-screen entry must not
             // answer this tap standing at registration.

@@ -34,18 +34,24 @@
 #define LC_GUEST_ORIENTATION_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestOrientationState."
 
 /// The Darwin notification whose *state* the host keeps up to date with
-/// whether a maximized guest has been committed away -- into the app
-/// switcher or back to the desktop -- followed by the folder name of
-/// its container, the guestNavState pattern in the other direction.
-/// State 1 is held in the background: the guest truly pauses (its
-/// players, its audio session), because the scene-settings background
-/// hold alone never reaches a player that keeps its own time -- video
-/// and sound played on under the cards and at the desktop. State 0 is
-/// coming back: whatever the hold paused resumes. Only a maximized
-/// window ever posts 1; a small or split window keeps playing wherever
-/// it goes, and no post is made for it. The state (not just the post)
-/// is what lets a guest that missed the post -- relaunched, or playing
-/// only after the commit -- read the hold standing and obey it.
+/// whether a maximized guest is being taken away -- an edge gesture
+/// has the finger, then the app switcher or the desktop if it
+/// commits -- followed by the folder name of its container, the
+/// guestNavState pattern in the other direction. State 1 is held:
+/// the guest truly pauses (its players, its audio session), because
+/// the scene settings alone never reach a player that keeps its own
+/// time, and the deactivated half of them cannot be written at all
+/// until real deactivation reasons have been observed on that
+/// scene -- video and sound played on under the first edge finger,
+/// under the cards and at the desktop. State 0 is coming back (a
+/// spring-back, a reopen): whatever the hold paused resumes, on
+/// becoming active. Only a maximized window ever posts 1; a small
+/// or split window keeps playing wherever it goes, and no post is
+/// made for it. The state (not just the post) is what lets a guest
+/// that missed the post -- relaunched, or playing only after the
+/// commit -- read the hold standing and obey it, and what it syncs
+/// from on becoming active so a clear already posted is never
+/// answered with a re-pause on the landing.
 #define LC_GUEST_BACKGROUND_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestBackgroundState."
 #define LC_GUEST_BACKGROUND_STATE_FOREGROUND 0
 #define LC_GUEST_BACKGROUND_STATE_HELD 1

@@ -260,19 +260,23 @@ enum HomeAppSwitcher {
     /// open is waiting on exactly the appearance to come.
     static func beginBuiltInOpen(id: String) {
         let stale = builtInOnScreen.remove(id) != nil
-        LC35CDebugLog.log("beginBuiltInOpen id=\(id) staleOnScreen=\(stale) waiters=\(builtInOpenWaiters[id]?.count ?? 0)")
+        LC35CDebugLog.log("beginBuiltInOpen id=\(id) staleOnScreen=\(stale) waiters=\(builtInOpenWaiters[id]?.count ?? 0) generation=\(HomeBuiltInCardSession.currentGeneration(id: id))")
     }
 
-    /// A built-in's screen appeared (`screenDidAppear`): on
-    /// the glass, and every waiter for it told in this breath.
-    static func noteBuiltInOnScreen(id: String) {
-        LC35CDebugLog.log("noteBuiltInOnScreen id=\(id) already=\(builtInOnScreen.contains(id)) waiters=\(builtInOpenWaiters[id]?.count ?? 0)")
+    /// A built-in's screen appeared: on the glass, and every
+    /// waiter for it told in this breath. `source` names the
+    /// reporting door in the one log -- the hosting's own
+    /// appearance, the presenter finding it standing, or the
+    /// session's SwiftUI appearance, which now reports only
+    /// for the presentation it was born under.
+    static func noteBuiltInOnScreen(id: String, source: String = "unspecified") {
+        LC35CDebugLog.log("noteBuiltInOnScreen id=\(id) source=\(source) already=\(builtInOnScreen.contains(id)) waiters=\(builtInOpenWaiters[id]?.count ?? 0) generation=\(HomeBuiltInCardSession.currentGeneration(id: id))")
         builtInOnScreen.insert(id)
         let waiters = builtInOpenWaiters.removeValue(forKey: id) ?? [:]
         if !waiters.isEmpty {
-            LCNavLog("[LCNav] built-in open settled signal: standing=yes id=%@ reason=screen appeared", id)
+            LCNavLog("[LCNav] built-in open settled signal: standing=yes id=%@ reason=%@", id, source)
         }
-        for waiter in waiters.values { waiter(true, "screen appeared") }
+        for waiter in waiters.values { waiter(true, source) }
     }
 
     /// A built-in's screen disappeared (`screenDidDisappear`):
@@ -283,46 +287,65 @@ enum HomeAppSwitcher {
     /// itself, rather than left for a handoff deadline to
     /// guess. A disappearance after the appearance finds no
     /// waiter (the appearance took it) and says nothing.
-    static func noteBuiltInOffScreen(id: String) {
+    static func noteBuiltInOffScreen(id: String, source: String = "unspecified") {
         // Every door here is main-thread by construction
         // (a screen appearing or disappearing), so the
         // presenter's main-actor fact is assumed, not hopped.
-        let presenterStanding = MainActor.assumeIsolated {
-            HomeCardScreenPresenter.isStanding(id: id)
-                || HomeCardScreenPresenter.isPending(id: id)
+        // Ownership, not geometry: a hosting issued but not
+        // yet in its window, or hidden a beat by a
+        // quarantine, is still the presenter's screen
+        // arriving (`isOwnedOrPending`).
+        let presenterOwns = MainActor.assumeIsolated {
+            HomeCardScreenPresenter.isOwnedOrPending(id: id)
         }
-        LC35CDebugLog.log("noteBuiltInOffScreen id=\(id) wasOnScreen=\(builtInOnScreen.contains(id)) waiters=\(builtInOpenWaiters[id]?.count ?? 0) presenterStanding=\(presenterStanding)")
-        // A disappearance said while the card presenter's
-        // hosting for this id stands in its window is not
-        // this screen leaving: it is a previous session's
-        // report landing late, or a sheet covering the
-        // SwiftUI graph. It must neither clear the standing
-        // entry nor answer a waiter NO over a screen on the
-        // glass. The hosting's own dismissal, when it comes,
-        // is the report that closes it.
-        if presenterStanding {
-            LC35CDebugLog.log("noteBuiltInOffScreen id=\(id) ignored: presenter hosting standing")
+        LC35CDebugLog.log("noteBuiltInOffScreen id=\(id) source=\(source) wasOnScreen=\(builtInOnScreen.contains(id)) waiters=\(builtInOpenWaiters[id]?.count ?? 0) presenterOwns=\(presenterOwns) generation=\(HomeBuiltInCardSession.currentGeneration(id: id))")
+        // A disappearance said while the card presenter owns
+        // or has chained this id is not this screen leaving:
+        // it is a previous session's report landing late, or
+        // a sheet covering the SwiftUI graph. It must neither
+        // clear the standing entry nor answer a waiter NO
+        // over a screen on its way to the glass. The
+        // hosting's own dismissal, when it comes, is the
+        // report that closes it -- and that report arrives
+        // with ownership already cleared, so it is let
+        // through here.
+        if presenterOwns {
+            LC35CDebugLog.log("noteBuiltInOffScreen id=\(id) source=\(source) ignored: presenter owns or has chained it")
             return
         }
         builtInOnScreen.remove(id)
         let waiters = builtInOpenWaiters.removeValue(forKey: id) ?? [:]
         if !waiters.isEmpty {
-            LCNavLog("[LCNav] built-in open settled signal: standing=NO id=%@ reason=screen disappeared before settling", id)
+            LCNavLog("[LCNav] built-in open settled signal: standing=NO id=%@ reason=%@", id, source)
         }
         for waiter in waiters.values {
-            waiter(false, "screen disappeared before settling")
+            waiter(false, source)
         }
     }
 
-    /// Told once how `id`'s open settles -- at once,
-    /// synchronously, where it already stands. The returned
-    /// cancel removes only this waiter.
+    /// Told once how `id`'s open settles. The returned
+    /// cancel removes only this waiter. Answered at once
+    /// only where the presenter proves its hosting standing
+    /// healthy on the glass -- never from the on-screen set
+    /// alone: a stale session's appearance landing between
+    /// the tap's `beginBuiltInOpen` clear and this
+    /// registration re-stood that entry, the waiter answered
+    /// standing for a screen that was not this tap's, the
+    /// still dissolved, and the teardown that followed left
+    /// the desktop with the outcome already spent. The set
+    /// is logged, not believed; the appearance that answers
+    /// this waiter is the hosting's own, or the presenter
+    /// finding it standing, both after registration in the
+    /// handoff's order.
     static func waitForBuiltInOpen(id: String,
                                    _ waiter: @escaping (Bool, String) -> Void) -> () -> Void {
-        LC35CDebugLog.log("waitForBuiltInOpen id=\(id) onScreen=\(builtInOnScreen.contains(id))")
-        if builtInOnScreen.contains(id) {
-            LCNavLog("[LCNav] built-in open settled signal: standing=yes id=%@ reason=screen already on glass", id)
-            waiter(true, "screen already on glass")
+        let presenterStanding = MainActor.assumeIsolated {
+            HomeCardScreenPresenter.isStanding(id: id)
+        }
+        LC35CDebugLog.log("waitForBuiltInOpen id=\(id) onScreen=\(builtInOnScreen.contains(id)) presenterStanding=\(presenterStanding) generation=\(HomeBuiltInCardSession.currentGeneration(id: id))")
+        if presenterStanding {
+            LCNavLog("[LCNav] built-in open settled signal: standing=yes id=%@ reason=presenter hosting standing at registration", id)
+            waiter(true, "presenter hosting standing at registration")
             return {}
         }
         let token = UUID()

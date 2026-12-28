@@ -236,6 +236,23 @@ extension HomeScreenModel {
     /// icon and covers the screen, and so it does on iPad on iOS 17, so the
     /// status bar follows it from then on.
     func present(_ screen: HomePresentedScreen) {
+        // The icon door's ask, said before the state moves:
+        // a built-in's presentation generation advances here,
+        // at the ask, so a settle poll armed by its previous
+        // presentation can never close this one, and the
+        // session this cover creates is born under the new
+        // generation. Appearance reports advance nothing
+        // (`HomeBuiltInCardSession.screenDidAppear`); the
+        // card door's ask is the presenter's, which advances
+        // before `presentFromCard` below is ever reached, so
+        // that door does not advance again here.
+        switch screen {
+        case .settings, .sources:
+            HomeBuiltInCardSession.advancePresentationGeneration(
+                id: screen.id, reason: "icon present asked")
+        case .appSettings:
+            break
+        }
         // The one live blur layer stood before the state moves,
         // while the desktop is on the glass (HomeWallpaperLayer).
         HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
