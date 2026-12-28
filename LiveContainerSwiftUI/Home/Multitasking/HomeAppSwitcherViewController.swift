@@ -171,7 +171,7 @@ final class HomeAppSwitcherStackView: UIView {
         }
         // No card stands under this finger on the glass: the
         // ground, even where a model card already stands.
-        return point(inside: point, with: event) ? self : nil
+        return super.point(inside: point, with: event) ? self : nil
     }
 }
 
