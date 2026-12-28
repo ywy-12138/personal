@@ -65,7 +65,19 @@ extension EdgePinchDismissDriver {
                 LCNavLog("[LCNav] %@ hold disarmed: pulled back to the rim travel=%.0f", diagnosticLabel, travel)
             } else {
                 armedScale = currentScale
-                onHoldArmedMoved?(currentScale, heldRect())
+                // Only when the held picture actually moved: this
+                // ran on every move event of an armed pause, and
+                // the owner's answer (prewarm, card geometry) is
+                // per-rect work the finger pays for.
+                let rect = heldRect()
+                if let rect, let last = lastArmedRectSent,
+                   abs(rect.origin.x - last.origin.x) < 0.5,
+                   abs(rect.origin.y - last.origin.y) < 0.5,
+                   abs(rect.width - last.width) < 0.5 {
+                    return
+                }
+                lastArmedRectSent = rect
+                onHoldArmedMoved?(currentScale, rect)
             }
             return
         }
@@ -200,6 +212,7 @@ extension EdgePinchDismissDriver {
         let travel = startEdge == .right
             ? startPoint.x - latestPoint.x : latestPoint.x - startPoint.x
         holdArmed = true
+        lastArmedRectSent = heldRect()
         armedScale = currentScale
         armedTravel = travel
         armedEdge = startEdge
@@ -429,14 +442,6 @@ extension EdgePinchDismissDriver {
         return true
     }
 
-    /// Teardown's way out: the cover is going away, so any dwell
-    /// still armed for the pause is cancelled where it stands and
-    /// nobody is told a gesture ended — the owner tearing this
-    /// down already knows.
-    func releaseSystemPinchIfNeeded() {
-        cancelDwell()
-    }
-
     /// 尚未开始驱动系统关闭交互时悄悄放弃跟踪（例如第二根手指落下，这是
     /// 真正的双指捏合）。绝不能把 state 设成 .cancelled：那会通知系统
     /// `_UIPinchDismissSubInteraction` 取消并瞬间跳回 1.0，造成画面闪一下。
@@ -448,6 +453,7 @@ extension EdgePinchDismissDriver {
         cancelDwell()
         clearTracking()
         if wasTracking { onTouchAbandoned?() }
+        sectionIndexShowingAtClaim = nil
         // A spring-back from the last swipe may still be
         // reading this driver's geometry and state: zeroing
         // the values, or dispatching a failed into the
@@ -460,6 +466,7 @@ extension EdgePinchDismissDriver {
         // `reset` leaves them.
         guard !springBackInFlight else { return }
         startEdge = nil
+        hasLocation = false
         currentScale = 1
         currentVelocity = 0
         currentTranslation = .zero

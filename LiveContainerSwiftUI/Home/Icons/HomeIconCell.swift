@@ -39,18 +39,32 @@ struct HomeIconCell: View {
     /// iPad dock that holds more than fit across it. Its minus badge shrinks
     /// with it, as SpringBoard scales an icon's close box with its content.
     var contentScale = 1.0
-    /// A dock icon's identity, namespaced to the dock by HomeDock
-    /// (`dock:` / `dock-recent:` plus the item's id), distinct from
-    /// the same item's page or folder cell and from every other
-    /// dock icon. It is the explicit identity of this cell's
+    /// This cell's identity, namespaced by the place it stands
+    /// in -- `dock:` / `dock-recent:` from HomeDock, `page:` from
+    /// HomePageIcons, `folder:<folder id>:` from HomeFolderIcons,
+    /// each plus the item's id -- distinct from the same item's
+    /// cell anywhere else and from every other icon's cell. The
+    /// caller names it and also puts it on the cell itself
+    /// (`.id`), and it is the explicit identity of this cell's
     /// whole interaction subtree -- button, SwiftUI `contextMenu`
     /// and drag alike -- and of the menu that subtree presents,
     /// so SwiftUI never reuses another icon's view, interaction
-    /// or menu for this one: Settings in the dock presents
-    /// Settings' menu, Sources presents Sources', and neither is
-    /// ever answered with a page app's. Nil on the pages and in
-    /// folders, whose identity is namespaced from the item here.
-    var dockIdentity: String? = nil
+    /// or menu for this one, and a cell is never reused for a
+    /// different icon under an identity that stayed the same:
+    /// Settings in the dock presents Settings' menu, Sources
+    /// presents Sources', and neither is ever answered with an
+    /// installed app's. It is required, with no default derived
+    /// here: a folder cell used to fall back to the pages'
+    /// namespace, so the same item stood in the hierarchy twice
+    /// under one identity while it was dragged between a folder
+    /// and the pages, and which cell a menu belonged to was
+    /// left for SwiftUI to guess.
+    let identity: String
+    /// Whether this cell stands in the dock. Only a dock cell
+    /// reports its press to the menu calibrator and is gated by
+    /// a folder or search standing over the Home Screen; the
+    /// menu mechanism itself is the pages' own either way.
+    var isDock = false
 
     @Environment(HomeScreenModel.self) private var model
     @Environment(AppLaunchCoordinator.self) private var installCoordinator
@@ -67,22 +81,16 @@ struct HomeIconCell: View {
     /// only by a dock cell's press.
     @State private var dockMenuCalibrator = HomeDockContextMenuCalibrator()
 
-    /// Whether this cell stands in the dock, the one place an
-    /// icon shows no name. The dock's icons are the pages' icons
-    /// in every mechanism -- same button, same SwiftUI
-    /// `contextMenu`, same drag out of the menu, same edit-mode
-    /// pick-up -- as SpringBoard's dock and pages share the one
-    /// SBIconView; only the name, the identity's namespace and
-    /// the folder/search gate below tell a dock cell apart.
-    private var isDock: Bool { dockIdentity != nil }
-
-    /// This cell's menu identity: the dock-namespaced identity
-    /// in the dock, the item's own namespaced to the pages
-    /// elsewhere. It binds the interaction subtree and its menu
-    /// to this icon alone (see `dockIdentity`).
-    private var menuIdentity: String {
-        dockIdentity ?? "page:\(item.id)"
-    }
+    /// This cell's menu identity, which is its identity: it
+    /// binds the interaction subtree and the menu it presents
+    /// to this icon alone (see `identity`). The dock's icons
+    /// are the pages' icons in every mechanism -- same button,
+    /// same SwiftUI `contextMenu`, same drag out of the menu,
+    /// same edit-mode pick-up -- as SpringBoard's dock and
+    /// pages share the one SBIconView; only the name, the
+    /// identity's namespace and the folder/search gate below
+    /// tell a dock cell apart.
+    private var menuIdentity: String { identity }
 
     /// Whether a folder or search stands over the Home Screen.
     /// The dock stays reachable under both, where the pages do
@@ -224,11 +232,30 @@ struct HomeIconCell: View {
         // the `contextMenu`, so it stays in the slot while the
         // system lifts the icon out of it, and its frame is the
         // slot `dockPlaced` laid out, so its center is the slot's.
-        // Which branch a cell takes never changes: `dockIdentity`
-        // is part of the cell's identity, so a dock cell is always
+        // Which branch a cell takes never changes: `isDock` is
+        // part of the cell's identity (`identity` is namespaced
+        // by the place it stands in), so a dock cell is always
         // a dock cell and a page cell never gains either.
+        //
+        // The interaction shape is named here, at the level the
+        // `contextMenu`, the menu drag and the edit gesture are
+        // attached: exactly this cell's rect -- the icon in the
+        // dock, the icon and its name on a page -- and nothing
+        // larger or smaller. It was left to be derived, from the
+        // artwork drawn inside the button and from the placement
+        // frames around the cell (`dockPlaced` in the dock,
+        // `position` on the pages and in folders, whose frames
+        // overlap every neighbouring slot), so which icon a long
+        // press belonged to was not decided by the cell that was
+        // pressed alone, and a dock Settings or Sources press
+        // could be answered with an installed app's menu. The
+        // folder and widget cells already name their shape this
+        // way; the icon cell now does too. The preview shape
+        // beside it is the separate `.contextMenuPreview` kind
+        // and is untouched.
         return button
             .modifier(HomeDockPressStyle(isDock: isDock, isPressed: $isDockPressed))
+            .contentShape(Rectangle())
             .contentShape(.contextMenuPreview, previewShape)
             // The icon keeps the desktop's dark environment, named
             // again inside; the system's menu follows Settings >
@@ -354,7 +381,8 @@ struct HomeIconCell: View {
     /// being dragged out of its menu, for the reason where it is attached,
     /// and empty for a dock icon while a folder or search stands over the
     /// Home Screen (`isDockGated`), so the reachable dock opens no menu
-    /// then. The menu's identity is this icon's alone, and its content is
+    /// then. The menu's identity is this cell's alone (`identity`,
+    /// namespaced by the place it stands in), and its content is
     /// built from this cell's item and app, so the menu presented is the
     /// pressed icon's -- Settings' and Sources' in the dock included.
     @ViewBuilder
@@ -1561,7 +1589,7 @@ private final class HomeDockContextMenuCalibrator: NSObject {
 /// A dock icon's button style: HomeIconButtonStyle's darkening, by the
 /// same amount, and a report of whether the finger is on it, which is
 /// when HomeDockContextMenuCalibrator starts and ends its watch. Only a
-/// dock cell (`dockIdentity` set) carries it; a page or folder cell
+/// dock cell (`isDock`) carries it; a page or folder cell
 /// keeps HomeIconButtonStyle itself, so the pages' press is untouched.
 private struct HomeDockPressStyle: ViewModifier {
     let isDock: Bool

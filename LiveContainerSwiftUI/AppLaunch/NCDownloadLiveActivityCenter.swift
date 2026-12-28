@@ -74,6 +74,28 @@ final class NCDownloadLiveActivityCenter {
             Task { await activity.end(nil, dismissalPolicy: .immediate) }
         }
 
+        // The shared container the icon will live in, resolved
+        // before anything is written or requested: the group name
+        // in the entitlements is not the group name on device
+        // (the installer appends the signing team), so the bare
+        // constant this used to write to resolved to no container
+        // and every icon silently fell back to the initial. The
+        // resolved group is named in the attributes, which is the
+        // only way the widget -- which cannot ask for the team --
+        // opens the same container.
+        let iconStore = job.iconURL == nil ? nil : Self.resolveIconStore()
+        if job.iconURL != nil, iconStore == nil {
+            LCDLiveLog.log("icon store bundle=\(job.bundleID): no entitled app group container")
+        }
+        // The Sources list has almost always decoded this app's icon
+        // already (the row the person tapped drew it). Writing that
+        // decoded image before the request means the island's first
+        // frame already carries the app's own icon, instead of a
+        // placeholder waiting on a second fetch and a state flip.
+        let iconReady = iconStore.flatMap { store in
+            job.iconURL.flatMap { NCSourceIconLoader.cachedImage(for: $0) }
+                .map { Self.writeIcon($0, bundleID: job.bundleID, to: store) }
+        } ?? false
         // The bundle id is the job's identity, never its display
         // name: a caller that has no name gets a generic label, not
         // "com.example.app" across the island.
@@ -82,15 +104,9 @@ final class NCDownloadLiveActivityCenter {
             appName: (displayName?.isEmpty == false) ? displayName! : "应用下载",
             bundleID: job.bundleID,
             version: job.version,
-            iconFileName: job.iconURL == nil ? nil : Self.iconFileName(for: job.bundleID)
+            iconFileName: iconStore == nil ? nil : NCDownloadIconStore.fileName(for: job.bundleID),
+            iconGroupID: iconStore?.groupID
         )
-        // The Sources list has almost always decoded this app's icon
-        // already (the row the person tapped drew it). Writing that
-        // decoded image before the request means the island's first
-        // frame already carries the app's own icon, instead of a
-        // placeholder waiting on a second fetch and a state flip.
-        let iconReady = job.iconURL.flatMap { NCSourceIconLoader.cachedImage(for: $0) }
-            .map { Self.writeIcon($0, bundleID: job.bundleID) } ?? false
         let state = contentState(for: job, iconReady: iconReady)
         do {
             let activity = try Activity.request(
@@ -113,9 +129,9 @@ final class NCDownloadLiveActivityCenter {
                 }
                 .store(in: &entry.cancellables)
             entries[job.id] = entry
-            LCDLiveLog.log("started bundle=\(job.bundleID) icon=\(job.iconURL == nil ? "none" : iconReady ? "cached" : "fetching")")
-            if let iconURL = job.iconURL, !iconReady {
-                fetchIcon(iconURL, bundleID: job.bundleID, jobID: job.id)
+            LCDLiveLog.log("started bundle=\(job.bundleID) icon=\(job.iconURL == nil ? "none" : iconReady ? "cached" : "fetching") group=\(iconStore?.groupID ?? "none")")
+            if let iconURL = job.iconURL, let iconStore, !iconReady {
+                fetchIcon(iconURL, bundleID: job.bundleID, jobID: job.id, to: iconStore)
             }
         } catch {
             // No activity (disabled, over the system's limit, ...): the
@@ -176,58 +192,105 @@ final class NCDownloadLiveActivityCenter {
     /// reads, then flips `iconReady` so the island redraws with it.
     /// Goes through `NCSourceIconLoader` -- the loader the Sources
     /// rows draw with -- so the fetch is status-checked and the
-    /// picture decoded before anything is written; a failed fetch
-    /// leaves the initial standing in.
-    private func fetchIcon(_ iconURL: URL, bundleID: String, jobID: UUID) {
+    /// picture decoded before anything is written; only a fetch
+    /// that keeps failing leaves the initial standing in.
+    private func fetchIcon(_ iconURL: URL, bundleID: String, jobID: UUID,
+                           to store: IconStore) {
         Task { @MainActor [weak self] in
-            guard let image = await NCSourceIconLoader.image(for: iconURL) else {
-                LCDLiveLog.log("icon fetch failed bundle=\(bundleID): loader returned no image")
+            // A single failed fetch used to leave the initial
+            // standing for the whole download: the row had drawn
+            // the icon from the same loader, so one transient
+            // failure (the network busy with the IPA itself) was
+            // enough. The loader keeps no negative cache, so
+            // asking again is a real second attempt; a few tries
+            // spread over the download's first seconds, then the
+            // initial stands as the honest fallback.
+            for attempt in 1...3 {
+                if attempt > 1 {
+                    try? await Task.sleep(for: .seconds(attempt == 2 ? 2 : 5))
+                }
+                guard let self, self.entries[jobID] != nil else { return }
+                guard let image = await NCSourceIconLoader.image(for: iconURL) else {
+                    LCDLiveLog.log("icon fetch failed bundle=\(bundleID) attempt=\(attempt): loader returned no image")
+                    continue
+                }
+                guard Self.writeIcon(image, bundleID: bundleID, to: store) else { return }
+                guard var entry = self.entries[jobID] else { return }
+                entry.iconReady = true
+                var state = entry.lastSent
+                state.iconReady = true
+                entry.lastSent = state
+                entry.lastSentAt = Date()
+                self.entries[jobID] = entry
+                let activity = entry.activity
+                await activity.update(ActivityContent(
+                    state: state, staleDate: Self.staleDate(), relevanceScore: 100))
+                LCDLiveLog.log("icon ready bundle=\(bundleID)")
                 return
             }
-            guard Self.writeIcon(image, bundleID: bundleID) else { return }
-            guard let self, var entry = self.entries[jobID] else { return }
-            entry.iconReady = true
-            var state = entry.lastSent
-            state.iconReady = true
-            entry.lastSent = state
-            self.entries[jobID] = entry
-            let activity = entry.activity
-            await activity.update(ActivityContent(
-                state: state, staleDate: Self.staleDate(), relevanceScore: 100))
-            LCDLiveLog.log("icon ready bundle=\(bundleID)")
         }
     }
 
-    /// Writes the app's icon as a real PNG in the app group's
-    /// `DownloadIcons` folder, where the widget reads it. No file
-    /// protection: it is the source's public icon, and the Lock
-    /// Screen widget must be able to read it before first unlock.
-    private static func writeIcon(_ image: UIImage, bundleID: String) -> Bool {
+    /// The shared container an icon is written to, with the group
+    /// name that opened it -- the name travels in the attributes
+    /// so the widget opens the same container.
+    private struct IconStore {
+        let groupID: String
+        let container: URL
+    }
+
+    /// The first app group this process is actually entitled to
+    /// that can hold the icon, in the order the signature spells
+    /// them: Ncontainer's own group with the signing team the
+    /// installer appended, the bare group (a build signed as-is,
+    /// e.g. from Xcode), then the group `LCSharedUtils` settled
+    /// on for everything else shared with the extensions (the
+    /// store group, when that is the one the installer granted).
+    /// A candidate the signature does not carry resolves to no
+    /// container, which is the probe -- the same test
+    /// `LCSharedUtils.appGroupID` makes for the store groups.
+    private static func resolveIconStore() -> IconStore? {
+        var candidates: [String] = []
+        if let team = LCSharedUtils.teamIdentifier(), !team.isEmpty {
+            candidates.append("\(NCDownloadIconStore.baseGroupID).\(team)")
+        }
+        candidates.append(NCDownloadIconStore.baseGroupID)
+        if let shared = LCSharedUtils.appGroupID(),
+           shared != "Unknown", !candidates.contains(shared) {
+            candidates.append(shared)
+        }
+        for groupID in candidates {
+            if let container = FileManager.default
+                .containerURL(forSecurityApplicationGroupIdentifier: groupID) {
+                return IconStore(groupID: groupID, container: container)
+            }
+        }
+        return nil
+    }
+
+    /// Writes the app's icon as a real PNG in the resolved app
+    /// group's `DownloadIcons` folder, where the widget reads it.
+    /// No file protection: it is the source's public icon, and
+    /// the Lock Screen widget must be able to read it before
+    /// first unlock.
+    private static func writeIcon(_ image: UIImage, bundleID: String,
+                                  to store: IconStore) -> Bool {
         guard let data = image.pngData() else {
             LCDLiveLog.log("icon write bundle=\(bundleID): no PNG data")
             return false
         }
-        guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.com.kdt.ncontainer.shared")
-        else {
-            LCDLiveLog.log("icon write bundle=\(bundleID): no app group container")
-            return false
-        }
         do {
-            let folder = container.appending(path: "DownloadIcons", directoryHint: .isDirectory)
+            let folder = store.container.appending(
+                path: NCDownloadIconStore.folderName, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try data.write(
-                to: folder.appending(path: Self.iconFileName(for: bundleID)),
+                to: folder.appending(path: NCDownloadIconStore.fileName(for: bundleID)),
                 options: [.atomic, .noFileProtection])
             return true
         } catch {
             LCDLiveLog.log("icon write failed bundle=\(bundleID): \(error.localizedDescription)")
             return false
         }
-    }
-
-    private static func iconFileName(for bundleID: String) -> String {
-        bundleID.replacingOccurrences(of: "/", with: "_") + ".png"
     }
 
     /// Sends the job's current phase and progress, unless the last update
@@ -248,7 +311,17 @@ final class NCDownloadLiveActivityCenter {
         entry.lastSentAt = now
         entries[job.id] = entry
         let activity = entry.activity
+        let jobID = job.id
         Task {
+            // Updates land in no promised order: one built before
+            // the icon fetch finished must not land after the
+            // fetch's own update and put the initial back. The
+            // icon, once ready, stays ready, so the state is
+            // re-checked against the entry as it stands now.
+            var state = state
+            if entries[jobID]?.iconReady == true {
+                state.iconReady = true
+            }
             await activity.update(ActivityContent(
                 state: state,
                 staleDate: Self.staleDate(),

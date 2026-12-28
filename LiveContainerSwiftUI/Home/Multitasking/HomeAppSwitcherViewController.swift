@@ -337,6 +337,15 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     final class WeakView { weak var view: UIView?; init(_ v: UIView) { view = v } }
     weak var quarantineContainer: UIView?
     weak var quarantineCover: UIView?
+    /// The container's subviews as the last quarantine pass left
+    /// them, so the display link's per-frame pass can tell
+    /// "nothing arrived since" from a new sibling in one
+    /// identity compare instead of re-sweeping (exempt walks,
+    /// descendant checks, linear held lookups) every frame the
+    /// cards stand -- main-thread work the card entrance and
+    /// the hand on the stack share their frames with.
+    var quarantineSignature: [ObjectIdentifier] = []
+    var quarantineHidSibling = false
     var quarantineLink: CADisplayLink?
     /// The dimming was taken away with the quarantine and its
     /// share is already being travelled (below), so the
@@ -1144,6 +1153,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     }
 
     func restoreQuarantineSiblings() {
+        quarantineSignature = []
         guard let container = quarantineContainer, container is UIWindow else { return }
         for entry in quarantined where !entry.isCoverBranch {
             entry.view.view?.isHidden = entry.wasHidden
@@ -1161,6 +1171,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
               let root = window.rootViewController?.view else {
             return quarantined.contains { !$0.isCoverBranch }
         }
+        let signature = container.subviews.map(ObjectIdentifier.init)
+        if signature == quarantineSignature, cover.isHidden,
+           quarantined.allSatisfy({ $0.view.view?.isHidden != false }) {
+            return quarantineHidSibling
+        }
         let exempt = HomeWallpaperLayer.coverHidingExemptViews
         for sub in container.subviews {
             if sub === root || root.isDescendant(of: sub) { continue }
@@ -1175,7 +1190,9 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             sub.isHidden = true
         }
         cover.isHidden = true
-        return quarantined.contains { !$0.isCoverBranch }
+        quarantineSignature = signature
+        quarantineHidSibling = quarantined.contains { !$0.isCoverBranch }
+        return quarantineHidSibling
     }
 
     /// The teardown is done: the link stops hiding first
@@ -1216,6 +1233,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// the switcher is going, so a cover that somehow survived
     /// its teardown is the stage's again, never left hidden.
     func restoreQuarantine() {
+        quarantineSignature = []
         quarantineLink?.invalidate()
         quarantineLink = nil
         for entry in quarantined { entry.view.view?.isHidden = entry.wasHidden }

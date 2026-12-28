@@ -138,7 +138,12 @@ struct HomeFolderCell: View {
             .environment(\.colorScheme, .dark)
             .contextMenu {
                 if !model.isEditing || model.isMenuDragging || model.keepsClosingMenuActions {
+                    // The menu carries the tile's page-namespaced
+                    // identity, as an icon cell's menu carries its
+                    // cell's, so the menu presented is this
+                    // folder's and never a neighbouring icon's.
                     HomeIconMenu(item: item, app: nil)
+                        .id("page-folder:\(item.id)")
                 }
             }
             .homeChosenColorScheme()
@@ -151,6 +156,11 @@ struct HomeFolderCell: View {
                 Color.clear.frame(width: 1, height: 1)
             }
             .highPriorityGesture(editDrag, including: model.isEditing ? .all : .subviews)
+            // The interaction subtree's explicit identity, the
+            // same one HomePageIcons puts on the tile and the
+            // menu above carries, so no other cell's interaction
+            // is reused here.
+            .id("page-folder:\(item.id)")
             .onChange(of: isHeld) { wasHeld, isHeld in
                 if wasHeld && !isHeld {
                     model.iconReleased(item)

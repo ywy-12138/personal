@@ -52,7 +52,12 @@ struct HomeWidgetCell: View {
         // Home Screen's own.
         .environment(\.colorScheme, style.widgetColorScheme)
         .contextMenu {
+            // The menu carries this widget's page-namespaced
+            // identity, as an icon cell's menu carries its
+            // cell's, so the menu presented is this widget's
+            // and never a neighbouring icon's or folder's.
             HomeIconMenu(item: item, app: nil)
+                .id("page-widget:\(item.id)")
         }
         .homeChosenColorScheme()
         // Carry a widget straight out of its long-press menu too; the drop
@@ -63,6 +68,10 @@ struct HomeWidgetCell: View {
             Color.clear.frame(width: 1, height: 1)
         }
         .highPriorityGesture(editDrag, including: model.isEditing ? .all : .subviews)
+        // The interaction subtree's explicit identity, the same
+        // one HomePageIcons puts on the cell and the menu above
+        // carries, so no other cell's interaction is reused here.
+        .id("page-widget:\(item.id)")
         .onChange(of: isHeld) { wasHeld, isHeld in
             if wasHeld && !isHeld {
                 model.iconReleased(item)
@@ -167,8 +176,8 @@ struct HomeWidgetCell: View {
         return ZStack(alignment: .topLeading) {
             // The ground under the widget while it stretches: opaque
             // for Default and Dark, nothing for Clear and Tinted,
-            // whose content stands straight on the wallpaper with no
-            // glass background under it in either style.
+            // whose glass the widget view draws once under its
+            // content -- a second glass here would double it.
             HomeWidgetBackground()
             HomeWidgetView(widget: laidOutWidget, size: laidOut, cornerRadius: metrics.widgetCornerRadius, shownKind: $shownKind, contentScale: metrics.widgetContentScale, isVisible: isInSight)
         }

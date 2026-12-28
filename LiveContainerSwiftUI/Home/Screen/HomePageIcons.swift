@@ -59,6 +59,11 @@ struct HomePageIcons: View {
                         isLifted: placement.isLifted,
                         isOnScreen: placement.slot.page == currentPage
                     )
+                    // Namespaced apart from an icon cell or a folder
+                    // tile at the same placement, so no branch of
+                    // this ForEach is ever reused for another and
+                    // no menu is answered by a neighbouring cell.
+                    .id("page-widget:\(placement.item.id)")
                     .position(x: Double(placement.slot.page ?? 0) * metrics.size.width + showing.midX, y: showing.midY)
                     .zIndex(live == nil ? 0 : 1)
                 } else if case .folder(let folderID) = placement.item,
@@ -92,6 +97,10 @@ struct HomePageIcons: View {
                         darkModeIcon: darkModeIcon,
                         zoomNamespace: zoomNamespace
                     )
+                    // The tile's own namespace, apart from the same
+                    // folder drawn as a plain icon cell below and
+                    // from every widget and icon on the pages.
+                    .id("page-folder:\(placement.item.id)")
                     .position(center)
                     .zIndex(live == nil ? 0 : 1)
                     // Let go, a folder trades its icon for this tile in the
@@ -107,8 +116,10 @@ struct HomePageIcons: View {
                         isLifted: placement.isLifted,
                         isOnScreen: placement.slot.page == currentPage,
                         darkModeIcon: darkModeIcon,
-                        zoomNamespace: zoomNamespace
+                        zoomNamespace: zoomNamespace,
+                        identity: "page:\(placement.item.id)"
                     )
+                    .id("page:\(placement.item.id)")
                     // The icons around it move out of its way as it grows, so
                     // it stays at the place it was picked up at.
                     .position(

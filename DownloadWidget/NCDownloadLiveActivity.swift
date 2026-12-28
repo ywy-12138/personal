@@ -117,12 +117,18 @@ private struct NCDownloadAppIcon: View {
     let size: CGFloat
 
     var body: some View {
+        // The group is the one the app resolved and named in the
+        // attributes: on device it carries the signing team the
+        // installer appended, which this process cannot derive,
+        // and the bare entitlement name opens no container here
+        // either. The bare name is only the fallback for an
+        // activity an older build started.
         if context.state.iconReady,
            let fileName = context.attributes.iconFileName,
-           let container = FileManager.default.containerURL(
-               forSecurityApplicationGroupIdentifier: "group.com.kdt.ncontainer.shared"),
-           let image = UIImage(contentsOfFile: container
-               .appending(path: "DownloadIcons/\(fileName)").path) {
+           let iconURL = NCDownloadIconStore.iconURL(
+               groupID: context.attributes.iconGroupID ?? NCDownloadIconStore.baseGroupID,
+               fileName: fileName),
+           let image = UIImage(contentsOfFile: iconURL.path) {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()

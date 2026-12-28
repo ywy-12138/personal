@@ -148,7 +148,9 @@ struct HomePresentedScreenView: View {
             cardSession?.screenDidAppear()
         }
         .onDisappear {
-            HomeNativeZoomMirror.tearDownActive(label: diagnosticLabel)
+            HomeNativeZoomMirror.tearDownActive(
+                label: diagnosticLabel,
+                controller: cardSession?.coverController)
             if countedForDock {
                 countedForDock = false
                 MultitaskDockManager.shared.presentedScreenCount =
@@ -249,6 +251,10 @@ final class HomeBuiltInCardSession {
     var closeCover: ((Int) -> Void)?
 
     private weak var controller: UIViewController?
+    /// Which cover this session stands for, so its disappear can
+    /// tear down its own mirror and never the same-label screen
+    /// reopened from its card in the meantime.
+    var coverController: UIViewController? { controller }
     private weak var hostWindow: UIWindow?
     /// The opening landed and the card was noted. A pause before
     /// that is refused whole and the swipe goes on: a cover still
@@ -545,7 +551,15 @@ final class HomeBuiltInCardSession {
                !(self.id == "settings"
                    ? SettingsNavigationStore.shared.isPushBusy
                    : SourcesNavigationStore.shared.isPushBusy),
-               !controller.isBeingPresented, !controller.isBeingDismissed {
+               !controller.isBeingPresented, !controller.isBeingDismissed,
+               // And never inside an edge swipe: a hand that
+               // opens the screen and immediately swipes it home
+               // met this whole-hierarchy draw at 0.4s, mid-
+               // gesture -- the hitch in the first edge home
+               // after opening. The cover standing shrunk or
+               // shifted in its window is that swipe; the retry
+               // takes the picture once it stands whole again.
+               Self.coverIsAtRest(controller) {
                 self.isSettled = true
                 let picture = self.capture()
                 self.noteCard(picture: picture)
@@ -555,6 +569,16 @@ final class HomeBuiltInCardSession {
             }
             if attempt < 48 { self.scheduleSettledCapture(attempt: attempt + 1, generation: generation) }
         }
+    }
+
+    /// The cover fills its window whole: no edge dismissal is
+    /// shrinking or shifting it right now.
+    private static func coverIsAtRest(_ controller: UIViewController) -> Bool {
+        guard let view = controller.viewIfLoaded,
+              let window = view.window else { return false }
+        let frame = view.convert(view.bounds, to: window)
+        return frame.width >= window.bounds.width - 1
+            && abs(frame.origin.x) <= 1 && abs(frame.origin.y) <= 1
     }
 
     /// Whether any navigation stack under this cover is mid-transition,

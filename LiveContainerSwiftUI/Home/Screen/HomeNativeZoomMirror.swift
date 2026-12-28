@@ -103,6 +103,7 @@ final class HomeNativeZoomMirror {
     /// pan is always no.
     let boundSystemPans = NSHashTable<UIGestureRecognizer>.weakObjects()
     var didLogSettledRecognizers = false
+    var didLogRefusedStalePinch = false
 
     /// The strips' tint off while the system scales the cover (they are
     /// inside it and would scale along as a visible band), back on when
@@ -210,8 +211,16 @@ final class HomeNativeZoomMirror {
     /// next screen already stood) tore that screen's driver
     /// off the window whole -- its edges dead until some later
     /// install happened to remake them.
-    static func tearDownActive(label: String? = nil) {
+    static func tearDownActive(label: String? = nil,
+                               controller: UIViewController? = nil) {
         if let label, active?.diagnosticLabel != label { return }
+        // Same label is not same screen: the old Settings cover's
+        // disappear arrives after the card-reopened Settings has
+        // already installed its own mirror under the same label,
+        // and tearing down by label alone removed the new
+        // screen's driver from the window. Identity decides.
+        if let controller, let active,
+           active.presentedController !== controller { return }
         active?.remove()
     }
     weak var presentedController: UIViewController?
@@ -374,6 +383,17 @@ final class HomeNativeZoomMirror {
         gesture.holdSupported = onEdgeInteractionHeld != nil
         gesture.onBindSystemPans = { [weak self] window in
             guard let self else { return }
+            // Binding is per-presentation state, not per-touch:
+            // the scan walks every recognizer in every window
+            // (built-in) or every ancestor's targets (guest), and
+            // it ran again at every edge touch-down, inside the
+            // swipe's first frames, only to find the pan it had
+            // already bound. Once something stands bound for this
+            // presentation, touch-down does no scan at all; a
+            // presentation change clears the bound set whole
+            // (`resetForNewPresentation`/`remove`), and install,
+            // attempt and settled still bind where they always did.
+            guard self.boundSystemPans.count == 0 else { return }
             if self.strips.isEmpty {
                 self.bindNativeLeftEdgePans(in: window)
             } else {
@@ -436,11 +456,12 @@ final class HomeNativeZoomMirror {
             entranceInProgress = false
         }
         didLogSettledRecognizers = false
+        didLogRefusedStalePinch = false
         didArmTransitionCompletion = false
         didSettledAsyncRetry = false
         attemptDeferredUntilTouchEnds = false
         if let driver {
-            driver.releaseSystemPinchIfNeeded()
+            driver.cancelDwell()
             (driver.view ?? installedWindow)?.removeGestureRecognizer(driver)
             driver.prepareForNewPresentation()
             // The mirror's own settings re-said to the reused
@@ -518,7 +539,23 @@ final class HomeNativeZoomMirror {
         // Only a presented screen's mirror is the one `tearDownActive`
         // may take down; a guest cover's mirror lives and dies with its
         // snapshot controller, strips included.
-        if strips.isEmpty { Self.active = self }
+        if strips.isEmpty {
+            // One built-in driver on the window at a time. A new
+            // presentation installing over the old one left both
+            // mirrors' drivers claiming the same edge touch; the
+            // delegate refuses simultaneous drivers, so one was
+            // failed mid-swipe and its cancel/abandon side effects
+            // landed on the gesture the other was driving. The
+            // topmost screen owns the edge: a mirror whose screen
+            // has another presented over it does not steal it back
+            // on a SwiftUI update.
+            if let previous = Self.active, previous !== self {
+                guard presentedController?.presentedViewController == nil
+                else { return isInstalledFlag }
+                previous.remove()
+            }
+            Self.active = self
+        }
         self.presentedController = presentedController
         if !strips.isEmpty { ensureWindowDriver(in: window) }
         // The driver may have been made just now, after the
@@ -573,6 +610,36 @@ final class HomeNativeZoomMirror {
             return
         }
         guard let source = findPinchDismiss(in: window) else { return }
+        // This presentation's interaction, nobody else's. The scan
+        // reaches past this screen's ancestors into the whole
+        // window and every other window, and a screen reopened
+        // from its card installs before its own dismissal
+        // interaction stands -- so the scan found the previous
+        // presentation's, left mid-dismissal by the pause that
+        // became the cards, and this driver copied its targets.
+        // The next edge swipe then resumed that interaction's
+        // progress instead of starting its own: the picture was
+        // pushed to the corner in a few frames and sat there
+        // saturated, not following the hand. A source on this
+        // screen's own branch (its view, an ancestor container,
+        // a descendant) or on the window itself is this
+        // presentation's; anything else is refused and the
+        // existing retries (settled, transition completion,
+        // touch-down) ask again once this screen's own stands.
+        if let presentedView = presentedController?.viewIfLoaded,
+           let sourceView = source.view,
+           sourceView !== window,
+           !presentedView.isDescendant(of: sourceView),
+           !sourceView.isDescendant(of: presentedView) {
+            if !didLogRefusedStalePinch {
+                didLogRefusedStalePinch = true
+                LCNavLog("[LCNav] pinch scan refused a stale dismissal: source on %@, presented %@ label=%@",
+                         NSStringFromClass(type(of: sourceView)),
+                         NSStringFromClass(type(of: presentedView)),
+                         diagnosticLabel)
+            }
+            return
+        }
         let pairs = SystemZoomDismissal.targets(of: source)
         guard !pairs.isEmpty else { return }
 
@@ -640,6 +707,7 @@ final class HomeNativeZoomMirror {
         presentationHasSettled = false
         entranceInProgress = false
         didLogSettledRecognizers = false
+        didLogRefusedStalePinch = false
         didArmTransitionCompletion = false
         didSettledAsyncRetry = false
         attemptDeferredUntilTouchEnds = false
@@ -649,7 +717,7 @@ final class HomeNativeZoomMirror {
         // next presentation — a Settings cover's, or another guest's. A
         // window change remakes it at the next `install`; the strips are
         // the window's own views and only a teardown takes them.
-        driver?.releaseSystemPinchIfNeeded()
+        driver?.cancelDwell()
         if let driver { (driver.view ?? installedWindow)?.removeGestureRecognizer(driver) }
         driver = nil
         if detachingStrips {

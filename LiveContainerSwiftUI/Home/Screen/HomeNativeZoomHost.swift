@@ -169,6 +169,8 @@ struct HomeNativeZoomHost: UIViewRepresentable {
             coordinator?.install(on: window, presentedController: enclosingViewController())
         }
 
+        weak var backedController: UIViewController?
+
         func enclosingViewController() -> UIViewController? {
             var responder: UIResponder? = next
             while let current = responder {
@@ -179,7 +181,13 @@ struct HomeNativeZoomHost: UIViewRepresentable {
         }
 
         func ensureOpaqueBacking() {
-            guard let controller = enclosingViewController() else { return }
+            // Once per controller: this ran on every SwiftUI
+            // update -- responder-chain walk plus a background
+            // write that invalidates the presented view -- for a
+            // colour that never changes under one presentation.
+            guard let controller = enclosingViewController(),
+                  backedController !== controller else { return }
+            backedController = controller
             controller.view.backgroundColor = .systemBackground
         }
     }
@@ -195,14 +203,27 @@ struct HomeNativeZoomHost: UIViewRepresentable {
             didSet { mirror.onEdgeInteractionHeld = onHold }
         }
         var onInstall: ((UIViewController?, UIWindow) -> Void)?
+        weak var installedWindow: UIWindow?
+        weak var installedController: UIViewController?
 
         func install(on window: UIWindow, presentedController: UIViewController?) {
             guard enabled else { return }
             _ = mirror.install(in: window, presentedController: presentedController)
-            onInstall?(presentedController, window)
+            // The owner's note is per (controller, window), not
+            // per SwiftUI update: it rewrote the cover registry
+            // dictionaries on every update of the presented
+            // screen, gesture frames included.
+            if installedWindow !== window
+                || installedController !== presentedController {
+                installedWindow = window
+                installedController = presentedController
+                onInstall?(presentedController, window)
+            }
         }
 
         func remove() {
+            installedWindow = nil
+            installedController = nil
             mirror.remove()
         }
     }

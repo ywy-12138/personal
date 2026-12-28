@@ -207,7 +207,8 @@ struct HomeDock: View {
             zoomNamespace: zoomNamespace,
             isRecent: isRecent,
             contentScale: contentScale,
-            dockIdentity: isRecent ? item.dockRecentIdentity : item.dockIdentity
+            identity: isRecent ? item.dockRecentIdentity : item.dockIdentity,
+            isDock: true
         )
     }
 

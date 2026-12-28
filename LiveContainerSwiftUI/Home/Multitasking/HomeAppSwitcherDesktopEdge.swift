@@ -205,11 +205,6 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         /// The one edge this hand came in from. A second hand on
         /// the other edge mid-pause is nobody's gesture here.
         weak var activePan: EdgePan?
-        /// The pans recognised alongside this hand — the pages'
-        /// above all — remembered so the cards rising can cancel
-        /// them rather than leave a desktop still turning under
-        /// the blur. Cleared with the hand.
-        var alongside: [UIGestureRecognizer] = []
         var dwellWork: DispatchWorkItem?
         var dwellGeneration = 0
         var dwellAnchor: CGPoint?
@@ -280,6 +275,12 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
         func bindRequirements(in window: UIWindow) {
             lastBindAt = CFAbsoluteTimeGetCurrent()
             func walk(_ view: UIView) {
+                // A hidden subtree arbitrates no touch; walking
+                // it at every edge touch-down (the desktop keeps
+                // whole pages and covers parked hidden) was the
+                // bulk of this scan. Shown again, it is bound by
+                // the next throttled install walk.
+                if view.isHidden || view.alpha == 0 { return }
                 for recognizer in view.gestureRecognizers ?? []
                 where recognizer is UIPanGestureRecognizer
                     && !edgePans.contains(where: { $0 === recognizer })
@@ -300,7 +301,14 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
             edgePans = []
             boundPans.removeAllObjects()
             activePan = nil
-            alongside = []
+            // Whole state, not just the pans: a coordinator
+            // removed mid-peek and reinstalled carried peekUp /
+            // holdArmed into the next life, and peekUp alone
+            // makes `isEligible` true under the cards.
+            holdArmed = false
+            firedThisTouch = false
+            peekUp = false
+            peekHasCards = false
         }
 
         /// The plain desktop, asked at touch-down and again at the
@@ -396,7 +404,6 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 holdArmed = false
                 firedThisTouch = false
                 activePan = nil
-                alongside = []
                 // Let go still armed: now the cards, over a
                 // desktop that never moved. There is no held
                 // picture here to spring from, so the stack
@@ -462,7 +469,6 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
                 holdArmed = false
                 firedThisTouch = false
                 activePan = nil
-                alongside = []
             default:
                 break
             }

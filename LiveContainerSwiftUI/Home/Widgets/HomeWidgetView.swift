@@ -7,11 +7,13 @@ import SwiftUI
 
 /// What a widget shows, at its size, in Customize's style as the icons
 /// take it -- Default in colour, Dark on its dark ground, Clear ghosted
-/// and Tinted in the one tint, those two straight on the wallpaper --
-/// with its corners rounded as iOS rounds widgets, and no glass
-/// background or glass edge around it in any of the four styles: the
-/// rounded clip is the widget's whole outline, so nothing refracts,
-/// crops or swells the content at its edges. A stack's widgets sit one
+/// over clear glass, Tinted in the one tint over tinted glass -- with
+/// its corners rounded as iOS rounds widgets. The glass stands under
+/// Clear and Tinted content only, sized by the content's own frame, so
+/// the tile neither grows nor shrinks for it; Default and Dark have no
+/// glass background and no glass edge, and no style lays glass over
+/// the content, so nothing refracts, crops or swells it at its edges.
+/// A stack's widgets sit one
 /// above the next and swipe up and down, a page at a time, with dots at
 /// the side while they move, as iOS's Smart Stack does.
 struct HomeWidgetView: View {
@@ -46,11 +48,14 @@ struct HomeWidgetView: View {
         }
         .frame(width: laidOut.width, height: laidOut.height)
         // The content is laid out at exactly this size and clipped to
-        // it before any scaling touches it, so nothing in a
-        // widget -- a dial, a line of text -- can draw past the tile
-        // and be cropped by the tile's own clip further out.
+        // it before the style treatment or any scaling touches it, so
+        // nothing in a widget -- a dial, a line of text -- can draw
+        // past the tile and be cropped by the tile's own clip further
+        // out. The treatment's glass is a background of this same
+        // frame, at this same radius, so it takes the tile's size
+        // exactly and adds nothing to it.
         .clipShape(.rect(cornerRadius: cornerRadius / contentScale, style: .continuous))
-        .homeWidgetStyleTreatment()
+        .homeWidgetStyleTreatment(cornerRadius: cornerRadius / contentScale)
         .scaleEffect(contentScale)
         .frame(width: size.width, height: size.height)
         .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))

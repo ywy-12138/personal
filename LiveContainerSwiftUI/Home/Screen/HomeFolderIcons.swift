@@ -36,8 +36,16 @@ struct HomeFolderIcons: View {
                     isLifted: placement.isLifted,
                     isOnScreen: page(of: placement.slot) == currentPage,
                     darkModeIcon: darkModeIcon,
-                    zoomNamespace: zoomNamespace
+                    zoomNamespace: zoomNamespace,
+                    // Namespaced to this folder, apart from the
+                    // same item's page or dock cell: while an icon
+                    // is dragged between a folder and the pages
+                    // both cells stand in the hierarchy at once,
+                    // and under one shared identity which of them
+                    // a menu belonged to was SwiftUI's guess.
+                    identity: "folder:\(id):\(placement.item.id)"
                 )
+                .id("folder:\(id):\(placement.item.id)")
                 .position(position(of: placement.slot))
             }
         }

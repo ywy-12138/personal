@@ -194,9 +194,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         var state: Int
         var scale: CGFloat
         var translation: CGPoint
-        var converted: CGPoint
-        var presentedFrame: CGRect
-        var hostFrame: CGRect
         var reported: CGPoint
         var velocity: CGFloat
         var travel: CGFloat
@@ -204,14 +201,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
         var line: String {
             String(
-                format: "f%d st=%d s=%.3f t=(%.1f,%.1f) tc=(%.1f,%.1f) pf=(%.0f,%.0f,%.0f,%.0f) hf=(%.0f,%.0f,%.0f,%.0f) c=(%.0f,%.0f) v=%.2f travel=%.0f x=%.0f y=%.0f",
+                format: "f%d st=%d s=%.3f t=(%.1f,%.1f) c=(%.0f,%.0f) v=%.2f travel=%.0f x=%.0f y=%.0f",
                 index, state, scale,
                 translation.x, translation.y,
-                converted.x, converted.y,
-                presentedFrame.origin.x, presentedFrame.origin.y,
-                presentedFrame.width, presentedFrame.height,
-                hostFrame.origin.x, hostFrame.origin.y,
-                hostFrame.width, hostFrame.height,
                 reported.x, reported.y, velocity,
                 travel, point.x, point.y)
         }
@@ -285,11 +277,21 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// this touch is live and which answers by
     /// `AppsSectionIndexEdge`'s arbitration only then.
     var isOverSectionIndex: Bool { startOverSectionIndex }
+    /// `appsSectionIndexShowing` as read where this touch landed.
+    /// The live answer walks the navigation tree; arbitration asks
+    /// it again mid-gesture (`canBePrevented`), and a tree walk on
+    /// the gesture's own path is a hitch the finger feels. The
+    /// page cannot change under a claimed touch, so the touch-down
+    /// reading is the whole truth for that touch.
+    var sectionIndexShowingAtClaim: Bool?
     /// The letters are showing, and this is Settings' own driver:
     /// named as well as counted, so a Settings kept alive for the
     /// cards can never lend its wide rim to Sources or an app's
     /// settings if its disappear was never called.
     var appsSectionIndexShowing: Bool {
+        if trackedTouch != nil, let sectionIndexShowingAtClaim {
+            return sectionIndexShowingAtClaim
+        }
         guard !claimsOnlyStrips, diagnosticLabel == "settings" else { return false }
         if AppsSectionIndexEdge.isShowing { return true }
         // The appear/disappear counter is not the only witness,
@@ -445,6 +447,16 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         hasBegun = false
         holdArmed = false
         if state == .began || state == .changed { state = .cancelled }
+        // The targets are already gone, so nothing is dispatched
+        // by standing back at `.possible` -- and standing anywhere
+        // else is how a borrowed driver stayed dead: removed from
+        // the window before UIKit reset it, its state stayed
+        // `.cancelled`/`.ended` into the next presentation, the
+        // began dispatch below (`state == .possible`) never ran,
+        // and no changed ever reached the system interaction.
+        state = .possible
+        hasLocation = false
+        sectionIndexShowingAtClaim = nil
         springBackInFlight = false
         intentReported = false
         holdConsumed = false
@@ -567,6 +579,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// releases that arrived through the reset. Written in
     /// `fireHold`, read only while `holdArmed` stands.
     var armedEdge: LCEdgeSide?
+    /// The last held rect handed to the owner while armed, so
+    /// `updateDwell` only re-reports a picture that moved.
+    var lastArmedRectSent: CGRect?
     /// The ordinary release's closing line, named once because
     /// two readers must never drift apart: the release itself,
     /// and the armed pause asking whether the hand that carried
@@ -764,6 +779,24 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // only now -- tuning read where it lands, geometry its
         // own, the pause's marks the last touch's no longer.
         zoomTuning = HomeZoomAnimationSettings.tuning
+        // A claimed touch is a new gesture at rest, whatever the
+        // last presentation left standing: the held scale and
+        // translation of a pause that became the cards must not
+        // be the geometry this presentation's interaction first
+        // reads, or it starts part-dismissed and races the finger
+        // to the corner instead of following it. Same for a state
+        // UIKit never reset because the driver left the window
+        // first, and for the spring-back's two-touch stand-in.
+        if !springBackInFlight {
+            currentScale = 1
+            currentTranslation = .zero
+            currentVelocity = 0
+            currentTranslationVelocity = .zero
+        }
+        lastArmedRectSent = nil
+        if state != .possible { state = .possible }
+        sectionIndexShowingAtClaim = startOverSectionIndex
+            ? appsSectionIndexShowing : false
         latestPoint = point
         reportedPoint = point
         hasLocation = true
@@ -782,11 +815,16 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // the system's own index view, by its real class — so one
         // device log separates "the driver was never offered the
         // letters' touch" from "offered it, and out-arbitrated".
-        LCNavLog("[LCNav] driver touchesBegan edge=%@ guest=%@ x=%.0f pinchTargets=%@ index=%@ hit=%@",
+        // Off the gesture's path: LCNavLog formats and appends to
+        // a file synchronously, and this line plus the began line
+        // below were two file writes inside the swipe's first
+        // frames -- the hitch at the start of every edge home.
+        let beganLog = String(format: "[LCNav] driver touchesBegan edge=%@ guest=%@ x=%.0f pinchTargets=%@ index=%@ hit=%@",
               startEdge == .left ? "left" : "right", claimsOnlyStrips ? "yes" : "no",
               point.x, pinchTargetsInstalled ? "installed" : "MISSING",
               startOverSectionIndex ? "yes" : "no",
               touch.view.map { NSStringFromClass(type(of: $0)) } ?? "none")
+        DispatchQueue.main.async { LCNavLog("%@", beganLog) }
         trackedTouch = touch
         intentReported = false
         startPoint = point
@@ -1034,10 +1072,11 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // breath, which landed whole in one frame.
                 HomeWallpaperLayer.warmDesktopBlur()
             }
-            LCNavLog("[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f gen=%d",
+            let driveLog = String(format: "[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f gen=%d",
                   edge == .left ? "left" : "right",
                   pinchTargetsInstalled ? "installed" : "MISSING",
                   state.rawValue, currentScale, touchGeneration)
+            DispatchQueue.main.async { LCNavLog("%@", driveLog) }
             // A new swipe invalidates the last one's held
             // geometry at its first frame, in the owner too: the
             // rect noted under a previous pause stood until some
@@ -1090,31 +1129,14 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         } else if state == .began || state == .changed {
             state = .changed
         }
+        // Numbers only, no hierarchy conversions: converting the
+        // presented and host frames walked the view tree on each
+        // of the gesture's first twelve frames, measuring the
+        // hitch into the gesture it was meant to explain.
         if diagFrames.count < 12 {
-            // tc is what bare `translation` hands the system -- the
-            // fitted vector converted through `coordinateView` -- so
-            // one log compares guest against Settings on the input
-            // that used to diverge, not just on our own numbers.
-            // Converted inline: `translation(in:)` would record a
-            // diagnostic getter call of our own making.
-            let converted: CGPoint = {
-                guard let coordinateView, coordinateView !== window else { return currentTranslation }
-                let origin = window.convert(CGPoint.zero, to: coordinateView)
-                let moved = window.convert(currentTranslation, to: coordinateView)
-                return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
-            }()
-            // pf/hf: where the presented view and its hosting
-            // superview really are in the window as this frame is
-            // handed over (the previous frame's result) — the
-            // picture's own geometry beside the inputs, so one log
-            // says outright whether the system is placing it where
-            // the inputs put it or anchoring it somewhere else.
-            let presentedFrame = coordinateView.map { $0.convert($0.bounds, to: window) } ?? .zero
-            let hostFrame = coordinateView?.superview.map { $0.convert($0.bounds, to: window) } ?? .zero
             diagFrames.append(DiagFrame(
                 index: diagFrames.count, state: state.rawValue, scale: currentScale,
-                translation: currentTranslation, converted: converted,
-                presentedFrame: presentedFrame, hostFrame: hostFrame,
+                translation: currentTranslation,
                 reported: reportedPoint, velocity: currentVelocity,
                 travel: travel, point: point))
         }
@@ -1222,7 +1244,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // or a close under a teardown already running.
             hasBegun = false
             clearTracking()
-            releaseSystemPinchIfNeeded()
             return
         }
         if holdArmed {
@@ -1288,7 +1309,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 hasBegun = false
                 diagFlush("hold-release")
                 clearTracking()
-                releaseSystemPinchIfNeeded()
                 return
             }
         }
@@ -1468,7 +1488,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                         hasBegun = false
                         diagFlush("distance-commit")
                         clearTracking()
-                        releaseSystemPinchIfNeeded()
                         return
                     }
                     switcherRefused = true
@@ -1539,7 +1558,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 }
                 diagFlush("cross-page")
                 clearTracking()
-                releaseSystemPinchIfNeeded()
                 return
             }
             // The owner is told below, after the dispatch, with
@@ -1604,7 +1622,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         diagFlush("ended")
         clearTracking()
-        releaseSystemPinchIfNeeded()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -1628,13 +1645,11 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         if commitHoldOnRelease(source: "cancelled") {
             hasBegun = false
             clearTracking()
-            releaseSystemPinchIfNeeded()
             return
         }
         if holdConsumed {
             hasBegun = false
             clearTracking()
-            releaseSystemPinchIfNeeded()
             return
         }
         if hasBegun {
@@ -1668,7 +1683,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         diagFlush("cancelled")
         clearTracking()
-        releaseSystemPinchIfNeeded()
     }
 
     override func reset() {
@@ -1735,11 +1749,13 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // the next touch lands and re-initialises them
         // whole in `touchesBegan`; nothing else reads
         // them between gestures.
+        sectionIndexShowingAtClaim = nil
         if !springBackInFlight {
             currentScale = 1
             currentVelocity = 0
             currentTranslation = .zero
             startEdge = nil
+            hasLocation = false
         }
         // `startEdge` stands with the values above through
         // the spring: it is part of the gesture the system
@@ -1747,7 +1763,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // scale/translation stand was the one asymmetry
         // left in this reset. The next touch re-names it
         // where it lands.
-        releaseSystemPinchIfNeeded()
         // Last, with the driver already whole for whatever the
         // owner does next: the orphan's outcome, exactly once.
         if orphanedBegun {
