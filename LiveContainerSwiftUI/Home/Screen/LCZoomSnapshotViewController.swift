@@ -48,7 +48,7 @@ final class LCEdgeFlashLog: NSObject {
     }
 }
 
-/// A-group diagnostics (maximized pause / distance commit /
+/// A-group diagnostics (maximized pause / velocity commit /
 /// built-in card open): the ONE switch and prefix for this
 /// round. Every `[LC37A]` line in the tree is asked for
 /// through here (the ObjC hold in

@@ -24,7 +24,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// wander and about where the system's own pans begin; a
     /// deliberate edge swipe crosses it in its first frames, and
     /// everything past it -- scale, translation, the hold's
-    /// arming line, the commit lines -- is untouched. The Apps
+    /// arming line, the release line -- is untouched. The Apps
     /// section index keeps its proven 3 (see `touchesMoved`):
     /// its arbitration, not tap wander, is what that rim fights.
     static let beginTravel: CGFloat = 12
@@ -51,7 +51,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// Release progress (a share of the span) and velocity; (0, 0) when
     /// the touch was cancelled rather than let go.
     var onEnded: ((HomeEdgeReleaseOutcome, CGFloat) -> Void)?
-    /// The release crossed the commit line (see the mirror's
+    /// The release decided home (see the mirror's
     /// `onEdgeInteractionCommitted`): fired once, at the decision,
     /// before the drive home or the ended that follows it.
     var onCommitted: (() -> Void)?
@@ -492,10 +492,10 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     var zoomTuning = HomeZoomAnimationSettings.defaults
     var shrinkPerWidth: CGFloat { zoomTuning.shrinkPerWidth }
 
-    /// A pinch velocity as the commit lines were tuned against
+    /// A pinch velocity as the release line is tuned against
     /// it, through the default shrink. The hand that closes is
     /// the same hand whatever the slider says, so slowing the
-    /// shrink must not quietly demand a harder flick; what the
+    /// shrink must not quietly demand a faster hand; what the
     /// system is handed stays the real velocity of the picture
     /// it is actually holding.
     func decisionVelocity(_ velocity: CGFloat) -> CGFloat {
@@ -620,7 +620,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
     /// A pause well into an edge swipe, iOS's own: swipe fast
     /// or let go and the swipe is exactly the accepted one — same
-    /// math, same commit line, same velocities, nothing below
+    /// math, same release line, same velocities, nothing below
     /// touches any of it — but travel in and hold still and the
     /// cards come up instead. The dwell is read off the finger
     /// alone, at the end of `touchesMoved`, after the system has
@@ -676,20 +676,18 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// — let go still armed and the picture springs from where
     /// the hand held it to its card. Two hands take the pause
     /// back first, as iOS's own gesture reads them: pulling
-    /// back inside the disarming line, and carrying on across
-    /// plainly — a flick or a long haul past where the pause
-    /// armed, let go still meaning home (see
-    /// `holdReleaseReading`). Either way the swipe is simply
+    /// back inside the disarming line, and carrying on fast
+    /// past where the pause armed, let go still meaning home
+    /// (see `holdReleaseReading`). Either way the swipe is simply
     /// the accepted one again. (The cards rising at the pause
     /// itself, picture growing and stack spreading under a
     /// finger still down, is what the device refused.)
     var holdArmed = false
     /// This hand armed the pause and then plainly took it
-    /// back (pulled to the rim, or carried on past it meaning
+    /// back (pulled to the rim, or carried on fast meaning
     /// home -- `holdReleaseReading`): the one release the
-    /// distance commit below must not re-read as the cards.
-    /// A hand that never paused, or let go still armed, is
-    /// judged by distance alone. Reset where the touch lands.
+    /// velocity commit below must not re-read as the cards.
+    /// Reset where the touch lands.
     var pauseTakenBackThisTouch = false
     /// The scale the hand last held while armed, kept apart from
     /// `currentScale`: UIKit may move this recognizer's state on
@@ -1160,8 +1158,8 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // Settings/Sources above all): no changed can
             // be dispatched, but the drag rides to its
             // release decision whole -- settling it here
-            // as a spring-back stole deep/flick/pause-haul
-            // homes the hand had already made.
+            // as a spring-back stole homes the hand had
+            // already made.
         }
     }
 
@@ -1472,7 +1470,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // A new swipe invalidates the last one's held
             // geometry at its first frame, in the owner too: the
             // rect noted under a previous pause stood until some
-            // later pause or distance commit overwrote it, and a
+            // later pause or velocity commit overwrote it, and a
             // commit that notes none of its own (a cancelled or
             // reset release) started its card from that stale
             // corner. This swipe notes its own where it arms or
@@ -1511,9 +1509,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // Terminal under began's own callbacks: the
             // owner was told began and the drag rides to
             // its release decision whole -- no changed can
-            // follow a removed state, but the hand's deep,
-            // flick or pause-haul home is still its own to
-            // make at the lift. `.ended` likewise stands.
+            // follow a removed state, but the hand's home
+            // is still its own to make at the lift.
+            // `.ended` likewise stands.
             if state == .possible { state = .began }
             if startOverSectionIndex {
                 // The line that convicts whatever is left: began
@@ -1628,15 +1626,13 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         }
         cancelDwell(reason: "finger lifted")
         // The pause was armed and the hand then carried on
-        // across meaning home, judged whole in
+        // fast meaning home, judged whole in
         // `holdReleaseReading` below: the ordinary release
         // owes that hand its close outright, at whatever
-        // travel the pause's own gate accepted -- which is
-        // inside the deep line now, so the deep/flick reading
-        // alone would spring a judged home back. Distinct
+        // travel the pause's own gate accepted. Distinct
         // from `pauseTakenBackThisTouch`, which a pull back
         // to the rim also sets and which only suppresses the
-        // distance commit to the cards.
+        // velocity commit to the cards.
         var pauseCarriedHome = false
         if holdConsumed {
             // Let go over the cards: cleared, and nothing reported.
@@ -1684,9 +1680,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 } else if reading == .opening {
                     // Pulled back from the pause and let go
                     // travelling back: the ordinary release
-                    // below springs it whole (its opening lane
-                    // reads the same direction), and the
-                    // distance commit must not re-read this
+                    // below springs it whole (its opening
+                    // reading reads the same direction), and
+                    // the velocity commit must not re-read this
                     // hand as the cards on its way through.
                     pauseTakenBackThisTouch = true
                     holdArmed = false
@@ -1807,147 +1803,71 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // picture's own motion by construction, x
                 // parked and y weighted as shown.
                 refreshTranslationVelocity(at: touch.timestamp)
-                // The one line between closing and springing back, and
-                // it is the hand's, not the system's: a swipe that
-                // travelled this far and let go meant to go home, and
-                // one pulled back inside it meant to stay. Twelve
-                // points is past a landing finger's wander and well
-                // inside the smallest deliberate swipe; because it is
-                // read off the travel at release, dragging halfway
-                // across and back to the edge springs back to full
-                // screen exactly as before, guest resuming with it.
-                // About a third of the width, or a real flick: with
-                // the 1.4 shrink that is scale ~0.53 or a closing
-                // velocity the system finishes from. No synthetic
-                // release drive any more -- direct handler calls
-                // after the finger left only delayed the ended by
-                // up to a quarter second while the system watched a
-                // parked recognizer, and fast swipes sprang back.
-                let deep = travel >= width * zoomTuning.deepCloseShare
-                let flick = travel >= zoomTuning.flickTravelPoints
-                    && decisionVelocity(currentVelocity) <= -zoomTuning.flickVelocity
-                // Home and the cards, read the way iOS reads its
-                // own swipe: let go while the hand is plainly
-                // going somewhere and it goes home; stop well in
-                // -- the pause above, or a deep pull let go from
-                // rest -- and the cards rise. Distance alone used
-                // to commit to the switcher here, velocity
-                // ignored on both sides of the deep line, which
-                // left home one narrow door (pause, then haul
-                // far past the pause and past the deep line
-                // besides): on device a fast swipe and a slow
-                // one alike shrank the picture small and landed
-                // in the cards, and home was the hard thing to
-                // reach. Three home lanes now, each a hand
-                // meaning the desktop in a different tempo:
-                // - a flick, the tuning's own travel and speed,
-                //   short of the deep line included: a thrown
-                //   swipe is home, never the cards;
-                // - a deep pull still travelling outward at the
-                //   lift: the carried line sits just under the
-                //   speed the dwell reads as stopped (its
-                //   16-point radius over the hold duration), so
-                //   a steady drag at any tempo either arms the
-                //   pause on its way -- and hauling on from
-                //   there is home by the pause's own gate -- or
-                //   is still plainly moving here. No dead band
-                //   between the two readings for a slow hand
-                //   to fall into;
-                // - a haul past half the width, at whatever
-                //   speed it decelerated to: dragging the
-                //   picture that small and letting go is home,
-                //   and only stopping there long enough to feel
-                //   the pause's tap makes it the cards.
-                // What is left for the cards by distance is the
-                // deep pull let go from near rest, short of the
-                // haul line -- the throw-and-catch, which is a
-                // pause that did not wait for the tap. Short of
-                // deep and no flick springs back, as before. A
-                // cover with no switcher door (an app's
-                // settings, an iPad) keeps its deep/flick close
-                // whole, and a switcher that refuses the cards
-                // falls through to that same close, so a refusal
-                // costs the hand nothing.
+                // The release reads one number: the hand's
+                // speed at the lift. Faster than the tuning's
+                // line goes home, slower raises the cards,
+                // wherever the hand let go -- distance no
+                // longer votes, so no combination of travel
+                // and tempo falls between lanes into a
+                // spring-back nobody meant (the slow drag let
+                // go a fifth in, short of every home lane and
+                // past the cards', was exactly that dead
+                // band, and no slider setting closed it).
+                // Two readings stand before the line, both
+                // the hand taking the swipe back: let go
+                // inside a landing finger's wander (twelve
+                // points, well inside the smallest deliberate
+                // swipe, read off the travel at release so a
+                // drag halfway across and back to the edge
+                // springs back whole), or plainly travelling
+                // back toward the rim at the lift. A pause
+                // carried home has already been judged whole
+                // above and owes its close outright. A cover
+                // with no switcher door (an app's settings,
+                // an iPad) has no cards for a slow hand to
+                // raise, so past the wander it goes home at
+                // any speed; a switcher that refuses the
+                // cards falls through to that same close, so
+                // a refusal costs the hand nothing. A pause
+                // taken back but not plainly opening at the
+                // lift stays a spring-back: the cards were
+                // already declined by that hand.
                 let switcherDoor = holdEnabled
-                // The haul line rides the deep-pull slider whole,
-                // a fifth of the width past it, with no clamp: the
-                // clamp this stood under (0.50...0.62) left the
-                // slider dead below 30% and above 42%, so most of
-                // its travel changed nothing a hand could feel.
-                // At the 30% default the line is the accepted
-                // half-width haul exactly.
-                let homeShare = zoomTuning.deepCloseShare + 0.20
-                let hauledHome = travel >= width * homeShare
-                // The carried line is the dwell's crawl speed,
-                // scaled by the flick-speed slider against its
-                // default: how fast a hand must still be moving
-                // to mean home is the flick slider's question,
-                // and it used to bypass it whole -- a deep pull
-                // moving at a third of a width a second went
-                // home however hard the slider asked a flick to
-                // be. The old 0.18...0.30 clamp also left the
-                // pause slider dead outside about 0.12...0.22s.
-                // At both defaults this is the accepted 0.30
-                // line; only the far corners (shortest pause,
-                // hardest flick together) meet the wide bounds.
-                let dwellCrawl = 16 / (CGFloat(zoomTuning.holdDuration) * width)
-                let carriedLine = min(max(dwellCrawl * 0.9
-                    * zoomTuning.flickVelocity
-                    / HomeZoomAnimationSettings.defaultFlickVelocity,
-                    0.05), 1.20)
-                let carriedHome = deep
-                    && decisionVelocity(currentVelocity) <= -carriedLine
-                // The lanes read direction whole, monotonically.
-                // Between the flick line and the deep line stood
-                // a dead band: a swipe thrown plainly across
-                // (well in, still travelling at a throw's speed)
-                // but short of deep and short of the tuning's
-                // hard flick velocity sprang back, while a
-                // slower hand further in went home -- home was
-                // the hard thing to reach exactly for the
-                // ordinary thrown swipe. A throw is home at any
-                // travel past a plain swipe's.
-                let thrownHome = travel >= width * 0.18
-                    && decisionVelocity(currentVelocity) <= -0.80
-                // And the mirror reading: let go while plainly
-                // travelling back toward the rim is the hand
-                // taking the swipe back, at whatever travel it
-                // had reached -- deep included. Distance alone
-                // read that release as the cards (or a haul
-                // home), so pulling back in and letting go
-                // could not spring the picture back. The line
-                // sits just past the dwell's own stopped
-                // reading, symmetric with `carriedLine`.
                 let openingAtRelease = !pauseCarriedHome
                     && decisionVelocity(currentVelocity) >= 0.35
-                let goesHome = !openingAtRelease && (pauseCarriedHome
-                    || (!switcherDoor && (deep || flick || thrownHome))
-                    || (switcherDoor && (flick || thrownHome || hauledHome || carriedHome)))
+                let fastAtRelease = decisionVelocity(currentVelocity)
+                    <= -zoomTuning.releaseVelocity
                 var switcherRefused = false
-                if switcherDoor, deep, !goesHome, !openingAtRelease, !pauseTakenBackThisTouch {
-                    armedScale = currentScale
-                    armedEdge = edge
-                    armedRect = heldRect()
-                    onHoldArmedMoved?(currentScale, armedRect)
-                    LC37ALog.log("distance commit label=\(diagnosticLabel) travel=\(Int(travel)) line=\(Int(width * zoomTuning.deepCloseShare)) v=\(currentVelocity) scale=\(currentScale); deep from rest, cards")
-                    if commitSwitcherOnRelease(source: "distance") {
-                        hasBegun = false
-                        diagFlush("distance-commit")
-                        clearTracking()
-                        return
+                var goesHome = pauseCarriedHome
+                if !goesHome, travel >= 12, !openingAtRelease {
+                    if fastAtRelease || !switcherDoor {
+                        goesHome = true
+                    } else if !pauseTakenBackThisTouch {
+                        armedScale = currentScale
+                        armedEdge = edge
+                        armedRect = heldRect()
+                        onHoldArmedMoved?(currentScale, armedRect)
+                        LC37ALog.log("velocity commit label=\(diagnosticLabel) travel=\(Int(travel)) v=\(currentVelocity) line=\(zoomTuning.releaseVelocity) scale=\(currentScale); slow at the lift, cards")
+                        if commitSwitcherOnRelease(source: "velocity") {
+                            hasBegun = false
+                            diagFlush("velocity-commit")
+                            clearTracking()
+                            return
+                        }
+                        switcherRefused = true
+                        LC37ALog.log("velocity commit refused label=\(diagnosticLabel); ordinary close runs")
+                        goesHome = true
                     }
-                    switcherRefused = true
-                    LC37ALog.log("distance commit refused label=\(diagnosticLabel); ordinary close runs")
                 }
-                let committed = goesHome || (switcherRefused && !openingAtRelease)
-                if switcherDoor, committed, !pauseCarriedHome {
-                    LC37ALog.log("home lane label=\(diagnosticLabel) travel=\(Int(travel)) v=\(currentVelocity) lane=\(flick && !deep ? "flick" : thrownHome && !deep ? "thrown" : hauledHome ? "haul" : carriedHome ? "carried" : "refused-cards") gen=\(touchGeneration)")
+                let committed = goesHome
+                if committed, !pauseCarriedHome {
+                    LC37ALog.log("release decision label=\(diagnosticLabel) travel=\(Int(travel)) v=\(currentVelocity) line=\(zoomTuning.releaseVelocity) decision=\(switcherRefused ? "home-refused-cards" : fastAtRelease ? "home-fast" : "home-no-switcher-door") gen=\(touchGeneration)")
                 }
-                if openingAtRelease, deep || hauledHome {
+                if openingAtRelease, travel >= 12 {
                     LC37ALog.log("opening release label=\(diagnosticLabel) travel=\(Int(travel)) v=\(currentVelocity); pulled back at the lift, spring-back gen=\(touchGeneration)")
                 }
                 if committed {
-                    outcome = flick && !deep ? .flickClose : .deepClose
+                    outcome = .close
                     // Home for good: the blurred desktop clears
                     // on the dismissal's own clock, so the icon
                     // lands on the sharp desktop. A spring-back

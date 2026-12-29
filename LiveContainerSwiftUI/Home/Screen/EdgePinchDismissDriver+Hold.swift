@@ -56,10 +56,9 @@ extension EdgePinchDismissDriver {
             if travel < zoomTuning.edgeTriggerDistance * 10 / 16 {
                 holdArmed = false
                 // Pulled back to the rim after the haptic: the
-                // pause is taken back, so a later haul across
-                // in this same touch is the hand meaning home,
-                // never re-read as a distance commit to the
-                // cards.
+                // pause is taken back, so a later slow release
+                // in this same touch is never re-read as a
+                // velocity commit to the cards.
                 pauseTakenBackThisTouch = true
                 // The pause claimed neither blur nor bar, so
                 // taking it back switches nothing visible:
@@ -99,7 +98,7 @@ extension EdgePinchDismissDriver {
         // above all hard to pause in, since their edge is the
         // whole 34 points and a finger landing deep in it had
         // that much further to go). The swipe's own mathematics
-        // are untouched: travel, scale, commit line and
+        // are untouched: travel, scale, release line and
         // velocities are exactly the accepted ones; only where a
         // pause may be read moved in. 24 disarms, so a finger
         // resting near the line does not arm and disarm by
@@ -264,66 +263,39 @@ extension EdgePinchDismissDriver {
                  travel, currentScale, touchGeneration)
     }
 
-    /// The pause armed, and then the hand carried on across
-    /// anyway — iOS's own reading, asked once where the finger
-    /// leaves: a swipe that pauses and then flicks or hauls on
-    /// home goes home, into its icon, and only a hand that lets
-    /// go from the pause (from rest, or after a slow small
-    /// adjustment) gets the cards. Before this, an armed
-    /// release was the cards whatever the hand did after the
-    /// haptic, which is what the device refused (2026-12-21).
-    ///
-    /// Measured from `armedTravel`, never the rim, and gated
-    /// whole by a closing line of its own:
-    /// - a flick: at least 16 points past the pause AND the
-    ///   ordinary flick velocity itself (the tuning's),
-    ///   about 520 points a second on a 402 phone). 16 at that
-    ///   speed is a hand already thrown, not a lifting
-    ///   finger's roll -- a roll covers those points over the
-    ///   whole lift, an order slower -- and the velocity is
-    ///   read over the last 60ms with the release point in,
-    ///   so a brisk let-go from rest still cannot read as
-    ///   swiping on.
-    /// - a haul: 40 points past the pause, at any speed — a
-    ///   hand that dragged that much further after feeling
-    ///   the tap and let go meant the desktop, however slowly
-    ///   it got there, while the slow settling inside it
-    ///   stays the cards. It was 16% of the width (about 64
-    ///   points) with the deep line demanded besides, and
-    ///   that pair is what made home hard to reach on
-    ///   device: a crawl arms the pause early, hauls on at
-    ///   its own tempo to a plainly deliberate travel, and
-    ///   was read as the cards for stopping short of either
-    ///   number.
-    /// - and either way the release must stand past 22% of
-    ///   the width (or at flick travel and velocity), read
-    ///   with the ordinary release's own numbers: the same
-    ///   width, the same last-60ms samples with the release
-    ///   point in, the same formula. Inside the deep line on
-    ///   purpose: the pause and the haul after it are the
-    ///   deliberation the deep line exists to measure, so
-    ///   demanding both counted the same intent twice. The
-    ///   samples are copied, not touched, and the release
-    ///   below owes a hand judged home here its close
-    ///   outright (`pauseCarriedHome`) — a pause taken back
-    ///   can only land in its close (icon, or the cross-page
-    ///   shrink where the icon is not on this page), never a
-    ///   spring-back.
-    /// A pause taken deep is the case the relative mark exists
-    /// for: armed at 180 and let go from rest, delta nothing,
-    /// the cards, although every absolute line says deep.
-    /// Judged at the lift alone, on purpose: nothing per frame,
-    /// no timer, no link. A cancelled touch or a reset never
-    /// asks this —
-    /// the system taking the finger is not a hand meaning home,
-    /// and those doors keep the cards exactly as before.
-    /// One line per armed lift, cards or home, so one device
-    /// log convicts a threshold that read a hand wrong.
+    /// The pause armed, and then the hand carried on anyway
+    /// -- asked once where the finger leaves, and read the
+    /// way the ordinary release reads: one number, the
+    /// hand's speed at the lift. Fast past the pause goes
+    /// home into its icon, slow lets go into the cards,
+    /// wherever the pause armed and however far the hand
+    /// travelled after it. Before any reading of this kind,
+    /// an armed release was the cards whatever the hand did
+    /// after the haptic, which is what the device refused
+    /// (2026-12-21); the distance gates that answered it
+    /// (a flick's points, a haul's points, an absolute line
+    /// besides) went with the ordinary release's lanes, so
+    /// the two readings cannot drift apart. The velocity is
+    /// read over the last 60ms with the release point in,
+    /// so a brisk let-go from rest still cannot read as
+    /// swiping on. The samples are copied, not touched, and
+    /// the release below owes a hand judged home here its
+    /// close outright (`pauseCarriedHome`) -- a pause taken
+    /// back can only land in its close (icon, or the
+    /// cross-page shrink where the icon is not on this
+    /// page), never a spring-back. Judged at the lift
+    /// alone, on purpose: nothing per frame, no timer, no
+    /// link. A cancelled touch or a reset never asks this --
+    /// the system taking the finger is not a hand meaning
+    /// home, and those doors keep the cards exactly as
+    /// before. One line per armed lift, cards or home, so
+    /// one device log convicts a threshold that read a hand
+    /// wrong.
     /// How an armed pause's release reads, whole: the cards, a
-    /// hand that carried on home, or a hand that plainly pulled
-    /// back toward the rim and let go travelling that way --
-    /// the pause taken back into a spring-back, never the
-    /// cards. One reading, one place, both directions.
+    /// hand that carried on fast home, or a hand that plainly
+    /// pulled back toward the rim and let go travelling that
+    /// way -- the pause taken back into a spring-back, never
+    /// the cards. One reading, one place, both directions.
     enum HoldReleaseReading {
         case cards, home, opening
     }
@@ -350,40 +322,33 @@ extension EdgePinchDismissDriver {
                 * shrinkPerWidth
         }
         let delta = travel - armedTravel
-        // Every line here rides its slider at the proportion it
-        // stood to that slider's default, so the defaults are the
-        // accepted numbers whole (deep 22% of the width, a 16-point
-        // flick past the pause, a 40-point haul) and no slider is
-        // capped or bypassed: the deep line was clamped at 22%
-        // however far the deep-pull slider went, and the flick and
-        // haul past the pause were fixed points the flick-distance
-        // slider never reached.
-        let closes = travel >= width * zoomTuning.deepCloseShare * 22 / 30
-            || (travel >= zoomTuning.flickTravelPoints
-                && decisionVelocity(velocity) <= -zoomTuning.flickVelocity)
-        let flick = delta >= zoomTuning.flickTravelPoints * 16 / 36
-            && decisionVelocity(velocity) <= -zoomTuning.flickVelocity
-        let haul = delta >= zoomTuning.flickTravelPoints + 4
-        let goesHome = closes && (flick || haul)
+        // The ordinary release's line, whole: fast at the
+        // lift is home, slow is the cards. No distance gate
+        // stands beside it -- a slow haul past the pause is
+        // the cards now, exactly as a slow drag anywhere
+        // else is, and a fast hand needs no points past the
+        // pause to mean home.
+        let goesHome = decisionVelocity(velocity)
+            <= -zoomTuning.releaseVelocity
         // Pulled plainly back from where the pause armed and
-        // let go still travelling that way: the mirror of the
-        // haul, same 40 points, direction the ordinary
-        // release's opening lane reads. A slow settle back
-        // inside it, or a still lift, stays the cards.
+        // let go still travelling that way: the mirror
+        // reading, direction the ordinary release's opening
+        // reads. A slow settle back inside it, or a still
+        // lift, stays the cards.
         let opening = delta <= -40
             && decisionVelocity(velocity) >= 0.35
-        logAsync("[LCNav] %@ hold release edge=%@ armedTravel=%.0f travel=%.0f delta=%.0f v=%.2f closes=%@ decision=%@ gen=%d",
+        logAsync("[LCNav] %@ hold release edge=%@ armedTravel=%.0f travel=%.0f delta=%.0f v=%.2f line=%.2f decision=%@ gen=%d",
                  diagnosticLabel, edge == .left ? "left" : "right",
                  armedTravel, travel, delta, velocity,
-                 closes ? "yes" : "no",
-                 goesHome ? (flick ? "home-flick" : "home-haul")
+                 zoomTuning.releaseVelocity,
+                 goesHome ? "home-fast"
                      : opening ? "opening-springback" : "cards",
                  touchGeneration)
         if goesHome { return .home }
         return opening ? .opening : .cards
     }
 
-    /// Let go still armed: now the cards. The switcher is asked
+    /// Let go still armed and slow: now the cards. The switcher is asked
     /// first, with the picture standing exactly where the hand
     /// last held it (the last moved frame's scale and geometry,
     /// never recomputed from the release point, so the frozen
@@ -403,7 +368,7 @@ extension EdgePinchDismissDriver {
     }
 
     /// The switcher commit itself, shared by the pause's
-    /// release and the distance commit in the ordinary
+    /// release and the velocity commit in the ordinary
     /// release: `armedScale`/`armedEdge` already name where
     /// the hand held the picture, whichever door read them.
     func commitSwitcherOnRelease(source: String) -> Bool {
@@ -416,8 +381,8 @@ extension EdgePinchDismissDriver {
         // below says the same of a state "the system had already
         // moved on (failed, reset under the finger)" — so the
         // armed commit refused itself, fell through to the
-        // ordinary release, and a paused hand (well inside the
-        // commit line, no velocity) is exactly a spring-back.
+        // ordinary release, and a paused hand (no velocity)
+        // is exactly a spring-back.
         // Eligibility was decided where the touch landed and
         // again when the pause armed; nothing at release may
         // re-ask it. The state is logged, so one device log proves

@@ -92,12 +92,8 @@ private struct ZoomAnimationSliders: View {
     private var zoomMargin = Double(HomeZoomAnimationSettings.defaultMarginPoints)
     @AppStorage(HomeZoomAnimationSettings.allowOffscreenKey)
     private var zoomAllowOffscreen = false
-    @AppStorage(HomeZoomAnimationSettings.deepCloseKey)
-    private var zoomDeepClose = Double(HomeZoomAnimationSettings.defaultDeepCloseShare)
-    @AppStorage(HomeZoomAnimationSettings.flickTravelKey)
-    private var zoomFlickTravel = Double(HomeZoomAnimationSettings.defaultFlickTravelPoints)
-    @AppStorage(HomeZoomAnimationSettings.flickVelocityKey)
-    private var zoomFlickVelocity = Double(HomeZoomAnimationSettings.defaultFlickVelocity)
+    @AppStorage(HomeZoomAnimationSettings.releaseVelocityKey)
+    private var zoomReleaseVelocity = Double(HomeZoomAnimationSettings.defaultReleaseVelocity)
     @AppStorage(HomeZoomAnimationSettings.holdDurationKey)
     private var zoomHoldDuration = Double(HomeZoomAnimationSettings.defaultHoldDuration)
     @AppStorage(HomeZoomAnimationSettings.followRatioKey)
@@ -130,21 +126,11 @@ private struct ZoomAnimationSliders: View {
                        reading: "\(Int(zoomMargin.rounded()))pt")
             Toggle("nc.settings.appearance.zoomAllowOffscreen".loc,
                    isOn: $zoomAllowOffscreen)
-            zoomSlider("nc.settings.appearance.zoomDeepClose".loc,
-                       value: $zoomDeepClose,
-                       in: 0.15...0.60,
+            zoomSlider("nc.settings.appearance.zoomReleaseVelocity".loc,
+                       value: $zoomReleaseVelocity,
+                       in: 0.10...1.50,
                        step: 0.01,
-                       reading: "\(Int((zoomDeepClose * 100).rounded()))%")
-            zoomSlider("nc.settings.appearance.zoomFlickTravel".loc,
-                       value: $zoomFlickTravel,
-                       in: 12...80,
-                       step: 2,
-                       reading: "\(Int(zoomFlickTravel.rounded()))pt")
-            zoomSlider("nc.settings.appearance.zoomFlickVelocity".loc,
-                       value: $zoomFlickVelocity,
-                       in: 0.50...2.50,
-                       step: 0.01,
-                       reading: String(format: "%.2f×/s", zoomFlickVelocity))
+                       reading: String(format: "%.2f×/s", zoomReleaseVelocity))
             zoomSlider("nc.settings.appearance.zoomHoldDuration".loc,
                        value: $zoomHoldDuration,
                        in: 0.05...0.50,

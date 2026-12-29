@@ -13,21 +13,19 @@ import UIKit
 /// in the hand again -- and the owner's unconditional
 /// fallback then closed it into the icon a beat later, the
 /// rebound-then-shrink reported on device (2026-12-20). Now
-/// a rebound is terminal wherever the hand had not travelled
-/// deep: only `deepClose` may be forced home over a system
-/// that bounced it, and `springBack` is handed to the system
-/// as a cancellation at rest, so its own threshold can never
-/// finish a swipe the driver had already kept.
+/// the driver's word stands whole: `close` is home, asked of
+/// the system with a closing velocity it finishes from, and
+/// `springBack` is handed to the system as a cancellation at
+/// rest, so its own threshold can never finish a swipe the
+/// driver had already kept. The cards never reach here: a
+/// slow release commits them in the driver itself.
 enum HomeEdgeReleaseOutcome {
-    /// Inside the commit line: the app stays, for good.
+    /// The hand took the swipe back, or never plainly made
+    /// one: the app stays, for good.
     case springBack
-    /// Committed on velocity alone, well inside the deep
-    /// line: the system is asked to finish it, and if the
-    /// system springs it back instead, that rebound stands.
-    case flickClose
-    /// Travelled deep: home, even over a system that bounced
-    /// it or never took the gesture at all.
-    case deepClose
+    /// Fast at the lift, or no cards to raise: home into
+    /// the icon.
+    case close
 }
 
 /// Going home to a page the icon is not on — opened from the

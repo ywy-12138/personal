@@ -30419,56 +30419,20 @@
         }
       }
     },
-    "nc.settings.appearance.zoomDeepClose": {
-      "comment": "Settings > Appearance: slider for how far an edge swipe must travel, as a share of the screen width, for letting go to close.",
+    "nc.settings.appearance.zoomReleaseVelocity": {
+      "comment": "Settings > Appearance: slider for how fast an edge swipe must be moving at the lift, in screen-widths a second, for letting go to go home; slower raises multitasking.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deep Pull to Close"
+            "value": "Release Speed to Go Home"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "深拉关闭阈值"
-          }
-        }
-      }
-    },
-    "nc.settings.appearance.zoomFlickTravel": {
-      "comment": "Settings > Appearance: slider for how far a fast edge swipe must travel for letting go to close.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Flick Distance"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "甩动关闭距离"
-          }
-        }
-      }
-    },
-    "nc.settings.appearance.zoomFlickVelocity": {
-      "comment": "Settings > Appearance: slider for how fast an edge swipe must be moving, in screen-widths a second, for letting go to close.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Flick Speed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "甩动关闭速度"
+            "value": "松手回桌面速度"
           }
         }
       }
