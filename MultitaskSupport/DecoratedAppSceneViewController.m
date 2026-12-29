@@ -806,6 +806,52 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// at. Small and
 /// snapped windows keep their own layout answers: their
 /// size is not the host's to turn.
+/// A narrowing turn this window will not animate itself --
+/// the guard below refused it (a frame transition standing,
+/// a transform on the window, no coordinator) -- still owes
+/// the guest its size discipline: refusing the animation
+/// never licensed the diff answer and the plain syncs to
+/// hand the portrait size over mid-turn, which is the
+/// shrink to the left with the portrait interface already
+/// showing. The gate stands exactly as an accepted turn's
+/// does, direction recorded, and the same generation
+/// settle releases it: the coordinator's completion where
+/// one stands, the watchdog a breath past the turn either
+/// way, so no refusal can leave the writers down for good.
+- (void)lc_armRotationGateForRefusedNarrowingWithCoordinator:
+    (id<UIViewControllerTransitionCoordinator>)coordinator
+                                                      reason:(NSString *)reason {
+    self.appSceneVC.lcRotationTransitionInFlight = YES;
+    self.appSceneVC.lcRotationNarrowing = YES;
+    self.appSceneVC.lcRotationDirectionRecorded = YES;
+    NSUInteger generation = ++self.lcRotationTransitionGeneration;
+    LCNavLogF(@"[LCNav] frame-sync rotation gate armed on guard refusal reason=%@ frame=%@ bundleId=%@",
+              reason, NSStringFromCGRect(self.view.frame),
+              self.appSceneVC.bundleId);
+    __weak typeof(self) weakSelf = self;
+    if (coordinator) {
+        [coordinator animateAlongsideTransition:nil
+                                     completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+            typeof(self) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [strongSelf lc_settleRotationGeneration:generation
+                                          cancelled:context.isCancelled
+                                             source:@"coordinator-refused"];
+        }];
+    }
+    NSTimeInterval settleDelay =
+        (coordinator ? coordinator.transitionDuration : 0.4) + 0.4;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(settleDelay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf lc_settleRotationGeneration:generation
+                                      cancelled:NO
+                                         source:@"watchdog-refused"];
+    });
+}
+
 - (void)viewWillTransitionToSize:(CGSize)size
        withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
@@ -825,11 +871,35 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
               CGAffineTransformIsIdentity(self.view.transform) ? @"YES" : @"NO",
               coordinator ? @"YES" : @"NO",
               self.appSceneVC.bundleId);
+    // The narrowing half, named off the standing frame and
+    // the size argument before any guard speaks: a refusal
+    // below still arms the gate for it (see
+    // lc_armRotationGateForRefusedNarrowingWithCoordinator:).
+    BOOL narrowingArrival = self.isMaximized
+        && self.view.frame.size.width > self.view.frame.size.height
+        && !CGSizeEqualToSize(size, CGSizeZero)
+        && size.width <= size.height;
     if (!coordinator || !self.isMaximized || self.isWindowFrameTransitioning
         || self.isMinimizing || self.isStashed || self.view.hidden
-        || !CGAffineTransformIsIdentity(self.view.transform)) return;
+        || !CGAffineTransformIsIdentity(self.view.transform)) {
+        if (narrowingArrival) {
+            [self lc_armRotationGateForRefusedNarrowingWithCoordinator:coordinator
+                                                                 reason:!coordinator ? @"no-coordinator"
+                : self.isWindowFrameTransitioning ? @"frame-transitioning"
+                : self.isMinimizing ? @"minimizing"
+                : self.isStashed ? @"stashed"
+                : self.view.hidden ? @"hidden" : @"transform"];
+        }
+        return;
+    }
     CGRect hostBounds = self.view.superview.bounds;
-    if (CGRectIsEmpty(hostBounds)) return;
+    if (CGRectIsEmpty(hostBounds)) {
+        if (narrowingArrival) {
+            [self lc_armRotationGateForRefusedNarrowingWithCoordinator:coordinator
+                                                                 reason:@"empty-host"];
+        }
+        return;
+    }
     UIInterfaceOrientation hostOrientation =
         self.view.window.windowScene.interfaceOrientation;
     // The turned class, named deterministically. The
@@ -897,6 +967,13 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // writers down for the turn, so the worst case is the
     // completion's settle, never the mid-turn snap.
     self.appSceneVC.lcRotationTransitionInFlight = YES;
+    // The direction recorded with the gate, from the
+    // target's class against the standing frame: the diff
+    // gates read it from this breath, before the alongside
+    // write turns the bounds they used to infer it from.
+    self.appSceneVC.lcRotationNarrowing = !targetLandscape
+        && self.view.frame.size.width > self.view.frame.size.height;
+    self.appSceneVC.lcRotationDirectionRecorded = YES;
     NSUInteger generation = ++self.lcRotationTransitionGeneration;
     __weak typeof(self) weakSelf = self;
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
@@ -928,6 +1005,12 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // presentation is still turning. Writing it here,
         // to the same rect the constraints land on, puts
         // its presentation on the rotation's curve too.
+        // This frame is the container's, not the guest's:
+        // the guest's size is the content view's frame
+        // below, which narrowing withholds whole until the
+        // completion, and the diff doors stand down on the
+        // recorded direction from the turn's arrival, so
+        // this write hands the guest nothing early.
         strongSelf.appSceneVC.view.frame =
             CGRectMake(0, 0, frame.size.width, frame.size.height);
         // The content view, by direction (see the method
@@ -972,10 +1055,12 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                     CGRectMake(0, 0, frame.size.width, frame.size.height);
             }
         }
-        LCNavLogF(@"[LCNav] frame-sync rotation alongside frame=%@ host=%@ content=%@ bundleId=%@",
+        LCNavLogF(@"[LCNav] frame-sync rotation alongside frame=%@ host=%@ content=%@ contentBounds=%@ narrowing=%@ bundleId=%@",
                   NSStringFromCGRect(frame),
                   NSStringFromCGRect(turnedHostBounds),
                   NSStringFromCGRect(strongSelf.appSceneVC.contentView.frame),
+                  NSStringFromCGRect(strongSelf.appSceneVC.contentView.bounds),
+                  strongSelf.appSceneVC.lcRotationNarrowing ? @"YES" : @"NO",
                   strongSelf.appSceneVC.bundleId);
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         typeof(self) strongSelf = weakSelf;
@@ -1021,6 +1106,8 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (generation != self.lcRotationTransitionGeneration
         || !self.appSceneVC.lcRotationTransitionInFlight) return;
     self.appSceneVC.lcRotationTransitionInFlight = NO;
+    self.appSceneVC.lcRotationNarrowing = NO;
+    self.appSceneVC.lcRotationDirectionRecorded = NO;
     // The narrowing squeeze off before the sync writes
     // the landed frame, in this same turn, so no frame
     // is ever rendered squeezed at the landed size or

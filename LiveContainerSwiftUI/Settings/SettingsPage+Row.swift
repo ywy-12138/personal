@@ -31,6 +31,30 @@ extension SettingsPage {
             "lc.tabView.tweaks".loc
         case .sourceManagement:
             "lc.settings.sourceManagement".loc
+        // The third level and deeper: no list row of their own,
+        // named for search and wherever a title is asked whole.
+        case .about:
+            "nc.settings.about".loc
+        case .licenses, .license:
+            "nc.settings.general".loc
+        case .storageManagement:
+            "nc.settings.storage".loc
+        case .dataManagement:
+            "lc.settings.dataManagement".loc
+        case .reset:
+            "lc.common.reset".loc
+        case .keepAlive, .keepAliveLog, .multiLC, .entitlements:
+            "nc.settings.advanced".loc
+        case .jit:
+            "nc.settings.advanced.jit".loc
+        case .jitLessDiagnose:
+            "nc.settings.advanced".loc
+        case .developer:
+            "nc.settings.developer".loc
+        case .tweakFolder:
+            "lc.tabView.tweaks".loc
+        case .addOnSettings:
+            "nc.addOns.title".loc
         }
     }
 
@@ -82,6 +106,13 @@ extension SettingsPage {
             ("cube.box.fill", .orange, nil)
         case .sourceManagement:
             ("sparkles", .blue, SettingsIcon.bundledSourcesIcon)
+        case .about, .licenses, .license, .storageManagement,
+             .dataManagement, .reset, .keepAlive, .keepAliveLog,
+             .multiLC, .jit, .jitLessDiagnose, .entitlements,
+             .developer, .tweakFolder, .addOnSettings:
+            // No list row of their own; the row that opens them
+            // carries its own icon where it stands.
+            nil
         }
     }
 }

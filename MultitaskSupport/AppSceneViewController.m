@@ -474,12 +474,20 @@
 }
 
 - (BOOL)lc_rotationNarrowingInFlight {
-    // Read off the standing bounds' own class, not a width
-    // comparison against the content: after the alongside
-    // write the two widths stand equal in either direction,
-    // and a widening diff arriving then must still answer.
-    return self.lcRotationTransitionInFlight
-        && self.view.bounds.size.width <= self.view.bounds.size.height;
+    // The recorded direction first: it stands from the
+    // turn's arrival, before the alongside write turns the
+    // bounds, which is exactly the breath a diff could
+    // otherwise slip the narrow size through. The bounds'
+    // class stands beside it for a turn nobody recorded
+    // (a successor superseding the recorded one mid-flight
+    // re-records its own, so the two agree where both
+    // speak). Never a width comparison against the
+    // content: after the alongside write the two widths
+    // stand equal in either direction, and a widening diff
+    // arriving then must still answer.
+    if (!self.lcRotationTransitionInFlight) return NO;
+    if (self.lcRotationDirectionRecorded) return self.lcRotationNarrowing;
+    return self.view.bounds.size.width <= self.view.bounds.size.height;
 }
 
 - (void)viewWillLayoutSubviews {

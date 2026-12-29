@@ -595,6 +595,18 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// with the lock off is the user's, and stays.
 @property(nonatomic) BOOL lc_forcedHostLandscape;
 @property(nonatomic) NSTimeInterval lc_lastOrientationRequestTime;
+/// When this window last asked the host back to portrait
+/// out of a forced landscape. A player's exit burst can
+/// re-ask landscape within the same breath (its own
+/// fullscreen teardown racing its relayout), and honouring
+/// that bounce turns the host straight back under a guest
+/// that just left fullscreen. Landscape asks inside the
+/// cooldown after an exit are refused whole; the standing
+/// ask stays recorded, and the diff retry re-asks once the
+/// cooldown has passed if the guest still means it. The
+/// reapply door (a reopen, a refused turn's settle) is not
+/// a bounce and is never refused by it.
+@property(nonatomic) NSTimeInterval lc_lastLandscapeExitTime;
 /// Which host geometry request stands, so the refusal of a
 /// request a newer one superseded cannot rewrite
 /// lc_forcedHostLandscape under it: a stale landscape

@@ -67,12 +67,28 @@ API_AVAILABLE(ios(16.0))
 /// mirrored copy on the window stood beside this one and
 /// every door had to write both to keep them agreeing.
 @property(nonatomic) BOOL lcRotationTransitionInFlight;
-/// The narrowing half of a turn in flight: the standing
-/// bounds already name portrait while the screen still
-/// stands landscape, so no door may hand the guest the
-/// narrow size until the settle. The one predicate the
-/// settings-diff answer and the settings update both ask;
-/// the widening half answers whole and never asks it.
+/// The direction of the turn in flight, recorded where the
+/// turn arrives rather than inferred from the standing
+/// bounds: between the turn arriving and the alongside
+/// write the bounds still stand landscape, and a diff
+/// landing in that breath read "not narrowing" off them
+/// and handed the guest the portrait size while the screen
+/// still stood landscape -- the shrink to the left with
+/// the portrait interface already showing. Set with the
+/// flag above, cleared at the same settle.
+@property(nonatomic) BOOL lcRotationNarrowing;
+/// Whether the direction above was recorded for the turn
+/// in flight. Without it a widening turn's first breath
+/// (bounds still portrait, narrowing honestly NO) is
+/// indistinguishable from no recording at all, and the
+/// bounds fallback would gate the widening diffs that
+/// must answer whole.
+@property(nonatomic) BOOL lcRotationDirectionRecorded;
+/// The narrowing half of a turn in flight: no door may
+/// hand the guest the narrow size until the settle. The
+/// one predicate the settings-diff answer and the
+/// settings update both ask; the widening half answers
+/// whole and never asks it.
 - (BOOL)lc_rotationNarrowingInFlight;
 /// The orientation the guest last asked for itself (its
 /// published ask, relayed by the decorated window), or

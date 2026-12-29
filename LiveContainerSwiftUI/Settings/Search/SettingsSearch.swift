@@ -137,6 +137,13 @@ enum SettingsSearch {
             ]
         case .app:
             []
+        case .about, .licenses, .license, .storageManagement,
+             .dataManagement, .reset, .keepAlive, .keepAliveLog,
+             .multiLC, .jit, .jitLessDiagnose, .entitlements,
+             .developer, .tweakFolder, .addOnSettings:
+            // Deeper pages are found through their parent page's
+            // entries above, not indexed whole.
+            []
         }
     }
 }
