@@ -686,21 +686,6 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.hasGuestOrientationNotifyToken = NO;
         notify_cancel(self.guestOrientationNotifyToken);
     }
-    // A window that goes away without its cleanup landing (the guest
-    // exited under a dismissal) must not leave its desktop icon hidden
-    // for the rest of the session. By the icon's desktop item id, the
-    // name the cover hid it under (lc_clearZoomHiddenIconIfOwn's door,
-    // taken here before the dispatch so a newer presentation's source
-    // cannot be read in its place); the state's identity guard makes
-    // this a no-op where another presentation already claimed the
-    // hidden place.
-    NSString *sourceID = [[LCZoomCoverState shared]
-        sourceIDForBundleId:self.appSceneVC.bundleId];
-    if (sourceID.length) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [[LCZoomHiddenIconState shared] clearItemID:sourceID];
-        });
-    }
 }
 
 /// A maximized window fills its host -- the stage, or the zoom

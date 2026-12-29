@@ -13,11 +13,6 @@ struct HomeSettingsIcon: View {
     let showsLabel: Bool
     /// Marks the icon as the place Settings zooms out of.
     let zoomSource: HomeZoomSource
-    /// The picture hidden while a card-raised Settings stands
-    /// in for this icon (`LCZoomHiddenIconState`); the name
-    /// stays. No fade: the screen shrinking into this place
-    /// is the motion, and the picture returns as it lands.
-    var hidesArtwork = false
 
     var body: some View {
         VStack(spacing: HomeDesign.labelSpacing) {
@@ -30,8 +25,6 @@ struct HomeSettingsIcon: View {
                 .clipShape(.rect(cornerRadius: metrics.iconCornerRadius))
                 .modifier(HomeIconPointerLift(cornerRadius: metrics.iconCornerRadius))
                 .modifier(zoomSource)
-                .opacity(hidesArtwork ? 0 : 1)
-                .animation(nil, value: hidesArtwork)
             if showsLabel {
                 HomeIconLabel(title: "lc.tabView.settings".loc)
             }

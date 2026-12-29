@@ -294,8 +294,8 @@ enum HomeCardScreenPresenter {
         // registering would wait on a `viewDidDisappear`
         // an ancestor teardown may never deliver -- the
         // icon tap stuck behind a hosting nobody stands.
-        // Consume in this breath instead: ownership and
-        // the icon clear observably, the stand-in leaves
+        // Consume in this breath instead: ownership clears
+        // observably, the stand-in leaves
         // after the render, and the state the caller is
         // about to name presents through the cover. A
         // dismissal report landing later is stale by
@@ -306,7 +306,6 @@ enum HomeCardScreenPresenter {
             pendingReopenHosting = nil
             presentedScreenID = nil
             self.presented = nil
-            LCZoomHiddenIconState.shared.clear(itemID: id)
             removeZoomStandInAfterNextRender(presented)
             LCCardLog.log("pending reopen consumed at register id=\(id) generation=\(generation): hosting already off window")
             return
@@ -385,7 +384,6 @@ enum HomeCardScreenPresenter {
             if let hosting, presented === hosting {
                 presentedScreenID = nil
                 presented = nil
-                LCZoomHiddenIconState.shared.clear(itemID: id)
                 removeZoomStandInAfterNextRender(hosting)
             }
         }
@@ -520,9 +518,6 @@ enum HomeCardScreenPresenter {
             // dismissal would keep a state nothing stands for.
             presented.presentationGeneration =
                 HomeBuiltInCardSession.currentGeneration(id: screen.id)
-            // Standing already, its icon is this screen's to
-            // keep hidden however it was raised.
-            LCZoomHiddenIconState.shared.hide(itemID: screen.id)
             // Standing on the glass is the open; the state
             // must say so too, or the cover modifier's next
             // change reads a screen nobody owns and dismisses
@@ -656,7 +651,6 @@ enum HomeCardScreenPresenter {
             // dismissal reports as the current one's.
             presented.presentationGeneration =
                 HomeBuiltInCardSession.currentGeneration(id: screen.id)
-            LCZoomHiddenIconState.shared.hide(itemID: screen.id)
             LC35CDebugLog.log("presentNow id=\(screen.id): already standing, answering waiter")
             HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id, source: "presentNow already standing")
             return
@@ -776,16 +770,12 @@ enum HomeCardScreenPresenter {
             // presenting hierarchy only to be this zoom's
             // source and landing, and left behind it would
             // sit over the desktop (or a sheet) for the next
-            // presentation to trip over. Where this hosting
-            // still owns the icon, the icon is cleared first
-            // below and the stand-in goes after the next
-            // render -- removed in this breath, the landing
-            // slot stood empty for the publish-and-render
-            // the clear still owed, the断层 itself.
-            // The icon is given back below, past the identity
-            // guard: a stale hosting of this same screen
-            // finishing after a newer one stands must not
-            // stand the icon back up under that screen.
+            // presentation to trip over. The real icon was
+            // never hidden by hand -- the stand-in carries
+            // its artwork on its exact frame, so the tile
+            // the zoom lands on and the icon under it are
+            // one picture, and the stand-in going after the
+            // next render changes nothing on the glass.
             // Identity, not the id alone: a previous hosting
             // of this same screen finishing its dismissal
             // after a newer one stands must not clear the
@@ -793,9 +783,7 @@ enum HomeCardScreenPresenter {
             // the screen now on the glass -- that stale
             // report was a whole road back to the desktop.
             guard presented === hosting else {
-                // Stale: its stand-in goes now whole -- the
-                // icon is the newer hosting's to keep hidden,
-                // and no clear here may stand it back up.
+                // Stale: its stand-in goes now whole.
                 hosting.zoomStandIn?.removeFromSuperview()
                 hosting.zoomStandIn = nil
                 // A reopen registered over THIS hosting is
@@ -820,13 +808,6 @@ enum HomeCardScreenPresenter {
             // breath, whatever the generation says below.
             presentedScreenID = nil
             presented = nil
-            // The dismissal has landed -- edge shrink home,
-            // teardown under the cards, state close alike --
-            // so the desktop icon this screen stood in for
-            // stands back up where the picture reached. A
-            // newer ask for this same screen re-hides it at
-            // its own presentation, in its own breath.
-            LCZoomHiddenIconState.shared.clear(itemID: screen.id)
             removeZoomStandInAfterNextRender(hosting)
             LCNavLog("[LCNav] built-in card screen dismissed id=%@", screen.id)
             // The generation this hosting was born under,
@@ -922,14 +903,6 @@ enum HomeCardScreenPresenter {
         presented = hosting
         presentedScreenID = screen.id
         model.presentFromCard(screen, item: item)
-        // The real desktop icon hidden from this breath: the
-        // zoom below is sourced on a stand-in carrying the
-        // icon's artwork, so the system hides that and
-        // nothing else, and the real icon must not sit on
-        // the desktop through the entrance beside it. Given
-        // back by this hosting's dismissal report, or by
-        // `fail` where the presentation never lands.
-        LCZoomHiddenIconState.shared.hide(itemID: screen.id)
         let top = presentingController(from: root)
         installZoomStandIn(hosting: hosting, screen: screen,
                            model: model, over: top)
@@ -963,10 +936,7 @@ enum HomeCardScreenPresenter {
     /// icon-sized where it cannot (another page: the
     /// cross-page close answers that landing itself, and the
     /// pause into the cards never reads this frame). What it
-    /// buys is the transition itself, and the real icon's
-    /// hiding is this presenter's own (`LCZoomHiddenIconState`,
-    /// hid at the presentation, given back at its dismissal):
-    /// UIKit installs its
+    /// buys is the transition itself: UIKit installs its
     /// pinch/edge dismissal interaction only on a zoom
     /// presentation, and that interaction is the one the
     /// edge driver feeds -- a plain full-screen present, as
@@ -987,15 +957,14 @@ enum HomeCardScreenPresenter {
     /// longer in a hierarchy answers nil, and UIKit falls
     /// back to its default dismissal rather than zooming to
     /// a view that is not there.
-    /// The stand-in out after one render commit, never in
-    /// the breath that cleared the real icon and never a
-    /// second turn later: the clear publishes, SwiftUI's
-    /// update commits in the next main-queue turn, and
-    /// the artwork tile leaves in that same turn -- one
-    /// handoff frame, the slot never empty and never a
-    /// double tile standing two turns (the desktop flash
-    /// repeated opens showed). Captured by identity: a
-    /// newer presentation's stand-in is another view and
+    /// The stand-in out after one render commit: its
+    /// artwork tile stands exactly on the real icon, which
+    /// was never hidden by hand, so the tile leaving after
+    /// the dismissal's own render is invisible either way
+    /// -- kept a turn late so no frame can catch the slot
+    /// between the zoom's landing and the desktop's next
+    /// commit. Captured by identity: a newer
+    /// presentation's stand-in is another view and
     /// untouched.
     private static func removeZoomStandInAfterNextRender(
         _ hosting: HomeCardScreenHostingController
@@ -1024,13 +993,11 @@ enum HomeCardScreenPresenter {
         }
         // The stand-in IS the zoom source, so where the
         // desktop can swear to the icon's frame it carries
-        // that icon's artwork: the dismissal lands on a
-        // picture of the icon, and the real SwiftUI icon's
-        // return (a publish and a render after
-        // `viewDidDisappear`) hands over to an identical
-        // tile instead of popping into an empty slot --
-        // the断层 a transparent stand-in left on every
-        // card-reopened Settings/Sources close. Where no
+        // that icon's artwork, on the real icon's exact
+        // frame: the real icon is never hidden by hand, so
+        // the tile the dismissal lands on and the icon
+        // under it are one picture, and no frame shows an
+        // empty slot or a double tile. Where no
         // frame can be sworn to (another page, a folder),
         // it stays transparent at the centre fallback:
         // no icon may float mid-screen, and the
@@ -1149,10 +1116,6 @@ enum HomeCardScreenPresenter {
                 presentedScreenID = nil
                 presented = nil
             }
-            // No screen stands in for the icon any more:
-            // cleared first, stand-in out after the next
-            // render, as at a dismissal that landed.
-            LCZoomHiddenIconState.shared.clear(itemID: screen.id)
             if let hosting { removeZoomStandInAfterNextRender(hosting) }
         } else {
             return

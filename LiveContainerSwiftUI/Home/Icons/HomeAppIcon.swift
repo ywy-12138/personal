@@ -25,12 +25,6 @@ struct HomeAppIcon: View {
     /// app is being updated ("Updating..."), as iOS renames an icon
     /// for the work being done to it. Nil the rest of the time.
     var labelOverride: String? = nil
-    /// The picture hidden while this app's cover stands in
-    /// for the icon (`LCZoomHiddenIconState`); the name
-    /// stays. No fade: the cover shrinking into this place
-    /// is the motion, and the picture returns as it lands.
-    var hidesArtwork = false
-
     /// The dots before names (new, updated, open in a small
     /// window). Read in the body, so this icon redraws when a
     /// dot changes and at no other time.
@@ -62,12 +56,6 @@ struct HomeAppIcon: View {
                 }
                 .modifier(HomeIconPointerLift(cornerRadius: metrics.iconCornerRadius))
                 .modifier(zoomSource)
-                // Hidden by hand where the presentation cannot
-                // hide it itself -- a card-raised cover arrives
-                // unanimated -- and in agreement with the
-                // system's own hiding where it can.
-                .opacity(hidesArtwork ? 0 : 1)
-                .animation(nil, value: hidesArtwork)
                 .accessibilityHidden(true)
 
             if showsLabel {

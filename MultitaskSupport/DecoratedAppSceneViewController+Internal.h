@@ -670,7 +670,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_restoreSiblingsAfterZoom;
 - (void)lc_applyLeftEdgeStripVisibility;
 - (void)lc_finishZoomPresentation:(LCZoomSnapshotViewController *)vc;
-- (void)lc_clearZoomHiddenIconIfOwn;
 - (NSUInteger)lc_beginSceneForegroundHold;
 - (void)lc_scheduleSceneForegroundHoldReleaseAfter:(NSTimeInterval)delay;
 - (void)lc_scheduleSceneForegroundHoldReleaseGeneration:(NSUInteger)generation after:(NSTimeInterval)delay;
