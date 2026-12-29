@@ -2628,6 +2628,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             return
         }
         guard let uuid = card.app?.appUUID else { return }
+        // The launch-form setting decides before the growth
+        // does: a background window re-formed small by a newer
+        // setting must not grow its card to the glass, and one
+        // re-formed maximized must. The bring funnel asks
+        // again and finds the same decision standing.
+        card.decorated?.lc_applyLaunchFormSettingForReopen(from: "card")
         // A full-screen window grows from its card the same way:
         // the one way back on stage still runs whole — dead
         // check, return to stage, cover, strips — only its cover

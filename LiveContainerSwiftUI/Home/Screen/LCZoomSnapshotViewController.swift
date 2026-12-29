@@ -111,9 +111,16 @@ final class LCZoomHiddenIconState: NSObject, ObservableObject {
     /// under its shrink.
     @objc(clearItemID:)
     func clear(itemID: String?) {
+        clear(itemID: itemID, reason: "landed")
+    }
+
+    /// The icon back with the door named, for the timing lines
+    /// that read a late icon off the log: which clear actually
+    /// stood it back up, and when.
+    func clear(itemID: String?, reason: String) {
         guard let itemID, self.itemID == itemID else { return }
         self.itemID = nil
-        LCNavLog("[LCNav] desktop icon back id=%@", itemID)
+        LCNavLog("[LCNav] desktop icon back id=%@ reason=%@", itemID, reason)
     }
 }
 
@@ -291,6 +298,25 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     func dismiss(_ controller: LCZoomSnapshotViewController, animated: Bool) -> Bool {
         guard cover?.controller === controller else { return false }
         if animated {
+            // The icon back at the shrink's first breath, not
+            // at its landing: clearing only in onDismiss left
+            // the artwork hidden until the animation had fully
+            // landed and the teardown's synchronous cleanup had
+            // run, so the picture reached the icon's place,
+            // vanished, and the icon popped in a beat later --
+            // the yellow dot's late desktop icon. The system's
+            // zoom hides its matched source for the whole
+            // transition and restores it at the landing, so
+            // clearing the manual hide here only lets SwiftUI
+            // render the icon back underneath during the
+            // shrink; the landing frame then already has it.
+            // A code dismissal cannot spring back, so nothing
+            // can strand the icon standing under a returning
+            // cover; onDismiss's clear remains the backstop
+            // for every other door, identity-guarded as before.
+            LCZoomHiddenIconState.shared.clear(
+                itemID: controller.zoomSourceID,
+                reason: "code-dismissal-start")
             cover = nil
         } else {
             var transaction = Transaction()
@@ -309,6 +335,8 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         awaitingDismiss.removeAll { $0.controller.dismissalReported }
         guard !awaitingDismiss.isEmpty else { return }
         let gone = awaitingDismiss.removeFirst()
+        LCNavLog("[LCNav] cover onDismiss id=%@ generation=%d",
+                 gone.sourceID, gone.generation)
         // The shrink has landed: the icon stands back up in
         // the place the picture just reached, unless a newer
         // cover has since hidden its own.
@@ -1649,6 +1677,8 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// the user's hand, and firing both ran the window's teardown twice.
     @objc(dismissZoomAnimated:completion:)
     func dismissZoom(animated: Bool, completion: (() -> Void)?) {
+        LCNavLog("[LCNav] cover dismissal start animated=%@ id=%@",
+                 animated ? "yes" : "no", zoomSourceID ?? "nil")
         cancelSnapshotHide()
         guard !isDismissing else {
             completion?()

@@ -4248,13 +4248,29 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// window — a small window, a half, picture in picture — from the completion,
 /// with the presentation, strips and source already gone.
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion {
+    LCZoomSnapshotViewController *vc = self.zoomSnapshotVC;
     // The still before the word, as at the edge finger: a
     // code dismissal that signals first and captures after
     // pictures the resign's mask or black frame, and the
-    // blank refusal leaves the card the icon. The animated
-    // shrink's own capture below then stands on this one
-    // where the scene has since covered itself.
-    if (goesHome) [self lc_captureSwitcherStillBeforeBackgroundHold];
+    // blank refusal leaves the card the icon. An animated
+    // shrink home captures its cover picture here, before
+    // the signal, and that one capture stores the card clone
+    // with it -- the pre-hold capture and the shrink capture
+    // used to run back to back on this breath (four remote
+    // snapshots and a downscale between the yellow dot and
+    // the first animation frame, which is part of why the
+    // desktop read late coming back). Every other door home
+    // keeps the pre-hold capture alone.
+    BOOL capturedForShrink = NO;
+    if (goesHome && animated && vc) {
+        UIView *snapshot = [self lc_captureZoomSnapshot];
+        [vc updateSnapshot:snapshot
+            isLaunchScreen:self.lc_lastCoverPictureWasLaunchScreen];
+        [self lc_hideSiblingsForZoom];
+        capturedForShrink = YES;
+    } else if (goesHome) {
+        [self lc_captureSwitcherStillBeforeBackgroundHold];
+    }
     // Going home by code (the yellow dot, another app opening):
     // the guest is told to truly pause as the shrink begins, not
     // when cleanup lands after it. Maximized only, checked in
@@ -4269,7 +4285,6 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
         self.zoomPauseHoldIsBackground = YES;
         LCSceneHoldBackground(self.appSceneVC.presenter.scene);
     }
-    LCZoomSnapshotViewController *vc = self.zoomSnapshotVC;
     if (!vc) {
         if (goesHome) [self lc_cleanupZoomGoesHome:YES];
         if (completion) completion();
@@ -4288,9 +4303,10 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     // viewDidDisappear cannot report this a second time.
     self.zoomSnapshotVC = nil;
     self.zoomPresenting = NO;
-    if (animated) {
+    if (animated && !capturedForShrink) {
         // The yellow dot and its kin shrink the screen as it is now, not as it
-        // was when the window opened.
+        // was when the window opened. (Going home, that capture
+        // already ran above, before the held signal.)
         UIView *snapshot = [self lc_captureZoomSnapshot];
         [vc updateSnapshot:snapshot
             isLaunchScreen:self.lc_lastCoverPictureWasLaunchScreen];

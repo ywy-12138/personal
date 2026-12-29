@@ -878,6 +878,8 @@
         [self closeWindow];
         [LCSwitcherStillStore lc_deleteStillForDataUUID:self.dataUUID];
     } else if (index == 1) {
+        LCNavLogF(@"[LCNav] yellow dot tap maximized=%@ uuid=%@",
+                  self.isMaximized ? @"yes" : @"no", self.dataUUID);
         [self minimizeWindow];
     } else if (index == 2) {
         [self maximizeWindow];

@@ -794,6 +794,101 @@
     }];
 }
 
+/// The launch-form setting, re-read at every reopen of a
+/// background window: the form was decided once at window
+/// creation (`LCLaunchMultitaskMaximized` in init), so a guest
+/// opened maximized stayed maximized on every later open even
+/// after the user changed the setting to small windows -- the
+/// remembered form outranked the user's newest word forever.
+/// The setting wins now, both ways: a hidden window is put in
+/// the setting's form, synchronously and unseen, before
+/// whichever door asked (icon, card, dock, banner) decides how
+/// it comes forward, so the cover, the card growth and the
+/// held signal all read the form it will actually stand in.
+/// Exceptions stand whole: a split member keeps its half, a
+/// PiP window keeps its picture, a window under its zoom
+/// presentation or frame transition is mid-flight, and a
+/// window already visible on stage is the user's to look at,
+/// not ours to reshape under them -- only a background
+/// (hidden) window is re-formed. The scene is told its new
+/// size in the same breath; a held or suspended guest reads
+/// the diff when the reopen's clear wakes it, before its
+/// first frame at the new size.
+- (void)lc_applyLaunchFormSettingForReopenFrom:(NSString *)source {
+    BOOL settingMaximized = [NSUserDefaults.lcUserDefaults
+        boolForKey:@"LCLaunchMultitaskMaximized"];
+    BOOL rememberedMaximized = self.isMaximized;
+    NSString *skip = nil;
+    if (self.snapSlot != 0) {
+        skip = @"split";
+    } else if ([PiPManager sharedIfCreated]
+            && [[PiPManager sharedIfCreated] isPiPWithDecoratedVC:self]) {
+        skip = @"pip";
+    } else if (self.zoomSnapshotVC || self.zoomPresenting
+            || self.isWindowFrameTransitioning) {
+        skip = @"zooming";
+    } else if (!self.view.hidden && self.view.alpha >= 0.1) {
+        skip = @"visible";
+    }
+    if (skip || settingMaximized == rememberedMaximized) {
+        LCNavLogF(@"[LCNav] reopen form decision source=%@ setting=%@ remembered=%@ final=%@ skip=%@ uuid=%@",
+                  source ?: @"unknown",
+                  settingMaximized ? @"maximized" : @"small",
+                  rememberedMaximized ? @"maximized" : @"small",
+                  rememberedMaximized ? @"maximized" : @"small",
+                  skip ?: @"none", self.dataUUID);
+        return;
+    }
+    // Unseen, so no animation: the frame, the chrome and the
+    // scene settings land whole in this breath, the same
+    // values maximizeWindow's animation would land on.
+    self.splitLinkagePartnerUUID = nil;
+    [self setLightsExpanded:NO animated:NO];
+    if (settingMaximized) {
+        if (self.isStashed) {
+            [self unstashAnimated:NO];
+        }
+        self.frameBeforeSnap = self.view.frame;
+        // Before the flag flips: a maximized window keeps
+        // where it last floated, and this is that place.
+        [self updateOriginalFrame];
+        self.isMaximized = YES;
+        CGRect hostBounds = self.view.superview.bounds;
+        if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
+        self.view.layer.borderWidth = 0;
+        self.resizeHandle.alpha = 0;
+        __weak typeof(self) weakSelf = self;
+        [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+            [weakSelf updateMaximizedFrameWithSettings:settings];
+        }];
+    } else {
+        self.isMaximized = NO;
+        self.view.frame = [self lc_floatingFrameFromOriginalFrame];
+        self.view.layer.borderWidth = 1;
+        self.resizeHandle.alpha = 1;
+        __weak typeof(self) weakSelf = self;
+        [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+            [weakSelf applyWindowedInsetsToSettings:settings];
+        }];
+        self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+        [self updateOriginalFrame];
+    }
+    self.view.layer.cornerRadius = settingMaximized
+        ? LCMaximizedCornerRadius() : LCWindowCornerRadius;
+    [self updateVerticalConstraints];
+    [self updateWindowCornerMask];
+    [self.view layoutIfNeeded];
+    [self layoutTrafficLightsAnimated:NO];
+    [self updateLightsVisibility];
+    [self refreshSplitDivider];
+    LCNavLogF(@"[LCNav] reopen form decision source=%@ setting=%@ remembered=%@ final=%@ skip=none uuid=%@",
+              source ?: @"unknown",
+              settingMaximized ? @"maximized" : @"small",
+              rememberedMaximized ? @"maximized" : @"small",
+              settingMaximized ? @"maximized" : @"small",
+              self.dataUUID);
+}
+
 // The green button and the menu's 全屏: full screen from a small
 // or split window, and back to exactly that state from full
 // screen (a split window returns to its half, a small one to its

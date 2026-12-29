@@ -149,6 +149,13 @@ API_AVAILABLE(ios(16.0))
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC;
 - (void)closeWindow;
 - (void)maximizeWindow;
+/// A background window about to be reopened takes the launch
+/// form the setting names now (`LCLaunchMultitaskMaximized`),
+/// not the form it was created in: hidden windows only, split
+/// and PiP excepted, decided before the door that asked reads
+/// `isMaximized` to choose how it comes forward.
+- (void)lc_applyLaunchFormSettingForReopenFrom:(NSString *)source
+    NS_SWIFT_NAME(lc_applyLaunchFormSettingForReopen(from:));
 /// The window is coming back to the stage from the dock: if it
 /// left a split screen by minimizing and its partner took the
 /// whole screen meanwhile, the partner goes back to its half.

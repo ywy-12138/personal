@@ -972,6 +972,16 @@ class AppInfoProvider {
                 // forward updates no launch date, so this funnel is
                 // the one place that knows it was opened again.
                 HomeAppSwitcher.noteGuestOpened(uuid: uuid)
+                // The launch-form setting, re-read at the reopen:
+                // a background window stands in the form the
+                // setting names now, not the one it was created
+                // in, decided before anything below reads
+                // isMaximized to choose the entrance. The card
+                // door asks earlier still (its growth decision
+                // precedes this funnel); asking again here is
+                // the same decision standing, logged as such.
+                decorated?.lc_applyLaunchFormSettingForReopen(
+                    from: sourceRect == nil ? "bring-card" : "bring-icon")
                 ensureWindowHostingViewOnStage()
                 // The icon just tapped is where a small or split window
                 // grows out of and, with the quick bar off, shrinks back
