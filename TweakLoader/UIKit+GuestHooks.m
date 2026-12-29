@@ -601,6 +601,24 @@ static const char *LCGuestAudioPlayingName(void) {
     return name;
 }
 
+/// The guest-keep-screen-awake name, built the same way as the
+/// audio-playing name above: the container folder, from
+/// LC_DATA_UUID with HOME only as the fallback.
+static const char *LCGuestKeepScreenAwakeName(void) {
+    static char name[256];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *uuid = getenv("LC_DATA_UUID");
+        const char *home = getenv("HOME");
+        NSString *folder = (uuid && uuid[0]) ? @(uuid)
+            : (home ? @(home).lastPathComponent : @"");
+        snprintf(name, sizeof(name), "%s%s",
+                 LC_GUEST_KEEP_SCREEN_AWAKE_NOTIFICATION_PREFIX,
+                 folder.UTF8String);
+    });
+    return name;
+}
+
 static NSObject *LCGuestPauseLock(void) {
     static NSObject *lock;
     static dispatch_once_t once;
@@ -779,6 +797,16 @@ static int LCGuestAudioPlayingToken = 0;
 static BOOL LCGuestAudioPlayingRegistered = NO;
 static uint64_t LCGuestAudioPlayingPublished = UINT64_MAX;
 
+/// The keep-screen-awake registration and last word published,
+/// under LCGuestPauseLock, the audio-playing pattern. The last
+/// word starts at no word at all, so the install's reset to 0
+/// always posts, and a 1 a previous run of this container left
+/// standing never keeps the screen awake before this run has
+/// asked for anything.
+static int LCGuestKeepScreenAwakeToken = 0;
+static BOOL LCGuestKeepScreenAwakeRegistered = NO;
+static uint64_t LCGuestKeepScreenAwakePublished = UINT64_MAX;
+
 static void LCGuestPublishGuestAudioPlaying(void);
 
 /// A player let go while turning sends no stop through the
@@ -900,6 +928,49 @@ static void LCGuestPublishGuestAudioPlaying(void) {
     LCGuestNavLog([NSString stringWithFormat:
         @"[LCNav] guest publish audioPlaying=%llu name=%s",
         state, LCGuestAudioPlayingName()]);
+}
+
+/// Publish the app's screen-awake ask: 1 while it has
+/// idleTimerDisabled set, 0 while it does not, set as the
+/// notification's state and posted only on change, so the host
+/// can read it standing and also hear it move. The ask is the
+/// app's own word, taken from its setter (see
+/// hook_setIdleTimerDisabled: below) -- nothing here guesses
+/// from playback, so music alone never claims the screen and a
+/// navigation or reading app's ask counts exactly as a video
+/// player's does. Registration or set-state failure records
+/// nothing as published, so the next setter -- even one asking
+/// for the same value -- retries instead of the word standing
+/// stale for the run, and the become-active republish in the
+/// constructor retries it from the app's own current value
+/// even where no next setter comes (a failed install reset
+/// included). notify_set_state/post are thread-safe
+/// and the registration and last word sit under the lock; the
+/// log line goes out after it, one per change.
+static void LCGuestPublishKeepScreenAwake(BOOL awake) {
+    uint64_t state = awake ? 1 : 0;
+    @synchronized (LCGuestPauseLock()) {
+        if (!LCGuestKeepScreenAwakeRegistered) {
+            int token = 0;
+            if (notify_register_check(LCGuestKeepScreenAwakeName(),
+                                      &token)
+                    != NOTIFY_STATUS_OK) {
+                return;
+            }
+            LCGuestKeepScreenAwakeToken = token;
+            LCGuestKeepScreenAwakeRegistered = YES;
+        }
+        if (state == LCGuestKeepScreenAwakePublished) return;
+        if (notify_set_state(LCGuestKeepScreenAwakeToken, state)
+                != NOTIFY_STATUS_OK) {
+            return;
+        }
+        LCGuestKeepScreenAwakePublished = state;
+        notify_post(LCGuestKeepScreenAwakeName());
+    }
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] guest publish keepScreenAwake=%llu name=%s",
+        state, LCGuestKeepScreenAwakeName()]);
 }
 
 /// A player played to its end: not turning, not wanted, and
@@ -2747,6 +2818,18 @@ static void UIKitGuestHooksInit() {
     // Only an app in a multitasking window has one to bring forward.
     if (NSUserDefaults.isLiveProcess) {
         swizzle(UIApplication.class, @selector(sendEvent:), @selector(hook_sendEvent:));
+        // The app's screen-awake ask, for the host that owns the
+        // idle timer (see LCGuestPublishKeepScreenAwake).
+        // LiveProcess only: a classic guest is the app on screen
+        // itself and its own idleTimerDisabled already acts.
+        // Reset first, so a 1 a previous run of this container
+        // left standing never keeps the screen awake before this
+        // run asks. The constructor runs before any app code, so
+        // no early setter of this run can be overwritten by the
+        // reset; the first real ask publishes over it.
+        swizzle(UIApplication.class, @selector(setIdleTimerDisabled:),
+                @selector(hook_setIdleTimerDisabled:));
+        LCGuestPublishKeepScreenAwake(NO);
         // Keep the host's left-edge arbitration current. LiveProcess only: a
         // classic guest has no window and no edge sensors to answer for.
         // Reset first, so a state a previous run of this container left behind
@@ -2760,6 +2843,19 @@ static void UIKitGuestHooksInit() {
             (void)note;
             LCPublishGuestNavState(YES);
             LCScheduleGuestOrientationEvaluation(@"become-active");
+            // The screen-awake word, republished from the app's
+            // own current value: the getter is not hooked, so
+            // this reads exactly what the app last set, and a
+            // publish that failed earlier -- the install reset
+            // to 0, or a setter's 1 or 0 -- is retried here
+            // instead of standing stale until the app happens
+            // to set it again. An unchanged word posts nothing,
+            // so the ordinary become-active costs one compare.
+            // This observer is the constructor's one
+            // registration, shared with the nav/orientation
+            // republish above; nothing polls.
+            LCGuestPublishKeepScreenAwake(
+                [UIApplication.sharedApplication isIdleTimerDisabled]);
         };
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
                                                         object:nil
@@ -3329,6 +3425,21 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
             LCRefreshGuestNavStateOnTouch();
             return;
         }
+    }
+}
+
+/// The app's screen-awake ask, mirrored to the host (see
+/// LCGuestPublishKeepScreenAwake): the original setter runs
+/// first and whole, so the app's own idleTimerDisabled -- and
+/// the getter, which is not hooked -- read exactly what the
+/// app set, and only then is the new word published. Setter
+/// and publish stand under the one lock together, so asks
+/// racing on two threads cannot publish out of order and
+/// leave the host holding the older word.
+- (void)hook_setIdleTimerDisabled:(BOOL)disabled {
+    @synchronized (LCGuestPauseLock()) {
+        [self hook_setIdleTimerDisabled:disabled];
+        LCGuestPublishKeepScreenAwake(disabled);
     }
 }
 

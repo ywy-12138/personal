@@ -899,6 +899,25 @@ static UIImage* LCDrawHomeScreenIcon(NSString* bundlePath, BOOL isDarkIcon) {
     [self save];
 }
 
+- (LCScreenAwakeMode)screenAwakeMode {
+    id stored = _info[@"LCScreenAwakeMode"];
+    if(![stored isKindOfClass:NSNumber.class]) {
+        return LCScreenAwakeModeAutomatic;
+    }
+    NSInteger mode = [stored integerValue];
+    if(mode < LCScreenAwakeModeAutomatic || mode > LCScreenAwakeModeAllowSleep) {
+        return LCScreenAwakeModeAutomatic;
+    }
+    return (LCScreenAwakeMode)mode;
+}
+- (void)setScreenAwakeMode:(LCScreenAwakeMode)screenAwakeMode {
+    if(screenAwakeMode < LCScreenAwakeModeAutomatic || screenAwakeMode > LCScreenAwakeModeAllowSleep) {
+        screenAwakeMode = LCScreenAwakeModeAutomatic;
+    }
+    _info[@"LCScreenAwakeMode"] = [NSNumber numberWithInteger:screenAwakeMode];
+    [self save];
+}
+
 - (NSArray<NSDictionary*>* )containerInfo {
     return _info[@"LCContainers"];
 }

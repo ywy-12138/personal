@@ -14,6 +14,16 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
     MultitaskSpecifiedYes = 2
 };
 
+// How the host treats the screen idle timer while this app is
+// visible in multitask: follow the app's own keep-awake request,
+// keep the screen awake whenever it is foreground-visible, or
+// always follow the system auto-lock.
+typedef NS_ENUM(NSInteger, LCScreenAwakeMode){
+    LCScreenAwakeModeAutomatic = 0,
+    LCScreenAwakeModeKeepAwake = 1,
+    LCScreenAwakeModeAllowSleep = 2
+};
+
 
 @interface LCAppInfo : NSObject {
     NSMutableDictionary* _info;
@@ -38,6 +48,7 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 @property bool dontInjectTweakLoader;
 @property LCOrientationLock orientationLock;
 @property MultitaskSpecified multitaskSpecified;
+@property LCScreenAwakeMode screenAwakeMode;
 @property bool fixFilePickerNew;
 @property bool fixLocalNotification;
 @property bool fixBackgroundTaskIdentifiers;

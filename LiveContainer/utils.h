@@ -102,6 +102,27 @@ static inline bool lc_guest_background_audio_allowed(uint64_t state) {
 /// asks at enforcement time.
 #define LC_GUEST_AUDIO_PLAYING_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestAudioPlaying."
 
+/// The Darwin notification whose *state* a LiveProcess guest keeps up to
+/// date with its own screen-awake ask, followed by the folder name of
+/// its container, the guestAudioPlaying pattern. State 1 while the
+/// guest app currently has UIApplication.idleTimerDisabled set -- the
+/// ask a video player, navigation app or game makes so the screen
+/// does not auto-lock under it -- and 0 while it does not. The guest
+/// has to publish the ask because it cannot act on it itself: the
+/// idle timer belongs to the host app that owns the screen, and the
+/// guest runs as a hosted LiveProcess scene in its own process, so
+/// setting idleTimerDisabled there never reaches the host and the
+/// system auto-lock still fires mid-video. The host reads the
+/// standing state and hears the post on change, and mirrors the ask
+/// onto its own idle timer while that guest is the one on screen
+/// (its per-app screen-awake setting can override either way); the
+/// guest side only reports the ask, exactly as the app set it. The
+/// guest resets the state to 0 as its hooks install, before any app
+/// code runs, so a 1 a previous run of this container left standing
+/// never keeps the screen awake for a run that has asked for
+/// nothing.
+#define LC_GUEST_KEEP_SCREEN_AWAKE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestKeepScreenAwake."
+
 const char **_CFGetProgname(void) __attribute__((weak_import));
 const char **_CFGetProcessPath(void) __attribute__((weak_import));
 int _NSGetExecutablePath(char* buf, uint32_t* bufsize);

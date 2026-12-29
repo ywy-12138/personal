@@ -173,6 +173,16 @@ public class LCAppModel: NSObject, ObservableObject {
             appInfo.multitaskSpecified = uiIsMultitaskModeSpecificed;
         }
     }
+    @Published dynamic var uiScreenAwakeMode : LCScreenAwakeMode {
+        didSet {
+            appInfo.screenAwakeMode = uiScreenAwakeMode
+            // If this app is visible in multitask right now, the
+            // host idle timer follows the new value immediately.
+            if #available(iOS 16.0, *) {
+                MultitaskDockManager.shared.updateKeepScreenAwake()
+            }
+        }
+    }
     
     public var bundleIdentifier: String {
         get {
@@ -242,6 +252,7 @@ public class LCAppModel: NSObject, ObservableObject {
         self.uiDoSymlinkInbox = appInfo.doSymlinkInbox
         self.uiOrientationLock = appInfo.orientationLock
         self.uiIsMultitaskModeSpecificed = appInfo.multitaskSpecified
+        self.uiScreenAwakeMode = appInfo.screenAwakeMode
         self.uiUseLCBundleId = appInfo.doUseLCBundleId
         self.uiFixFilePickerNew = appInfo.fixFilePickerNew
         self.uiFixLocalNotification = appInfo.fixLocalNotification

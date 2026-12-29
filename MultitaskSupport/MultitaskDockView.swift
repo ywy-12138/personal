@@ -18,6 +18,7 @@ import Foundation
 import SwiftUI
 import UIKit
 import Combine
+import notify
 
 // MARK: - App Info Provider
 class AppInfoProvider {
@@ -272,6 +273,16 @@ class AppInfoProvider {
             } else if oldValue > 0 {
                 setupEdgeGestureRecognizers()
             }
+            // A built-in cover standing over the stage occludes
+            // every non-PiP guest (see the keep-awake occlusion
+            // gate), and its going uncovers them: re-derive the
+            // idle timer on the count's own change. didSet does
+            // not run for the initial value, and the recompute
+            // never writes this count, so neither init order nor
+            // recursion is in play.
+            if oldValue != presentedScreenCount {
+                updateKeepScreenAwake()
+            }
         }
     }
 
@@ -345,6 +356,23 @@ class AppInfoProvider {
     /// is minimized). Maintained by updateStatusBarFix(), which already
     /// runs on every front-app change.
     private var frontAppUUID: String?
+
+    /// Screen keep-awake (屏幕长亮), owned here whole: this manager
+    /// is the one writer of the host's idle timer. A guest cannot
+    /// reach that timer from its own process, so it publishes its
+    /// own keep-awake request as the state of a Darwin notification
+    /// named for its container; the per-app mode in LCAppInfo says
+    /// whether that request is followed (automatic), overridden to
+    /// always awake while visible (keepAwake), or ignored
+    /// (allowSleep). Tokens and last-read requests by container;
+    /// a container leaves both when its window leaves `apps`.
+    private var keepScreenAwakeTokens: [String: Int32] = [:]
+    private var guestKeepScreenAwakeRequests: [String: Bool] = [:]
+    /// Containers whose observer registration has already been
+    /// logged as failed, so a refresh retrying it does not log
+    /// the same failure every time. Cleared on success/removal.
+    private var keepScreenAwakeRegistrationFailures: Set<String> = []
+    private static var keepScreenAwakeLifecycleRegistered = false
 
     public struct Constants {
         // MARK: - Layout & Sizing
@@ -554,11 +582,33 @@ class AppInfoProvider {
             name: UIDevice.orientationDidChangeNotification,
             object: nil
         )
+        // Host lifecycle for keep-awake, registered once: resigning
+        // active hands the screen back to system auto-lock, becoming
+        // active re-derives it from the windows still standing.
+        if !Self.keepScreenAwakeLifecycleRegistered {
+            Self.keepScreenAwakeLifecycleRegistered = true
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(keepScreenAwakeHostLifecycleChanged(_:)),
+                name: UIApplication.didBecomeActiveNotification,
+                object: nil
+            )
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(keepScreenAwakeHostLifecycleChanged(_:)),
+                name: UIApplication.willResignActiveNotification,
+                object: nil
+            )
+        }
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
         NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
+        for token in keepScreenAwakeTokens.values {
+            notify_cancel(token)
+        }
+        Self.keepScreenAwakeLifecycleRegistered = false
     }
 
     @objc private func deviceOrientationDidChange() {
@@ -759,7 +809,9 @@ class AppInfoProvider {
             if self.apps.isEmpty {
                 self.hideDock()
             }
+            self.unregisterKeepScreenAwakeObserver(appUUID: appUUID)
             self.updateStatusBarFix()
+            self.updateKeepScreenAwake()
         }
     }
 
@@ -905,6 +957,7 @@ class AppInfoProvider {
                     // Its green dot, if it died still listed, goes now
                     // rather than at the next window change.
                     refreshWindowVisibility()
+                    updateKeepScreenAwake()
                     return false
                 }
                 // Opening it, whichever surface asked — icon, dock,
@@ -1083,8 +1136,14 @@ class AppInfoProvider {
         guard isDockEnabled() else { return }
 
         if apps.contains(where: { $0.appUUID == appUUID }) {
+            // Already registered: no second observer, but a failed
+            // registration is retried and the standing guest
+            // request re-read.
+            ensureKeepScreenAwakeObserver(appUUID: appUUID)
+            updateKeepScreenAwake()
             return
         }
+        ensureKeepScreenAwakeObserver(appUUID: appUUID)
 
         let appName = appInfo?.displayName() ?? "Unknown App"
         let appModel = DockAppModel(appName: appName, appUUID: appUUID, appInfo: appInfo, view: view)
@@ -1107,6 +1166,7 @@ class AppInfoProvider {
                 self.updateDockFrame(animated: false)
             }
             self.updateStatusBarFix()
+            self.updateKeepScreenAwake()
         }
     }
 
@@ -1119,6 +1179,7 @@ class AppInfoProvider {
                     vc.minimizeWindow()
                 }
             }
+            self.updateKeepScreenAwake()
         }
     }
 
@@ -1209,6 +1270,7 @@ class AppInfoProvider {
             MainActor.assumeIsolated {
                 HomeIconDotStore.shared.noteSmallWindowsOpen(smallOpen)
             }
+            self.updateKeepScreenAwake()
         }
     }
 
@@ -1353,6 +1415,296 @@ class AppInfoProvider {
            LCStatusBarManager.lc_setOverridingStatusBarHidden(hide) {
             statusBarFixApplied = hide
         }
+        updateKeepScreenAwake()
+    }
+
+    // MARK: - Screen keep-awake
+
+    /// The guest's published keep-awake request, by container:
+    /// state 1 while the guest asks for the screen to stay awake.
+    private static let guestKeepScreenAwakePrefix =
+        "com.kdt.ncontainer.guestKeepScreenAwake."
+
+    @objc private func keepScreenAwakeHostLifecycleChanged(
+        _ notification: Notification
+    ) {
+        // willResignActive lands while applicationState still
+        // reads active, so the notification itself says which
+        // side of the line this is.
+        updateKeepScreenAwake(
+            hostActive: notification.name
+                == UIApplication.didBecomeActiveNotification)
+    }
+
+    /// Registers the Darwin observer for one container, once.
+    /// A failed registration leaves automatic mode reading no
+    /// request (keepAwake mode is unaffected) and is retried by
+    /// the next refresh/add/update that asks again.
+    private func ensureKeepScreenAwakeObserver(appUUID: String) {
+        // Token/request state is main-queue confined, as the
+        // handler and every recompute already are.
+        if !Thread.isMainThread {
+            DispatchQueue.main.async {
+                self.ensureKeepScreenAwakeObserver(appUUID: appUUID)
+            }
+            return
+        }
+        guard keepScreenAwakeTokens[appUUID] == nil else {
+            readGuestKeepScreenAwakeRequest(appUUID: appUUID)
+            return
+        }
+        var token: Int32 = Int32(NOTIFY_TOKEN_INVALID)
+        let name = Self.guestKeepScreenAwakePrefix + appUUID
+        let status = notify_register_dispatch(name, &token, .main) {
+            [weak self] _ in
+            guard let self,
+                  self.keepScreenAwakeTokens[appUUID] != nil else {
+                return
+            }
+            self.readGuestKeepScreenAwakeRequest(appUUID: appUUID)
+            self.updateKeepScreenAwake()
+        }
+        guard status == NOTIFY_STATUS_OK else {
+            guestKeepScreenAwakeRequests[appUUID] = false
+            if keepScreenAwakeRegistrationFailures.insert(appUUID).inserted {
+                LCNavLog("[LCNav] keep-awake: observer registration failed uuid=%@ status=%u, automatic reads no request",
+                         appUUID, status)
+            }
+            return
+        }
+        keepScreenAwakeTokens[appUUID] = token
+        keepScreenAwakeRegistrationFailures.remove(appUUID)
+        readGuestKeepScreenAwakeRequest(appUUID: appUUID)
+    }
+
+    private func readGuestKeepScreenAwakeRequest(appUUID: String) {
+        guard let token = keepScreenAwakeTokens[appUUID] else {
+            guestKeepScreenAwakeRequests[appUUID] = false
+            return
+        }
+        var state: UInt64 = 0
+        guestKeepScreenAwakeRequests[appUUID] =
+            notify_get_state(token, &state) == NOTIFY_STATUS_OK
+            && state == 1
+    }
+
+    private func unregisterKeepScreenAwakeObserver(appUUID: String) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async {
+                self.unregisterKeepScreenAwakeObserver(appUUID: appUUID)
+            }
+            return
+        }
+        if let token = keepScreenAwakeTokens.removeValue(forKey: appUUID) {
+            notify_cancel(token)
+        }
+        guestKeepScreenAwakeRequests.removeValue(forKey: appUUID)
+        keepScreenAwakeRegistrationFailures.remove(appUUID)
+    }
+
+    /// One window's keep-awake facts, read once per recompute:
+    /// its controller, whether its own view is on the glass,
+    /// and whether it is in Picture in Picture. The PiP word is
+    /// split out from plain visibility because the occlusion
+    /// and cards gates treat it differently -- a PiP picture
+    /// plays in the system's window, over covers and cards
+    /// alike -- and because the manager is asked at most once
+    /// per window per recompute, only if it already stands:
+    /// creating it sets up an audio session, which a mere
+    /// visibility question must not do.
+    private struct KeepScreenAwakeWindow {
+        let app: DockAppModel
+        let decorated: DecoratedAppSceneViewController?
+        let viewVisible: Bool
+        let inPiP: Bool
+
+        var visible: Bool { viewVisible || inPiP }
+    }
+
+    private func keepScreenAwakeWindow(
+        for app: DockAppModel
+    ) -> KeepScreenAwakeWindow {
+        guard let view = app.view else {
+            return KeepScreenAwakeWindow(
+                app: app, decorated: nil,
+                viewVisible: false, inPiP: false)
+        }
+        let decorated = view.lc_windowController()
+            as? DecoratedAppSceneViewController
+        if let decorated, decorated.lc_isDead {
+            return KeepScreenAwakeWindow(
+                app: app, decorated: decorated,
+                viewVisible: false, inPiP: false)
+        }
+        let viewVisible = !view.isHidden && view.alpha >= 0.1
+            && view.window != nil
+        let inPiP = decorated.map {
+            PiPManager.sharedIfCreated?.isPiP(withDecoratedVC: $0)
+        } == true
+        return KeepScreenAwakeWindow(
+            app: app, decorated: decorated,
+            viewVisible: viewVisible, inPiP: inPiP)
+    }
+
+    /// Whether another window stands over this one in the same
+    /// superview. Sibling order is the whole of it: a small
+    /// window floating over a maximized one shares its
+    /// superview at a higher index and is not covered by it,
+    /// while the same small window under that maximized one
+    /// is. Windows in different superviews are not ordered
+    /// here -- the one such cover, the zoom presentation, is
+    /// named outright in the occlusion gate below.
+    private func isKeepScreenAwakeAbove(
+        _ covering: KeepScreenAwakeWindow,
+        _ covered: KeepScreenAwakeWindow
+    ) -> Bool {
+        guard let coveringView = covering.app.view,
+              let coveredView = covered.app.view,
+              let superview = coveringView.superview,
+              coveredView.superview === superview,
+              let coveringIndex = superview.subviews
+                  .firstIndex(where: { $0 === coveringView }),
+              let coveredIndex = superview.subviews
+                  .firstIndex(where: { $0 === coveredView })
+        else { return false }
+        return coveringIndex > coveredIndex
+    }
+
+    /// Whether this window is covered, so its ask must not hold
+    /// the screen: a built-in cover standing (Settings, Sources,
+    /// an app's settings) covers every guest under it; another
+    /// maximized window standing visible covers the small,
+    /// split or maximized window under it in sibling order; and
+    /// a zoom presentation's cover covers the host windows
+    /// under it, while the zoom-presented window itself is the
+    /// cover's own and is never covered by a host window. PiP
+    /// is covered by none of these: its picture stands in the
+    /// system's window, over all of them.
+    private func isKeepScreenAwakeOccluded(
+        _ candidate: KeepScreenAwakeWindow,
+        among windows: [KeepScreenAwakeWindow]
+    ) -> Bool {
+        if candidate.inPiP { return false }
+        if presentedScreenCount > 0 { return true }
+        if candidate.decorated?.isZoomPresented == true {
+            return false
+        }
+        return windows.contains { other in
+            guard other.app !== candidate.app,
+                  other.decorated?.isMaximized == true
+            else { return false }
+            // The zoom cover itself is the occluder, standing
+            // over the host whether or not the adopted window's
+            // own view is showing inside it yet (entrance) or
+            // still (dismissal); a PiP window has no cover over
+            // the stage, whatever its snapshot controller last
+            // said. A plain maximized window occludes only
+            // where its view actually stands over the candidate
+            // -- PiP or not, a view on the glass covers what is
+            // under it, and a hidden PiP shell covers nothing.
+            if other.decorated?.isZoomPresented == true {
+                return !other.inPiP
+            }
+            return other.viewVisible
+                && isKeepScreenAwakeAbove(other, candidate)
+        }
+    }
+
+    /// Re-derives the host idle timer from every registered
+    /// window: any foreground-visible, uncovered window whose
+    /// mode is keepAwake, or automatic with the guest asking,
+    /// holds the screen awake; allowSleep never contributes,
+    /// and neither does a window a built-in cover, a maximized
+    /// window over it, or a zoom presentation's cover hides
+    /// (a small window floating over a maximized one is not
+    /// hidden by it). Cards standing (a peek is not cards
+    /// standing -- the guest is still being watched under the
+    /// finger) hold nothing of a non-PiP window's, and a host
+    /// that is not active holds nothing at all; a PiP picture,
+    /// standing in the system's window over covers and cards
+    /// alike, contributes through both. Going home, minimizing,
+    /// closing, entering the cards and leaving the app all hand
+    /// the screen back to system auto-lock, and returning
+    /// restores whatever the standing windows ask for. Called
+    /// on add/remove, visibility refreshes, guest request
+    /// changes, host lifecycle, switcher present/dismiss,
+    /// built-in cover changes and per-app setting changes; no
+    /// polling, no timer. The idle timer is written only when
+    /// the answer changes.
+    @objc public func updateKeepScreenAwake() {
+        updateKeepScreenAwake(hostActive: nil)
+    }
+
+    private func updateKeepScreenAwake(hostActive: Bool?) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async {
+                self.updateKeepScreenAwake(hostActive: hostActive)
+            }
+            return
+        }
+        // Observers follow the registry whole: every standing
+        // window's is ensured (a failed registration retries
+        // here), and one whose window left by a door that did
+        // not unregister it (the dead-window removal) is
+        // cancelled rather than left listening for a container
+        // nobody stands.
+        let registered = Set(apps.map { $0.appUUID })
+        for appUUID in Array(keepScreenAwakeTokens.keys)
+        where !registered.contains(appUUID) {
+            unregisterKeepScreenAwakeObserver(appUUID: appUUID)
+        }
+        for app in apps {
+            ensureKeepScreenAwakeObserver(appUUID: app.appUUID)
+        }
+
+        let hostIsActive = hostActive
+            ?? (UIApplication.shared.applicationState == .active)
+        var contributors: [String] = []
+        if hostIsActive {
+            let windows = apps.map { keepScreenAwakeWindow(for: $0) }
+            let cardsStanding = HomeAppSwitcher.cardsStanding
+            for window in windows where window.visible {
+                // The cards cover the stage, not the system's
+                // PiP window: only a non-PiP window stands down
+                // while they stand, and a covered window's ask
+                // holds nothing either way.
+                if cardsStanding, !window.inPiP { continue }
+                if isKeepScreenAwakeOccluded(window, among: windows) {
+                    continue
+                }
+                let app = window.app
+                // Raw values, not case names: LCScreenAwakeMode
+                // is an ObjC NS_ENUM (automatic 0, keepAwake 1,
+                // allowSleep 2) and its Swift case spelling is
+                // the importer's to choose. The provider first:
+                // it reads the shared model, where a setting
+                // just changed in App Settings already stands,
+                // while the window's own LCAppInfo is the
+                // instance it was registered with and can still
+                // carry the old mode. The window's own is the
+                // fallback for an app the provider cannot find.
+                let info = AppInfoProvider.shared.findAppInfo(
+                        appName: app.appName, dataUUID: app.appUUID)
+                    ?? app.appInfo
+                let mode = info?.screenAwakeMode.rawValue ?? 0
+                let guestAsks =
+                    guestKeepScreenAwakeRequests[app.appUUID] == true
+                let contributes = mode == 1 || (mode == 0 && guestAsks)
+                if contributes {
+                    contributors.append(
+                        "\(app.appUUID) mode=\(mode == 1 ? "keepAwake" : "automatic") guestRequest=\(guestAsks ? "yes" : "no")")
+                }
+            }
+        }
+        let target = !contributors.isEmpty
+        guard UIApplication.shared.isIdleTimerDisabled != target else {
+            return
+        }
+        UIApplication.shared.isIdleTimerDisabled = target
+        LCNavLog("[LCNav] keep-awake: idleTimerDisabled=%@ contributors=%@",
+                 target ? "yes" : "no",
+                 contributors.isEmpty
+                    ? "none" : contributors.joined(separator: ", "))
     }
 
     // MARK: - Multitask Mode Check

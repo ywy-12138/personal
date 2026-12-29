@@ -30810,6 +30810,96 @@
         }
       }
     },
+    "nc.settings.apps.screenAwake": {
+      "comment": "An app's settings: picker for how the screen idle timer behaves while the app is visible in multitask.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Screen Awake"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏幕长亮"
+          }
+        }
+      }
+    },
+    "nc.settings.apps.screenAwakeAllowSleep": {
+      "comment": "An app's settings: Keep Screen Awake option that always follows the system auto-lock.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Sleep"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许熄屏"
+          }
+        }
+      }
+    },
+    "nc.settings.apps.screenAwakeAutomatic": {
+      "comment": "An app's settings: Keep Screen Awake option that follows the app's own keep-awake requests, such as while playing video.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动"
+          }
+        }
+      }
+    },
+    "nc.settings.apps.screenAwakeFooter": {
+      "comment": "An app's settings: footer under the Keep Screen Awake picker.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic follows the app's own keep-awake requests, such as while playing video. Keep Awake keeps the screen on whenever the app is visible in the foreground. Allow Sleep always follows the system auto-lock."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动跟随 App 播放视频等场景的长亮申请；保持长亮只要 App 在前台可见就不熄屏；允许熄屏始终跟随系统。"
+          }
+        }
+      }
+    },
+    "nc.settings.apps.screenAwakeKeepAwake": {
+      "comment": "An app's settings: Keep Screen Awake option that keeps the screen on whenever the app is visible in the foreground.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Awake"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持长亮"
+          }
+        }
+      }
+    },
     "nc.settings.apps.strictHidingFooter": {
       "comment": "Settings > Apps > Hidden Apps: footer under the Strict Hiding Mode switch.",
       "extractionState": "manual",

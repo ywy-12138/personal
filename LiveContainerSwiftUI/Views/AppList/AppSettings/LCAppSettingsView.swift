@@ -276,6 +276,18 @@ struct LCAppSettingsView: View {
                         Text("lc.appBanner.multitask".loc)
                     }
                 }
+
+                Section {
+                    Picker(selection: $model.uiScreenAwakeMode) {
+                        Text("nc.settings.apps.screenAwakeAutomatic".loc).tag(LCScreenAwakeMode.automatic)
+                        Text("nc.settings.apps.screenAwakeKeepAwake".loc).tag(LCScreenAwakeMode.keepAwake)
+                        Text("nc.settings.apps.screenAwakeAllowSleep".loc).tag(LCScreenAwakeMode.allowSleep)
+                    } label: {
+                        Text("nc.settings.apps.screenAwake".loc)
+                    }
+                } footer: {
+                    Text("nc.settings.apps.screenAwakeFooter".loc)
+                }
             }
 
             AppHomeButtonSection(model: model)

@@ -143,6 +143,15 @@ enum HomeAppSwitcher {
 
     static var isShown: Bool { window != nil }
 
+    /// Cards committed and standing, as opposed to a peek still
+    /// under the finger: the peek's guest is still being watched,
+    /// so screen keep-awake (MultitaskDockManager) holds through
+    /// a peek and only hands the screen back once the cards
+    /// commit (commitPeek / a non-peek present).
+    static var cardsStanding: Bool {
+        window != nil && controller?.isPeeking != true
+    }
+
     /// The status bar, iOS's way: faded away where the cards
     /// actually rise (present, commitPeek -- the release that
     /// commits to them), gone for the whole of the cards, and faded
@@ -974,6 +983,10 @@ enum HomeAppSwitcher {
         window.isUserInteractionEnabled = true
         setStatusBarHidden(true, duration: 0.42)
         controller.beginEntrance()
+        // The cards stand now, not a peek: the guest is no
+        // longer being watched, so keep-awake hands the screen
+        // back to system auto-lock.
+        MultitaskDockManager.shared.updateKeepScreenAwake()
         return true
     }
 
@@ -1402,6 +1415,10 @@ enum HomeAppSwitcher {
         // The cards stand; only now may the persisted stills
         // be swept, and never in this turn (see below).
         sweepPersistedStills(presented: entries)
+        // Cards standing hand the screen back to auto-lock; a
+        // peek does not (cardsStanding tells them apart), so
+        // this same call holds keep-awake through a peek.
+        MultitaskDockManager.shared.updateKeepScreenAwake()
         return true
     }
 
@@ -1457,10 +1474,17 @@ enum HomeAppSwitcher {
                         then: (() -> Void)? = nil) {
         guard let window = self.window, let controller = self.controller else {
             then?()
+            MultitaskDockManager.shared.updateKeepScreenAwake()
             return
         }
         self.window = nil
         self.controller = nil
+        // The cards are leaving from this breath: whatever
+        // window stands visible under the exit (a card's app
+        // already in hand, a small window beside the desktop)
+        // holds keep-awake again; the teardown below asks once
+        // more when visibility has settled.
+        MultitaskDockManager.shared.updateKeepScreenAwake()
         // Nothing lands on it while it fades: a card tapped
         // mid-fade would bring its window forward over a
         // switcher already leaving.
@@ -1485,6 +1509,7 @@ enum HomeAppSwitcher {
             window.isHidden = true
             window.rootViewController = nil
             then?()
+            MultitaskDockManager.shared.updateKeepScreenAwake()
             // A cap ask deferred while these cards stood is
             // answered now the cards are down, on this event
             // rather than a timer: after `then`, so a card
