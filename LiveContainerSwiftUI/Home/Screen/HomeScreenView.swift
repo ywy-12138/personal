@@ -25,20 +25,19 @@ struct HomeScreenView: View {
     @State private var isBackdropUp = false
     @Namespace private var zoomNamespace
     var body: some View {
-        // The wallpaper, its Dark Mode dimming and an open folder's blurred
-        // backdrop are drawn at the bottom of the window; the Home Screen
-        // draws only search's blur over them (or the photo itself until the
-        // layer is up). A screen opened over the Home Screen zooms with the
-        // system's zoom, which scales this view, so keeping those effects out
-        // of it lets them follow the wallpaper's own slight zoom instead.
+        // The wallpaper and its Dark Mode dimming are drawn at the bottom
+        // of the window; the Home Screen draws only search's blur over
+        // them (or the photo itself until the layer is up). A screen
+        // opened over the Home Screen zooms with the system's zoom, which
+        // scales this view, so keeping those effects out of it lets them
+        // follow the wallpaper's own slight zoom instead.
         let isDimmed = wallpaper.isCustom && wallpaper.dimsInDarkMode && system.isDark
         homeScreen
             .background {
                 HomeWallpaperOverlay(isBackdropUp: isBackdropUp)
                 HomeWallpaperLayerHost(
                     image: wallpaper.image,
-                    dimmed: isDimmed,
-                    folderShown: false
+                    dimmed: isDimmed
                 ) { isUp in
                     if isBackdropUp != isUp {
                         isBackdropUp = isUp

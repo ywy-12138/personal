@@ -67,10 +67,10 @@ struct HomeScreenPresentation: ViewModifier {
         Group {
         if #available(iOS 18.0, *) {
             // The zoom transition scales the Home Screen view it leaves
-            // behind. The wallpaper, its Dark Mode dimming and an open
-            // folder's blurred backdrop live below that view in the window
-            // (HomeWallpaperLayer), so this zoom moves only the icons and the
-            // dock, while the wallpaper follows with its own slight zoom.
+            // behind. The wallpaper and its Dark Mode dimming live below
+            // that view in the window (HomeWallpaperLayer), so this zoom
+            // moves only the icons and the dock, while the wallpaper
+            // follows with its own slight zoom.
             content.fullScreenCover(item: coverScreen, onDismiss: model.presentedScreenDidClose) { screen in
                 HomePresentedScreenView(screen: screen)
                     .navigationTransition(.zoom(sourceID: screen.id, in: zoomNamespace))

@@ -12,10 +12,11 @@ import CoreImage
 ///
 /// A screen opened over the Home Screen zooms out of its icon with the
 /// system's zoom, and that zoom scales the Home Screen's own view. Keeping
-/// the wallpaper, its Dark Mode dimming and an open folder's blurred backdrop
-/// here means none of them is scaled by the icon zoom: they get their own
-/// slight zoom with the transition instead, all together, as the wallpaper
-/// does on iOS.
+/// the wallpaper and its Dark Mode dimming here means neither is scaled by
+/// the icon zoom: they get their own slight zoom with the transition
+/// instead, all together, as the wallpaper does on iOS. An open folder's
+/// blurred backdrop is only prepared here; the folder draws it in the
+/// Home Screen's view, over the desktop icons it blurs.
 @MainActor
 final class HomeWallpaperLayer {
     static let shared = HomeWallpaperLayer()
@@ -25,12 +26,13 @@ final class HomeWallpaperLayer {
     private let flipHost = UIView()
     private let imageView = UIImageView()
     private let dimmingView = UIView()
-    private let folderBlurView = UIImageView()
-    private let folderDimmingView = UIView()
+    /// The blurred desktop picture an open folder draws over the icons,
+    /// prepared by `prepareFolderBackdrop`. Held as a picture, not a
+    /// view: nothing in this layer stands it on screen.
+    private(set) var folderBackdropImage: UIImage?
     private weak var window: UIWindow?
     private var image: UIImage?
     private var isDimmed = false
-    private var isFolderBackdropShown = false
     /// 0 is at rest, 1 is the slight enlargement while a screen is open over
     /// the Home Screen.
     private var screenZoom: CGFloat = 0
@@ -169,17 +171,6 @@ final class HomeWallpaperLayer {
         dimmingView.isUserInteractionEnabled = false
         dimmingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
-        folderBlurView.contentMode = .scaleAspectFill
-        folderBlurView.clipsToBounds = true
-        folderBlurView.alpha = 0
-        folderBlurView.isUserInteractionEnabled = false
-        folderBlurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-
-        folderDimmingView.backgroundColor = .black
-        folderDimmingView.alpha = 0
-        folderDimmingView.isUserInteractionEnabled = false
-        folderDimmingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-
         // Dark in either appearance, exactly as it stood while the main
         // window was forced dark: that window follows Settings >
         // Appearance now (for the system menus and the split screen), and
@@ -210,8 +201,6 @@ final class HomeWallpaperLayer {
         container.addSubview(flipHost)
         flipHost.addSubview(imageView)
         flipHost.addSubview(dimmingView)
-        flipHost.addSubview(folderBlurView)
-        flipHost.addSubview(folderDimmingView)
     }
 
     /// Puts the wallpaper at the bottom of `window`, under its root view.
@@ -250,12 +239,10 @@ final class HomeWallpaperLayer {
         }
         imageView.alpha = 1
         // Alphas are only forced here when the layer first arrives; later
-        // updates animate them through setDimmed / setFolderBackdrop.
+        // updates animate them through setDimmed.
         if isNewWindow || container.alpha == 0 {
             container.alpha = 1
             dimmingView.alpha = isDimmed ? HomeDesign.wallpaperDimming : 0
-            folderBlurView.alpha = isFolderBackdropShown ? 1 : 0
-            folderDimmingView.alpha = isFolderBackdropShown ? HomeDesign.folderDim : 0
         }
         // Never write the transform on ordinary SwiftUI updates: doing so
         // would replace the in-flight animation and make the wallpaper snap.
@@ -292,43 +279,76 @@ final class HomeWallpaperLayer {
     }
 
     /// Takes a picture of the Home Screen as the folder opens, blurs it for
-    /// the folder's backdrop. It is kept here, under the app's own view, so
-    /// opening Settings from inside the folder scales it with the wallpaper
-    /// rather than with the Settings icon. The blur is lighter than the old
-    /// double material + blur, like iOS 27's open folder.
+    /// the folder's backdrop, which the folder draws over the desktop icons
+    /// while it is open. The picture is overscanned by
+    /// `HomeDesign.folderBackdropOverscan` on every side: it stands in the
+    /// Home Screen's own view, and the system zoom shrinks that view a
+    /// little as a screen opens out of an icon inside the folder, so a
+    /// picture exactly one screen big would leave the sharp wallpaper
+    /// showing at all four edges. The desktop itself is drawn at its own
+    /// place in the middle of the canvas, aligned 1:1 with the icons it
+    /// covers; the overscan band beyond the screen is the wallpaper
+    /// carried outward, which is all that band can show. The blur is
+    /// lighter than the old double material + blur, like iOS 27's open
+    /// folder.
     func prepareFolderBackdrop(excluding excluded: CGRect? = nil) {
         guard let window, window.bounds.width > 0, window.bounds.height > 0 else { return }
         let bounds = window.bounds
+        let overscan = HomeDesign.folderBackdropOverscan
+        let canvas = bounds.insetBy(dx: -overscan, dy: -overscan)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         format.opaque = true
-        let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
+        let renderer = UIGraphicsImageRenderer(bounds: canvas, format: format)
         let wallpaper = imageView.image
         let snapshot = renderer.image { _ in
-            window.drawHierarchy(in: bounds, afterScreenUpdates: false)
-            // 打开文件夹时桌面上的那个文件夹图标/名字不应该出现在模糊背景里，
-            // 否则大文件夹、2x1、1x2 的模糊快照里还会看到一个桌面文件夹。
-            if let excluded, let wallpaper, let cg = UIGraphicsGetCurrentContext() {
-                let clipped = excluded.intersection(bounds)
-                guard !clipped.isNull, !clipped.isEmpty else { return }
-                cg.saveGState()
-                cg.clip(to: clipped)
-                let imageSize = wallpaper.size
-                guard imageSize.width > 0, imageSize.height > 0 else {
-                    cg.restoreGState()
-                    return
-                }
-                let scale = max(bounds.width / imageSize.width, bounds.height / imageSize.height)
-                let drawSize = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-                let origin = CGPoint(x: (bounds.width - drawSize.width) / 2,
-                                     y: (bounds.height - drawSize.height) / 2)
+            // The overscan band first: the wallpaper aspect-filled over
+            // the whole canvas, under the desktop drawn over it. With no
+            // photo the ground is the appearance colour, as the layer
+            // itself stands.
+            if let wallpaper, wallpaper.size.width > 0, wallpaper.size.height > 0 {
+                let scale = max(canvas.width / wallpaper.size.width,
+                                canvas.height / wallpaper.size.height)
+                let drawSize = CGSize(width: wallpaper.size.width * scale,
+                                      height: wallpaper.size.height * scale)
+                let origin = CGPoint(x: canvas.midX - drawSize.width / 2,
+                                     y: canvas.midY - drawSize.height / 2)
                 wallpaper.draw(in: CGRect(origin: origin, size: drawSize))
                 if isDimmed {
                     UIColor.black.withAlphaComponent(HomeDesign.wallpaperDimming).setFill()
-                    cg.fill(clipped)
+                    UIRectFill(canvas)
                 }
-                cg.restoreGState()
+            } else {
+                UIColor.systemBackground.setFill()
+                UIRectFill(canvas)
             }
+            guard let cg = UIGraphicsGetCurrentContext() else { return }
+            cg.saveGState()
+            cg.translateBy(x: overscan, y: overscan)
+            window.drawHierarchy(in: bounds, afterScreenUpdates: false)
+            // 打开文件夹时桌面上的那个文件夹图标/名字不应该出现在模糊背景里，
+            // 否则大文件夹、2x1、1x2 的模糊快照里还会看到一个桌面文件夹。
+            if let excluded, let wallpaper {
+                let clipped = excluded.intersection(bounds)
+                if !clipped.isNull, !clipped.isEmpty,
+                   wallpaper.size.width > 0, wallpaper.size.height > 0 {
+                    cg.saveGState()
+                    cg.clip(to: clipped)
+                    let scale = max(bounds.width / wallpaper.size.width,
+                                    bounds.height / wallpaper.size.height)
+                    let drawSize = CGSize(width: wallpaper.size.width * scale,
+                                          height: wallpaper.size.height * scale)
+                    let origin = CGPoint(x: (bounds.width - drawSize.width) / 2,
+                                         y: (bounds.height - drawSize.height) / 2)
+                    wallpaper.draw(in: CGRect(origin: origin, size: drawSize))
+                    if isDimmed {
+                        UIColor.black.withAlphaComponent(HomeDesign.wallpaperDimming).setFill()
+                        cg.fill(clipped)
+                    }
+                    cg.restoreGState()
+                }
+            }
+            cg.restoreGState()
         }
         guard let picture = snapshot.cgImage else { return }
         let input = CIImage(cgImage: picture)
@@ -336,33 +356,7 @@ final class HomeWallpaperLayer {
             .applyingGaussianBlur(sigma: HomeDesign.folderBackdropBlurRadius)
             .cropped(to: input.extent)
         guard let output = blurContext.createCGImage(blurred, from: blurred.extent) else { return }
-        folderBlurView.image = UIImage(cgImage: output)
-    }
-
-    /// The blurred picture of the Home Screen taken as the folder opens,
-    /// drawn by the folder over the desktop while it is open.
-    var folderBackdropImage: UIImage? { folderBlurView.image }
-
-    func setFolderBackdrop(shown: Bool, animated: Bool) {
-        guard isFolderBackdropShown != shown else { return }
-        isFolderBackdropShown = shown
-        if shown, folderBlurView.image == nil {
-            prepareFolderBackdrop()
-        }
-        let blurAlpha: CGFloat = shown ? 1 : 0
-        let dimAlpha: CGFloat = shown ? HomeDesign.folderDim : 0
-        guard animated else {
-            folderBlurView.alpha = blurAlpha
-            folderDimmingView.alpha = dimAlpha
-            return
-        }
-        let duration: TimeInterval = shown ? 0.36 : 0.30
-        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: 0.9,
-                       initialSpringVelocity: 0,
-                       options: [.beginFromCurrentState, .allowUserInteraction]) {
-            self.folderBlurView.alpha = blurAlpha
-            self.folderDimmingView.alpha = dimAlpha
-        }
+        folderBackdropImage = UIImage(cgImage: output)
     }
 
     // MARK: The blurred desktop, one live layer for zoom, pause and cards
@@ -1126,8 +1120,6 @@ final class HomeWallpaperLayer {
         flipHost.frame = bounds
         imageView.frame = bounds
         dimmingView.frame = bounds
-        folderBlurView.frame = bounds
-        folderDimmingView.frame = bounds
     }
 
     /// Takes the wallpaper out of the window, for when the Home Screen is gone.
@@ -1136,13 +1128,10 @@ final class HomeWallpaperLayer {
         container.removeFromSuperview()
         container.alpha = 0
         imageView.image = nil
-        folderBlurView.image = nil
-        folderBlurView.alpha = 0
-        folderDimmingView.alpha = 0
+        folderBackdropImage = nil
         dimmingView.alpha = 0
         window = nil
         image = nil
-        isFolderBackdropShown = false
         screenZoom = 0
         container.transform = .identity
         flipHost.transform = .identity
@@ -1159,8 +1148,6 @@ struct HomeWallpaperLayerHost: UIViewRepresentable {
     let image: UIImage?
     /// Whether Dark Mode dims the wallpaper.
     let dimmed: Bool
-    /// Whether a folder is open over the Home Screen.
-    let folderShown: Bool
     /// Says whether the wallpaper is up in the window, which the Home Screen
     /// draws in full itself until it is, so the wallpaper is never missing.
     var isUp: (Bool) -> Void
@@ -1175,7 +1162,6 @@ struct HomeWallpaperLayerHost: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) {
         let image = image
         let dimmed = dimmed
-        let folderShown = folderShown
         // The window is only known once the view is in it, which is after the
         // pass that made it.
         Task { @MainActor in
@@ -1188,7 +1174,6 @@ struct HomeWallpaperLayerHost: UIViewRepresentable {
             window.rootViewController?.view.backgroundColor = .clear
             HomeWallpaperLayer.shared.show(on: window, image: image)
             HomeWallpaperLayer.shared.setDimmed(dimmed, animated: true)
-            HomeWallpaperLayer.shared.setFolderBackdrop(shown: folderShown, animated: true)
             isUp(HomeWallpaperLayer.shared.isUp(in: window))
         }
     }

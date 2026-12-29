@@ -150,6 +150,17 @@ enum HomeDesign {
     static let wallpaperScreenZoom = 0.04
     /// The blur of the Home Screen behind an open folder, in points.
     static let folderBackdropBlurRadius = 9.0
+    /// How far the folder's blurred backdrop picture extends past each
+    /// screen edge. The picture stands in the Home Screen's own view,
+    /// which the system zoom shrinks a little as a screen opens out of
+    /// an icon inside the folder; a picture exactly one screen big
+    /// shrinks with it and leaves the sharp wallpaper showing at all
+    /// four edges. The overscan is the same idea as the wallpaper's
+    /// own: content past the edges, centre still aligned 1:1 with the
+    /// desktop, so the shrink is covered. 72 points covers a shrink
+    /// to about 0.83 of full height on the tallest phones, well past
+    /// the zoom's own slight scale.
+    static let folderBackdropOverscan = 72.0
 
     // MARK: Search pill and page dots
 

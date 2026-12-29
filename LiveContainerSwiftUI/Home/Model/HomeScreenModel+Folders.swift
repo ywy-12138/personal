@@ -20,7 +20,7 @@ extension HomeScreenModel {
         }
         isFolderLetOut = false
         // Picture the Home Screen before the folder covers it: the snapshot
-        // becomes the folder's blurred backdrop in the window layer. Cut the
+        // becomes the folder's blurred backdrop over the desktop. Cut the
         // opening folder's own tile/name out of the snapshot so a large/wide/
         // tall folder doesn't remain visible in the blurred desktop behind.
         let excluded: CGRect? = iconFrame(of: .folder(id)).map { frame in

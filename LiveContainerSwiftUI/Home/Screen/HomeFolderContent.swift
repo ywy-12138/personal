@@ -48,12 +48,20 @@ struct HomeFolderContent: View {
             // The blurred picture of the desktop taken as the folder opened
             // covers the desktop here, above it, so the desktop never has to
             // fade or switch layers and nothing flashes as the folder closes.
+            // The picture is overscanned past every edge (see
+            // `HomeDesign.folderBackdropOverscan`) and stands centred on
+            // the desktop it was taken from, so when the system zoom
+            // shrinks this view as a screen opens out of an icon in the
+            // folder, the blur still covers the whole screen instead of
+            // leaving the sharp wallpaper showing at the edges.
             if let backdrop = HomeWallpaperLayer.shared.folderBackdropImage {
+                let overscan = HomeDesign.folderBackdropOverscan
                 Image(uiImage: backdrop)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: metrics.size.width, height: metrics.size.height)
-                    .clipped()
+                    .frame(width: metrics.size.width + overscan * 2,
+                           height: metrics.size.height + overscan * 2)
+                    .offset(x: -overscan, y: -overscan)
                     .overlay(Color.black.opacity(HomeDesign.folderDim))
                     .opacity(isShown ? 1 : 0)
                     .allowsHitTesting(false)
