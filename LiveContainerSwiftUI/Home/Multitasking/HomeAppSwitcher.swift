@@ -632,7 +632,9 @@ enum HomeAppSwitcher {
     /// teardown re-asks it, so a deferred ask is answered at
     /// the cards' close instead of waiting for a next open
     /// that may never come.
-    static var capDeferredWhileCards: (justOpened: String?)?
+    /// Double optional: nil is no deferred ask, `.some(nil)`
+    /// is a deferred ask carrying no just-opened exemption.
+    static var capDeferredWhileCards: String??
 
     static func scheduleGuestCapEnforcement(justOpened uuid: String?) {
         pendingCapWork?.cancel()
@@ -682,7 +684,7 @@ enum HomeAppSwitcher {
     /// the switcher's teardown (`dismiss`).
     static func enforceGuestCap(limit: Int, justOpened: String? = nil) {
         guard !isShown else {
-            capDeferredWhileCards = (justOpened: justOpened)
+            capDeferredWhileCards = .some(justOpened)
             LCNavLog("[LCNav] guest cap deferred: cards standing")
             return
         }
@@ -808,8 +810,8 @@ enum HomeAppSwitcher {
             // would refuse it anyway, and counting it in the
             // kept few would shed a hidden guest the hand
             // used a moment ago.
-            let view = app.view ?? decorated.view
-            guard !decorated.isZoomPresented,
+            guard let view = app.view ?? decorated.view,
+                  !decorated.isZoomPresented,
                   view.isHidden || view.alpha < 0.1 else { continue }
             guests.append((app.appUUID, decorated,
                            lastUsed[guestKey(app.appUUID)]
@@ -1492,7 +1494,7 @@ enum HomeAppSwitcher {
             if let deferred = capDeferredWhileCards {
                 capDeferredWhileCards = nil
                 enforceGuestCap(limit: backgroundGuestLimit,
-                                justOpened: deferred.justOpened)
+                                justOpened: deferred)
             }
         }
         if !animated, !liveAppAlreadyInHand {

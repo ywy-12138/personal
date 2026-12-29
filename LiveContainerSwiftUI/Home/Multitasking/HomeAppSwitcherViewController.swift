@@ -361,7 +361,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// this controller is held whole until the dissolve
     /// lands (`handoffRetain`).
     var handoffTransferredToMainWindow = false
-    var handoffTouchObserver: HomeHandoffTouchObserver?
+    fileprivate var handoffTouchObserver: HomeHandoffTouchObserver?
     private static var handoffRetain: HomeAppSwitcherViewController?
     /// The handoff's own views and gate, named here so
     /// every terminal path -- dissolve, failure, and
@@ -369,7 +369,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// instead of only the path that made them.
     var handoffOverlay: UIView?
     var handoffGrowthShadow: UIView?
-    var handoffContentGate: HomeCardFrameLink?
+    fileprivate var handoffContentGate: HomeCardFrameLink?
     var handoffDissolveStarted = false
     /// The dismiss that takes this switcher down at the
     /// transfer itself: its `tearDown` is mid-handoff,

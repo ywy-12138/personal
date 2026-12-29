@@ -903,7 +903,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // before this touch can be arbitrated against them. If no pinch
             // was ever found the release fallback still closes the cover,
             // so a native pan left unbound would only be a second driver.
-            guard let edge = stripEdge(for: touch) ?? entranceEdge else { return }
+            guard let edge = stripEdge(for: touch) ?? entranceEdge else { return false }
             // Binding before the snapshot and the pinch scan: both
             // are slow, and a system dismissal gesture not yet bound
             // through them has that much longer to claim this touch
@@ -923,7 +923,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                              HomeNativeZoomMirror.navigationDepth(in: window))
                     return false
                 }
-                if HomeNativeZoomMirror.hasPushedNavigation(in: window) { return }
+                if HomeNativeZoomMirror.hasPushedNavigation(in: window) { return false }
                 // 左缘手指刚落下就再绑一次系统左缘 pan，防止它晚到抢手势。
                 onBindSystemPans?(window)
                 startEdge = .left
