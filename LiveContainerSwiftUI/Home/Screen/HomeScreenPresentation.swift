@@ -270,6 +270,11 @@ enum HomeCardScreenPresenter {
     /// as it cancels a chained ask.
     private static var pendingReopenID: String?
     private static var pendingReopenGeneration = 0
+    /// The dismissing hosting the reopen was registered
+    /// over, by identity: its dismissal -- current or
+    /// stale -- is the one that consumes or releases it,
+    /// never a newer hosting's dismissal landing later.
+    private static weak var pendingReopenHosting: HomeCardScreenHostingController?
 
     /// Whether this presenter's hosting for `id` is on its
     /// way out: owned, and being dismissed. The icon door
@@ -283,8 +288,32 @@ enum HomeCardScreenPresenter {
     /// dismissing hosting, under the generation that ask
     /// just advanced to, for the dismissal to consume.
     static func registerPendingReopen(id: String) {
+        let generation = HomeBuiltInCardSession.currentGeneration(id: id)
+        // Already off the window: the dismissal has landed
+        // in fact, whatever its report still owes, and
+        // registering would wait on a `viewDidDisappear`
+        // an ancestor teardown may never deliver -- the
+        // icon tap stuck behind a hosting nobody stands.
+        // Consume in this breath instead: ownership and
+        // the icon clear observably, the stand-in leaves
+        // after the render, and the state the caller is
+        // about to name presents through the cover. A
+        // dismissal report landing later is stale by
+        // identity and answers nothing.
+        if presentedScreenID == id, let presented,
+           presented.viewIfLoaded?.window == nil {
+            pendingReopenID = nil
+            pendingReopenHosting = nil
+            presentedScreenID = nil
+            self.presented = nil
+            LCZoomHiddenIconState.shared.clear(itemID: id)
+            removeZoomStandInAfterNextRender(presented)
+            LCCardLog.log("pending reopen consumed at register id=\(id) generation=\(generation): hosting already off window")
+            return
+        }
         pendingReopenID = id
-        pendingReopenGeneration = HomeBuiltInCardSession.currentGeneration(id: id)
+        pendingReopenGeneration = generation
+        pendingReopenHosting = presentedScreenID == id ? presented : nil
         LCCardLog.log("pending reopen registered id=\(id) generation=\(pendingReopenGeneration)")
     }
 
@@ -462,25 +491,61 @@ enum HomeCardScreenPresenter {
             LCNavLog("[LCNav] built-in card present id=%@: chained behind a running transition",
                      screen.id)
             LC35CDebugLog.log("present id=\(screen.id): chained behind transition on \(type(of: top))")
-            pendingGeneration += 1
-            let generation = pendingGeneration
-            pendingID = screen.id
-            LCCardLog.log("present id=\(screen.id) chained behind transition gen=\(generation)")
-            coordinator.animate(alongsideTransition: nil) { _ in
-                guard pendingID == screen.id,
-                      pendingGeneration == generation else {
-                    LCCardLog.log("chained present id=\(screen.id) gen=\(generation) cancelled before landing")
-                    return
-                }
-                pendingID = nil
-                presentNow(screen: screen, item: item,
-                           animated: animated, environment: environment)
+            chainPresent(screen: screen, item: item, animated: animated,
+                         environment: environment,
+                         reason: "chained behind transition") { land in
+                coordinator.animate(alongsideTransition: nil) { _ in land() }
             }
             return true
         }
         presentNow(screen: screen, item: item,
                    animated: animated, environment: environment)
         return true
+    }
+
+    /// A chained ask, bounded: the transition/dismissal
+    /// completion or a 1.2s recheck, whichever lands
+    /// first, and only the first -- a completion UIKit
+    /// never delivers (a cancelled transition, an
+    /// ancestor teardown swallowing the dismissal) left
+    /// the ask chained for good, the icon tap stuck
+    /// behind it. Generation-bound whole: a newer ask
+    /// or a state-leaving cancel supersedes this chain,
+    /// and its late completion or timeout answers
+    /// nothing. The landing re-reads the chain in
+    /// `presentNow`, so a timeout landing over a chain
+    /// still doomed dismisses it there, never presents
+    /// over it blind.
+    private static func chainPresent(screen: HomePresentedScreen, item: HomeItem,
+                                     animated: Bool,
+                                     environment: HomeCardScreenEnvironment,
+                                     doomedRetries: Int = 0,
+                                     reason: String,
+                                     register: (@escaping () -> Void) -> Void) {
+        pendingGeneration += 1
+        let generation = pendingGeneration
+        pendingID = screen.id
+        LCCardLog.log("present id=\(screen.id) \(reason) gen=\(generation)")
+        var settled = false
+        let land = {
+            guard !settled else { return }
+            settled = true
+            guard pendingID == screen.id,
+                  pendingGeneration == generation else {
+                LCCardLog.log("chained present id=\(screen.id) gen=\(generation) cancelled before landing")
+                return
+            }
+            pendingID = nil
+            presentNow(screen: screen, item: item,
+                       animated: animated, environment: environment,
+                       doomedRetries: doomedRetries)
+        }
+        register(land)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            guard !settled else { return }
+            LCCardLog.log("chained present id=\(screen.id) gen=\(generation): no completion in 1.2s, re-reading chain")
+            land()
+        }
     }
 
     private static func presentNow(screen: HomePresentedScreen, item: HomeItem,
@@ -550,20 +615,11 @@ enum HomeCardScreenPresenter {
                      reason: "doomed presentation chain would not clear")
                 return
             }
-            pendingGeneration += 1
-            let generation = pendingGeneration
-            pendingID = screen.id
-            LCCardLog.log("present id=\(screen.id): dismissing doomed chain above \(type(of: stable)) first gen=\(generation)")
-            stable.dismiss(animated: false) {
-                guard pendingID == screen.id,
-                      pendingGeneration == generation else {
-                    LCCardLog.log("present id=\(screen.id) gen=\(generation) cancelled while doomed chain dismissed")
-                    return
-                }
-                pendingID = nil
-                presentNow(screen: screen, item: item,
-                           animated: animated, environment: environment,
-                           doomedRetries: doomedRetries + 1)
+            chainPresent(screen: screen, item: item, animated: animated,
+                         environment: environment,
+                         doomedRetries: doomedRetries + 1,
+                         reason: "dismissing doomed chain above \(type(of: stable)) first") { land in
+                stable.dismiss(animated: false) { land() }
             }
             return
         }
@@ -646,6 +702,19 @@ enum HomeCardScreenPresenter {
                 // and no clear here may stand it back up.
                 hosting.zoomStandIn?.removeFromSuperview()
                 hosting.zoomStandIn = nil
+                // A reopen registered over THIS hosting is
+                // released by its landing, stale or not:
+                // left standing, a newer hosting's later
+                // dismissal would consume it and keep a
+                // state that ask no longer owns. A reopen
+                // registered over another hosting is not
+                // this report's to touch.
+                if pendingReopenID == screen.id,
+                   pendingReopenHosting === hosting {
+                    LCCardLog.log("stale hosting dismissed id=\(screen.id): pending reopen released generation=\(pendingReopenGeneration)")
+                    pendingReopenID = nil
+                    pendingReopenHosting = nil
+                }
                 LC35CDebugLog.log("stale hosting dismissed id=\(screen.id) ignored: presenter owns \(presentedScreenID ?? "none")")
                 return
             }
@@ -718,6 +787,7 @@ enum HomeCardScreenPresenter {
             if pendingReopenID == screen.id {
                 let reopenGeneration = pendingReopenGeneration
                 pendingReopenID = nil
+                pendingReopenHosting = nil
                 if reopenGeneration == currentGeneration,
                    model?.presentedScreen?.id == screen.id {
                     LCCardLog.log("hosting dismissed id=\(screen.id): pending reopen consumed generation=\(reopenGeneration), state kept for the cover")
@@ -821,14 +891,16 @@ enum HomeCardScreenPresenter {
     /// longer in a hierarchy answers nil, and UIKit falls
     /// back to its default dismissal rather than zooming to
     /// a view that is not there.
-    /// The stand-in out after the next render, never in
-    /// the breath that cleared the real icon: the clear
-    /// publishes, SwiftUI renders the icon back, and only
-    /// then does the artwork tile leave -- two main-queue
-    /// turns, the publish's update and its render commit,
-    /// so the slot is never empty between them. Captured
-    /// by identity: a newer presentation's stand-in is
-    /// another view and untouched.
+    /// The stand-in out after one render commit, never in
+    /// the breath that cleared the real icon and never a
+    /// second turn later: the clear publishes, SwiftUI's
+    /// update commits in the next main-queue turn, and
+    /// the artwork tile leaves in that same turn -- one
+    /// handoff frame, the slot never empty and never a
+    /// double tile standing two turns (the desktop flash
+    /// repeated opens showed). Captured by identity: a
+    /// newer presentation's stand-in is another view and
+    /// untouched.
     private static func removeZoomStandInAfterNextRender(
         _ hosting: HomeCardScreenHostingController
     ) {
@@ -836,9 +908,7 @@ enum HomeCardScreenPresenter {
         hosting.zoomStandIn = nil
         guard let standIn else { return }
         DispatchQueue.main.async {
-            DispatchQueue.main.async {
-                standIn.removeFromSuperview()
-            }
+            standIn.removeFromSuperview()
         }
     }
 
@@ -1049,6 +1119,7 @@ enum HomeCardScreenPresenter {
         if pendingReopenID != nil {
             LCCardLog.log("dismissIfStanding: cancelling pending reopen id=\(pendingReopenID ?? "none")")
             pendingReopenID = nil
+            pendingReopenHosting = nil
         }
         guard let presented else {
             // Ownership without a hosting is a stale claim:

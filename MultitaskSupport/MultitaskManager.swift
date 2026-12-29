@@ -189,7 +189,8 @@ enum MultitaskMode : Int {
                    app.appInfo.relativeBundlePath,
                    app.displayName)
         }, onCancel: onCancel)
-        let hosting = UIHostingController(rootView: picker)
+        let hosting = UIHostingController(
+            rootView: DarkAppIconsEnvironment { picker })
         hosting.view.backgroundColor = .clear
         return hosting
     }
@@ -285,13 +286,9 @@ private struct SplitScreenPickerView: View {
 private struct SplitScreenPickerCell: View {
     let app: LCAppModel
     @State private var icon: UIImage?
-    @Environment(\.colorScheme) private var colorScheme
-    @AppStorage(LCAppearance.defaultsKey, store: LCUtils.appGroupUserDefault)
-    private var appearanceModeRawValue = LCAppearanceMode.automatic.rawValue
-    private var darkModeIcon: Bool {
-        LCAppearance.isDarkIcon(modeRawValue: appearanceModeRawValue,
-                                systemIsDark: colorScheme == .dark)
-    }
+    /// The effective dark-artwork answer, as the desktop
+    /// draws it, handed in by DarkAppIconsEnvironment.
+    @Environment(\.prefersDarkAppIcons) private var darkModeIcon
 
     var body: some View {
         VStack(spacing: 6) {

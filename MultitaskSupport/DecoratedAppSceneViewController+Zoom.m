@@ -1472,8 +1472,9 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
         && ![relative containsString:@"/"]
         && ![relative isEqualToString:@"."]
         && ![relative isEqualToString:@".."]) {
+        BOOL isSharedApp = NO;
         NSBundle *bundle = [LCSharedUtils findBundleWithBundleId:relative
-                                                   isSharedAppOut:nil];
+                                                   isSharedAppOut:&isSharedApp];
         bundleIdentifier = bundle.bundleIdentifier;
     }
     if (expectedOut) *expectedOut = bundleIdentifier;

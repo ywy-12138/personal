@@ -601,8 +601,10 @@ class AppInfoProvider {
 
     private func setupDockView() {
         DispatchQueue.main.async {
-            let dockView = AnyView(MultitaskDockSwiftView()
-                .environmentObject(self))
+            let dockView = AnyView(DarkAppIconsEnvironment {
+                MultitaskDockSwiftView()
+                    .environmentObject(self)
+            })
 
             self.hostingController = UIHostingController(rootView: dockView)
             self.hostingController?.view.autoresizingMask = [.flexibleTopMargin, .flexibleLeftMargin, .flexibleRightMargin, .flexibleBottomMargin]
@@ -1667,14 +1669,11 @@ struct AppIconView: View {
     @State private var isHoldingAfterLongPress = false
     @EnvironmentObject var dockManager: MultitaskDockManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-    @AppStorage(LCAppearance.defaultsKey, store: LCUtils.appGroupUserDefault)
-    private var appearanceModeRawValue = LCAppearanceMode.automatic.rawValue
-
-    private var darkModeIcon: Bool {
-        LCAppearance.isDarkIcon(modeRawValue: appearanceModeRawValue,
-                                systemIsDark: colorScheme == .dark)
-    }
+    /// The effective dark-artwork answer, as the desktop
+    /// draws it -- not this dock's forced dark colour
+    /// scheme, which would keep icons dark even when
+    /// they are set to their light version.
+    @Environment(\.prefersDarkAppIcons) private var darkModeIcon
 
     private var iconSize: CGFloat {
         return dockManager.adaptiveIconSize

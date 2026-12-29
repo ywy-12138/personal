@@ -321,10 +321,14 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     var coverStillStanding: Bool
     /// Stage work the hand asked for while the cover stood, in
     /// the order asked — a killed card's close before the open
-    /// tapped after it. Bounded by the teardown polls' own
-    /// deadlines, drained whole by `noteStageReady`; no timer,
-    /// no link, nothing resident past the cards.
+    /// tapped after it. Drained whole by `noteStageReady` the
+    /// frame the cover leaves, and bounded: the quarantine
+    /// link rechecks while any waiter stands and releases
+    /// them past a deadline even over a cover that never
+    /// left, so no ask waits for good.
     var stageWaiters: [() -> Void] = []
+    /// When the first standing waiter queued, for that bound.
+    var stageWaitersQueuedAt: Date?
     /// The ground tapped, or an open with no growth to show:
     /// committed, possibly queued, and no further hand answers.
     var handCommitted = false
@@ -362,7 +366,10 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// lands (`handoffRetain`).
     var handoffTransferredToMainWindow = false
     fileprivate var handoffTouchObserver: HomeHandoffTouchObserver?
-    private static var handoffRetain: HomeAppSwitcherViewController?
+    /// Held by controller identity: a second switcher's
+    /// transfer must not drop the first one's retain
+    /// while its still stands in the main window.
+    private static var handoffRetain: [ObjectIdentifier: HomeAppSwitcherViewController] = [:]
     /// The handoff's own views and gate, named here so
     /// every terminal path -- dissolve, failure, and
     /// `tearDown` alike -- can take them down whole
@@ -1177,6 +1184,25 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 LCNavLog("[LCNav] desktop-still: displaced or hidden, put back under the live blur")
             }
         }
+        // Stage waiters first, whatever else this link
+        // guards: the cover out of every window is the
+        // release, said by the window fact itself -- not
+        // only where `quarantineEnded` also landed, whose
+        // absence left waiters queued behind a cover
+        // already gone while this link died under them.
+        // And bounded: a cover that never leaves releases
+        // its waiters past the deadline instead of
+        // stranding the ask (and this controller, where a
+        // waiter's closure holds it) for good.
+        if !stageWaiters.isEmpty {
+            if quarantineCover?.window == nil {
+                if quarantineEnded { restoreQuarantineSiblings() }
+                noteStageReady()
+            } else if let queuedAt = stageWaitersQueuedAt,
+                      Date().timeIntervalSince(queuedAt) > 3 {
+                releaseStageWaitersPastDeadline()
+            }
+        }
         guard coverTeardownStarted else { noteDesktopShrink(); return }
         // Guard only, never the repair: the shrink was armed
         // before the teardown; this puts it back in the same
@@ -1193,9 +1219,21 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // the cover or the system's copy free to show under a
         // card not yet full screen. The link yields to an opening
         // only once the stage is the opening's.
+        // One exception whole: while stage waiters stand
+        // and the cover is still in a window, this link
+        // does not die -- it is their only recheck, and
+        // killing it for a release or the tick bound was
+        // the stuck open. It only watches then: no shrink
+        // held against a release already walking home.
         shrinkGuardTicks += 1
+        let waitersHeld = !stageWaiters.isEmpty
+            && quarantineCover?.window != nil
         if desktopShrinkReleasing || (isOpeningCard && !coverStillStanding)
             || shrinkGuardTicks > 180 {
+            if waitersHeld {
+                if !desktopShrinkReleasing { holdDesktopShrink() }
+                return
+            }
             quarantineLink?.invalidate(); quarantineLink = nil; return
         }
         holdDesktopShrink()
@@ -1207,7 +1245,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 // at `noteStageReady` runs now, in order.
                 if coverStillStanding { noteStageReady() }
             }
-            if shrinkGuardFrames >= 4 {
+            if shrinkGuardFrames >= 4, stageWaiters.isEmpty {
                 quarantineLink?.invalidate()
                 quarantineLink = nil
                 LCNavLog("[LCNav] shrink-arm: cover gone, guard link stopped, held=%@",
@@ -1219,9 +1257,17 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     func restoreQuarantineSiblings() {
         quarantineSignature = []
         guard let container = quarantineContainer, container is UIWindow else { return }
+        // One no-animation commit: siblings back in the
+        // same transaction that takes the blur off where
+        // the caller does both, never a frame of restored
+        // desktop under blur still standing (or the
+        // reverse) -- the repeated-open desktop flash.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for entry in quarantined where !entry.isCoverBranch {
             entry.view.view?.isHidden = entry.wasHidden
         }
+        CATransaction.commit()
         quarantined.removeAll { !$0.isCoverBranch }
     }
 
@@ -1274,7 +1320,9 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         quarantineEnded = true
         guard coverTeardownStarted else {
             quarantineLink?.invalidate(); quarantineLink = nil
-            restoreQuarantineSiblings(); return
+            restoreQuarantineSiblings()
+            if !stageWaiters.isEmpty { noteStageReady() }
+            return
         }
         holdDesktopShrink()
         // The abe78f2 race, closed: completion can report
@@ -1286,6 +1334,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // cover a tapped card presents is never touched.
         if quarantineCover?.window == nil {
             restoreQuarantineSiblings()
+            if !stageWaiters.isEmpty { noteStageReady() }
             if quarantineLink == nil { return }
         } else {
             LCNavLog("[LCNav] shrink-arm: teardown reported with cover still in window; guard link kept")
@@ -1300,12 +1349,19 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         quarantineSignature = []
         quarantineLink?.invalidate()
         quarantineLink = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for entry in quarantined { entry.view.view?.isHidden = entry.wasHidden }
-        quarantined = []
         if let hiddenDimming { hiddenDimming.view.view?.isHidden = hiddenDimming.wasHidden }
+        CATransaction.commit()
+        quarantined = []
         hiddenDimming = nil
         quarantineContainer = nil
         quarantineCover = nil
+        // The switcher is going and the cover with it:
+        // queued stage work is answered here, never left
+        // behind a link this teardown just killed.
+        if !stageWaiters.isEmpty { noteStageReady() }
     }
 
     /// The deep-then-light step, lessened and nothing more.
@@ -1445,7 +1501,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// for it has already been answered on the glass either way.
     func whenStageReady(_ label: String, _ work: @escaping () -> Void) {
         guard coverStillStanding else { work(); return }
+        if stageWaiters.isEmpty { stageWaitersQueuedAt = Date() }
         stageWaiters.append(work)
+        // The recheck that releases these the frame the
+        // cover leaves -- and bounds the wait if it never
+        // does. Never queued behind a link already dead.
+        startQuarantineLink()
         LCNavLog("[LCNav] switcher stage-wait: %@ queued behind cover teardown (%.2fs in, %d waiting)",
                  label, Date().timeIntervalSince(raisedAt), stageWaiters.count)
     }
@@ -1489,9 +1550,26 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         coverStillStanding = false
         let waiting = stageWaiters
         stageWaiters = []
+        stageWaitersQueuedAt = nil
         LCNavLog("[LCNav] switcher stage ready: cover was %@, %.2fs after cards raised, %d queued action(s) running",
                  wasStanding ? "standing" : "never standing",
                  Date().timeIntervalSince(raisedAt), waiting.count)
+        for work in waiting { work() }
+    }
+
+    /// The bounded end of a stage wait: the cover never
+    /// left, so the queued work runs anyway -- each open
+    /// re-reads its chain and dismisses a doomed suffix
+    /// itself, and a stuck ask is worse than that read.
+    /// Only past the deadline, said in the log.
+    func releaseStageWaitersPastDeadline() {
+        guard !stageWaiters.isEmpty else { return }
+        LCNavLog("[LCNav] switcher stage-wait: deadline, %d queued action(s) released over a cover still in window",
+                 stageWaiters.count)
+        coverStillStanding = false
+        let waiting = stageWaiters
+        stageWaiters = []
+        stageWaitersQueuedAt = nil
         for work in waiting { work() }
     }
 
@@ -1935,8 +2013,13 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         exitLink?.invalidate()
         // No guard link may answer this exit: it could hide the
         // still (no longer `desktopStill` below), reassert a
-        // shrink, or restand anything mid-travel.
-        quarantineLink?.invalidate(); quarantineLink = nil
+        // shrink, or restand anything mid-travel. Stage
+        // waiters are the exception: their link only watches
+        // for the cover leaving (and its deadline) while
+        // they stand, and killing it stranded their ask.
+        if stageWaiters.isEmpty || quarantineCover?.window == nil {
+            quarantineLink?.invalidate(); quarantineLink = nil
+        }
         exitDuration = duration
         exitStackFrom = stackView.transform
         exitStackToX = leaveLeftTargetX()
@@ -2214,6 +2297,8 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // identity (and its window's frame, if UIKit re-framed
         // it under a transform meanwhile) in the same breath
         // the still leaves and the blur is already nothing.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         if let root = desktopRoot {
             root.transform = .identity
             if let window = desktopWindow, root.superview === window {
@@ -2222,6 +2307,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         }
         exitStill?.removeFromSuperview(); exitStill = nil; exitLayers = []
         HomeWallpaperLayer.showDesktopBlurExitFraction(0)
+        CATransaction.commit()
         desktopShrinkReleasing = false
         LCNavLog("[LCNav] switcher exit: landed, desktop identity, blur gone, teardown now")
         let done = exitDone; exitDone = nil; done?()
@@ -2245,7 +2331,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         handoffOverlay = nil
         handoffGrowthShadow?.removeFromSuperview()
         handoffGrowthShadow = nil
-        if Self.handoffRetain === self { Self.handoffRetain = nil }
+        Self.handoffRetain[ObjectIdentifier(self)] = nil
         handoffTransferredToMainWindow = false
         handoffDissolveStarted = false
         isOpeningCard = false
@@ -3062,6 +3148,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // and app, and the dissolve would reveal IT.
             // Only ever reached with the picture full screen
             // (landed, or fast-forwarded there by the touch).
+            // Ground, blur and shadow in one no-animation
+            // commit: split across transactions, a frame
+            // of unblurred desktop (or blurred app) stood
+            // between still and live app.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             self.desktopStill?.removeFromSuperview()
             self.desktopStill = nil
             self.desktopStillRoot = nil
@@ -3070,6 +3162,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             self.desktopStillBakedShrink = nil
             HomeWallpaperLayer.setDesktopBlur(false, duration: 0)
             growthShadow.removeFromSuperview()
+            CATransaction.commit()
             self.teardownSoftener?.removeFromSuperview()
             self.teardownSoftener = nil
             LCNavLog("[LCNav] card-handoff: elapsed=%.2fs reason=%@, dissolving still over live app",
@@ -3309,7 +3402,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 mainWindow.addSubview(growthShadow)
                 mainWindow.addSubview(overlay)
                 self.handoffTransferredToMainWindow = true
-                Self.handoffRetain = self
+                Self.handoffRetain[ObjectIdentifier(self)] = self
                 let observer = HomeHandoffTouchObserver(target: nil, action: nil)
                 observer.delegate = self
                 observer.onTouch = { firstTouch() }

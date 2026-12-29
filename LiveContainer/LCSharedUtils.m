@@ -579,10 +579,10 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
         if([NSFileManager.defaultManager fileExistsAtPath:bundlePath]) {
             appBundle = [[NSBundle alloc] initWithPath:bundlePath];
         }
-        if(appBundle) {
+        if(appBundle && isSharedAppOut) {
             *isSharedAppOut = true;
         }
-    } else {
+    } else if (isSharedAppOut) {
         *isSharedAppOut = false;
     }
     return appBundle;
