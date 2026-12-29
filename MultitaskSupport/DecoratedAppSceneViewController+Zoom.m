@@ -298,8 +298,8 @@ static UIImage *LCSwitcherStillFlattenedImage(UIImage *image) {
                 // Decoded for display here, off the main queue,
                 // so installing it on a card costs no decode
                 // under the finger.
-                if ([decoded respondsToSelector:@selector(preparingForDisplay)]) {
-                    decoded = [decoded preparingForDisplay] ?: decoded;
+                if ([decoded respondsToSelector:@selector(imageByPreparingForDisplay)]) {
+                    decoded = [decoded imageByPreparingForDisplay] ?: decoded;
                 }
                 // The file is the @2x clone and JPEG carries no
                 // scale, so scale 2 is restored by hand: the
