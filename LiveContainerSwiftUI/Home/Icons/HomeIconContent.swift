@@ -40,6 +40,8 @@ struct HomeIconContent: View {
                 HomeSettingsIcon(metrics: metrics, showsLabel: showsLabel, zoomSource: zoomSource)
             case .sources:
                 HomeSourcesIcon(metrics: metrics, showsLabel: showsLabel, zoomSource: zoomSource)
+            case .addOn(let id):
+                HomeAddOnIcon(pageID: id, metrics: metrics, showsLabel: showsLabel, zoomSource: zoomSource)
             case .app:
                 if let app {
                     HomeAppIcon(app: app, metrics: metrics, showsLabel: showsLabel, darkModeIcon: darkModeIcon, zoomSource: zoomSource, labelOverride: labelOverride)

@@ -30077,6 +30077,96 @@
         }
       }
     },
+    "nc.addOns.pages": {
+      "comment": "Settings > Add-Ons: header over the whole pages add-ons registered on the Home Screen, with their count.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add-On Pages"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插件页面"
+          }
+        }
+      }
+    },
+    "nc.addOns.pagesFooter": {
+      "comment": "Settings > Add-Ons: footer under the registered add-on pages.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each page stands on the Home Screen as a built-in screen does. Turning its icon off takes the icon, its multitasking card and its kept screen away at once; turning it back on returns the icon where it stood. The add-on itself stays on either way."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每个页面都像内置页一样立在桌面上。关闭图标后，图标、多任务卡片和保活页面会立即撤下；重新打开后，图标会回到原来的位置。插件本身不受影响。"
+          }
+        }
+      }
+    },
+    "nc.addOns.showIcon": {
+      "comment": "Settings > Add-Ons: switch beside a registered add-on page, for its Home Screen icon alone.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Icon"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示图标"
+          }
+        }
+      }
+    },
+    "nc.addOns.pageEnabled": {
+      "comment": "Settings > Add-Ons: beside a registered page, its add-on is switched on.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enabled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已启用"
+          }
+        }
+      }
+    },
+    "nc.addOns.pageDisabled": {
+      "comment": "Settings > Add-Ons: beside a registered page, its add-on or the master switch is off.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disabled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停用"
+          }
+        }
+      }
+    },
     "nc.settings.advanced": {
       "comment": "Settings: row and page title for the power-user settings (tweaks, JIT, multitasking, diagnosis).",
       "extractionState": "manual",

@@ -39,6 +39,9 @@ struct HomeFolderMiniIcon: View {
             case .sources?:
                 HomeSourcesArtwork(size: size, cornerRadius: cornerRadius)
                     .homeIconStyleTreatment(cornerRadius: cornerRadius)
+            case .addOn(let id)?:
+                HomeAddOnArtwork(pageID: id, size: size, cornerRadius: cornerRadius)
+                    .homeIconStyleTreatment(cornerRadius: cornerRadius)
             case .folder?, .widget?, .blank?, nil:
                 Color.clear
             }

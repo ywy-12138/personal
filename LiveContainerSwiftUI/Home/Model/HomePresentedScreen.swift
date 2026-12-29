@@ -12,6 +12,8 @@ enum HomePresentedScreen: Identifiable {
     case settings
     /// NContainer's Sources.
     case sources
+    /// An AddOn's whole page, by its registered id.
+    case addOn(String)
     /// One app's settings.
     case appSettings(LCAppModel)
 
@@ -26,6 +28,8 @@ enum HomePresentedScreen: Identifiable {
             .settings
         case .sources:
             .sources
+        case .addOn(let id):
+            .addOn(id)
         case .appSettings(let app):
             app.homeKey.map(HomeItem.app)
         }

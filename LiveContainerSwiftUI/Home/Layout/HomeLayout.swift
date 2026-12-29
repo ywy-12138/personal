@@ -427,9 +427,21 @@ struct HomeLayout: Codable, Equatable, Sendable {
     /// whether this copy of Ncontainer carries Sources at all (a
     /// secondary container does not), so the layout itself reads no
     /// setting.
+    ///
+    /// An AddOn's whole page stands on the same terms, one per
+    /// id in `addOnPages` -- the pages whose AddOn and the
+    /// master switch are on, in registration order. A page not
+    /// named leaves its place as Sources leaves its own, and
+    /// one named but not yet placed comes back at
+    /// `restoringAddOnPagesAt`, the place it left, else the
+    /// dock's free place, else the next free slot, as a system
+    /// icon first placed does.
     mutating func reconcile(withAppKeys keys: [String], showsSources: Bool,
-                            restoringSourcesAt rememberedSlot: HomeSlot? = nil) {
+                            restoringSourcesAt rememberedSlot: HomeSlot? = nil,
+                            addOnPages: [String],
+                            restoringAddOnPagesAt rememberedAddOnSlots: [String: HomeSlot]) {
         let shown = Set(keys)
+        let shownAddOnPages = Set(addOnPages)
         var placed = Set<HomeItem>()
         let savedFolders = folders
         var keptFolders: [String: HomeFolder] = [:]
@@ -441,6 +453,8 @@ struct HomeLayout: Codable, Equatable, Sendable {
                 placed.insert(item).inserted
             case .sources:
                 showsSources && placed.insert(item).inserted
+            case .addOn(let id):
+                shownAddOnPages.contains(id) && placed.insert(item).inserted
             case .folder, .widget, .blank:
                 false
             }
@@ -453,6 +467,8 @@ struct HomeLayout: Codable, Equatable, Sendable {
                 return placed.insert(item).inserted
             case .sources:
                 return showsSources && placed.insert(item).inserted
+            case .addOn(let id):
+                return shownAddOnPages.contains(id) && placed.insert(item).inserted
             case .folder(let id):
                 guard keptFolders[id] == nil, var folder = savedFolders[id] else {
                     return false
@@ -498,35 +514,48 @@ struct HomeLayout: Codable, Equatable, Sendable {
                 append(.settings)
             }
         }
+        // A system icon back where it stood when it was
+        // switched off, where that place still stands: its
+        // folder may have dissolved without it and the dock
+        // may have filled since, and a page it left may be
+        // gone, so the page is held to the last one standing
+        // rather than a new empty one made for it. Where the
+        // place is gone, it takes the dock's free place, else
+        // the next free slot, as a system icon first placed
+        // does.
         if showsSources, !placed.contains(.sources) {
-            // Back where it stood when it was switched off, where
-            // that place still stands: its folder may have dissolved
-            // without it and the dock may have filled since, and a
-            // page it left may be gone, so the page is held to the
-            // last one standing rather than a new empty one made
-            // for it. Where the place is gone, it takes the dock's
-            // free place, else the next free slot, as a system icon
-            // first placed does.
-            var restored = false
-            if let rememberedSlot {
-                restored = switch rememberedSlot {
-                case .dock, .folder:
-                    insert(.sources, at: rememberedSlot)
-                case .page(let page, let index):
-                    insert(.sources, at: .page(min(page, pages.count - 1), index: index))
-                }
-            }
-            if !restored {
-                if dock.count < Self.dockCapacity {
-                    dock.append(.sources)
-                } else {
-                    append(.sources)
-                }
-            }
+            restore(.sources, at: rememberedSlot, placed: &placed)
+        }
+        for pageID in addOnPages where !placed.contains(.addOn(pageID)) {
+            restore(.addOn(pageID), at: rememberedAddOnSlots[pageID], placed: &placed)
         }
         for key in keys where placed.insert(.app(key)).inserted {
             append(.app(key))
         }
+    }
+
+    /// A system icon back where it stood when it was switched
+    /// off, where that place still stands (see `reconcile`),
+    /// else the dock's free place, else the next free slot.
+    private mutating func restore(_ item: HomeItem, at rememberedSlot: HomeSlot?,
+                                  placed: inout Set<HomeItem>) {
+        var restored = false
+        if let rememberedSlot {
+            restored = switch rememberedSlot {
+            case .dock, .folder:
+                insert(item, at: rememberedSlot)
+            case .page(let page, let index):
+                insert(item, at: .page(min(page, pages.count - 1), index: index))
+            }
+        }
+        if !restored {
+            if dock.count < Self.dockCapacity {
+                dock.append(item)
+            } else {
+                append(item)
+            }
+        }
+        placed.insert(item)
     }
 
     /// Moves a page's overflow onto the following pages: as many of its last

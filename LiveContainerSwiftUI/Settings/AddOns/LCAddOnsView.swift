@@ -27,7 +27,13 @@
 //  registering through LCUITweakHelper, a `.disabled` suffix
 //  turning one off, each with its switch, its own settings page
 //  where it registered one, and swipe/context-menu delete, under
-//  the master switch LCBootstrap reads at launch. Importing is
+//  the master switch LCBootstrap reads at launch. Below them,
+//  where any add-on registered a whole page
+//  (`registerAddOnPageWithID`), the pages themselves: icon,
+//  title, the add-on each belongs to and whether it is on,
+//  and a switch for the page's desktop icon alone, hiding it
+//  through the same layout reconcile a switch-off takes and
+//  returning it to its remembered place. Importing is
 //  the tweaks page's own path: the file moves into UIAddOns, its
 //  rpath is patched and it is signed now, because an add-on
 //  loaded into Ncontainer itself is not signed again before it
@@ -61,6 +67,13 @@ struct LCAddOnsView: View {
     @ObservedObject private var dataModel = DataManager.shared.model
 
     @State private var addOns: [LCAddOn] = []
+    /// The whole pages AddOns registered (`registerAddOnPageWithID`),
+    /// in registration order, and which of their icons the user
+    /// hid here: the section below stands only where a page is
+    /// registered, and its switch is the icon's alone -- the
+    /// AddOn's own switch above still says whether it runs.
+    @State private var pages: [LCUIAddOnPage] = []
+    @State private var hiddenPageIDs: Set<String> = []
     @State private var errorMessage: String?
     @State private var choosingAddOn = false
     @State private var isImporting = false
@@ -124,6 +137,18 @@ struct LCAddOnsView: View {
             } footer: {
                 Text("nc.addOns.importFooter".loc)
             }
+
+            if !pages.isEmpty {
+                Section {
+                    ForEach(pages, id: \.pageID) { page in
+                        pageRow(page)
+                    }
+                } header: {
+                    Text("nc.addOns.pages".loc + " (\(pages.count))")
+                } footer: {
+                    Text("nc.addOns.pagesFooter".loc)
+                }
+            }
         }
         .navigationTitle("nc.addOns.title".loc)
         .navigationBarTitleDisplayMode(.inline)
@@ -149,6 +174,10 @@ struct LCAddOnsView: View {
         }, onDismiss: {
             choosingAddOn = false
         })
+        .onChange(of: enabled) {
+            // The master switch over every AddOn page at once.
+            LCAddOnPages.postEnabledStateDidChange()
+        }
         .onAppear(perform: reload)
         .onChange(of: scenePhase) { _, phase in
             // An add-on dropped into UIAddOns from Files while this
@@ -192,6 +221,64 @@ struct LCAddOnsView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+        pages = LCUITweakHelper.addOnPages()
+        hiddenPageIDs = Set(pages.map(\.pageID).filter { !LCAddOnPages.isIconShown(id: $0) })
+    }
+
+    /// One registered whole page: its icon and title as the
+    /// desktop has them, the AddOn it belongs to and whether
+    /// that AddOn is on, and the switch for its desktop icon
+    /// alone. Flipping it answers in the same breath through
+    /// the same post a switch above takes, so the desktop
+    /// behind Settings takes the icon back (its place
+    /// remembered) or returns it to that place at once; the
+    /// page itself stays registered either way, and a page
+    /// whose AddOn is off keeps its answer here for the
+    /// AddOn's return.
+    private func pageRow(_ page: LCUIAddOnPage) -> some View {
+        let ownerEnabled = LCAddOnPages.isOwnerEnabled(page)
+        return HStack(spacing: 12) {
+            HomeAddOnArtwork(pageID: page.pageID, size: 29, cornerRadius: 7)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(page.title)
+                Text(ownerTitle(page) + " · "
+                     + (ownerEnabled ? "nc.addOns.pageEnabled".loc
+                                     : "nc.addOns.pageDisabled".loc))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .opacity(ownerEnabled ? 1 : 0.4)
+            Spacer()
+            Text("nc.addOns.showIcon".loc)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Toggle("", isOn: Binding(
+                get: { !hiddenPageIDs.contains(page.pageID) },
+                set: { shown in
+                    if shown {
+                        hiddenPageIDs.remove(page.pageID)
+                    } else {
+                        hiddenPageIDs.insert(page.pageID)
+                    }
+                    LCAddOnPages.setIconShown(shown, id: page.pageID)
+                }
+            ))
+            .labelsHidden()
+            .accessibilityLabel("nc.addOns.showIcon".loc + " " + page.title)
+        }
+    }
+
+    /// The AddOn a page belongs to, by the name its row above
+    /// has where that row stands, else by the file or image
+    /// the host read the registration from.
+    private func ownerTitle(_ page: LCUIAddOnPage) -> String {
+        if let addOn = addOns.first(where: { $0.identifier == page.ownerIdentifier }) {
+            return addOn.title
+        }
+        for prefix in ["external.", "builtin."] where page.ownerIdentifier.hasPrefix(prefix) {
+            return String(page.ownerIdentifier.dropFirst(prefix.count))
+        }
+        return page.ownerIdentifier
     }
 
     /// One add-on: its signature mark and name as the tweaks page
@@ -233,6 +320,10 @@ struct LCAddOnsView: View {
                         errorMessage = error.localizedDescription
                     }
                     reload()
+                    // Its whole page's icon, card and kept
+                    // screen answer in the same breath, as
+                    // Sources' do at its switch.
+                    LCAddOnPages.postEnabledStateDidChange()
                 }
             ))
             .labelsHidden()
@@ -277,6 +368,7 @@ struct LCAddOnsView: View {
             errorMessage = error.localizedDescription
         }
         reload()
+        LCAddOnPages.postEnabledStateDidChange()
     }
 }
 

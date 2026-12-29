@@ -22,6 +22,12 @@ enum HomeItem: Hashable, Identifiable, Sendable {
     /// Settings it can be moved but not removed.
     case sources
 
+    /// An AddOn's whole page, by the id it registered under
+    /// (`LCUIAddOnPage`). It stands while its AddOn and the
+    /// master switch are on, as Sources stands while its own
+    /// switch is, and can be moved but not removed by hand.
+    case addOn(String)
+
     /// A folder, by the id of its entry in the layout's `folders`.
     case folder(String)
 
@@ -45,6 +51,8 @@ enum HomeItem: Hashable, Identifiable, Sendable {
             "settings"
         case .sources:
             "sources"
+        case .addOn(let id):
+            "addon:\(id)"
         case .folder(let id):
             "folder:\(id)"
         case .widget(let id):
@@ -94,6 +102,8 @@ enum HomeItem: Hashable, Identifiable, Sendable {
             self = .settings
         } else if id == "sources" {
             self = .sources
+        } else if id.hasPrefix("addon:"), id.count > 6 {
+            self = .addOn(String(id.dropFirst(6)))
         } else if id.hasPrefix("app:"), id.count > 4 {
             self = .app(String(id.dropFirst(4)))
         } else if id.hasPrefix("folder:"), id.count > 7 {

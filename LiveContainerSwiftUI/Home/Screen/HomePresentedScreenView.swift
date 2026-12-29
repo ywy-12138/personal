@@ -47,15 +47,25 @@ struct HomePresentedScreenView: View {
             switch screen {
             case .settings:
                 if SharedModel.isPhone {
-                    HomeBuiltInKeptScreenView(isSettings: true)
+                    HomeBuiltInKeptScreenView(screen: screen)
                 } else {
                     SettingsView()
                 }
             case .sources:
                 if SharedModel.isPhone {
-                    HomeBuiltInKeptScreenView(isSettings: false)
+                    HomeBuiltInKeptScreenView(screen: screen)
                 } else {
                     NCSourcesView()
+                }
+            case .addOn(let id):
+                if SharedModel.isPhone {
+                    HomeBuiltInKeptScreenView(screen: screen)
+                } else {
+                    // No card on an iPad, so no keeping either,
+                    // as Settings and Sources stand plain there:
+                    // the builder is called for this cover, and
+                    // the page it makes lives and goes with it.
+                    HomeAddOnPageView(pageID: id)
                 }
             case .appSettings(let app):
                 HomeAppSettingsScreen(app: app)
@@ -139,11 +149,11 @@ struct HomePresentedScreenView: View {
                 LCCardLog.log("closeCover accepted: id=\(screen.id) generation=\(generation) state=\(model.presentedScreen?.id ?? "nil")")
                 // Only this screen, and only while it still stands:
                 // a teardown landing after the person already left
-                // must not close whatever opened next.
-                switch (screen, model.presentedScreen) {
-                case (.settings, .settings?), (.sources, .sources?):
-                    break
-                default:
+                // must not close whatever opened next. The id is
+                // the screen's own -- Settings', Sources', an
+                // AddOn page's -- and a session stands only for
+                // those, never an app's settings.
+                guard model.presentedScreen?.id == screen.id else {
                     return
                 }
                 // Unanimated, under the cards: the zoom back into
@@ -209,6 +219,7 @@ struct HomePresentedScreenView: View {
         switch screen {
         case .settings: "settings"
         case .sources: "sources"
+        case .addOn: screen.id
         case .appSettings: "appSettings"
         }
     }
@@ -248,7 +259,16 @@ final class HomeBuiltInCardSession {
     // to stand on uninitialized storage.
     private(set) var id = ""
     private var title = ""
-    private var isSettings = false
+    /// Which screen this session stands for, for its card's
+    /// icon: the two built-ins' artwork follows the icons'
+    /// appearance at note time, an AddOn page's is the
+    /// artwork it registered with.
+    private enum Kind {
+        case settings
+        case sources
+        case addOn(UIImage?)
+    }
+    private var kind = Kind.settings
     /// Takes this cover down unanimated, if it is still this
     /// screen standing. The view's, because the model is.
     /// Handed the generation the poll's hold captured, so a
@@ -291,11 +311,15 @@ final class HomeBuiltInCardSession {
         case .settings:
             id = "settings"
             title = "lc.tabView.settings".loc
-            isSettings = true
+            kind = .settings
         case .sources:
             id = "sources"
             title = "nc.sources.title".loc
-            isSettings = false
+            kind = .sources
+        case .addOn(let pageID):
+            id = screen.id
+            title = LCAddOnPages.title(id: pageID)
+            kind = .addOn(LCAddOnPages.icon(id: pageID))
         case .appSettings:
             return nil
         }
@@ -441,10 +465,18 @@ final class HomeBuiltInCardSession {
     /// are in now — read at note time, so a theme changed inside
     /// Settings cards the icon the desktop then shows.
     private var icon: UIImage? {
-        let image = isSettings
-            ? HomeSettingsArtwork.image(isDark: LCAppearance.isDarkIcon)
-            : HomeSourcesArtwork.image(isDark: LCAppearance.isDarkIcon)
-        return image.size.width > 0 && image.size.height > 0 ? image : nil
+        let image: UIImage? = switch kind {
+        case .settings:
+            HomeSettingsArtwork.image(isDark: LCAppearance.isDarkIcon)
+        case .sources:
+            HomeSourcesArtwork.image(isDark: LCAppearance.isDarkIcon)
+        case .addOn(let artwork):
+            artwork
+        }
+        guard let image, image.size.width > 0, image.size.height > 0 else {
+            return nil
+        }
+        return image
     }
 
     /// This screen in its own bounds, whatever the system has
@@ -555,7 +587,9 @@ final class HomeBuiltInCardSession {
                // stood up yet when this attempt fell.
                !(self.id == "settings"
                    ? SettingsNavigationStore.shared.isPushBusy
-                   : SourcesNavigationStore.shared.isPushBusy),
+                   : self.id == "sources"
+                       ? SourcesNavigationStore.shared.isPushBusy
+                       : false),
                !controller.isBeingPresented, !controller.isBeingDismissed,
                // And never inside an edge swipe: a hand that
                // opens the screen and immediately swipes it home

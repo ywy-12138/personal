@@ -152,7 +152,25 @@ final class HomeScreenModel {
     var searchText = ""
 
     /// The screen open over the Home Screen, such as Settings.
-    var presentedScreen: HomePresentedScreen?
+    /// Said on to AddOns as the host surface
+    /// (`LCUITweakHelper.hostSurface`), so an overlay an AddOn
+    /// floats over the desktop can stand down over a page it
+    /// does not own -- an AddOn page's own controller is the
+    /// AddOn's, with no class name for another AddOn to know
+    /// it by, where Settings' could be guessed at.
+    var presentedScreen: HomePresentedScreen? {
+        didSet {
+            let surface: LCUIHostSurface
+            switch presentedScreen {
+            case nil: surface = .home
+            case .settings: surface = .settings
+            case .sources: surface = .sources
+            case .addOn: surface = .addOnPage
+            case .appSettings: surface = .appSettings
+            }
+            LCUITweakHelper.setHostSurface(surface)
+        }
+    }
     /// Whether a screen covers the Home Screen completely, from the moment it
     /// opens until it has closed. The status bar then follows that screen's
     /// appearance instead of the Home Screen's dark one.
@@ -230,6 +248,14 @@ final class HomeScreenModel {
     var showsSourcesIcon: Bool {
         sourcesAddOnEnabled && DataManager.shared.model.multiLCStatus != 2
     }
+    /// The AddOn whole pages whose icons stand now, by
+    /// registered id in registration order (`LCAddOnPages`):
+    /// the master switch and each owning AddOn on. Kept in
+    /// line by `refreshAddOnPages()` at launch, at a switch
+    /// flipped in Settings > Add-Ons, and on coming to the
+    /// front; the layout follows it through `syncApps`, as it
+    /// follows the Sources switch.
+    var addOnPageIDs: [String] = []
     /// How many times the iPad's dock has bounced, for being full when an
     /// icon was held over it. The dock bounces each time it goes up.
     var dockBounces = 0
@@ -255,9 +281,25 @@ final class HomeScreenModel {
         let returnPage = min(HomeLayoutStorage.takeReturnPage(), max(layout.pages.count - 1, 0))
         page = returnPage
         builtPages = (returnPage - 1)...(returnPage + 1)
+        // Before the first reconcile, so a page switched off
+        // since the layout was saved leaves its icon in that
+        // same pass, and one switched on takes its place.
+        addOnPageIDs = LCAddOnPages.enabledPageIDs()
+        // The desktop stands with nothing over it; `didSet`
+        // above does not fire for the starting nil, so the
+        // surface is said once here.
+        LCUITweakHelper.setHostSurface(.home)
         syncApps(apps)
         loadDockRecents()
         observeDownloadJobs()
+        // Settings > Add-Ons says when an AddOn is switched,
+        // deleted or imported; the desktop behind it answers
+        // in the same breath, as it answers the Sources switch.
+        NotificationCenter.default.addObserver(
+            forName: LCAddOnPages.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshAddOnPages() }
+        }
     }
 
     /// Tracks the download queue outside any one SwiftUI `onChange`, so a
@@ -611,6 +653,16 @@ final class HomeScreenModel {
         if !showsSourcesIcon, let slot = layout.slot(of: .sources) {
             Self.rememberSourcesSlot(slot)
         }
+        // An AddOn page about to leave remembers where it
+        // stood on the same terms, so switching its AddOn back
+        // on puts it back there.
+        for item in layout.dock + layout.pages.flatMap({ $0 })
+            + layout.folders.values.flatMap(\.items) {
+            if case .addOn(let id) = item, !addOnPageIDs.contains(id),
+               let slot = layout.slot(of: item) {
+                Self.rememberAddOnPageSlot(slot, forPage: id)
+            }
+        }
 
         var updated = layout
         // Settle finished downloads BEFORE reconciling: the blank becomes its
@@ -619,12 +671,17 @@ final class HomeScreenModel {
         // a second animation — the "installed icon jumps and icons scatter").
         settleInstallReservations(in: &updated, apps: newApps)
         updated.reconcile(withAppKeys: keys, showsSources: showsSourcesIcon,
-                          restoringSourcesAt: Self.rememberedSourcesSlot())
+                          restoringSourcesAt: Self.rememberedSourcesSlot(),
+                          addOnPages: addOnPageIDs,
+                          restoringAddOnPagesAt: Self.rememberedAddOnPageSlots())
         if showsSourcesIcon, updated.slot(of: .sources) != nil {
             // It stands again, wherever it landed; the remembered
             // place has done its work and the next switch-off
             // remembers afresh.
             Self.forgetSourcesSlot()
+        }
+        for id in addOnPageIDs where updated.slot(of: .addOn(id)) != nil {
+            Self.forgetAddOnPageSlot(forPage: id)
         }
         applyInstallReservations(in: &updated)
         if updated != layout {
@@ -670,15 +727,73 @@ final class HomeScreenModel {
         syncApps(sharedModel.apps)
     }
 
+    /// Brings the AddOn whole pages in line with their
+    /// switches, as `setSourcesAddOnEnabled` does for Sources:
+    /// a page whose AddOn or the master switch went off leaves
+    /// its icon through the layout itself, its switcher card
+    /// and kept screen go with it, and a page standing open
+    /// closes -- the feature stops in the same breath, not at
+    /// the next launch, though the AddOn's code stays loaded
+    /// until then as it always has. A page switched back on
+    /// returns where it stood (`syncApps` remembers the
+    /// place) and builds fresh on its next open. No change in
+    /// the set, no work: this is asked on every coming to the
+    /// front.
+    func refreshAddOnPages() {
+        let ids = LCAddOnPages.enabledPageIDs()
+        guard ids != addOnPageIDs else {
+            return
+        }
+        let departed = Set(addOnPageIDs).subtracting(ids)
+        addOnPageIDs = ids
+        if case .addOn(let id) = presentedScreen, departed.contains(id) {
+            presentedScreen = nil
+        }
+        syncApps(sharedModel.apps)
+        for id in departed {
+            HomeAppSwitcher.forgetBuiltIn(id: HomeItem.addOn(id).id)
+        }
+    }
+
     /// The defaults key of the place the Sources icon left when
     /// its add-on was switched off, beside the switch's own key.
     private static let sourcesSlotKey = "NCSourcesIconSlot"
+
+    /// The defaults key of the places AddOn page icons left
+    /// when their AddOns were switched off, by page id, in the
+    /// same text the Sources place is kept in.
+    private static let addOnPageSlotsKey = "NCAddOnPageIconSlots"
 
     /// Remembers where the Sources icon stood, across launches:
     /// switched off, Ncontainer may quit and return many times
     /// before it is switched back on.
     private static func rememberSourcesSlot(_ slot: HomeSlot) {
-        let text = switch slot {
+        UserDefaults.standard.set(slotText(slot), forKey: sourcesSlotKey)
+    }
+
+    private static func rememberAddOnPageSlot(_ slot: HomeSlot, forPage id: String) {
+        var slots = UserDefaults.standard.dictionary(forKey: addOnPageSlotsKey) as? [String: String] ?? [:]
+        slots[id] = slotText(slot)
+        UserDefaults.standard.set(slots, forKey: addOnPageSlotsKey)
+    }
+
+    /// The places remembered for AddOn page icons, by page id.
+    private static func rememberedAddOnPageSlots() -> [String: HomeSlot] {
+        let slots = UserDefaults.standard.dictionary(forKey: addOnPageSlotsKey) as? [String: String] ?? [:]
+        return slots.compactMapValues(slot(fromText:))
+    }
+
+    private static func forgetAddOnPageSlot(forPage id: String) {
+        var slots = UserDefaults.standard.dictionary(forKey: addOnPageSlotsKey) as? [String: String] ?? [:]
+        guard slots.removeValue(forKey: id) != nil else {
+            return
+        }
+        UserDefaults.standard.set(slots, forKey: addOnPageSlotsKey)
+    }
+
+    /// A place as the text it is remembered in.
+    private static func slotText(_ slot: HomeSlot) -> String {
+        switch slot {
         case .dock(let index):
             "dock:\(index)"
         case .page(let page, let index):
@@ -686,15 +801,17 @@ final class HomeScreenModel {
         case .folder(let id, let index):
             "folder:\(id):\(index)"
         }
-        UserDefaults.standard.set(text, forKey: sourcesSlotKey)
     }
 
     /// The place remembered for the Sources icon, or nil where
     /// none was, or what was kept no longer reads as a place.
     private static func rememberedSourcesSlot() -> HomeSlot? {
-        guard let text = UserDefaults.standard.string(forKey: sourcesSlotKey) else {
-            return nil
-        }
+        UserDefaults.standard.string(forKey: sourcesSlotKey).flatMap(slot(fromText:))
+    }
+
+    /// A remembered place read back, or nil where what was
+    /// kept no longer reads as a place.
+    private static func slot(fromText text: String) -> HomeSlot? {
         let parts = text.split(separator: ":", maxSplits: 2).map(String.init)
         switch parts.first {
         case "dock" where parts.count == 2:

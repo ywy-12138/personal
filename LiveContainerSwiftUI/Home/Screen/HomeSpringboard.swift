@@ -112,6 +112,14 @@ struct HomeSpringboard: View {
         .onChange(of: scenePhase) {
             if scenePhase == .active {
                 publishMetrics()
+                // An AddOn switched off from Files, or the
+                // master switch from Settings, while the app
+                // was away: its page's icon answers on the
+                // return, as the Add-Ons page reloads there.
+                // Said on to the AddOns themselves too, whose
+                // overlays no icon reconcile reaches.
+                model.refreshAddOnPages()
+                LCAddOnPages.postEnabledStateDidChange()
             }
         }
         .onChange(of: showsDockRecents) {
@@ -122,6 +130,8 @@ struct HomeSpringboard: View {
         // the model following it is a no-op where it already does.
         .onChange(of: sourcesAddOnEnabled && addOnsEnabled, initial: true) {
             model.setSourcesAddOnEnabled(sourcesAddOnEnabled && addOnsEnabled)
+            // The master switch over the AddOn pages too.
+            model.refreshAddOnPages()
         }
         .onAppear(perform: registerBuiltInCardOpener)
     }
@@ -168,8 +178,19 @@ struct HomeSpringboard: View {
             case "settings": screen = .settings; item = .settings
             case "sources": screen = .sources; item = .sources
             default:
-                LCNavLog("[LCNav] built-in card open refused id=%@: unknown id", id)
-                return false
+                // An AddOn page's card, by its item id, while
+                // the page still stands: switched off since
+                // the card was noted, the card is already gone
+                // with its icon, and a tap racing that is
+                // refused here rather than opening a page
+                // nobody stands behind.
+                guard case .addOn(let pageID)? = HomeItem(id: id),
+                      model.addOnPageIDs.contains(pageID),
+                      LCAddOnPages.page(id: pageID) != nil else {
+                    LCNavLog("[LCNav] built-in card open refused id=%@: unknown id", id)
+                    return false
+                }
+                screen = .addOn(pageID); item = .addOn(pageID)
             }
             LCNavLog("[LCNav] built-in card open id=%@ unanimated=%@",
                      id, unanimated ? "yes" : "no")

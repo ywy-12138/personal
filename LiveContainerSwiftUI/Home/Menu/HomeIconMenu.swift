@@ -102,6 +102,17 @@ struct HomeIconMenu: View {
                     model.beginEditingAfterMenu(item: item, isRecent: isRecent)
                 }
                 .tint(.primary)
+            case .addOn(let id):
+                Section {
+                    Button(LCAddOnPages.title(id: id), systemImage: "puzzlepiece.extension.fill") {
+                        _ = model.open(.addOn(id))
+                    }
+                    .tint(.primary)
+                }
+                Button("nc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol) {
+                    model.beginEditingAfterMenu(item: item, isRecent: isRecent)
+                }
+                .tint(.primary)
             case .blank:
                 EmptyView()
             case .widget:

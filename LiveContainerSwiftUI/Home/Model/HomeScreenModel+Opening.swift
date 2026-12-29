@@ -41,6 +41,18 @@ extension HomeScreenModel {
             present(.sources)
             noteOpenedBehindScreen(item)
             return true
+        case .addOn(let id):
+            // An icon whose page no longer stands -- switched
+            // off under a desktop that has not answered yet, or
+            // a builder that was never registered -- opens
+            // nothing rather than a screen with nobody in it.
+            guard addOnPageIDs.contains(id), LCAddOnPages.page(id: id) != nil else {
+                LCNavLog("[LCNav] home open refused: add-on page %@ not standing", id)
+                return false
+            }
+            present(.addOn(id))
+            noteOpenedBehindScreen(item)
+            return true
         case .app(let key):
             guard let app = apps[key] else {
                 LCNavLog("[LCNav] home open refused: no app for key")
@@ -246,7 +258,7 @@ extension HomeScreenModel {
         // card door advances at its own ask
         // (`presentFromCard`).
         switch screen {
-        case .settings, .sources:
+        case .settings, .sources, .addOn:
             HomeBuiltInCardSession.advancePresentationGeneration(
                 id: screen.id, reason: "icon present asked")
         case .appSettings:

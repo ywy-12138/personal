@@ -488,6 +488,13 @@ enum HomeBuiltInScreenKeepAlive {
     /// in the key and, as everywhere, never in the log (the
     /// label is what the log says).
     private static func scrollPages(id: String) -> [(index: Int, key: String, label: String)] {
+        // An AddOn page keeps no scroll here: its controller
+        // is kept whole, scroll and all, where the built-ins'
+        // graphs are rebuilt at their tops and owe this. Its
+        // place is its own to keep, as its stack is.
+        guard id == "settings" || id == "sources" else {
+            return []
+        }
         if id == "settings" {
             var pages = [(index: 0, key: "root", label: "root")]
             for (offset, page) in SettingsNavigationStore.shared.path.enumerated() {
@@ -770,7 +777,8 @@ enum HomeBuiltInScreenKeepAlive {
     private static func noteOpening(id: String) {
         LCNavLog("[LCNav] keepalive %@ opening on path=%@ navDepth=%d", id,
                  id == "settings" ? SettingsNavigationStore.shared.describedPath
-                                  : SourcesNavigationStore.shared.describedPlace,
+                     : id == "sources" ? SourcesNavigationStore.shared.describedPlace
+                     : "-",
                  controllers[id].flatMap { navigationController(of: $0) }?.viewControllers.count ?? -1)
     }
 
@@ -804,7 +812,10 @@ enum HomeBuiltInScreenKeepAlive {
 /// and the presented size cannot change on a phone, the only
 /// place a screen is kept.
 struct HomeBuiltInScreenRoot: View {
-    let isSettings: Bool
+    /// Which screen this root stands for: Settings, Sources,
+    /// or an AddOn's whole page. An app's settings is never
+    /// kept and never reaches here.
+    let screen: HomePresentedScreen
     let model: HomeScreenModel
     let coordinator: AppLaunchCoordinator
     let router: HomeRouter
@@ -817,10 +828,15 @@ struct HomeBuiltInScreenRoot: View {
 
     var body: some View {
         Group {
-            if isSettings {
+            switch screen {
+            case .settings:
                 SettingsView()
-            } else {
+            case .sources:
                 NCSourcesView()
+            case .addOn(let id):
+                HomeAddOnPageView(pageID: id)
+            case .appSettings:
+                EmptyView()
             }
         }
         .environment(model)
@@ -846,7 +862,7 @@ struct HomeBuiltInScreenRoot: View {
 /// The kept screen in this cover, reading the environment where
 /// the cover stands so the root above can say it again inside.
 struct HomeBuiltInKeptScreenView: View {
-    let isSettings: Bool
+    let screen: HomePresentedScreen
 
     @Environment(HomeScreenModel.self) private var model
     @Environment(AppLaunchCoordinator.self) private var coordinator
@@ -859,9 +875,9 @@ struct HomeBuiltInKeptScreenView: View {
     @Environment(\.presentedScreenSize) private var presentedScreenSize
 
     var body: some View {
-        HomeBuiltInKeptScreen(id: isSettings ? "settings" : "sources",
+        HomeBuiltInKeptScreen(id: screen.id,
                               root: HomeBuiltInScreenRoot(
-                                isSettings: isSettings,
+                                screen: screen,
                                 model: model,
                                 coordinator: coordinator,
                                 router: router,

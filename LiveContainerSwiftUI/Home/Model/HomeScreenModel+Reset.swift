@@ -25,7 +25,8 @@ extension HomeScreenModel {
             guard let key = app.homeKey, seen.insert(key).inserted else { return nil }
             return key
         }
-        fresh.reconcile(withAppKeys: keys, showsSources: showsSourcesIcon)
+        fresh.reconcile(withAppKeys: keys, showsSources: showsSourcesIcon,
+                        addOnPages: addOnPageIDs, restoringAddOnPagesAt: [:])
         // The folders go, so an open one's state goes too, as Settings may
         // have been opened from one.
         openFolderID = nil

@@ -44,6 +44,11 @@ extension HomeScreenModel {
             guard showsSourcesIcon else {
                 return false
             }
+        case .addOn(let id):
+            // On Sources' terms: switched off, no recent place.
+            guard addOnPageIDs.contains(id) else {
+                return false
+            }
         case .app(let key):
             guard apps[key] != nil else {
                 return false
@@ -143,6 +148,13 @@ extension HomeScreenModel {
         case .sources:
             zoomsFromRecent = item
             present(.sources)
+            noteOpenedBehindScreen(item)
+        case .addOn(let id):
+            guard addOnPageIDs.contains(id), LCAddOnPages.page(id: id) != nil else {
+                return
+            }
+            zoomsFromRecent = item
+            present(.addOn(id))
             noteOpenedBehindScreen(item)
         case .app(let key):
             guard let app = apps[key] else {

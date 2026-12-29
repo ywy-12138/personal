@@ -249,6 +249,8 @@ private struct AppThemePreview: View {
             HomeSettingsArtwork(size: size, cornerRadius: corner)
         case .sources:
             HomeSourcesArtwork(size: size, cornerRadius: corner)
+        case .addOn(let id):
+            HomeAddOnArtwork(pageID: id, size: size, cornerRadius: corner)
         case .folder(let id):
             folder(model.layout.folders[id]?.items ?? [], size: size, corner: corner)
         case .widget:
