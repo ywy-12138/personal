@@ -315,6 +315,102 @@ enum HomeCardScreenPresenter {
         pendingReopenGeneration = generation
         pendingReopenHosting = presentedScreenID == id ? presented : nil
         LCCardLog.log("pending reopen registered id=\(id) generation=\(pendingReopenGeneration)")
+        schedulePendingReopenTimeout(id: id, generation: generation,
+                                     hosting: pendingReopenHosting,
+                                     startedAt: Date(), stage: 0)
+    }
+
+    /// The pending reopen's deadline. Registered over a
+    /// dismissing hosting, it waited on that hosting's
+    /// `onDismissed` with no bound: a dismissal whose
+    /// report an ancestor teardown swallowed left the
+    /// state naming a screen the cover stood aside for
+    /// forever, and the tap opened nothing until a second
+    /// one. At 0.5s the wait is answered by hand: a
+    /// hosting already off the window is consumed exactly
+    /// as the register-time door consumes it (ownership
+    /// clears observably, the cover presents the state);
+    /// a hosting still in its window is dismissed
+    /// unanimated through its presenter, hurrying the
+    /// landing its own report then consumes ordinarily.
+    /// Only where even that report never lands, 0.35s on,
+    /// is ownership cleared under a hosting still
+    /// standing -- doomed by then, and the kept screen
+    /// transfers out of it at the cover's attach. Every
+    /// step re-reads identity, generation and the state
+    /// naming the screen, so a consumed, cancelled or
+    /// superseded reopen is never forced, and nothing
+    /// presents twice: the cover presents the one state,
+    /// once ownership clears, whichever door cleared it.
+    private static func schedulePendingReopenTimeout(
+        id: String, generation: Int,
+        hosting: HomeCardScreenHostingController?,
+        startedAt: Date, stage: Int
+    ) {
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + (stage == 0 ? 0.5 : 0.35)) {
+            // Identity, or the weak hosting already gone:
+            // id and generation together name this one
+            // registration, and a hosting released without
+            // its report is the stuck case itself.
+            guard pendingReopenID == id,
+                  pendingReopenGeneration == generation,
+                  pendingReopenHosting === hosting
+                    || pendingReopenHosting == nil else { return }
+            let waitedMs = Date().timeIntervalSince(startedAt) * 1000
+            guard ownershipModel?.presentedScreen?.id == id,
+                  HomeBuiltInCardSession.currentGeneration(id: id) == generation
+            else {
+                LCCardLog.log("pending reopen timeout id=\(id) waitedMs=\(Int(waitedMs)): state or generation moved, dropped")
+                pendingReopenID = nil
+                pendingReopenHosting = nil
+                return
+            }
+            let inWindow = hosting?.viewIfLoaded?.window != nil
+            if stage == 0, inWindow, let hosting {
+                LCCardLog.log("pending reopen timeout id=\(id) waitedMs=\(Int(waitedMs)) stage=0: hosting still in window dismissing=\(hosting.isBeingDismissed), dismissing unanimated")
+                if let presenter = hosting.presentingViewController {
+                    presenter.dismiss(animated: false)
+                } else {
+                    hosting.dismiss(animated: false)
+                }
+                schedulePendingReopenTimeout(id: id, generation: generation,
+                                             hosting: hosting,
+                                             startedAt: startedAt, stage: 1)
+                return
+            }
+            LCCardLog.log("pending reopen timeout id=\(id) waitedMs=\(Int(waitedMs)) stage=\(stage): forcing, hosting inWindow=\(inWindow)")
+            pendingReopenID = nil
+            pendingReopenHosting = nil
+            if let hosting, presented === hosting {
+                presentedScreenID = nil
+                presented = nil
+                LCZoomHiddenIconState.shared.clear(itemID: id)
+                removeZoomStandInAfterNextRender(hosting)
+            }
+        }
+    }
+
+    /// When each built-in's present was asked, and by
+    /// which branch, for the one tap-to-appear line: a
+    /// laggy open read off the log names its door
+    /// (standing, dismissing, normal, card) and its wait.
+    private static var presentAskAt: [String: (branch: String, at: Date)] = [:]
+
+    static func notePresentAsk(id: String, branch: String) {
+        presentAskAt[id] = (branch, Date())
+        LCNavLog("[LCNav] built-in present ask id=%@ branch=%@", id, branch)
+    }
+
+    static func notePresentAppeared(id: String) {
+        guard let ask = presentAskAt.removeValue(forKey: id) else { return }
+        let elapsed = Date().timeIntervalSince(ask.at)
+        // An ask whose appearance never came (the screen
+        // already stood through the cover) is not this
+        // appearance's wait, however long ago it was made.
+        guard elapsed < 30 else { return }
+        LCNavLog("[LCNav] built-in present appeared id=%@ branch=%@ tapToAppearMs=%.0f",
+                 id, ask.branch, elapsed * 1000)
     }
 
     /// Whether this hosting really stands on the glass: in a

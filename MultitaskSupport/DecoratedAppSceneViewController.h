@@ -33,6 +33,15 @@ API_AVAILABLE(ios(16.0))
 /// instead of falling to the disk tier or the icon. On stage it is a
 /// fresh capture of the guest scene.
 - (nullable UIView *)lc_takeSwitcherPicture;
+/// When the newest real picture this window keeps in memory
+/// (the switcher clone, the cached zoom picture) was captured,
+/// in seconds since 1970 so it compares directly with the disk
+/// still's file modification time; 0 where no real picture
+/// stands. A tier whose bitmap is not a real picture -- uniform
+/// black/white, transparent, unverifiable -- does not count:
+/// a black frame in memory must never outrank an older good
+/// still on disk (the guest's own, say) merely for being newer.
+- (NSTimeInterval)lc_memoryPictureCaptureTime;
 /// One resource sample of this window's guest, logged at a state
 /// transition the caller names (the background cap's enforcement):
 /// CPU time and footprint read from the host by pid where the
@@ -260,18 +269,38 @@ typedef NS_ENUM(NSInteger, LCSwitcherStillContainerState) {
          containerFolderPath:(NSString * _Nullable)containerFolderPath
               containerState:(LCSwitcherStillContainerState)containerState
        expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier;
+/// The same, with the moment the picture was captured: the
+/// guest writes this same file with its own still, pictured
+/// before it resigns, so a host persist whose capture is no
+/// newer than the file already standing is skipped whole
+/// rather than overwriting the guest's fresher picture with
+/// an older host frame. A nil `capturedAt` is the call itself.
++ (void)lc_persistStillImage:(UIImage * _Nonnull)image
+                 forDataUUID:(NSString * _Nonnull)dataUUID
+         containerFolderPath:(NSString * _Nullable)containerFolderPath
+              containerState:(LCSwitcherStillContainerState)containerState
+       expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier
+                  capturedAt:(NSDate * _Nullable)capturedAt;
 /// The still kept for `dataUUID`, decoded off the main queue,
-/// or nil where none stands or the file will not decode.
+/// or nil where none stands, the file will not decode, or
+/// what it decodes to is not a real picture (a black frame
+/// kept by an older capture is a miss, not a still).
 /// `completion` is called exactly once, on the main queue.
 + (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
 + (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID
                  containerFolderPath:(NSString * _Nullable)containerFolderPath
                           completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
+/// The same, with the file's modification time handed back
+/// beside the image (nil where no image stands), so a caller
+/// holding a picture in memory can tell whether the disk
+/// still -- the guest's own, pictured before it resigned --
+/// is the fresher of the two. The two shorter doors above
+/// keep their shape and answer through this one.
 + (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID
                  containerFolderPath:(NSString * _Nullable)containerFolderPath
                       containerState:(LCSwitcherStillContainerState)containerState
                expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier
-                          completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
+                          completion:(void (^ _Nonnull)(UIImage * _Nullable image, NSDate * _Nullable mtime))completion;
 /// Takes the still away, from every root it might stand in,
 /// and invalidates any persist still queued for the uuid, so
 /// a write already on its way cannot resurrect the file

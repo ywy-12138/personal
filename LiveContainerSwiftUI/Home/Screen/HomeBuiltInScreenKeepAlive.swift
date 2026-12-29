@@ -961,29 +961,39 @@ private final class HomeBuiltInContainerViewController: UIViewController {
     /// the cover verifiably stands still (`coverAtRest`: no
     /// coordinator, no layer animation, no presentation
     /// drift on the way to the window). Re-asked once a frame
-    /// while it travels, capped at 0.8s past the report so a
+    /// while it travels, capped at 0.25s past the report so a
     /// wrapper that never reads as rest can never hold the
     /// screen frozen -- the cap logs itself, it is not
-    /// silent. A cover already still pays one check and
-    /// nothing else; no tap ever waits past the landing the
-    /// hand can see, and none is queued by a clock after it.
+    /// silent. The cap was 0.8s; a second-level tap inside
+    /// that window queued behind a cover the hand already
+    /// read as landed, and the queue was the lag. 0.25s
+    /// still covers the spring's visible tail the at-rest
+    /// read exists for, and past it a queued push replays
+    /// over a cover travelling only in its last points --
+    /// the conservative end of the trade, not unfreezing
+    /// at viewDidAppear, which is the flash this whole
+    /// wait was built against. A cover already still pays
+    /// one check and nothing else.
     private func finishSettling(generation: Int, waitStartedAt: Date) {
         guard arrivalGeneration == generation,
               viewIfLoaded?.window != nil else { return }
         let waited = Date().timeIntervalSince(waitStartedAt)
-        if !HomeBuiltInScreenKeepAlive.coverAtRest(id: id), waited < 0.8 {
+        if !HomeBuiltInScreenKeepAlive.coverAtRest(id: id), waited < 0.25 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { [weak self] in
                 self?.finishSettling(generation: generation,
                                      waitStartedAt: waitStartedAt)
             }
             return
         }
-        if waited > 0.02 {
-            LCNavLog("[LCNav] keepalive settle waited id=%@ %.0fms atRest=%@%@",
-                     id, waited * 1000,
-                     HomeBuiltInScreenKeepAlive.coverAtRest(id: id) ? "yes" : "NO",
-                     waited >= 0.8 ? " CAP" : "")
-        }
+        // The freeze's whole length, arrival to unfreeze,
+        // one line per open: the number a laggy second
+        // level is read against.
+        LCNavLog("[LCNav] keepalive unfreeze id=%@ freezeMs=%.0f settleWaitMs=%.0f atRest=%@%@",
+                 id,
+                 HomeBuiltInScreenKeepAlive.secondsSinceArrivalStart(id: id) * 1000,
+                 waited * 1000,
+                 HomeBuiltInScreenKeepAlive.coverAtRest(id: id) ? "yes" : "NO",
+                 waited >= 0.25 ? " CAP" : "")
         view.layoutIfNeeded()
         // The scroll's last answer, before the unfreeze below
         // can replay a queued push over it.

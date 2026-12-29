@@ -163,6 +163,18 @@ static inline bool lc_guest_background_suspended(uint64_t state) {
 /// nothing.
 #define LC_GUEST_KEEP_SCREEN_AWAKE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestKeepScreenAwake."
 
+/// The Darwin notification a LiveProcess guest posts after it has
+/// written its own switcher still (`LCSwitcherStill.jpg` in its
+/// container folder, the file the host's still store also keeps),
+/// followed by the folder name of its container, the pattern
+/// above. The guest pictures itself before it resigns, so its
+/// still can be fresher than anything the host captures after
+/// the background hold; the post is only the word that a newer
+/// file stands -- the file's modification time is what the host
+/// arbitrates by, so a missed post costs freshness, never
+/// correctness.
+#define LC_GUEST_STILL_WRITTEN_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestStillWritten."
+
 const char **_CFGetProgname(void) __attribute__((weak_import));
 const char **_CFGetProcessPath(void) __attribute__((weak_import));
 int _NSGetExecutablePath(char* buf, uint32_t* bufsize);

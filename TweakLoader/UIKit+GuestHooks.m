@@ -2626,6 +2626,341 @@ static BOOL LCGuestSuspendSelf(void) {
     return YES;
 }
 
+/// The switcher still, taken by the guest itself. The host
+/// picturing the remote scene from outside too often gets the
+/// mask, the paused UI or a decoder's black frame, and the card
+/// stands black; this process still has the real window, so on
+/// the held edge -- before the pause below freezes the player
+/// and before the synthetic resign lets the app cover itself --
+/// it snapshots its own main window and writes the picture to
+/// `LCSwitcherStill.jpg` at the container root ($HOME), the one
+/// file the host's still store reads back. The audio tier
+/// captures too: nothing is paused there, but the resign is
+/// still delivered and its handler may mask just the same, so
+/// the capture stands in the apply, never inside the pause.
+///
+/// Only the held edge captures. Plain-held applies repeat for
+/// reasons that picture nothing new -- a tier flip, the
+/// become-active sync, a ladder word -- and by then the resign
+/// has been delivered, so re-capturing would risk writing the
+/// mask over the good still the edge took, besides spending a
+/// full-screen snapshot on a finger's breath for nothing. The
+/// one exception is a single retry: an edge capture that failed
+/// or sampled as no real picture arms `LCGuestStillRetryArmed`,
+/// and the next plain-held apply tries once more. A retry that
+/// still samples blank writes nothing -- a blank never replaces
+/// the still already on disk -- and the clear disarms the retry
+/// either way. Main thread only, like the apply itself.
+///
+/// Honest limits: a plain-held first word can arrive after a
+/// real deactivation already resigned the app, and if the app
+/// masked itself with a logo on a flat ground the sampler below
+/// reads that as a real picture and the mask is written -- the
+/// black judge cannot tell a logo mask from a splash screen.
+/// And protected (DRM) video snapshots black by platform rule:
+/// a uniform frame is refused and the old still stands, but a
+/// protected rectangle inside otherwise real UI is written as
+/// the black rectangle it is. Neither is fixable from here.
+static BOOL LCGuestStillRetryArmed = NO;
+/// Bumped by every queued capture, under the pause lock: a
+/// newer capture supersedes one still queued or encoding, so
+/// the older picture never lands behind the newer word.
+static NSUInteger LCGuestStillGeneration = 0;
+
+#ifndef LC_GUEST_STILL_WRITTEN_NOTIFICATION_PREFIX
+#define LC_GUEST_STILL_WRITTEN_NOTIFICATION_PREFIX \
+    "com.kdt.ncontainer.guestStillWritten."
+#endif
+
+/// The still-written name, built the same way as the
+/// background-state name above: the container folder, from
+/// LC_DATA_UUID with HOME only as the fallback.
+static const char *LCGuestStillWrittenName(void) {
+    static char name[256];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *uuid = getenv("LC_DATA_UUID");
+        const char *home = getenv("HOME");
+        NSString *folder = (uuid && uuid[0]) ? @(uuid)
+            : (home ? @(home).lastPathComponent : @"");
+        snprintf(name, sizeof(name), "%s%s",
+                 LC_GUEST_STILL_WRITTEN_NOTIFICATION_PREFIX,
+                 folder.UTF8String);
+    });
+    return name;
+}
+
+/// The guest's own serial utility queue for the redraw, encode
+/// and write: none of that belongs on the main thread the held
+/// signal arrived on, where the pause and resign are waiting.
+static dispatch_queue_t LCGuestStillQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create(
+            "com.kdt.ncontainer.guest-still",
+            dispatch_queue_attr_make_with_qos_class(
+                DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    });
+    return queue;
+}
+
+/// Capture the main window for the switcher card and queue the
+/// write. YES where a real picture was queued; NO where the
+/// capture failed or sampled blank, in which case nothing is
+/// written and the still on disk stands. Main thread (the
+/// signal's dispatch queue), and the main thread's whole share
+/// is the bounds check, the snapshot and the 16x16 sample: the
+/// redraw, JPEG and file write run on the still queue.
+///
+/// The sample is the host's own real-picture read
+/// (`lc_sampleLiveSceneUniformBlack:`), same crop and same
+/// thresholds, so guest and host agree on what blank means:
+/// the middle 80% of the frame on a 16x16 grid, alpha at least
+/// 32 for a pictured point, unpremultiplied luminance at most
+/// 24 near-black and at least 231 near-white, and a real
+/// picture needs mean alpha over 8 with at least three pictured
+/// points clear of each flat extreme. A snapshot whose contents
+/// are not a CGImage fails whole rather than falling back to
+/// drawing the hierarchy: a hierarchy draw renders video and
+/// decoder layers black, and the surrounding UI would carry
+/// that black rectangle past the sampler and over a good still.
+static BOOL LCGuestCaptureSwitcherStill(BOOL inactive, BOOL forced,
+                                        BOOL audioAllowed, BOOL retry) {
+    NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+    NSString *base = inactive ? @"held-inactive" : @"held";
+    UIWindow *window = LCNavMainWindow();
+    CGSize bounds = window ? window.bounds.size : CGSizeZero;
+    NSInteger sceneState = window.windowScene
+        ? (NSInteger)window.windowScene.activationState : -1;
+    // One failure line, with the reason: what the window stood
+    // as is the first thing a black card asks about.
+    BOOL (^fail)(NSString *) = ^BOOL(NSString *reason) {
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest still capture failed base=%@ forced=%@ "
+            @"audioAllowed=%@ appState=%ld sceneState=%ld "
+            @"window=%.0fx%.0f level=%.0f key=%@ reason=%@ retry=%@",
+            base, forced ? @"yes" : @"no",
+            audioAllowed ? @"yes" : @"no",
+            (long)UIApplication.sharedApplication.applicationState,
+            (long)sceneState, bounds.width, bounds.height,
+            window ? window.windowLevel : 0,
+            window.isKeyWindow ? @"yes" : @"no", reason,
+            retry ? @"yes" : @"no"]);
+        return NO;
+    };
+    if (!window) return fail(@"no-window");
+    if (bounds.width < 8 || bounds.height < 8) {
+        return fail(@"window-too-small");
+    }
+    // $HOME is the container root the host reads the still
+    // from; without it there is nowhere honest to write, and
+    // guessing a container path from the uuid would write
+    // where no host looks.
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) return fail(@"home-empty");
+    NSString *homePath = @(home);
+    const char *uuid = getenv("LC_DATA_UUID");
+    NSString *homeLast = homePath.lastPathComponent ?: @"";
+    BOOL homeMatchesUUID = uuid && uuid[0]
+        && [homeLast isEqualToString:@(uuid)];
+    // Read on the main thread, spent on the queue: the redraw
+    // is capped at @2x because the host's load restores scale
+    // 2.0 by hand (JPEG carries no scale), so the pixels on
+    // disk must stand at twice the bounds or the card lays the
+    // picture out at the wrong point size.
+    CGFloat targetScale = MIN(2.0, UIScreen.mainScreen.scale);
+
+    UIView *snapshot = [window snapshotViewAfterScreenUpdates:NO];
+    if (!snapshot) return fail(@"no-snapshot");
+    id contents = snapshot.layer.contents;
+    if (!contents
+            || CFGetTypeID((__bridge CFTypeRef)contents)
+                != CGImageGetTypeID()) {
+        return fail(@"contents-not-cgimage");
+    }
+    CGImageRef image = (__bridge CGImageRef)contents;
+    const size_t grid = 16;
+    uint8_t pixels[16 * 16 * 4] = {0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(
+        pixels, grid, grid, 8, grid * 4, space,
+        kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!context) return fail(@"sample-context-failed");
+    // The middle of the frame, as the host samples it: a tenth
+    // in from every edge, so a bright status bar over a black
+    // decoder cannot answer for the picture.
+    CGFloat pixelWidth = CGImageGetWidth(image);
+    CGFloat pixelHeight = CGImageGetHeight(image);
+    CGRect crop = CGRectMake(pixelWidth * 0.1, pixelHeight * 0.1,
+                             pixelWidth * 0.8, pixelHeight * 0.8);
+    CGImageRef middle = CGImageCreateWithImageInRect(image, crop);
+    if (middle) {
+        CGContextDrawImage(context, CGRectMake(0, 0, grid, grid),
+                           middle);
+        CGImageRelease(middle);
+    }
+    CGContextRelease(context);
+    if (!middle) return fail(@"sample-crop-failed");
+    NSUInteger brightest = 0;
+    NSUInteger total = 0;
+    NSUInteger alphaTotal = 0;
+    NSUInteger pictured = 0;
+    NSUInteger nearBlack = 0;
+    NSUInteger nearWhite = 0;
+    for (size_t i = 0; i < grid * grid; i++) {
+        NSUInteger alpha = pixels[i * 4 + 3];
+        NSUInteger luminance = (pixels[i * 4] * 54
+                                + pixels[i * 4 + 1] * 182
+                                + pixels[i * 4 + 2] * 19) >> 8;
+        total += luminance;
+        alphaTotal += alpha;
+        if (luminance > brightest) brightest = luminance;
+        if (alpha >= 32) {
+            // Unpremultiply, as the host does: a
+            // half-transparent white frame is still a white
+            // frame, not a grey picture.
+            NSUInteger plain = MIN((NSUInteger)255,
+                                   luminance * 255 / alpha);
+            pictured++;
+            if (plain <= 24) nearBlack++;
+            if (plain >= 231) nearWhite++;
+        }
+    }
+    BOOL hasReal = alphaTotal / (grid * grid) > 8
+        && pictured - nearBlack >= 3
+        && pictured - nearWhite >= 3;
+    double mainMs = (NSProcessInfo.processInfo.systemUptime - start)
+        * 1000;
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] guest still capture base=%@ forced=%@ "
+        @"audioAllowed=%@ appState=%ld sceneState=%ld "
+        @"window=%.0fx%.0f level=%.0f key=%@ snapshotPx=%lux%lu "
+        @"meanLum=%lu brightest=%lu nearBlackShare=%.3f "
+        @"hasReal=%@ mainMs=%.1f retry=%@%@",
+        base, forced ? @"yes" : @"no",
+        audioAllowed ? @"yes" : @"no",
+        (long)UIApplication.sharedApplication.applicationState,
+        (long)sceneState, bounds.width, bounds.height,
+        window.windowLevel, window.isKeyWindow ? @"yes" : @"no",
+        (unsigned long)CGImageGetWidth(image),
+        (unsigned long)CGImageGetHeight(image),
+        (unsigned long)(total / (grid * grid)),
+        (unsigned long)brightest,
+        pictured ? (double)nearBlack / pictured : 0,
+        hasReal ? @"yes" : @"no", mainMs,
+        retry ? @"yes" : @"no",
+        hasReal ? @"" : @" reason=not-real-picture"]);
+    // Judged blank, nothing is written: the still already on
+    // disk, however old, is a picture of this app, and this
+    // frame is not.
+    if (!hasReal) return NO;
+
+    // The wrap retains the bitmap; the snapshot view itself is
+    // nobody's after this. Scale 1 here is only the wrap's --
+    // the queue redraws into the bounds at the @2x cap, over
+    // black, mirroring the host's flatten: alpha in the clone
+    // is where the guest drew nothing, and the card's dark
+    // ground is what stands there.
+    UIImage *source = [UIImage imageWithCGImage:image
+                                          scale:1
+                                    orientation:UIImageOrientationUp];
+    if (!source) return fail(@"wrap-failed");
+    NSUInteger generation;
+    @synchronized (LCGuestPauseLock()) {
+        generation = ++LCGuestStillGeneration;
+    }
+    dispatch_async(LCGuestStillQueue(), ^{
+        BOOL (^superseded)(void) = ^BOOL {
+            @synchronized (LCGuestPauseLock()) {
+                return LCGuestStillGeneration != generation;
+            }
+        };
+        if (superseded()) {
+            LCGuestNavLog(@"[LCNav] guest still write superseded");
+            return;
+        }
+        NSTimeInterval queueStart =
+            NSProcessInfo.processInfo.systemUptime;
+        UIGraphicsImageRendererFormat *format =
+            [UIGraphicsImageRendererFormat preferredFormat];
+        format.scale = targetScale;
+        format.opaque = YES;
+        UIGraphicsImageRenderer *renderer =
+            [[UIGraphicsImageRenderer alloc] initWithSize:bounds
+                                                   format:format];
+        UIImage *redrawn = [renderer imageWithActions:
+            ^(UIGraphicsImageRendererContext *rendererContext) {
+                (void)rendererContext;
+                [UIColor.blackColor setFill];
+                UIRectFill(CGRectMake(0, 0, bounds.width,
+                                      bounds.height));
+                [source drawInRect:CGRectMake(0, 0, bounds.width,
+                                              bounds.height)];
+            }];
+        NSData *jpeg = redrawn
+            ? UIImageJPEGRepresentation(redrawn, 0.85) : nil;
+        NSString *path = [homePath
+            stringByAppendingPathComponent:@"LCSwitcherStill.jpg"];
+        NSURL *fileURL = [NSURL fileURLWithPath:path];
+        NSError *error = nil;
+        BOOL wrote = NO;
+        // Asked again at the write: a newer capture that landed
+        // while this encoded owns the file, and this older
+        // picture must not come back behind it. A write-side
+        // failure arms no retry -- by now the pause and resign
+        // have been delivered, and a recapture would picture
+        // the mask; the next held edge captures afresh.
+        if (!jpeg.length) {
+            error = [NSError errorWithDomain:@"LCGuestStill"
+                                        code:redrawn ? 2 : 1
+                                    userInfo:nil];
+        } else if (superseded()) {
+            LCGuestNavLog(@"[LCNav] guest still write superseded");
+            return;
+        } else {
+            // Atomic, so a card never reads half a still, and
+            // under complete file protection: it is the guest's
+            // screen at rest, in a folder the guest can see.
+            wrote = [jpeg writeToURL:fileURL
+                             options:NSDataWritingAtomic
+                                 | NSDataWritingFileProtectionComplete
+                               error:&error];
+        }
+        if (wrote) {
+            // A cache the next capture remakes has no business
+            // in backups; failing to exclude it is not failing
+            // the still.
+            NSError *backupError = nil;
+            if (![fileURL setResourceValue:@YES
+                                    forKey:NSURLIsExcludedFromBackupKey
+                                     error:&backupError]) {
+                LCGuestNavLog([NSString stringWithFormat:
+                    @"[LCNav] guest still backup-exclusion failed "
+                    @"error=%@", backupError]);
+            }
+        }
+        double encodeMs =
+            (NSProcessInfo.processInfo.systemUptime - queueStart)
+            * 1000;
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest still wrote homeLast=%@ "
+            @"homeMatchesUUID=%@ bytes=%lu encodeMs=%.1f "
+            @"result=%@%@",
+            homeLast, homeMatchesUUID ? @"yes" : @"no",
+            (unsigned long)jpeg.length, encodeMs,
+            wrote ? @"ok" : @"error",
+            wrote ? @"" : [NSString stringWithFormat:
+                @" error=%@:%ld", error.domain, (long)error.code]]);
+        // Told only once the file stands whole, and after the
+        // log line, so the host's load answers after this line
+        // in the shared log rather than before it.
+        if (wrote) notify_post(LCGuestStillWrittenName());
+    });
+    return YES;
+}
+
 /// The host's word, read off the state so a post this process
 /// was not yet listening for is still obeyed. The base state
 /// and the audio bit are decoded apart, always: foreground
@@ -2675,6 +3010,11 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
         LCGuestBackgroundSuspended = suspended;
         if (held) LCGuestResumePending = NO;
     }
+    // A clear ends the still retry's spell with the hold's:
+    // the next held edge captures afresh, and a retry armed
+    // under this hold must not fire under the next one, after
+    // its resign.
+    if (!held) LCGuestStillRetryArmed = NO;
     if (held) {
         BOOL staleSessionReactivated = NO;
         if (reactivateStaleSession) {
@@ -2704,6 +3044,20 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
             audioAllowed ? @"yes" : @"no",
             forced ? @"yes" : @"no",
             staleSessionReactivated ? @"yes" : @"no"]);
+        // The switcher still, before the pause and the resign
+        // below: after either, the picture is the paused UI or
+        // the app's own mask. The held edge captures; a plain
+        // held word after it only spends the one retry an edge
+        // failure armed, and spends it whatever it finds.
+        if (changed) {
+            LCGuestStillRetryArmed =
+                !LCGuestCaptureSwitcherStill(inactive, forced,
+                                             audioAllowed, NO);
+        } else if (!inactive && LCGuestStillRetryArmed) {
+            LCGuestStillRetryArmed = NO;
+            LCGuestCaptureSwitcherStill(inactive, forced,
+                                        audioAllowed, YES);
+        }
         // Even unchanged: becoming active under the cards (the
         // spring-back's replay) can restart a custom player or
         // reactivate the session, and the hold standing is the

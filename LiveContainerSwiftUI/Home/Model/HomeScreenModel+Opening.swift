@@ -263,6 +263,7 @@ extension HomeScreenModel {
         case .settings, .sources:
             HomeCardScreenPresenter.noteOwnershipModel(self)
             if HomeCardScreenPresenter.isStanding(id: screen.id) {
+                LCNavLog("[LCNav] built-in present ask id=%@ branch=standing", screen.id)
                 LCCardLog.log("icon present id=\(screen.id): card hosting already standing, nothing raised")
                 if presentedScreen?.id != screen.id {
                     HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
@@ -274,6 +275,7 @@ extension HomeScreenModel {
                 return
             }
             if HomeCardScreenPresenter.isDismissing(id: screen.id) {
+                HomeCardScreenPresenter.notePresentAsk(id: screen.id, branch: "dismissing")
                 HomeBuiltInCardSession.advancePresentationGeneration(
                     id: screen.id, reason: "icon present over dismissing card hosting")
                 HomeCardScreenPresenter.registerPendingReopen(id: screen.id)
@@ -300,6 +302,7 @@ extension HomeScreenModel {
         // that door does not advance again here.
         switch screen {
         case .settings, .sources:
+            HomeCardScreenPresenter.notePresentAsk(id: screen.id, branch: "normal")
             HomeBuiltInCardSession.advancePresentationGeneration(
                 id: screen.id, reason: "icon present asked")
         case .appSettings:
@@ -330,6 +333,7 @@ extension HomeScreenModel {
     /// on the desktop under the cards is not a reason a card's
     /// screen cannot stand over it.
     func presentFromCard(_ screen: HomePresentedScreen, item: HomeItem) {
+        HomeCardScreenPresenter.notePresentAsk(id: screen.id, branch: "card")
         HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
         if HomeScreenPresentation.coversHomeScreen {
             isCoveredByScreen = true

@@ -47,11 +47,13 @@
 //  switcher clone, copied for the card
 //  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
 //  the copy is the card's own, the clone stays with the
-//  window for the next raise). Where memory has shed that
-//  clone, the still persisted on disk at
-//  capture (`LCSwitcherStillStore`) is loaded behind the
-//  standing icon and cross-faded in when it lands; the
-//  icon alone stands only where no still exists anywhere.
+//  window for the next raise). The still persisted on disk
+//  (`LCSwitcherStillStore`) is asked for either way and
+//  cross-faded in where it is newer than memory's picture
+//  -- memory's can be a black decoder frame, the guest's
+//  later self-capture on disk the real interface -- or
+//  where memory has shed its clone altogether; the icon
+//  alone stands only where no still exists anywhere.
 //
 //  The entrance, said plainly: from inside an app the front card
 //  shrinks from the geometry the cover reported at the pause
@@ -289,6 +291,9 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // growing overlay, which carries the one transform.
         copy.layer.removeAllAnimations()
         copy.transform = .identity
+        copy.layer.transform = CATransform3DIdentity
+        copy.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        copy.bounds.origin = .zero
         copy.alpha = 1
         copy.isHidden = false
         copy.isUserInteractionEnabled = false
@@ -337,6 +342,28 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// was swiped away) finds its generation gone and
     /// installs nothing into a dead card.
     private var stillLoadGeneration = 0
+    /// Where the standing picture came from, for the one
+    /// log line that names it: injected, fresh/clone, disk,
+    /// or icon where no picture stands at all.
+    private var pictureSource = "icon"
+    /// When the standing picture was captured, epoch
+    /// seconds, or 0 where nobody said (a terminated
+    /// guest's lent still, a built-in's noted image). The
+    /// disk still replaces a standing picture only where
+    /// its file is newer than this -- a memory picture can
+    /// be the decoder's black frame while the guest's own
+    /// self-capture on disk, written later, is the real
+    /// interface, and the old order (disk only where
+    /// memory had nothing) let that black frame stand.
+    private var pictureCaptureTime: TimeInterval = 0
+    /// The mtime of the disk still already installed, so
+    /// the delayed retry load cannot reinstall the same
+    /// file over itself.
+    private var diskStillMTime: TimeInterval = 0
+    /// One disk load out at a time per card; a retry that
+    /// falls due while one is out is owed, not doubled.
+    private var diskLoadInFlight = false
+    private var diskRetryPending = false
 
     init(_ entry: HomeAppSwitcherViewController.Entry) {
         let title: String
@@ -443,9 +470,17 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // transform like any guest's; no picture noted leaves
         // the standing icon.
         var picture: UIView? = entry.injectedPicture
+        if picture != nil { pictureSource = "injected" }
         switch entry.kind {
         case .guest(_, let decorated):
-            if picture == nil { picture = decorated.lc_takeSwitcherPicture() }
+            if picture == nil {
+                picture = decorated.lc_takeSwitcherPicture()
+                if picture != nil { pictureSource = "fresh/clone" }
+            }
+            // When the window's memory picture was taken,
+            // injected or cloned alike: the yardstick the
+            // disk still's mtime is read against below.
+            pictureCaptureTime = decorated.lc_memoryPictureCaptureTime()
         case .terminated(let guest):
             // The record's still, lent to this card: teardown
             // unparents it and the record keeps its hold, so
@@ -463,14 +498,23 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             }
         }
         if let picture {
+            // A terminated guest's lent still or a built-in's
+            // noted image: memory's picture, like a clone.
+            if pictureSource == "icon" { pictureSource = "fresh/clone" }
             // Whole and showing, whatever trip left it as it stands: the
             // genie's picture lands in its icon at no opacity under a
             // perspective transform, the zoom's under its cover's size.
             // Only the transform is ever the card's to change, never the
             // bounds -- the layout stands it whole by transform alone.
+            // Geometry normalised whole before it stands: a
+            // reused picture carrying another trip's transform,
+            // anchor or bounds origin stood shrunk into the
+            // card's top-left corner on device.
             picture.layer.removeAllAnimations()
+            picture.transform = .identity
             picture.layer.transform = CATransform3DIdentity
             picture.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            picture.bounds.origin = .zero
             picture.alpha = 1
             // No rim of the picture's own either: a genie flyer
             // taken for a card carries the window's shadow on its
@@ -493,26 +537,43 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         pictureView.addSubview(dimView)
         pictureView.addSubview(edgeView)
 
-        // Last tier before the icon: no picture in memory --
-        // shed by a memory warning, or a tombstone born
-        // picture-less -- asks the disk for the still
-        // persisted at capture. The
-        // order stands whole: handed in, fresh, memory,
-        // disk, icon; disk never pre-empts memory, and a
-        // built-in has no container and no file to ask for.
-        // Kicked a runloop out, never in the raise's own
-        // turn: the entrance's first frame stands before any
-        // of this, and the standing icon is the placeholder
-        // meanwhile, exactly the card a picture-less guest
-        // has always shown.
-        if self.picture == nil, let uuid = app?.appUUID ?? terminatedUUID {
+        // The disk still is asked for whether memory had a
+        // picture or not. Memory's can be the decoder's
+        // black frame -- captured on the way out, cloned
+        // whole into this card -- while the guest's own
+        // self-capture, written to disk after it, is the
+        // real interface; asked only where memory had
+        // nothing, the black frame stood and the good
+        // picture never landed (the black card, and the
+        // black card with its icon, on device). Freshness
+        // decides at install: no picture, or a file newer
+        // than the standing picture's capture, installs;
+        // anything older leaves memory standing. A
+        // built-in has no container and no file to ask
+        // for. Kicked a runloop out, never in the raise's
+        // own turn: the entrance's first frame stands
+        // before any of this, the standing picture or icon
+        // is the placeholder meanwhile, and the decode is
+        // the store's background queue -- the main thread
+        // only installs. One retry 0.4s on covers the
+        // guest writing its self-capture just after this
+        // card stood; both loads answer to the same
+        // generation, and a retry falling due while the
+        // first load is still out is owed, not doubled.
+        LCNavLog("[LCNav] switcher card picture: source=%@ id=%@ captureAge=%.2fs",
+                 pictureSource,
+                 builtInID ?? app?.appUUID ?? terminatedUUID ?? "-",
+                 pictureCaptureTime > 0
+                     ? Date().timeIntervalSince1970 - pictureCaptureTime : -1)
+        if let uuid = app?.appUUID ?? terminatedUUID, !uuid.isEmpty {
             let generation = stillLoadGeneration
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.stillLoadGeneration == generation,
-                      self.picture == nil else { return }
-                LCSwitcherStillStore.lc_loadStillImage(forDataUUID: uuid) { [weak self] image in
-                    self?.installDiskStill(image, uuid: uuid, generation: generation)
-                }
+                self?.requestDiskStill(uuid: uuid, generation: generation,
+                                       isRetry: false)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.requestDiskStill(uuid: uuid, generation: generation,
+                                       isRetry: true)
             }
         }
 
@@ -526,70 +587,155 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// The persisted still landing, on the main queue, into
-    /// a card that stood picture-less: installed under the
-    /// dim and the edge like any picture that arrived in
-    /// `init`, at the image's own size -- points are pixels
-    /// over scale, the scene's shape whole, as a built-in's
-    /// noted image stands -- so the layout scales it by
-    /// transform alone and a small window's still
-    /// letterboxes exactly as its clone would. Refused
-    /// where the card is no longer this load's to fill:
-    /// torn down or closed since the ask (the generation
-    /// moved), pictured since, or the hand already
-    /// committed -- a card growing into its app, or the
-    /// stack already leaving, must not change its picture
-    /// under the growth that read it. No image is the
-    /// store's to log; the standing icon simply stands, as
-    /// it does for a guest never pictured.
-    private func installDiskStill(_ image: UIImage?, uuid: String, generation: Int) {
+    /// One disk-still ask, legacy-probe by uuid alone as
+    /// the card has always asked: it holds no container
+    /// folder path of its own to name, and the probe's
+    /// identity check is the store's. The completion
+    /// carries the file's mtime beside the image, which
+    /// is what freshness is read from at install.
+    private func requestDiskStill(uuid: String, generation: Int, isRetry: Bool) {
+        guard stillLoadGeneration == generation else { return }
+        if diskLoadInFlight {
+            // The retry falling due over a load still out
+            // is owed once that load lands, not doubled
+            // beside it: the file the guest writes in
+            // between is read by the owed ask, not missed.
+            if isRetry { diskRetryPending = true }
+            return
+        }
+        diskLoadInFlight = true
+        LCSwitcherStillStore.lc_loadStillImage(
+            forDataUUID: uuid,
+            containerFolderPath: nil,
+            containerState: .legacyProbe,
+            expectedAppIdentifier: nil) { [weak self] image, mtime in
+            guard let self else { return }
+            self.diskLoadInFlight = false
+            self.installDiskStill(image, mtime: mtime, uuid: uuid,
+                                  generation: generation)
+            if self.diskRetryPending {
+                self.diskRetryPending = false
+                self.requestDiskStill(uuid: uuid, generation: generation,
+                                      isRetry: true)
+            }
+        }
+    }
+
+    /// The persisted still landing, on the main queue:
+    /// installed under the dim and the edge like any
+    /// picture that arrived in `init`, at the image's own
+    /// size -- points are pixels over scale, the scene's
+    /// shape whole, as a built-in's noted image stands --
+    /// so the layout scales it by transform alone and a
+    /// small window's still letterboxes exactly as its
+    /// clone would. It installs where no picture stands,
+    /// and replaces a standing one only where the file is
+    /// newer than that picture's capture by a breath
+    /// (0.05s, so the same capture persisted and cloned
+    /// in one breath never swaps for itself): memory's
+    /// black decoder frame gives way to the guest's later
+    /// self-capture, and a fresh memory picture is never
+    /// displaced by an older file. Refused where the card
+    /// is no longer this load's to fill: torn down or
+    /// closed since the ask (the generation moved), or
+    /// the hand already committed -- a card growing into
+    /// its app, or the stack already leaving, must not
+    /// change its picture under the growth that read it.
+    /// No image is the store's to log; the standing
+    /// picture or icon simply stands.
+    private func installDiskStill(_ image: UIImage?, mtime: Date?,
+                                  uuid: String, generation: Int) {
         guard let image, image.size.width >= 8, image.size.height >= 8 else { return }
-        guard stillLoadGeneration == generation, picture == nil else {
-            LCNavLog("[LCNav] switcher disk still skipped: uuid=%@ reason=card gone or pictured", uuid)
+        let mtimeValue = mtime?.timeIntervalSince1970 ?? 0
+        let mtimeAge = mtimeValue > 0
+            ? Date().timeIntervalSince1970 - mtimeValue : -1
+        guard stillLoadGeneration == generation else {
+            LCNavLog("[LCNav] switcher disk still skipped: uuid=%@ reason=card gone source=%@ mtimeAge=%.2fs",
+                     uuid, pictureSource, mtimeAge)
+            return
+        }
+        let standingTime = max(pictureCaptureTime, diskStillMTime)
+        guard picture == nil || mtimeValue > standingTime + 0.05 else {
+            LCNavLog("[LCNav] switcher disk still skipped: uuid=%@ reason=not newer source=%@ mtimeAge=%.2fs captureAge=%.2fs",
+                     uuid, pictureSource, mtimeAge,
+                     standingTime > 0
+                         ? Date().timeIntervalSince1970 - standingTime : -1)
             return
         }
         guard let controller = HomeAppSwitcher.controller,
               !controller.isOpeningCard, !controller.handCommitted else {
-            LCNavLog("[LCNav] switcher disk still skipped: uuid=%@ reason=opening or leaving", uuid)
+            LCNavLog("[LCNav] switcher disk still skipped: uuid=%@ reason=opening or leaving source=%@ mtimeAge=%.2fs",
+                     uuid, pictureSource, mtimeAge)
             return
         }
+        let replaced = picture
         let imageView = UIImageView(image: image)
         imageView.contentMode = .scaleToFill
         imageView.clipsToBounds = true
         imageView.isUserInteractionEnabled = false
+        // Over the picture it replaces, under the dim and
+        // the edge: the cross-fade below has the old one
+        // to fade from, and nothing pops through the card's
+        // dark ground between them.
         pictureView.insertSubview(imageView, belowSubview: dimView)
         picture = imageView
+        pictureSource = "disk"
+        pictureCaptureTime = mtimeValue
+        diskStillMTime = mtimeValue
         setNeedsLayout()
         layoutIfNeeded()
-        LCNavLog("[LCNav] switcher disk still installed: uuid=%@ size=%.0fx%.0f",
-                 uuid, image.size.width, image.size.height)
+        LCNavLog("[LCNav] switcher disk still installed: uuid=%@ source=disk mtimeAge=%.2fs replaced=%@ size=%.0fx%.0f",
+                 uuid, mtimeAge, replaced != nil ? "yes" : "no",
+                 image.size.width, image.size.height)
         if UIAccessibility.isReduceMotionEnabled {
+            replaced?.removeFromSuperview()
             standingIcon.isHidden = true
             return
         }
-        // A short cross-fade, icon out as the still comes
-        // in: a back card popping whole under its dim is
-        // the one new visual disk backing adds, and this
-        // is all of it.
+        // A short cross-fade, the old picture or the icon
+        // out as the still comes in: a back card popping
+        // whole under its dim is the one new visual disk
+        // backing adds, and this is all of it. The replaced
+        // picture leaves only as the fade lands; dropped
+        // meanwhile, it is already out and this is a no-op.
         imageView.alpha = 0
         UIView.animate(withDuration: 0.15) {
             imageView.alpha = 1
             self.standingIcon.alpha = 0
         } completion: { _ in
+            if let replaced, replaced !== self.picture {
+                replaced.removeFromSuperview()
+            }
             self.standingIcon.isHidden = true
             self.standingIcon.alpha = 1
         }
     }
 
-    /// The picture dropped whole, in no hierarchy: it was
-    /// taken, never lent, so there is no geometry to give
-    /// back and no owner waiting for it. The window's next
-    /// capture clones afresh for its next card. A disk
-    /// still still loading is disowned with it.
+    /// The picture dropped whole, in no hierarchy. A
+    /// running guest's was taken, never lent, and the
+    /// window's next capture clones afresh for its next
+    /// card; a terminated guest's is the record's, lent
+    /// to this card and kept for the next raise, so its
+    /// geometry is handed back normalised -- the layout's
+    /// scale transform and centre are this card's, and
+    /// left standing they shrank the next card's picture
+    /// into its top-left corner. A disk still still
+    /// loading is disowned with it.
     func dropPicture() {
         stillLoadGeneration += 1
-        picture?.removeFromSuperview()
+        diskRetryPending = false
+        if let picture {
+            picture.layer.removeAllAnimations()
+            picture.transform = .identity
+            picture.layer.transform = CATransform3DIdentity
+            picture.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            picture.bounds.origin = .zero
+            picture.alpha = 1
+            picture.isHidden = false
+            picture.removeFromSuperview()
+        }
         picture = nil
+        pictureSource = "icon"
     }
 
     override func layoutSubviews() {

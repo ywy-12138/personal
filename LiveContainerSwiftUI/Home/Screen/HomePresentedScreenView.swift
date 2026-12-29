@@ -461,6 +461,12 @@ final class HomeBuiltInCardSession {
         switcherPending = false
         lastHeldRect = nil
         HomeAppSwitcher.noteBuiltInOnScreen(id: id, source: "session appear")
+        // Main thread whole, as this class stands; the
+        // presenter is main-actor isolated and the read is
+        // said so, as the card-ask read above says it.
+        MainActor.assumeIsolated {
+            HomeCardScreenPresenter.notePresentAppeared(id: id)
+        }
         scheduleSettledCapture(attempt: 0, generation: bornGeneration)
     }
 
@@ -510,17 +516,56 @@ final class HomeBuiltInCardSession {
     /// scaled its container to: a hierarchy draw, not a screen
     /// capture, at twice rather than the panel's three times — a
     /// card is 0.70 of the width, and the third scale is memory
-    /// and draw time for pixels no card shows.
-    private func capture() -> UIImage? {
+    /// and draw time for pixels no card shows. The synchronous
+    /// door, for the hold and the cross-page close, where the
+    /// picture is owed in this breath; the settled capture
+    /// below takes the cheaper road. Timed in the log either
+    /// way: this draw on the main thread is the hitch a fast
+    /// second-level tap used to meet.
+    private func capture(_ label: String) -> UIImage? {
         guard let view = controller?.viewIfLoaded,
               view.bounds.width >= 8, view.bounds.height >= 8 else { return nil }
+        let started = CACurrentMediaTime()
         let format = UIGraphicsImageRendererFormat.preferred()
         format.scale = min(2, format.scale)
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(bounds: view.bounds, format: format)
-        return renderer.image { _ in
+        let image = renderer.image { _ in
             _ = view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
         }
+        LCNavLog("[LCNav] built-in capture id=%@ kind=%@ ms=%.1f picture=%@",
+                 id, label, (CACurrentMediaTime() - started) * 1000,
+                 image.size.width >= 8 ? "yes" : "MISSING")
+        return image
+    }
+
+    /// The settled capture, off the hierarchy draw: the
+    /// compositor's own replica (`snapshotView`) pictured
+    /// into the image instead of the whole SwiftUI graph
+    /// redrawn on the main thread at twice scale -- that
+    /// draw, landing 0.4s after appear, was main-thread work
+    /// a fast tap into a second-level page queued behind.
+    /// The replica is what is already on the glass, so the
+    /// card shows the screen as it stands; where no replica
+    /// can be had, the hierarchy draw answers as before.
+    private func captureSettled() -> UIImage? {
+        guard let view = controller?.viewIfLoaded,
+              view.bounds.width >= 8, view.bounds.height >= 8 else { return nil }
+        guard let replica = view.snapshotView(afterScreenUpdates: false) else {
+            return capture("settled-fallback")
+        }
+        let started = CACurrentMediaTime()
+        let format = UIGraphicsImageRendererFormat.preferred()
+        format.scale = min(2, format.scale)
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(bounds: view.bounds, format: format)
+        let image = renderer.image { _ in
+            _ = replica.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
+        }
+        LCNavLog("[LCNav] built-in capture id=%@ kind=settled-snapshot ms=%.1f picture=%@",
+                 id, (CACurrentMediaTime() - started) * 1000,
+                 image.size.width >= 8 ? "yes" : "MISSING")
+        return image
     }
 
     private func noteCard(picture: UIImage?) {
@@ -534,7 +579,15 @@ final class HomeBuiltInCardSession {
     /// coordinator never clears keeps no card rather than a timer
     /// for its whole life, and its edges simply never pause.
     private func scheduleSettledCapture(attempt: Int, generation: Int) {
-        let delay: TimeInterval = attempt == 0 ? 0.40 : 0.12
+        // The first ask past the zoom AND past the fast
+        // tap: at 0.40s it fell where a hand already
+        // reaching for a second-level row met it. 0.8s,
+        // with the push-busy and transition guards below
+        // still deferring it whole; a hand that pauses or
+        // crosses pages before then captures synchronously
+        // at that door, and a plain edge home before then
+        // keeps the picture already noted.
+        let delay: TimeInterval = attempt == 0 ? 0.80 : 0.12
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             // This presentation's capture alone: a previous
             // presentation's retry landing in this one could
@@ -571,14 +624,14 @@ final class HomeBuiltInCardSession {
                !controller.isBeingPresented, !controller.isBeingDismissed,
                // And never inside an edge swipe: a hand that
                // opens the screen and immediately swipes it home
-               // met this whole-hierarchy draw at 0.4s, mid-
+               // met this capture mid-
                // gesture -- the hitch in the first edge home
                // after opening. The cover standing shrunk or
                // shifted in its window is that swipe; the retry
                // takes the picture once it stands whole again.
                Self.coverIsAtRest(controller) {
                 self.isSettled = true
-                let picture = self.capture()
+                let picture = self.captureSettled()
                 self.noteCard(picture: picture)
                 LCNavLog("[LCNav] built-in card noted id=%@ picture=%@ attempt=%d",
                          self.id, picture != nil ? "yes" : "MISSING", attempt)
@@ -657,7 +710,7 @@ final class HomeBuiltInCardSession {
         // The page paused on, noted freshest, before anything
         // covers it. A draw that came back nothing keeps the card
         // already noted rather than blanking it.
-        if let picture = capture() { noteCard(picture: picture) }
+        if let picture = capture("hold") { noteCard(picture: picture) }
         // Where the hand holds the shrunken screen, presentation
         // layers first and never the full-screen model, so the
         // front card starts there and travels into its place —
@@ -716,7 +769,7 @@ final class HomeBuiltInCardSession {
               let controller,
               let window = controller.viewIfLoaded?.window ?? hostWindow,
               HomeCrossPageClose.isCrossPage(id),
-              let image = capture()
+              let image = capture("cross-page")
         else { return false }
         noteCard(picture: image)
         switcherPending = true
