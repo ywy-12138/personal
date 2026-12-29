@@ -813,8 +813,12 @@ final class AppLaunchCoordinator {
 
     /// Deletes an app's files and takes it off the Home Screen. With
     /// `deletingData`, its containers go too, with their keychain items;
-    /// otherwise they stay, unused, for when the app comes back. A container
-    /// in a folder the person picked elsewhere stays where it is, and a
+    /// otherwise they stay, unused, for when the app comes back -- but
+    /// either way the switcher still and any terminated-guest card for
+    /// its containers go: the app is gone, so no card may stand for it,
+    /// and a kept container must not resurrect a stale still if the app
+    /// returns. A container in a folder the person picked elsewhere
+    /// stays where it is, and a
     /// container that can't be deleted doesn't keep the others or the
     /// keychain items from going. An app being signed is left as it is.
     func uninstall(_ app: LCAppModel, deletingData: Bool) async {
@@ -857,6 +861,22 @@ final class AppLaunchCoordinator {
             return
         }
         removeApp(app: app)
+
+        // The bundle is gone, so the app is gone whichever way the
+        // data question was answered: every container's switcher
+        // still is deleted (a kept container keeps its data, not a
+        // picture of a session of an app that no longer stands),
+        // its terminated-guest card is forgotten -- a tombstone does
+        // not block uninstall, the process being already dead, and
+        // would otherwise stand for a gone app until swiped -- and
+        // its last-opened stamp goes with the card. All idempotent
+        // for a container that never had any of them. Main actor,
+        // like every other door into the switcher's registry.
+        for container in containers {
+            LCSwitcherStillStore.lc_deleteStill(forDataUUID: container.folderName)
+            HomeAppSwitcher.forgetTerminatedGuest(uuid: container.folderName)
+            HomeAppSwitcher.lastOpened[HomeAppSwitcher.guestKey(container.folderName)] = nil
+        }
 
         guard deletingData else {
             return

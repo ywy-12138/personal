@@ -47,8 +47,11 @@
 //  switcher clone, taken and owned by the card
 //  (DecoratedAppSceneViewController lc_takeSwitcherPicture,
 //  consumed, never given back -- the next capture clones
-//  afresh), or the app's icon when the window was never
-//  pictured.
+//  afresh). Where memory has shed or an earlier raise has
+//  consumed that clone, the still persisted on disk at
+//  capture (`LCSwitcherStillStore`) is loaded behind the
+//  standing icon and cross-faded in when it lands; the
+//  icon alone stands only where no still exists anywhere.
 //
 //  The entrance, said plainly: from inside an app the front card
 //  shrinks from the geometry the cover reported at the pause
@@ -433,7 +436,9 @@ enum HomeAppSwitcher {
         /// unparents it at teardown, never drops the record's
         /// hold), so the card shows the same picture at every
         /// raise until the record is forgotten or a memory
-        /// warning sheds it. Nil stands the icon instead.
+        /// warning sheds it. Nil asks the disk for the
+        /// persisted still, and only no file stands the
+        /// icon instead.
         var picture: UIView?
         let wasMaximized: Bool
         let snapSlot: Int
@@ -467,6 +472,11 @@ enum HomeAppSwitcher {
         terminatedGuests.append(guest)
         while terminatedGuests.count > terminatedGuestLimit {
             let dropped = terminatedGuests.removeFirst()
+            // Evicted whole, persisted still with it: no
+            // card will ever ask for this container's still
+            // again, and left standing it would outlive the
+            // record that was its only reason to exist.
+            LCSwitcherStillStore.lc_deleteStill(forDataUUID: dropped.uuid)
             LCNavLog("[LCNav] switcher terminated card dropped (registry full): uuid=%@ title=%@ kept=%d",
                      dropped.uuid, dropped.title, terminatedGuests.count)
         }
@@ -481,6 +491,11 @@ enum HomeAppSwitcher {
     /// relaunch landing). `lastOpened` is left standing: a
     /// relaunched guest is restamped by its own opening, and
     /// a forgotten one's stale date is read by no entry.
+    /// The persisted still is left standing too, for the
+    /// same reason: two of the three doors here are the
+    /// guest coming back, whose next capture overwrites
+    /// the file, and only the swipe up -- in `closeCard`,
+    /// where the doors can be told apart -- deletes it.
     static func forgetTerminatedGuest(uuid: String) {
         guard terminatedGuests.contains(where: { $0.uuid == uuid }) else { return }
         terminatedGuests.removeAll { $0.uuid == uuid }
@@ -661,9 +676,12 @@ enum HomeAppSwitcher {
     /// and the app-info caches are cleared whole -- they
     /// rebuild on the next ask. Built-in pictures stand:
     /// there are two, and their screens are kept alive on
-    /// purpose. A purged guest's next card is its icon on
-    /// the dark ground, never a blank; its next capture
-    /// clones afresh.
+    /// purpose. The persisted stills stand too, whole:
+    /// they are the tier under this one, and a purged
+    /// guest's next card loads its still off disk behind
+    /// the standing icon, so the shed is invisible where
+    /// a file exists and the icon alone where none does;
+    /// its next capture clones afresh either way.
     static func handleMemoryWarning() {
         var seen = Set<String>()
         var guests: [(uuid: String,
@@ -1257,7 +1275,45 @@ enum HomeAppSwitcher {
             controller.beginEntrance()
         }
         // No haptic here: the pause already tapped once, in the hand.
+        // The cards stand; only now may the persisted stills
+        // be swept, and never in this turn (see below).
+        sweepPersistedStills(presented: entries)
         return true
+    }
+
+    /// Orphaned persisted stills collected once the cards
+    /// stand: a still whose guest was closed at its red
+    /// dot, uninstalled, or evicted by a door that could
+    /// not delete it has no card left to ask for it, and
+    /// this is where it goes. Detached whole -- the keep
+    /// set is read a runloop out, on the main queue where
+    /// the registries live, and the sweep itself runs at
+    /// utility priority -- so nothing here can hitch the
+    /// raise or the entrance. The keep set is every
+    /// container that could still card: the dock's apps
+    /// whole, dead-but-standing included, every tombstone,
+    /// the cards just presented and any already departing,
+    /// and the presented entries themselves. A union, read
+    /// fresh at the sweep's own moment beside the entries
+    /// that raised it, so a guest carded or docked can
+    /// never be swept from under its card; a guest closed
+    /// since the raise merely keeps its file until the
+    /// next sweep.
+    static func sweepPersistedStills(presented entries: [HomeAppSwitcherViewController.Entry]) {
+        let presentedUUIDs = entries.compactMap { $0.guestUUID }
+        DispatchQueue.main.async {
+            var keeping = Set(presentedUUIDs)
+            keeping.formUnion(MultitaskDockManager.shared.apps.map { $0.appUUID })
+            keeping.formUnion(terminatedGuests.map { $0.uuid })
+            if let controller {
+                keeping.formUnion(controller.cards.compactMap { $0.app?.appUUID ?? $0.terminatedUUID })
+                keeping.formUnion(controller.departing.compactMap { $0.app?.appUUID ?? $0.terminatedUUID })
+            }
+            LCNavLog("[LCNav] switcher still sweep: keeping=%d", keeping.count)
+            DispatchQueue.global(qos: .utility).async {
+                LCSwitcherStillStore.lc_sweepStillFiles(keepingDataUUIDs: keeping)
+            }
+        }
     }
 
     /// Takes the switcher down whole — every card's picture

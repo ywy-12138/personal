@@ -1812,9 +1812,17 @@ struct AppIconView: View {
     }
 
     /// Closes the app's window, as its red dot does, which also takes the
-    /// app out of the dock.
+    /// app out of the dock. The person's own close, like the red dot and
+    /// the card swipe: no tombstone stands afterwards, so the switcher
+    /// still goes too. Said here, not in `closeWindow`, which the
+    /// background cap also closes through while keeping the still.
+    /// Only where a window actually closes; deleting is idempotent.
     private func closeAppWindow() {
-        (app.view?.lc_windowController() as? DecoratedAppSceneViewController)?.closeWindow()
+        guard let decorated = app.view?.lc_windowController() as? DecoratedAppSceneViewController else {
+            return
+        }
+        decorated.closeWindow()
+        LCSwitcherStillStore.lc_deleteStill(forDataUUID: app.appUUID)
     }
 
     /// Shows the app's Home Screen icon: the app's own image, unmasked, so

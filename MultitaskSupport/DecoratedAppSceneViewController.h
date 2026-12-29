@@ -178,3 +178,42 @@ API_AVAILABLE(ios(16.0))
 - (void)setTapOutsideScrimVisible:(BOOL)visible;
 @property(nonatomic, copy) void (^pidAvailableHandler)(NSNumber *pid, NSError *error);
 @end
+
+/// The switcher still, kept on disk: one JPEG per container,
+/// `LCSwitcherStill.jpg` at the container folder's root, beside
+/// `LCContainerInfo.plist` and outside the guest's Documents, so
+/// it dies with the container and no registry of files is kept.
+/// The in-memory clone is taken by the first card that asks and
+/// shed whole on a memory warning; this is the tier under it --
+/// a card whose picture is gone from memory loads the file by
+/// container uuid alone, the one identity every card (running,
+/// terminated, shed) still has. The image handed in is the @2x
+/// switcher clone, and the image handed back stands at scale 2,
+/// so its point size is the scene's bounds and a card lays it
+/// out exactly as it lays out the clone. Nothing here is
+/// synchronous: encoding, reading and deleting all run on one
+/// serial background queue, in call order, so a delete can
+/// never be overtaken by a persist queued before it.
+@interface LCSwitcherStillStore : NSObject
+/// Keeps `image` as the still for the container `dataUUID`
+/// names, replacing whatever stood there. Coalesced per uuid:
+/// captures in quick succession encode only the latest. A uuid
+/// that names no standing container folder -- or is no folder
+/// name at all -- keeps nothing.
++ (void)lc_persistStillImage:(UIImage * _Nonnull)image forDataUUID:(NSString * _Nonnull)dataUUID;
+/// The still kept for `dataUUID`, decoded off the main queue,
+/// or nil where none stands or the file will not decode.
+/// `completion` is called exactly once, on the main queue.
++ (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
+/// Takes the still away, from every root it might stand in,
+/// and invalidates any persist still queued for the uuid, so
+/// a write already on its way cannot resurrect the file
+/// behind the delete.
++ (void)lc_deleteStillForDataUUID:(NSString * _Nonnull)dataUUID;
+/// Takes away every still whose container folder is not in
+/// `keepDataUUIDs` -- the containers that no longer exist, or
+/// no longer stand in the switcher. Kept folders are never
+/// touched, and a nil keep set sweeps nothing: without the
+/// list of what stands, there is nothing safe to take away.
++ (void)lc_sweepStillFilesKeepingDataUUIDs:(NSSet<NSString *> * _Nonnull)keepDataUUIDs;
+@end
