@@ -87,6 +87,7 @@
 
 import SwiftUI
 import UIKit
+import notify
 
 /// The switcher's window, plain but for one moment: a grown
 /// card's real app proven live underneath its still. From that
@@ -357,13 +358,23 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// memory had nothing) let that black frame stand.
     private var pictureCaptureTime: TimeInterval = 0
     /// The mtime of the disk still already installed, so
-    /// the delayed retry load cannot reinstall the same
+    /// a later ask cannot reinstall the same
     /// file over itself.
     private var diskStillMTime: TimeInterval = 0
-    /// One disk load out at a time per card; a retry that
-    /// falls due while one is out is owed, not doubled.
+    /// One disk load out at a time per card; a notified
+    /// ask that falls due while one is out is owed, not
+    /// doubled.
     private var diskLoadInFlight = false
     private var diskRetryPending = false
+    /// The guest's still-written Darwin notification token,
+    /// registered once in init for a running guest's card
+    /// and cancelled in deinit: the guest posts after its
+    /// self-capture lands whole on disk, and the handler
+    /// asks the disk again through the same load and mtime
+    /// arbitration as the opening ask. No timer stands
+    /// behind it -- a missed post costs freshness only,
+    /// the next raise's opening ask reads the file anyway.
+    private var stillWrittenToken: Int32 = Int32(NOTIFY_TOKEN_INVALID)
 
     init(_ entry: HomeAppSwitcherViewController.Entry) {
         let title: String
@@ -555,11 +566,12 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // before any of this, the standing picture or icon
         // is the placeholder meanwhile, and the decode is
         // the store's background queue -- the main thread
-        // only installs. One retry 0.4s on covers the
-        // guest writing its self-capture just after this
-        // card stood; both loads answer to the same
-        // generation, and a retry falling due while the
-        // first load is still out is owed, not doubled.
+        // only installs. The guest writing its self-capture
+        // just after this card stood posts the still-written
+        // notification registered below, and that ask
+        // answers to the same generation; an ask falling
+        // due while a load is still out is owed, not
+        // doubled.
         LCNavLog("[LCNav] switcher card picture: source=%@ id=%@ captureAge=%.2fs",
                  pictureSource,
                  builtInID ?? app?.appUUID ?? terminatedUUID ?? "-",
@@ -571,9 +583,28 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
                 self?.requestDiskStill(uuid: uuid, generation: generation,
                                        isRetry: false)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-                self?.requestDiskStill(uuid: uuid, generation: generation,
-                                       isRetry: true)
+            if app != nil {
+                // A running guest only: a terminated guest
+                // writes nothing, and a built-in has no
+                // container to write from. The name is the
+                // prefix the guest posts under, suffixed
+                // with its container folder -- this uuid.
+                var token: Int32 = Int32(NOTIFY_TOKEN_INVALID)
+                let name = "com.kdt.ncontainer.guestStillWritten." + uuid
+                let status = notify_register_dispatch(name, &token, .main) {
+                    [weak self] _ in
+                    guard let self else { return }
+                    LCNavLog("[LCNav] guest still written heard uuid=%@", uuid)
+                    self.requestDiskStill(uuid: uuid,
+                                          generation: self.stillLoadGeneration,
+                                          isRetry: true)
+                }
+                if status == NOTIFY_STATUS_OK {
+                    stillWrittenToken = token
+                } else {
+                    LCNavLog("[LCNav] guest still written observer failed uuid=%@ status=%u",
+                             uuid, status)
+                }
             }
         }
 
@@ -587,6 +618,12 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    deinit {
+        if stillWrittenToken != Int32(NOTIFY_TOKEN_INVALID) {
+            notify_cancel(stillWrittenToken)
+        }
+    }
+
     /// One disk-still ask, legacy-probe by uuid alone as
     /// the card has always asked: it holds no container
     /// folder path of its own to name, and the probe's
@@ -596,8 +633,8 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     private func requestDiskStill(uuid: String, generation: Int, isRetry: Bool) {
         guard stillLoadGeneration == generation else { return }
         if diskLoadInFlight {
-            // The retry falling due over a load still out
-            // is owed once that load lands, not doubled
+            // A notified ask falling due over a load still
+            // out is owed once that load lands, not doubled
             // beside it: the file the guest writes in
             // between is read by the owed ask, not missed.
             if isRetry { diskRetryPending = true }
