@@ -15,6 +15,11 @@
 API_AVAILABLE(ios(16.0))
 @interface PiPManager : NSObject<AVPictureInPictureControllerDelegate>
 @property (class, nonatomic, readonly) PiPManager *shared;
+/// The shared manager only if PiP was ever asked for: reading
+/// this never creates it, so a mere PiP question (the guest
+/// cap's) cannot change the host audio session the way
+/// creating the manager does.
+@property (class, nonatomic, readonly, nullable) PiPManager *sharedIfCreated;
 @property (nonatomic, readonly) bool isPiP;
 - (BOOL)isPiPWithVC:(AppSceneViewController*)vc;
 - (BOOL)isPiPWithDecoratedVC:(UIViewController*)vc;

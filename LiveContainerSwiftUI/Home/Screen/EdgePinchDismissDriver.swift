@@ -976,9 +976,43 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // frame fed into a cancelled recognizer could only fight it.
         if holdConsumed { return }
         // 只跟着开始跟踪的那根手指，别的手指移动一律忽略。
-        guard let tracked = touches.first(where: { $0 === trackedTouch }),
-              let window, let edge = startEdge else { return }
-        let touch = tracked
+        guard let tracked = touches.first(where: { $0 === trackedTouch }) else { return }
+        // Every sample the system coalesced into this delivery,
+        // in the order the finger made them, through the one
+        // moved-frame path below. Reading only the latest point
+        // turned a merged delivery -- the main thread busy
+        // tearing the switcher down over a card just reopened,
+        // the finger already well across by the time its moves
+        // were handed over -- into a single frame jumping the
+        // whole distance at once: scale, translation, velocity
+        // and the dwell all read that jump as the hand's own
+        // motion. Fed point by point, the same delivery is the
+        // ordinary sequence of frames it always was, and the
+        // first swipe still begins on its first qualifying
+        // sample, nothing waited for or held back.
+        let sequence: [UITouch]
+        if let coalesced = event.coalescedTouches(for: tracked),
+           !coalesced.isEmpty {
+            sequence = coalesced
+        } else {
+            sequence = [tracked]
+        }
+        for sample in sequence {
+            // A sample can end the tracking it stands in -- the
+            // pinch abandonment, the cards taking the finger --
+            // and the samples behind it belong to a gesture
+            // this driver no longer owns.
+            if holdConsumed || trackedTouch !== tracked { return }
+            processMovedTouch(sample, with: event)
+        }
+    }
+
+    /// One moved sample of the tracked finger, whole: the gates,
+    /// the geometry, the velocity samples, the state dispatch
+    /// and the dwell, exactly as a lone `touchesMoved` delivery
+    /// always ran them.
+    private func processMovedTouch(_ touch: UITouch, with event: UIEvent) {
+        guard let window, let edge = startEdge else { return }
         guard let point = point(of: touch) else { return }
         latestPoint = point
         let time = touch.timestamp
@@ -1629,10 +1663,40 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     } else {
                         onCommitted?()
                         currentVelocity = min(currentVelocity, -2.5)
-                        logAsync("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f tv=(%.0f,%.0f) decision=close-now",
+                        // The pinch velocity is forced to a plain
+                        // close, but a slow haul's (or a
+                        // pause-carried release's) translation
+                        // velocity is the hand's own and stands:
+                        // forcing it up to the value derived from
+                        // that 2.5 would time the flight home off
+                        // a speed the finger never made. The
+                        // derived magnitude is a ceiling and a
+                        // direction check only, x alone -- the
+                        // vertical velocity is the hand's own and
+                        // stands. A translation velocity pointing
+                        // back toward the rim it came from (left
+                        // outward is +, right outward is -) is
+                        // turned outward at its own magnitude, and
+                        // one past the ceiling -- a distorted
+                        // sample's leap -- is capped at it; a
+                        // slower outward velocity is preserved
+                        // whole.
+                        let forcedTranslationMagnitude =
+                            2.5 * width / shrinkPerWidth
+                        let translationVelocityCorrected =
+                            outward * currentTranslationVelocity.x < 0
+                            || abs(currentTranslationVelocity.x)
+                                > forcedTranslationMagnitude
+                        if translationVelocityCorrected {
+                            currentTranslationVelocity.x = outward
+                                * min(abs(currentTranslationVelocity.x),
+                                      forcedTranslationMagnitude)
+                        }
+                        logAsync("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f tv=(%.0f,%.0f) tvCorrected=%@ decision=close-now",
                                  diagnosticLabel, edge == .left ? "left" : "right",
                                  travel, currentScale, currentVelocity,
-                                 currentTranslationVelocity.x, currentTranslationVelocity.y)
+                                 currentTranslationVelocity.x, currentTranslationVelocity.y,
+                                 translationVelocityCorrected ? "yes" : "no")
                     }
                 } else {
                     outcome = .springBack

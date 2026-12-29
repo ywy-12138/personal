@@ -475,6 +475,11 @@
 /// others, so the dock brings it back in front.
 - (void)hideInDock {
     self.isMinimizing = NO;
+    // Leaving the hand is use, as at the zoom cover's goes-home
+    // landing: the background cap reads this stamp.
+    if (self.dataUUID.length > 0) {
+        [HomeAppSwitcherGuestUse noteGuestUsedWithUUID:self.dataUUID];
+    }
     // Into the dock is leaving the stage, full screen with no
     // cover up included: a host turned landscape for this
     // guest turns back, or the desktop stands landscape under

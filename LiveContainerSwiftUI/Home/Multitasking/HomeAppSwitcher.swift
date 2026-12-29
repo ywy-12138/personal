@@ -119,6 +119,18 @@ final class HomeAppSwitcherWindow: UIWindow {
     }
 }
 
+/// The ObjC door to `HomeAppSwitcher.noteGuestUsed`: the
+/// leaving landings (zoom cleanup going home, minimize, hide
+/// in dock) are ObjC categories on the decorated window, and
+/// the switcher itself is a Swift enum no ObjC file can name.
+/// One method, no state of its own.
+@objc final class HomeAppSwitcherGuestUse: NSObject {
+    @objc(noteGuestUsedWithUUID:)
+    static func noteGuestUsed(uuid: String) {
+        HomeAppSwitcher.noteGuestUsed(uuid: uuid)
+    }
+}
+
 /// Puts the app switcher up and takes it down. One at a time, and
 /// nothing at all while no card — guest or built-in — can stand.
 enum HomeAppSwitcher {
@@ -176,6 +188,17 @@ enum HomeAppSwitcher {
     /// which is its launch and no more.
     static var lastOpened: [String: Date] = [:]
 
+    /// When each guest was last actually in hand, by container,
+    /// memory only. The background cap reads this, never
+    /// `lastOpened` alone: a guest opened long ago, used for an
+    /// hour and only just sent home is the most recently used
+    /// background guest, not the oldest. Stamped at the open
+    /// doors below and at the leaving doors through
+    /// `noteGuestUsed` (edge home, yellow minimize, hide in
+    /// dock); card order keeps reading `lastOpened`, so this
+    /// changes eviction only, not the stack.
+    static var lastUsed: [String: Date] = [:]
+
     static func guestKey(_ uuid: String) -> String { "guest:" + uuid }
     static func builtInKey(_ id: String) -> String { "builtIn:" + id }
 
@@ -207,6 +230,7 @@ enum HomeAppSwitcher {
         // relaunched it -- icon, dock, banner or its own card.
         forgetTerminatedGuest(uuid: uuid)
         lastOpened[guestKey(uuid)] = Date()
+        lastUsed[guestKey(uuid)] = Date()
         registerMemoryWarningObserverIfNeeded()
         scheduleGuestCapEnforcement(justOpened: uuid)
     }
@@ -216,8 +240,27 @@ enum HomeAppSwitcher {
     /// once its screen has settled, and the order should not
     /// wait on that to be true.
     static func noteCardOpened(guestUUID: String?, builtInID: String?) {
-        if let guestUUID { lastOpened[guestKey(guestUUID)] = Date() }
+        if let guestUUID {
+            lastOpened[guestKey(guestUUID)] = Date()
+            lastUsed[guestKey(guestUUID)] = Date()
+        }
         if let builtInID { lastOpened[builtInKey(builtInID)] = Date() }
+    }
+
+    /// A guest leaving the hand: edge-swipe home landed, yellow
+    /// minimize landed, or the window hidden into the dock. The
+    /// doors themselves live in the decorated window's ObjC
+    /// categories, so this is the one stamp they call (through
+    /// `HomeAppSwitcherGuestUse` above); whichever thread the
+    /// landing reported on, the stamp lands on the main one
+    /// with every other door here. No cap ask rides on it: the
+    /// next open asks, and reads this stamp then.
+    static func noteGuestUsed(uuid: String) {
+        if Thread.isMainThread {
+            lastUsed[guestKey(uuid)] = Date()
+        } else {
+            DispatchQueue.main.async { lastUsed[guestKey(uuid)] = Date() }
+        }
     }
 
     /// Opens a built-in by the id it was noted under. Set by
@@ -453,9 +496,11 @@ enum HomeAppSwitcher {
     /// this the oldest record goes whole, card and picture.
     static let terminatedGuestLimit = 12
 
-    /// Background guests kept at most (see
-    /// `enforceGuestCap`): hidden windows past this are
-    /// terminated oldest first, their cards kept above.
+    /// Maximized background guests kept at most (see
+    /// `enforceGuestCap`): hidden maximized windows past this
+    /// are terminated least-recently-used first, their cards
+    /// kept above. Small and split windows are not counted
+    /// and never squeeze a maximized guest out.
     static let backgroundGuestLimit = 6
 
     /// Guests whose cached pictures a memory warning spares,
@@ -490,15 +535,22 @@ enum HomeAppSwitcher {
     /// the guest standing again (`guestOpened`, a card tap's
     /// relaunch landing). `lastOpened` is left standing: a
     /// relaunched guest is restamped by its own opening, and
-    /// a forgotten one's stale date is read by no entry.
-    /// The persisted still is left standing too, for the
-    /// same reason: two of the three doors here are the
+    /// a forgotten one's stale date is read by no entry, so
+    /// card order is untouched either way. `lastUsed` goes
+    /// with the tombstone: it is the cap's eviction reading
+    /// for a standing guest, and a forgotten guest's stamp
+    /// must not outlive the record it belonged to -- a
+    /// guest coming back is restamped by `guestOpened`
+    /// itself, after this call. The persisted still is
+    /// left standing too, for the same reason as
+    /// `lastOpened`: two of the three doors here are the
     /// guest coming back, whose next capture overwrites
     /// the file, and only the swipe up -- in `closeCard`,
     /// where the doors can be told apart -- deletes it.
     static func forgetTerminatedGuest(uuid: String) {
         guard terminatedGuests.contains(where: { $0.uuid == uuid }) else { return }
         terminatedGuests.removeAll { $0.uuid == uuid }
+        lastUsed[guestKey(uuid)] = nil
         LCNavLog("[LCNav] switcher terminated guest forgotten: uuid=%@ tombstones=%d",
                  uuid, terminatedGuests.count)
     }
@@ -550,20 +602,24 @@ enum HomeAppSwitcher {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
-    /// Bounds the background guests, iOS's jetsam in
-    /// miniature: hidden windows past `limit` are terminated
-    /// oldest-opened first, each keeping its card as a
-    /// `TerminatedGuest`. The count is every hidden guest,
-    /// the front and visible ones never counted. Exempt from
-    /// being taken, whatever the count: the just-opened
-    /// guest and any opened in the last ten seconds (a hand
-    /// still moving between apps is not background yet), a
-    /// zoom-presented window, a picture-in-picture one, a
-    /// hidden small or split window (those keep playing by
-    /// design and publish no signal to ask -- the cap bounds
-    /// the maximized guests, the paused ones), and a guest
-    /// publishing that its audio is playing
-    /// (`lc_guestAudioPlaying`).
+    /// Bounds the maximized background guests, iOS's jetsam
+    /// in miniature: hidden maximized windows past `limit`
+    /// are terminated least-recently-used first (`lastUsed`,
+    /// so a guest used for an hour and just sent home is the
+    /// newest, not the first taken), each keeping its card
+    /// as a `TerminatedGuest`. The count is that class only:
+    /// a small or split window (those keep playing by design
+    /// and publish no signal to ask), a visible window, one
+    /// under its zoom presentation and one standing in
+    /// picture in picture are neither counted nor taken, so
+    /// none of them can squeeze a maximized guest out. Of
+    /// the counted class, exempt from being taken: the
+    /// just-opened guest and any used in the last ten seconds
+    /// (a hand still moving between apps is not background
+    /// yet), and a guest publishing that its audio is
+    /// playing (`lc_guestAudioPlaying`) -- those still count
+    /// toward the limit they are exempt from, or the bound
+    /// would mean nothing beside them.
     ///
     /// Audio, said plainly: a maximized hidden guest allowed
     /// background audio may be playing music, and the
@@ -589,33 +645,39 @@ enum HomeAppSwitcher {
         var seen = Set<String>()
         var background: [(app: DockAppModel,
                           decorated: DecoratedAppSceneViewController,
-                          opened: Date)] = []
+                          used: Date)] = []
         for app in MultitaskDockManager.shared.apps
         where seen.insert(app.appUUID).inserted {
             guard let decorated = app.view?.lc_windowController()
                     as? DecoratedAppSceneViewController,
                   !decorated.lc_isDead else { continue }
-            guard let view = app.view ?? decorated.view,
+            // The counted class, whole: hidden, maximized, no
+            // split slot, not under a zoom presentation and
+            // not standing in picture in picture. Anything
+            // else -- visible, small, split, zooming, PiP --
+            // is not background for this cap and cannot push
+            // a maximized guest past the limit.
+            guard decorated.isMaximized, decorated.snapSlot == 0,
+                  !decorated.isZoomPresented,
+                  PiPManager.sharedIfCreated?.isPiP(withDecoratedVC: decorated) != true,
+                  let view = app.view ?? decorated.view,
                   view.isHidden || view.alpha < 0.1 else { continue }
             background.append((app, decorated,
-                               lastOpened[guestKey(app.appUUID)]
+                               lastUsed[guestKey(app.appUUID)]
+                                   ?? lastOpened[guestKey(app.appUUID)]
                                    ?? app.appInfo?.lastLaunched
                                    ?? .distantPast))
         }
         var backgroundCount = background.count
         guard backgroundCount > limit else { return }
-        let recentlyOpened = Date().addingTimeInterval(-10)
+        let recentlyUsed = Date().addingTimeInterval(-10)
         let candidates = background
             .filter { guest in
                 guest.app.appUUID != justOpened
-                    && guest.opened < recentlyOpened
-                    && guest.decorated.isMaximized
-                    && guest.decorated.snapSlot == 0
-                    && !guest.decorated.isZoomPresented
-                    && PiPManager.shared?.isPiP(withDecoratedVC: guest.decorated) != true
+                    && guest.used < recentlyUsed
                     && !guest.decorated.lc_guestAudioPlaying()
             }
-            .sorted { $0.opened < $1.opened }
+            .sorted { $0.used < $1.used }
         for candidate in candidates {
             guard backgroundCount > limit else { break }
             let app = candidate.app
@@ -645,7 +707,7 @@ enum HomeAppSwitcher {
             backgroundCount -= 1
         }
         if backgroundCount > limit {
-            LCNavLog("[LCNav] guest cap unmet: background=%d limit=%d candidates=%d (the rest exempt: visible, small/split, PiP, zoom, audio, just opened)",
+            LCNavLog("[LCNav] guest cap unmet: background=%d limit=%d candidates=%d (the rest of the maximized class exempt: audio playing, just used)",
                      backgroundCount, limit, candidates.count)
         }
     }

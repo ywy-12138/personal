@@ -7,6 +7,7 @@
 #include <notify.h>
 #import <mach-o/dyld.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 
 UIInterfaceOrientation LCOrientationLock = UIInterfaceOrientationUnknown;
 NSMutableArray<NSString*>* LCSupportedUrlSchemes = nil;
@@ -490,12 +491,15 @@ static void LCScheduleGuestOrientationEvaluation(NSString *source) {
 // session an earlier forced phase deactivated -- session
 // only, never an unprompted play: players the forced phase
 // paused stay owed to the clear's resume, or to the user
-// pressing play, which discharges that player's entry. Every
-// AVPlayer that plays is remembered (weakly) through hooks on
-// play / playImmediatelyAtRate: / setRate:, installed when
-// AVFoundation loads -- nothing here links it into guests that do
-// not use it, the WebKit lookup's rule. At a forced hold,
-// players standing in a layer on screen are found too, for one
+// pressing play, which discharges that player's entry once
+// the play itself has actually started. Every AVPlayer and
+// AVAudioPlayer that plays is remembered (weakly) through
+// hooks on their play / pause doors (and AVPlayer's
+// playImmediatelyAtRate: / setRate:, AVAudioPlayer's stop),
+// installed when AVFoundation loads -- nothing here links it
+// into guests that do not use it, the WebKit lookup's rule.
+// At a forced hold, AVPlayers standing in a layer on screen
+// are found too, for one
 // that was already playing before the hooks landed. A player
 // that was playing is paused and remembered; one the app tries
 // to start while forced-held is held instead, at the rate it
@@ -521,22 +525,32 @@ static void LCScheduleGuestOrientationEvaluation(NSString *source) {
 // itself paused while forced-held stays remembered: off
 // screen there is no user pause to honour, only the app
 // reacting to leaving, and reopening is the user asking it
-// back. A stop while audio-held is the opposite: honoured,
-// wanted and any stale owed entry cleared, or a later forced
-// hold would resurrect a player the user had stopped.
+// back. A stop while audio-held is the opposite: honoured
+// where the player was actually turning, wanted and any
+// stale owed entry cleared, or a later forced hold would
+// resurrect a player the user had stopped; an idempotent
+// pause of a player already still says nothing and clears
+// nothing. A stop in a become-active handler after the
+// host has posted its clear is honoured the same way, even
+// where this side has not applied the clear yet.
 //
-// This side also publishes whether an AVPlayer is currently
-// turning, as the state of a Darwin notification named for
-// this container (the guestAudioPlaying pattern), for the
-// host's cap on guest sound: 1 while any hooked player is
-// playing or waiting to play, 0 when none is, posted on
-// change. Honest limits there: AVPlayer only -- a custom
-// player's or a web view's sound is invisible to it, as is a
-// player already turning before the hooks landed and never
-// asked to play since; a player that ends without a pause is
-// caught by its item's end notification, but one simply let
-// go while turning leaves the last word standing until the
-// next play, stop or hold re-publishes.
+// This side also publishes whether a hooked player is
+// currently turning, as the state of a Darwin notification
+// named for this container (the guestAudioPlaying pattern),
+// for the host's cap on guest sound: 1 while any hooked
+// player is playing or waiting to play, 0 when none is,
+// posted on change. Honest limits there: AVPlayer and
+// AVAudioPlayer only -- a custom player's or a web view's
+// sound is invisible to it, as is a player already turning
+// before the hooks landed and never asked to play since.
+// An AVPlayer that ends without a pause is caught by its
+// item's end notification, an AVAudioPlayer by a one-shot
+// check at its expected end, and one simply let go while
+// turning by a lifetime sentinel that re-publishes as it
+// dies, so no exemption outlives its player. The audio
+// session standing in Playback is deliberately not a second
+// signal: a session can stand active and silent, and that
+// would exempt a guest making no sound at all.
 //
 // Honest limits: media in a web view plays in the web process,
 // where neither the player hooks nor this process's audio session
@@ -617,6 +631,20 @@ static BOOL LCGuestResumeScheduled = NO;
 /// category it stood in then (whether reactivating is ours).
 static BOOL LCGuestAudioDeactivated = NO;
 static NSString *LCGuestAudioCategory = nil;
+/// The registration token, kept so the standing state can be
+/// read back synchronously, not only when a post is delivered
+/// (the become-active sync, and a stop hook asking whether
+/// the host has already posted its clear). Written at
+/// registration and read on whatever thread a player hook
+/// runs on, so every access is under the pause lock, through
+/// the accessor below; a zero only loses the clear-posted
+/// word and every other rule still stands.
+static int LCGuestBackgroundStateToken = 0;
+static int LCGuestBackgroundStateTokenValue(void) {
+    @synchronized (LCGuestPauseLock()) {
+        return LCGuestBackgroundStateToken;
+    }
+}
 
 /// Every player seen playing, and the ones the hold paused (or
 /// refused to start), with the rate each was playing at. Weak:
@@ -677,6 +705,66 @@ static int LCGuestAudioPlayingToken = 0;
 static BOOL LCGuestAudioPlayingRegistered = NO;
 static uint64_t LCGuestAudioPlayingPublished = UINT64_MAX;
 
+static void LCGuestPublishGuestAudioPlaying(void);
+
+/// A player let go while turning sends no stop through the
+/// hooks, and the weak turning set alone never re-publishes:
+/// the host would be told sound is playing for good and the
+/// cap would exempt a silent guest forever. So every player
+/// seen playing carries this sentinel as an associated
+/// object; it holds no reference back (that would keep the
+/// player alive), and its own death -- which is the player's
+/// death, associated objects going with it -- re-publishes
+/// from the set as it then stands, the dead player's weak
+/// entry already zeroed out of it.
+@interface LCGuestPlayerLifetimeSentinel : NSObject
+@end
+@implementation LCGuestPlayerLifetimeSentinel
+- (void)dealloc {
+    LCGuestPublishGuestAudioPlaying();
+}
+@end
+
+static char LCGuestPlayerSentinelKey;
+static void LCGuestWatchPlayerLifetime(id player) {
+    @synchronized (LCGuestPauseLock()) {
+        if (!objc_getAssociatedObject(player, &LCGuestPlayerSentinelKey)) {
+            objc_setAssociatedObject(player, &LCGuestPlayerSentinelKey,
+                                     [LCGuestPlayerLifetimeSentinel new],
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+}
+
+/// The two player kinds the hooks stand on, told apart by
+/// class so no state read ever asks one kind for the other's
+/// words (an AVAudioPlayer has no timeControlStatus, and
+/// KVC for it would throw). Looked up by name: nothing here
+/// links AVFoundation into a guest that does not use it.
+static BOOL LCGuestPlayerIsAudioPlayer(id player) {
+    Class audioPlayerClass = NSClassFromString(@"AVAudioPlayer");
+    return audioPlayerClass && [player isKindOfClass:audioPlayerClass];
+}
+static float LCGuestPlayerRate(id player) {
+    if (![player respondsToSelector:@selector(rate)]) return 0;
+    return ((float (*)(id, SEL))objc_msgSend)(player, @selector(rate));
+}
+/// Turning, in each kind's own words: an AVAudioPlayer
+/// playing, an AVPlayer at a rate or waiting to play
+/// (timeControlStatus 1) -- waiting counts, as the publish
+/// below has always said.
+static BOOL LCGuestPlayerIsTurning(id player) {
+    if (LCGuestPlayerIsAudioPlayer(player)) {
+        return [player respondsToSelector:@selector(isPlaying)]
+            && ((BOOL (*)(id, SEL))objc_msgSend)(player, @selector(isPlaying));
+    }
+    if (LCGuestPlayerRate(player) > 0) return YES;
+    if (![player respondsToSelector:@selector(timeControlStatus)]) return NO;
+    NSInteger status = ((NSInteger (*)(id, SEL))objc_msgSend)(
+        player, @selector(timeControlStatus));
+    return status == 1 || status == 2;
+}
+
 /// Publish the turning truth: 1 while any hooked player is
 /// turning, 0 when none is, set as the notification's state
 /// and posted only on change, so the host can read it
@@ -687,12 +775,24 @@ static uint64_t LCGuestAudioPlayingPublished = UINT64_MAX;
 /// publish runs last reads the set as it then stands, and an
 /// unchanged word posts nothing. notify_set_state/post are
 /// thread-safe; the log line goes out after the lock, so a
-/// player hook never waits on the log file. AVPlayer only --
-/// custom and web-view players are invisible here, as the
-/// section header says.
+/// player hook never waits on the log file. Hooked players
+/// only -- custom and web-view players are invisible here,
+/// as the section header says. An AVPlayer entry that no
+/// longer turns (it ended with no pause the hooks saw) is
+/// pruned at the read, so the word never claims it; an
+/// AVAudioPlayer entry stands until its stop, its expected
+/// end or its death says otherwise, because a play scheduled
+/// for a future device time is not playing yet and is still
+/// the host's sound to expect.
 static void LCGuestPublishGuestAudioPlaying(void) {
     uint64_t state;
     @synchronized (LCGuestPauseLock()) {
+        for (id player in LCGuestPlayersTurning().allObjects) {
+            if (!LCGuestPlayerIsAudioPlayer(player)
+                    && !LCGuestPlayerIsTurning(player)) {
+                [LCGuestPlayersTurning() removeObject:player];
+            }
+        }
         state = LCGuestPlayersTurning().allObjects.count > 0 ? 1 : 0;
         if (!LCGuestAudioPlayingRegistered) {
             int token = 0;
@@ -713,6 +813,157 @@ static void LCGuestPublishGuestAudioPlaying(void) {
         state, LCGuestAudioPlayingName()]);
 }
 
+/// A player played to its end: not turning, not wanted, and
+/// nothing owed -- a natural finish is the app's own last
+/// word, and a wanted entry left standing would let a later
+/// forced hold fabricate an owed resume and restart a player
+/// the app had already finished with (or chosen not to
+/// resume). The publish settles the audio-playing word.
+static void LCGuestNotePlayerEnded(id player) {
+    @synchronized (LCGuestPauseLock()) {
+        [LCGuestPlayersTurning() removeObject:player];
+        [LCGuestPlayersWanted() removeObjectForKey:player];
+        [LCGuestPlayersPausedByHold() removeObjectForKey:player];
+    }
+    LCGuestPublishGuestAudioPlaying();
+}
+
+/// An AVAudioPlayer sends no end word this side can hear
+/// without taking its delegate over, so a confirmed play
+/// arms one check at the expected end instead: remaining
+/// time over the loops still to run, at the standing rate
+/// where rate is enabled, plus any future start the play
+/// was scheduled for. An infinite loop arms to the end of
+/// the current pass instead of never: still turning there,
+/// it re-arms for the next pass; not turning, its turning
+/// entry drops and the publish settles. One timer per play,
+/// holding the player weakly -- it neither polls nor keeps
+/// the player alive, and a newer play supersedes an older
+/// check by generation. A wait past a day is clamped to a
+/// day and re-armed from the player's then-standing state,
+/// so a huge loop count or a far-future schedule cannot
+/// overflow the timer or be mistaken for an end a day in.
+/// At the check, a player still playing (seeked, slowed,
+/// looped past the estimate) re-arms; one still under a
+/// forced hold or a pending resume was paused by the
+/// lifecycle, not ended, and its wanted and owed entries
+/// stand for the resume -- unless it is standing at its
+/// natural end, which is ended whole even then, or the
+/// resume would restart a finished player (an audio-held
+/// player ending in the background is ended whole either
+/// way, or its exemption would stand silent for good); one
+/// stopped short of its end (an interruption) drops only
+/// its turning entry; one at its end is ended, whole.
+static char LCGuestAudioPlayerEndCheckKey;
+static void LCGuestScheduleAudioPlayerEndCheck(id player,
+                                               NSTimeInterval startDelay) {
+    if (![player respondsToSelector:@selector(duration)]
+            || ![player respondsToSelector:@selector(currentTime)]) {
+        return;
+    }
+    double duration = ((double (*)(id, SEL))objc_msgSend)(
+        player, @selector(duration));
+    double current = ((double (*)(id, SEL))objc_msgSend)(
+        player, @selector(currentTime));
+    if (!isfinite(duration) || !isfinite(current) || duration <= 0) return;
+    NSInteger loops = [player respondsToSelector:@selector(numberOfLoops)]
+        ? ((NSInteger (*)(id, SEL))objc_msgSend)(player, @selector(numberOfLoops))
+        : 0;
+    // Infinite loops: the current pass only. The check at
+    // its end re-arms while the player still turns.
+    double remaining = MAX(0, duration - current)
+        + (loops > 0 ? loops * duration : 0);
+    BOOL enableRate = [player respondsToSelector:@selector(enableRate)]
+        && ((BOOL (*)(id, SEL))objc_msgSend)(player, @selector(enableRate));
+    float rate = LCGuestPlayerRate(player);
+    // Rate only bends the clock where the player enabled it;
+    // a rate standing on a player that never did is not the
+    // speed it is playing at.
+    if (enableRate && isfinite(rate) && rate > 0) remaining /= rate;
+    if (!isfinite(startDelay) || startDelay < 0) startDelay = 0;
+    double totalDelay = startDelay + remaining + 0.25;
+    const double day = 24 * 60 * 60;
+    BOOL clamped = !isfinite(totalDelay) || totalDelay > day;
+    double wait = clamped ? day : totalDelay;
+    NSUInteger generation;
+    @synchronized (LCGuestPauseLock()) {
+        generation = [objc_getAssociatedObject(
+            player, &LCGuestAudioPlayerEndCheckKey) unsignedIntegerValue] + 1;
+        objc_setAssociatedObject(player, &LCGuestAudioPlayerEndCheckKey,
+                                 @(generation),
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    __weak id weakPlayer = player;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(wait * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        id player = weakPlayer;
+        if (!player) return;
+        @synchronized (LCGuestPauseLock()) {
+            if ([objc_getAssociatedObject(
+                    player, &LCGuestAudioPlayerEndCheckKey)
+                    unsignedIntegerValue] != generation) {
+                return;
+            }
+        }
+        if (clamped) {
+            // The estimate has not run out; this wake is only
+            // the clamp. Re-arm from where the player stands
+            // now while anything still expects sound from it
+            // -- turning, scheduled in the turning set, wanted
+            // or owed. A player the app stopped meanwhile has
+            // none of those and is left alone.
+            BOOL expected;
+            @synchronized (LCGuestPauseLock()) {
+                expected = [LCGuestPlayersTurning() containsObject:player]
+                    || [LCGuestPlayersWanted() objectForKey:player] != nil
+                    || [LCGuestPlayersPausedByHold()
+                           objectForKey:player] != nil;
+            }
+            if (expected || LCGuestPlayerIsTurning(player)) {
+                LCGuestScheduleAudioPlayerEndCheck(
+                    player, MAX(0, startDelay - day));
+            }
+            return;
+        }
+        if (LCGuestPlayerIsTurning(player)) {
+            LCGuestScheduleAudioPlayerEndCheck(player, 0);
+            return;
+        }
+        double duration = ((double (*)(id, SEL))objc_msgSend)(
+            player, @selector(duration));
+        double current = ((double (*)(id, SEL))objc_msgSend)(
+            player, @selector(currentTime));
+        NSInteger loops = [player respondsToSelector:@selector(numberOfLoops)]
+            ? ((NSInteger (*)(id, SEL))objc_msgSend)(
+                  player, @selector(numberOfLoops))
+            : 0;
+        // An infinite loop has no natural end to stand at:
+        // not turning at a pass boundary is a stop or a
+        // pause, never a finish.
+        BOOL naturalEnd = loops >= 0 && isfinite(duration)
+            && isfinite(current) && duration > 0
+            && current >= duration - 0.25;
+        BOOL forced, resumePending;
+        @synchronized (LCGuestPauseLock()) {
+            forced = LCGuestBackgroundForced;
+            resumePending = LCGuestResumePending;
+        }
+        if (forced || resumePending) {
+            if (naturalEnd) LCGuestNotePlayerEnded(player);
+            return;
+        }
+        if (naturalEnd) {
+            LCGuestNotePlayerEnded(player);
+        } else {
+            @synchronized (LCGuestPauseLock()) {
+                [LCGuestPlayersTurning() removeObject:player];
+            }
+            LCGuestPublishGuestAudioPlaying();
+        }
+    });
+}
+
 /// A player that plays to its end sends no pause through the
 /// hooks, and its turning entry would stand -- the host told
 /// sound is playing for good. Its item's end notification is
@@ -729,14 +980,37 @@ static void LCGuestInstallAudioPlayingEndObserver(void) {
                          queue:nil
                     usingBlock:^(NSNotification *note) {
                         id item = note.object;
+                        NSArray *seen;
                         @synchronized (LCGuestPauseLock()) {
-                            for (id player in LCGuestPlayersTurning().allObjects) {
-                                if ([player valueForKey:@"currentItem"] == item) {
-                                    [LCGuestPlayersTurning() removeObject:player];
+                            seen = LCGuestPlayersSeen().allObjects;
+                        }
+                        for (id player in seen) {
+                            if (LCGuestPlayerIsAudioPlayer(player)
+                                    || ![player respondsToSelector:
+                                            @selector(currentItem)]) {
+                                continue;
+                            }
+                            id current = ((id (*)(id, SEL))objc_msgSend)(
+                                player, @selector(currentItem));
+                            if (current != item) continue;
+                            if (LCGuestPlayerIsTurning(player)) {
+                                // A looper or queue player whose
+                                // item ended under it and which is
+                                // already turning on the next
+                                // pass: not ended, and wanted and
+                                // owed stand. It stands as turning
+                                // for the publish, which prunes
+                                // only entries no longer turning.
+                                @synchronized (LCGuestPauseLock()) {
+                                    [LCGuestPlayersTurning()
+                                        addObject:player];
                                 }
+                                LCGuestWatchPlayerLifetime(player);
+                                LCGuestPublishGuestAudioPlaying();
+                            } else {
+                                LCGuestNotePlayerEnded(player);
                             }
                         }
-                        LCGuestPublishGuestAudioPlaying();
                     }];
     });
 }
@@ -784,52 +1058,112 @@ static BOOL LCGuestIsFullyActive(void) {
     return anyForegroundActive || !anyScene;
 }
 
-/// The app stopped a player itself (pause, setRate:0). The
-/// player is not turning either way, so the audio-playing
-/// publish drops it first, whatever the stop then means.
-/// Honoured as the user's own stop while fully active, and
-/// while audio-held -- inactive or committed: there is no
-/// owed resume to protect in that tier, so the stop is the
-/// user's (the remote pause) or the app's own lifecycle
-/// choice (pausing itself in its synthetic-resign handler),
-/// and wanted and any stale owed entry are cleared, or a
-/// later forced hold would resurrect it. Under a forced hold,
-/// or while resigning/backgrounding with no hold standing,
-/// the stop is the lifecycle's -- wanted and the hold's
-/// memory both stand, so the hold still knows this player
-/// was playing when the window was taken away, and a
-/// become-active handler that stops it on the way back is
-/// honoured by the resume finding it already gone from the
-/// remembered set. Held and forced are read in one lock
-/// hold, so a tier flip cannot split the truth table.
-static void LCGuestNotePlayerStopped(id player) {
-    BOOL held, forced;
+/// Whether the host has already posted its clear, read off
+/// the standing state rather than the applied flags: on a
+/// reopen the clear and the become-active delivery race, and
+/// a handler that stops a player in that window -- clear
+/// posted, this side still reading held or forced -- is the
+/// app's own choice on the way back, not the lifecycle's.
+/// No registration to read is no word, and the flags decide.
+static BOOL LCGuestClearPosted(void) {
+    int token = LCGuestBackgroundStateTokenValue();
+    if (token == 0) return NO;
+    uint64_t state = LC_GUEST_BACKGROUND_STATE_FOREGROUND;
+    if (notify_get_state(token, &state) != NOTIFY_STATUS_OK) return NO;
+    return lc_guest_background_base_state(state)
+        == LC_GUEST_BACKGROUND_STATE_FOREGROUND;
+}
+
+/// The app stopped a player itself (pause, setRate:0, an
+/// AVAudioPlayer stop). The player is not turning either
+/// way, so the audio-playing publish drops it first,
+/// whatever the stop then means. Honoured as the user's own
+/// stop while fully active; while audio-held where the
+/// player was actually turning -- inactive or committed,
+/// there is no owed resume to protect in that tier, so the
+/// stop is the user's (the remote pause) or the app's own
+/// lifecycle choice (pausing itself in its synthetic-resign
+/// handler), and wanted and any stale owed entry are
+/// cleared, or a later forced hold would resurrect it. An
+/// idempotent pause of a player already still while
+/// audio-held clears nothing: after a tier flip the resign
+/// handler pauses what the forced phase already stopped,
+/// and reading that as a remote pause used to clear the
+/// owed resume for good. An explicit AVAudioPlayer stop is
+/// honoured turning or not -- it resets the player, which
+/// no idempotent pause does. Under a forced hold, or while
+/// resigning/backgrounding with no hold standing, the stop
+/// is the lifecycle's -- wanted and the hold's memory both
+/// stand, so the hold still knows this player was playing
+/// when the window was taken away -- unless the host has
+/// already posted its clear or a resume is pending: then a
+/// become-active handler stopping the player on the way
+/// back is honoured at once, and the resume re-reads the
+/// owed set before each play besides. Held, forced, resume
+/// pending, was-turning and the clear-posted word are read
+/// in one lock hold, so a tier flip cannot split the truth
+/// table.
+static void LCGuestNotePlayerStoppedExplicit(id player, BOOL explicitStop) {
+    BOOL held, forced, resumePending, wasTurning, clearPosted;
     @synchronized (LCGuestPauseLock()) {
         held = LCGuestBackgroundHeld;
         forced = LCGuestBackgroundForced;
+        resumePending = LCGuestResumePending;
+        // Turning in the set, or turning in its own words
+        // before the original stop runs: a player already
+        // turning before the hooks landed, or one whose set
+        // entry an earlier publish pruned, is still a player
+        // this stop actually stopped. A scheduled
+        // AVAudioPlayer is the set's word alone -- not
+        // playing yet, and still turning for this truth
+        // table.
+        wasTurning = [LCGuestPlayersTurning() containsObject:player]
+            || LCGuestPlayerIsTurning(player);
+        // Read inside this same lock hold, before the
+        // publish below: the clear-posted word and the flags
+        // it is weighed against are one reading, and a clear
+        // landing between them cannot split the truth table.
+        clearPosted = LCGuestClearPosted();
         [LCGuestPlayersTurning() removeObject:player];
     }
     LCGuestPublishGuestAudioPlaying();
-    if (forced) return;
-    if (!held && !LCGuestIsFullyActive()) return;
+    if (forced && !clearPosted) return;
+    if (held && !forced && !wasTurning && !explicitStop
+            && !clearPosted) {
+        return;
+    }
+    // A standing foreground state with no hold applied and
+    // no resume pending is just the ordinary foreground, not
+    // a clear racing a handler: a resign pause there is the
+    // lifecycle's and wanted stands. The clear-posted word
+    // only speaks while a hold still stands applied above.
+    if (!held && !resumePending && !LCGuestIsFullyActive()) {
+        return;
+    }
     @synchronized (LCGuestPauseLock()) {
         [LCGuestPlayersWanted() removeObjectForKey:player];
         [LCGuestPlayersPausedByHold() removeObjectForKey:player];
     }
+}
+static void LCGuestNotePlayerStopped(id player) {
+    LCGuestNotePlayerStoppedExplicit(player, NO);
 }
 
 /// A player asked to play at `rate`: remembered either way,
 /// and held instead of started only while a forced hold
 /// stands. Seen and wanted are recorded in both tiers, so a
 /// flip to forced later -- or in the same hold -- still knows
-/// this player was playing. An audio-held play is really
-/// starting, under the app's or the user's control (the
-/// remote play included): it passes, it turns, and it
-/// discharges any stale owed-resume entry an earlier forced
-/// hold left, or the clear's deferred resume would resurrect
-/// it after it had ended naturally. A blocked play changes
-/// no turning entry: it started nothing, and a player somehow
-/// already turning under a forced hold is still turning.
+/// this player was playing, and its lifetime is watched from
+/// here so a death while turning re-publishes. Nothing is
+/// discharged or marked turning yet: the play has only been
+/// asked for, and an audio-held remote play that then fails
+/// to start must not discharge the owed resume an earlier
+/// forced phase left, or that player stays stopped for good.
+/// The hook confirms the start after the original method
+/// answers (`LCGuestConfirmPlayerStarted`). A blocked play
+/// changes no turning entry: it started nothing, and a
+/// player somehow already turning under a forced hold is
+/// still turning.
 static BOOL LCGuestNotePlayerWantsToPlay(id player, float rate) {
     BOOL blocked;
     @synchronized (LCGuestPauseLock()) {
@@ -838,19 +1172,43 @@ static BOOL LCGuestNotePlayerWantsToPlay(id player, float rate) {
             [LCGuestPlayersWanted() setObject:@(rate) forKey:player];
         }
         blocked = LCGuestBackgroundForced;
-        if (blocked) {
-            if (rate > 0) {
-                [LCGuestPlayersPausedByHold() setObject:@(rate) forKey:player];
-            }
-        } else {
-            if (LCGuestBackgroundHeld) {
-                [LCGuestPlayersPausedByHold() removeObjectForKey:player];
-            }
-            if (rate > 0) [LCGuestPlayersTurning() addObject:player];
+        if (blocked && rate > 0) {
+            [LCGuestPlayersPausedByHold() setObject:@(rate) forKey:player];
         }
     }
-    if (!blocked) LCGuestPublishGuestAudioPlaying();
+    LCGuestWatchPlayerLifetime(player);
     return blocked;
+}
+
+/// The original play answered and the player is actually
+/// starting -- turning in its own words, or an AVAudioPlayer
+/// play that returned YES for a scheduled start. Only now
+/// does it stand as turning, and only now does an audio-held
+/// play discharge any stale owed-resume entry an earlier
+/// forced hold left, or the clear's deferred resume would
+/// resurrect it after it had ended naturally.
+static void LCGuestConfirmPlayerStarted(id player) {
+    @synchronized (LCGuestPauseLock()) {
+        [LCGuestPlayersTurning() addObject:player];
+        if (LCGuestBackgroundHeld && !LCGuestBackgroundForced) {
+            [LCGuestPlayersPausedByHold() removeObjectForKey:player];
+        }
+    }
+    LCGuestPublishGuestAudioPlaying();
+}
+
+/// An AVAudioPlayer play that answered NO started nothing:
+/// the wanted entry the ask recorded is taken back, or a
+/// later forced hold would fabricate an owed resume for a
+/// player that never sounded. An owed entry standing --
+/// the resume's own play failing, a blocked play's memory
+/// -- keeps wanted with it: that resume is still owed.
+static void LCGuestNoteAudioPlayerPlayFailed(id player) {
+    @synchronized (LCGuestPauseLock()) {
+        if (![LCGuestPlayersPausedByHold() objectForKey:player]) {
+            [LCGuestPlayersWanted() removeObjectForKey:player];
+        }
+    }
 }
 
 static id LCGuestAudioSession(void) {
@@ -888,6 +1246,7 @@ static void LCGuestCollectLayerPlayers(CALayer *layer, NSInteger depth) {
             @synchronized (LCGuestPauseLock()) {
                 [LCGuestPlayersSeen() addObject:player];
             }
+            LCGuestWatchPlayerLifetime(player);
         }
     }
     for (CALayer *sublayer in layer.sublayers) {
@@ -918,17 +1277,35 @@ static void LCGuestPauseForBackgroundHold(void) {
     }
     NSUInteger paused = 0;
     for (id player in seen) {
-        float rate = [[player valueForKey:@"rate"] floatValue];
+        // Each kind in its own words: an AVAudioPlayer has no
+        // timeControlStatus to ask, and its rate stands even
+        // paused, so turning is isPlaying and the rate only
+        // counts while it turns.
+        BOOL audioPlayer = LCGuestPlayerIsAudioPlayer(player);
+        BOOL turning = LCGuestPlayerIsTurning(player);
+        float rate = audioPlayer
+            ? (turning ? LCGuestPlayerRate(player) : 0)
+            : LCGuestPlayerRate(player);
         // timeControlStatus: 0 paused, 1 waiting to play, 2 playing.
-        NSInteger status = [[player valueForKey:@"timeControlStatus"] integerValue];
+        NSInteger status = audioPlayer ? (turning ? 2 : 0)
+            : ([player respondsToSelector:@selector(timeControlStatus)]
+                ? ((NSInteger (*)(id, SEL))objc_msgSend)(
+                      player, @selector(timeControlStatus))
+                : 0);
         float wanted = 0;
+        BOOL inTurningSet;
         @synchronized (LCGuestPauseLock()) {
             wanted = [[LCGuestPlayersWanted() objectForKey:player] floatValue];
+            inTurningSet = [LCGuestPlayersTurning() containsObject:player];
         }
-        // Still turning, waiting to turn, or wanted until the
-        // lifecycle paused it a beat before this signal: all
-        // three were playing when the window was taken away.
-        if (rate <= 0 && status == 0 && wanted <= 0) {
+        // Still turning, waiting to turn, wanted until the
+        // lifecycle paused it a beat before this signal, or
+        // standing in the turning set: all were playing -- or,
+        // for an AVAudioPlayer scheduled with playAtTime: and
+        // not yet at its device time, about to play -- when
+        // the window was taken away. isPlaying alone misses
+        // that scheduled player entirely.
+        if (rate <= 0 && status == 0 && wanted <= 0 && !inTurningSet) {
             // Not turning, whatever an earlier play note left
             // standing (it ended with no pause the hooks saw):
             // the audio-playing word must not claim it.
@@ -942,7 +1319,19 @@ static void LCGuestPauseForBackgroundHold(void) {
                                                        : wanted > 0 ? wanted : 1)
                                              forKey:player];
         }
-        if (rate > 0 || status != 0) {
+        // An AVAudioPlayer in the turning set or wanted is
+        // paused even where isPlaying is still NO: a
+        // playAtTime: schedule standing under a forced hold
+        // must be told to hold, not left to sound at its
+        // device time on the desktop. Pause is the safest
+        // word available for it -- stop would reset the
+        // player, and the owed entry (a rate alone) cannot
+        // carry its currentTime or its scheduled instant to
+        // restore on resume. Whether pause cancels a
+        // not-yet-due schedule is the player's own business;
+        // the session deactivation below is the backstop.
+        if (rate > 0 || status != 0
+                || (audioPlayer && (inTurningSet || wanted > 0))) {
             ((void (*)(id, SEL))objc_msgSend)(player, @selector(pause));
         }
         // Paused by the hold, or already still and only
@@ -1042,8 +1431,15 @@ static void LCGuestResumeFromBackgroundHold(void) {
         NSString *category;
         // Player/rate pairs, not a dictionary: a player is no
         // dictionary key (it does not copy), and the snapshot
-        // must hold it strongly only for this resume.
+        // must hold it strongly only for this resume. The owed
+        // map itself is not emptied here: each entry is
+        // re-read before its play below, so a stop or an end
+        // that lands mid-resume -- a handler answering the
+        // session reactivation, an earlier player's play hook
+        // -- takes that player out of this resume instead of
+        // being played over.
         NSMutableArray *paused = [NSMutableArray array];
+        NSMutableArray *wantedPlayers = [NSMutableArray array];
         @synchronized (LCGuestPauseLock()) {
             LCGuestResumePending = NO;
             reactivate = LCGuestAudioDeactivated;
@@ -1054,7 +1450,42 @@ static void LCGuestResumeFromBackgroundHold(void) {
                 NSNumber *rate = [LCGuestPlayersPausedByHold() objectForKey:player];
                 if (rate) [paused addObject:@[player, rate]];
             }
-            [LCGuestPlayersPausedByHold() removeAllObjects];
+            for (id player in LCGuestPlayersWanted()) {
+                [wantedPlayers addObject:player];
+            }
+        }
+        // The become-active delivery has had its turn: a
+        // wanted player that is neither owed nor turning now
+        // is one the app chose not to resume (or that ended
+        // with no word the hooks heard), and its wanted entry
+        // expires here -- left standing, a later forced hold
+        // would fabricate an owed resume and restart it
+        // against the app's own paused UI. A turning one's
+        // wanted stands: the lifecycle may pause it a beat
+        // before the next hold signal, and that hold must
+        // still know it was playing. So does a scheduled
+        // AVAudioPlayer's: standing in the turning set with
+        // its device time still ahead, isPlaying is NO and
+        // it is not a player the app chose not to resume --
+        // expiring its wanted here would leave the schedule
+        // to sound with no word standing for the next hold.
+        for (id player in wantedPlayers) {
+            BOOL owed, inTurningSet;
+            @synchronized (LCGuestPauseLock()) {
+                owed = [LCGuestPlayersPausedByHold()
+                           objectForKey:player] != nil;
+                inTurningSet = [LCGuestPlayersTurning()
+                                   containsObject:player];
+            }
+            if (owed || inTurningSet
+                    || LCGuestPlayerIsTurning(player)) continue;
+            @synchronized (LCGuestPauseLock()) {
+                if (![LCGuestPlayersPausedByHold() objectForKey:player]
+                        && ![LCGuestPlayersTurning()
+                                containsObject:player]) {
+                    [LCGuestPlayersWanted() removeObjectForKey:player];
+                }
+            }
         }
         // Reactivating is ours only where deactivating could
         // have silenced something: a player resumes below, or
@@ -1073,21 +1504,76 @@ static void LCGuestResumeFromBackgroundHold(void) {
         for (NSArray *entry in paused) {
             id player = entry[0];
             float rate = [entry[1] floatValue];
+            // Owed, re-read at this player's own moment: an
+            // entry a stop or an end already took is not
+            // played, and a hold re-engaged mid-resume leaves
+            // the rest owed to its own pause and the next
+            // clear.
+            BOOL stillOwed, heldAgain;
+            @synchronized (LCGuestPauseLock()) {
+                stillOwed = [LCGuestPlayersPausedByHold()
+                                objectForKey:player] != nil;
+                heldAgain = LCGuestBackgroundHeld;
+            }
+            if (heldAgain) break;
+            if (!stillOwed) continue;
             // The app's become-active handler had its turn
             // first: a player already turning (or waiting to
-            // turn, timeControlStatus 1) is the app's own
-            // resume, and playing it again would only stomp
-            // the rate it chose.
-            float currentRate = [[player valueForKey:@"rate"] floatValue];
-            NSInteger status = [[player valueForKey:@"timeControlStatus"] integerValue];
-            if (currentRate > 0 || status == 1 || status == 2) {
+            // turn) is the app's own resume, and playing it
+            // again would only stomp the rate it chose.
+            if (LCGuestPlayerIsTurning(player)) {
                 // Turning, whoever started it: the audio-
                 // playing word says so even where no play note
-                // did (it was already turning before the hooks).
+                // did (it was already turning before the hooks),
+                // and the owed entry is repaid by that turn --
+                // unless a hold re-engaged under it, whose own
+                // pause loop owns the player and the owed entry
+                // from here.
+                BOOL heldNow;
                 @synchronized (LCGuestPauseLock()) {
-                    [LCGuestPlayersTurning() addObject:player];
+                    heldNow = LCGuestBackgroundHeld
+                        || LCGuestBackgroundForced;
+                    if (!heldNow) {
+                        [LCGuestPlayersTurning() addObject:player];
+                        [LCGuestPlayersPausedByHold()
+                            removeObjectForKey:player];
+                    }
                 }
+                if (heldNow) break;
+                LCGuestWatchPlayerLifetime(player);
                 already++;
+                continue;
+            }
+            if (LCGuestPlayerIsAudioPlayer(player)) {
+                // Its rate stands as the app left it; play
+                // answers whether the start took, and only a
+                // taken start is marked turning and repaid. A
+                // YES from the hook alone is not that word: a
+                // play blocked by a hold re-engaged mid-resume
+                // answers YES too (the transparent hold), with
+                // the owed entry re-recorded by the hook. Only
+                // a player actually turning, under no hold, is
+                // repaid here; anything else stays owed.
+                BOOL started = ((BOOL (*)(id, SEL))objc_msgSend)(
+                    player, @selector(play));
+                BOOL heldNow;
+                @synchronized (LCGuestPauseLock()) {
+                    heldNow = LCGuestBackgroundHeld
+                        || LCGuestBackgroundForced;
+                }
+                if (started && !heldNow
+                        && LCGuestPlayerIsTurning(player)) {
+                    LCGuestScheduleAudioPlayerEndCheck(player, 0);
+                    @synchronized (LCGuestPauseLock()) {
+                        if (!LCGuestBackgroundHeld
+                                && !LCGuestBackgroundForced) {
+                            [LCGuestPlayersTurning() addObject:player];
+                            [LCGuestPlayersPausedByHold()
+                                removeObjectForKey:player];
+                            resumed++;
+                        }
+                    }
+                }
                 continue;
             }
             if (rate > 0 && rate != 1
@@ -1097,15 +1583,28 @@ static void LCGuestResumeFromBackgroundHold(void) {
             } else {
                 ((void (*)(id, SEL))objc_msgSend)(player, @selector(play));
             }
-            // The play above re-enters the play hook, which
-            // notes it turning and publishes; this keeps the
-            // resume's own word true even if that note is ever
-            // bypassed, and the publish after the loop settles
-            // the already-playing entries with it.
+            // The play above re-enters the play hook. Where a
+            // hold re-engaged under it, the hook blocked the
+            // play and re-recorded the owed entry, and that
+            // entry is the next clear's to repay -- marking
+            // the player turning or deleting the entry here
+            // would lose the resume for good. Where the play
+            // simply did not take, the player is not turning
+            // and the entry likewise stands. Only a player
+            // actually turning, under no hold, is marked,
+            // repaid and counted; the publish after the loop
+            // settles the already-playing entries with it.
+            BOOL heldNow;
             @synchronized (LCGuestPauseLock()) {
-                [LCGuestPlayersTurning() addObject:player];
+                heldNow = LCGuestBackgroundHeld
+                    || LCGuestBackgroundForced;
+                if (!heldNow && LCGuestPlayerIsTurning(player)) {
+                    [LCGuestPlayersTurning() addObject:player];
+                    [LCGuestPlayersPausedByHold()
+                        removeObjectForKey:player];
+                    resumed++;
+                }
             }
-            resumed++;
         }
         if (paused.count > 0) LCGuestPublishGuestAudioPlaying();
         if (paused.count > 0) {
@@ -1333,12 +1832,6 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
     }
 }
 
-/// The registration token, kept so the standing state can be
-/// read back synchronously, not only when a post is delivered.
-/// Main queue only (the constructor, the dispatch handler and
-/// the becoming-active observers all run there), so no lock.
-static int LCGuestBackgroundStateToken = 0;
-
 /// Listen for the host's word. Retryable, not dispatch_once: a
 /// registration that failed at launch used to leave this channel
 /// dead for the life of the process, with the first pause simply
@@ -1347,7 +1840,7 @@ static int LCGuestBackgroundStateToken = 0;
 /// (relaunched at the desktop) is obeyed from the first play,
 /// without pausing an app that has not started anything yet.
 static BOOL LCGuestRegisterBackgroundHold(BOOL applyStanding) {
-    if (LCGuestBackgroundStateToken != 0) return YES;
+    if (LCGuestBackgroundStateTokenValue() != 0) return YES;
     int token = 0;
     if (notify_register_dispatch(LCGuestBackgroundStateName(), &token,
             dispatch_get_main_queue(), ^(int receivedToken) {
@@ -1359,7 +1852,9 @@ static BOOL LCGuestRegisterBackgroundHold(BOOL applyStanding) {
         LCGuestNavLog(@"[LCNav] guest background hold: notify registration failed, will retry on becoming active");
         return NO;
     }
-    LCGuestBackgroundStateToken = token;
+    @synchronized (LCGuestPauseLock()) {
+        LCGuestBackgroundStateToken = token;
+    }
     uint64_t state = LC_GUEST_BACKGROUND_STATE_FOREGROUND;
     if (notify_get_state(token, &state) == NOTIFY_STATUS_OK) {
         if (applyStanding) {
@@ -1394,9 +1889,10 @@ static BOOL LCGuestRegisterBackgroundHold(BOOL applyStanding) {
 /// either way, so becoming active asks it. NO when there is no
 /// registration to read, and the caller falls back to the flag.
 static BOOL LCGuestSyncBackgroundStateFromStanding(void) {
-    if (LCGuestBackgroundStateToken == 0) return NO;
+    int token = LCGuestBackgroundStateTokenValue();
+    if (token == 0) return NO;
     uint64_t state = LC_GUEST_BACKGROUND_STATE_FOREGROUND;
-    if (notify_get_state(LCGuestBackgroundStateToken, &state) != NOTIFY_STATUS_OK) {
+    if (notify_get_state(token, &state) != NOTIFY_STATUS_OK) {
         return NO;
     }
     LCGuestApplyBackgroundState(state);
@@ -1425,7 +1921,7 @@ static void LCInstallGuestBackgroundHold(void) {
             // nothing, and a resume left pending by a clear
             // that landed before activation is run below.
             LCGuestInBecomeActiveSync = YES;
-            BOOL synced = LCGuestBackgroundStateToken != 0
+            BOOL synced = LCGuestBackgroundStateTokenValue() != 0
                 ? LCGuestSyncBackgroundStateFromStanding()
                 : LCGuestRegisterBackgroundHold(YES);
             LCGuestInBecomeActiveSync = NO;
@@ -1455,7 +1951,7 @@ static void LCInstallGuestBackgroundHold(void) {
                 // the handler restarted, a clear landed meanwhile
                 // resumes past the handler, rate read then.
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    BOOL resynced = LCGuestBackgroundStateToken != 0
+                    BOOL resynced = LCGuestBackgroundStateTokenValue() != 0
                         ? LCGuestSyncBackgroundStateFromStanding()
                         : NO;
                     if (!resynced && LCGuestIsBackgroundHeld()) {
@@ -1486,18 +1982,50 @@ static void LCInstallGuestBackgroundHold(void) {
 /// The player hooks, installed when AVFoundation is actually in
 /// the process. The hook methods live on NSObject (below) so
 /// nothing here links AVFoundation; the swizzle copies them onto
-/// AVPlayer itself, and only a player ever receives them.
+/// AVPlayer and AVAudioPlayer themselves, and only a player
+/// ever receives them. Each class installs on its own word,
+/// under the pause lock: image-loaded callbacks can arrive on
+/// more than one thread, and two installs racing would swap a
+/// hook back off. The swizzle helper itself checks both
+/// methods exist with compatible signatures before exchanging,
+/// so a renamed or re-typed door degrades to no hook, never a
+/// crash. AVAudioPlayer's play answers BOOL where AVPlayer's
+/// answers nothing, so the two play hooks are separate
+/// methods with each class's own signature; pause is the one
+/// door both share whole.
 static void LCInstallGuestPlayerHooks(void) {
-    static BOOL installed = NO;
-    if (installed) return;
-    Class playerClass = NSClassFromString(@"AVPlayer");
-    if (!playerClass) return;
-    installed = YES;
-    swizzle(playerClass, @selector(play), @selector(hook_lcPlayerPlay));
-    swizzle(playerClass, @selector(playImmediatelyAtRate:),
-            @selector(hook_lcPlayerPlayImmediatelyAtRate:));
-    swizzle(playerClass, @selector(setRate:), @selector(hook_lcPlayerSetRate:));
-    swizzle(playerClass, @selector(pause), @selector(hook_lcPlayerPause));
+    @synchronized (LCGuestPauseLock()) {
+        static BOOL playerInstalled = NO;
+        static BOOL audioPlayerInstalled = NO;
+        if (!playerInstalled) {
+            Class playerClass = NSClassFromString(@"AVPlayer");
+            if (playerClass) {
+                playerInstalled = YES;
+                swizzle(playerClass, @selector(play),
+                        @selector(hook_lcPlayerPlay));
+                swizzle(playerClass, @selector(playImmediatelyAtRate:),
+                        @selector(hook_lcPlayerPlayImmediatelyAtRate:));
+                swizzle(playerClass, @selector(setRate:),
+                        @selector(hook_lcPlayerSetRate:));
+                swizzle(playerClass, @selector(pause),
+                        @selector(hook_lcPlayerPause));
+            }
+        }
+        if (!audioPlayerInstalled) {
+            Class audioPlayerClass = NSClassFromString(@"AVAudioPlayer");
+            if (audioPlayerClass) {
+                audioPlayerInstalled = YES;
+                swizzle(audioPlayerClass, @selector(play),
+                        @selector(hook_lcAudioPlayerPlay));
+                swizzle(audioPlayerClass, @selector(playAtTime:),
+                        @selector(hook_lcAudioPlayerPlayAtTime:));
+                swizzle(audioPlayerClass, @selector(pause),
+                        @selector(hook_lcPlayerPause));
+                swizzle(audioPlayerClass, @selector(stop),
+                        @selector(hook_lcAudioPlayerStop));
+            }
+        }
+    }
 }
 
 static void LCGuestImageLoaded(const struct mach_header *header, intptr_t slide) {
@@ -1511,12 +2039,18 @@ static void LCGuestImageLoaded(const struct mach_header *header, intptr_t slide)
 - (void)hook_lcPlayerPlayImmediatelyAtRate:(float)rate;
 - (void)hook_lcPlayerSetRate:(float)rate;
 - (void)hook_lcPlayerPause;
+- (BOOL)hook_lcAudioPlayerPlay;
+- (BOOL)hook_lcAudioPlayerPlayAtTime:(double)time;
+- (void)hook_lcAudioPlayerStop;
 @end
 
 @implementation NSObject (LCGuestPlayerHook)
 - (void)hook_lcPlayerPlay {
     if (LCGuestNotePlayerWantsToPlay(self, 1)) return;
     [self hook_lcPlayerPlay];
+    // Confirmed only where the original actually started it:
+    // a play that left the player still discharges nothing.
+    if (LCGuestPlayerIsTurning(self)) LCGuestConfirmPlayerStarted(self);
 }
 - (void)hook_lcPlayerPlayImmediatelyAtRate:(float)rate {
     if (rate > 0 && LCGuestNotePlayerWantsToPlay(self, rate)) return;
@@ -1525,20 +2059,72 @@ static void LCGuestImageLoaded(const struct mach_header *header, intptr_t slide)
     // resurrected a player the user had stopped with setRate:0.
     if (rate == 0) LCGuestNotePlayerStopped(self);
     [self hook_lcPlayerPlayImmediatelyAtRate:rate];
+    if (rate > 0 && LCGuestPlayerIsTurning(self)) {
+        LCGuestConfirmPlayerStarted(self);
+    }
 }
 - (void)hook_lcPlayerSetRate:(float)rate {
     if (rate > 0 && LCGuestNotePlayerWantsToPlay(self, rate)) return;
     if (rate == 0) LCGuestNotePlayerStopped(self);
     [self hook_lcPlayerSetRate:rate];
+    if (rate > 0 && LCGuestPlayerIsTurning(self)) {
+        LCGuestConfirmPlayerStarted(self);
+    }
+}
+- (BOOL)hook_lcAudioPlayerPlay {
+    float rate = LCGuestPlayerRate(self);
+    // Blocked by a forced hold, the play is held, not
+    // refused: YES is the transparent word -- the app asked
+    // to play and, as far as its own state machine is told,
+    // it is playing; the owed entry the ask recorded is
+    // what the clear's resume repays. No confirm and no
+    // end check: nothing started.
+    if (LCGuestNotePlayerWantsToPlay(self, rate > 0 ? rate : 1)) return YES;
+    BOOL started = [self hook_lcAudioPlayerPlay];
+    if (started) {
+        LCGuestConfirmPlayerStarted(self);
+        LCGuestScheduleAudioPlayerEndCheck(self, 0);
+    } else {
+        LCGuestNoteAudioPlayerPlayFailed(self);
+    }
+    return started;
+}
+- (BOOL)hook_lcAudioPlayerPlayAtTime:(double)time {
+    float rate = LCGuestPlayerRate(self);
+    // Blocked: held transparently, as the plain play above.
+    // The scheduled instant itself is not carried -- the
+    // owed entry is a rate alone -- so the clear's resume
+    // plays it then, not at the device time asked for.
+    if (LCGuestNotePlayerWantsToPlay(self, rate > 0 ? rate : 1)) return YES;
+    double delay = 0;
+    if ([self respondsToSelector:@selector(deviceCurrentTime)]) {
+        double deviceNow = ((double (*)(id, SEL))objc_msgSend)(
+            self, @selector(deviceCurrentTime));
+        delay = MAX(0, time - deviceNow);
+    }
+    BOOL started = [self hook_lcAudioPlayerPlayAtTime:time];
+    if (started) {
+        LCGuestConfirmPlayerStarted(self);
+        LCGuestScheduleAudioPlayerEndCheck(self, delay);
+    } else {
+        LCGuestNoteAudioPlayerPlayFailed(self);
+    }
+    return started;
+}
+- (void)hook_lcAudioPlayerStop {
+    // An explicit stop resets the player: honoured as the
+    // app's own word turning or not, outside a forced hold.
+    LCGuestNotePlayerStoppedExplicit(self, YES);
+    [self hook_lcAudioPlayerStop];
 }
 - (void)hook_lcPlayerPause {
     // A pause the app takes while fully active, or while
-    // audio-held (the remote pause), is the user's (or the
-    // app's own choice in front of them): the player stops
-    // being wanted, and no reopen resumes it. A pause under a
-    // forced hold, or while resigning/backgrounding with no
-    // hold standing, is the lifecycle's: wanted stands, so
-    // the hold -- whenever its
+    // audio-held over a player actually turning (the remote
+    // pause), is the user's (or the app's own choice in front
+    // of them): the player stops being wanted, and no reopen
+    // resumes it. A pause under a forced hold, or while
+    // resigning/backgrounding with no hold standing, is the
+    // lifecycle's: wanted stands, so the hold -- whenever its
     // signal lands -- still remembers a player that was
     // playing when the window was taken away. The fully-active
     // test is the shared one: a background second scene no

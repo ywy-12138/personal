@@ -40,6 +40,10 @@ static PiPManager* sharedInstance = nil;
     return sharedInstance;
 }
 
++ (instancetype)sharedIfCreated {
+    return sharedInstance;
+}
+
 - (DecoratedAppSceneViewController *)displayingDecoratedVC {
     return (id)self.displayingVC.delegate;
 }

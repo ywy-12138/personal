@@ -504,9 +504,24 @@ extension EdgePinchDismissDriver {
         if state == .possible { state = .failed }
     }
 
-    func point(of touch: UITouch) -> CGPoint? {
-        guard let window else { return nil }
-        return touch.location(in: window)
+    func point(of touch: UITouch, in explicitWindow: UIWindow? = nil) -> CGPoint? {
+        guard let window = explicitWindow ?? self.window else { return nil }
+        // The one definition of where the finger is, clamped to
+        // the glass it is on: a touch read while the hierarchy
+        // under it is being torn down (the switcher still
+        // dissolving over a card just reopened) can report a
+        // point off the window altogether -- y=1611 on an
+        // 874-tall phone, x jumping 178 points in a frame --
+        // and every consumer downstream (travel, scale,
+        // translation, velocity, the dwell) faithfully turned
+        // that one distorted frame into the picture parked in
+        // the far corner. A finger cannot leave the window it
+        // is tracked in, so the reading is bounded where it is
+        // taken and nothing downstream needs to know.
+        let point = touch.location(in: window)
+        let bounds = window.bounds
+        return CGPoint(x: min(max(point.x, bounds.minX), bounds.maxX),
+                       y: min(max(point.y, bounds.minY), bounds.maxY))
     }
 
     func stripEdge(for touch: UITouch) -> LCEdgeSide? {
@@ -520,7 +535,9 @@ extension EdgePinchDismissDriver {
     /// — the guest confirmed able to go back keeps its edge even
     /// mid-entrance, where no strip is there to decline for it.
     func windowEdge(for touch: UITouch, in window: UIWindow) -> LCEdgeSide? {
-        let x = touch.location(in: window).x
+        // Through `point(of:)`, the driver's one bounded reading
+        // of where a finger is, never a raw location of its own.
+        guard let x = point(of: touch, in: window)?.x else { return nil }
         let edgeWidth: CGFloat = 34
         if x <= edgeWidth { return (leftStrip?.shouldClaim?() ?? false) ? .left : nil }
         if x >= window.bounds.width - edgeWidth { return .right }

@@ -747,24 +747,413 @@ static UIImage *lc_imageFromSwitcherPicture(UIView *picture) {
                          orientation:UIImageOrientationUp];
 }
 
+static BOOL lc_pictureIsUsable(UIView *picture) {
+    return picture.bounds.size.width >= 8 && picture.bounds.size.height >= 8;
+}
+
+/// A copy of a standing picture the cover may own: the switcher
+/// clone itself stays where the card reads it, so the cover
+/// takes the same image in its own view (shared bitmap, no
+/// redraw), or a snapshot of the clone where it carries no
+/// image shape to share.
+static UIView *lc_copyOfPicture(UIView *picture) {
+    if (!lc_pictureIsUsable(picture)) return nil;
+    UIImage *image = lc_imageFromSwitcherPicture(picture);
+    if (image) {
+        UIImageView *copy = [[UIImageView alloc] initWithFrame:picture.bounds];
+        copy.image = image;
+        copy.contentMode = UIViewContentModeScaleToFill;
+        copy.backgroundColor = picture.backgroundColor;
+        copy.opaque = picture.opaque;
+        copy.autoresizingMask = UIViewAutoresizingNone;
+        return copy;
+    }
+    UIView *copy = [picture snapshotViewAfterScreenUpdates:NO];
+    return lc_pictureIsUsable(copy) ? copy : nil;
+}
+
+/// The launch picture is a stand-in for a still that does not
+/// exist yet, never a second standing tier beside one: wherever
+/// a real still arrives (a fresh capture, the disk tier) or the
+/// cached pictures are shed, the window's own reference goes.
+/// A cover already showing it holds its copy in its hierarchy,
+/// so dropping the cache never blanks the glass.
+static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) {
+    window.lc_launchScreenPictureView = nil;
+    window.lc_launchScreenPictureSize = CGSizeZero;
+    window.lc_launchScreenPictureStyle = UIUserInterfaceStyleUnspecified;
+}
+
+/// The guest's bundle, found by the same door the guest itself
+/// is launched through (`findBundleWithBundleId:`), so a
+/// same-named private and shared copy resolve to the one that
+/// runs and no root order is guessed here.
+- (NSBundle *)lc_guestBundle {
+    NSString *relative = self.appSceneVC.bundleId;
+    if (!relative.length || [relative containsString:@"/"]
+        || [relative isEqualToString:@"."] || [relative isEqualToString:@".."]) {
+        return nil;
+    }
+    bool isSharedApp = false;
+    return [LCSharedUtils findBundleWithBundleId:relative
+                                  isSharedAppOut:&isSharedApp];
+}
+
+/// The guest's own launch screen, as iOS shows it while the
+/// guest's first frame is coming: the `UILaunchScreen`
+/// dictionary's colour and image, else its launch storyboard
+/// rendered once, else a legacy launch image, else the
+/// declared launch colour, else the system background. Nothing
+/// host-invented stands here -- no icon, no added launch
+/// screen of ours. A guest whose storyboard will not render in
+/// the host (a custom class, a missing resource) falls back by
+/// the same chain instead of taking the host down with it:
+/// every guest-supplied name and value is type-checked, and
+/// the storyboard is instantiated under @try. Rendered once
+/// per size and appearance and kept on the window only until
+/// a real still stands in its place (a fresh capture, the
+/// disk tier) or the cached pictures are shed.
+- (UIView *)lc_launchScreenPicture {
+    CGSize size = self.appSceneVC.view.bounds.size;
+    if (size.width < 8 || size.height < 8) size = self.view.bounds.size;
+    if (size.width < 8 || size.height < 8) size = self.view.window.bounds.size;
+    if (size.width < 8 || size.height < 8) size = UIScreen.mainScreen.bounds.size;
+    UITraitCollection *trait = self.view.traitCollection;
+    if (trait.userInterfaceStyle == UIUserInterfaceStyleUnspecified) {
+        trait = UITraitCollection.currentTraitCollection;
+    }
+    NSInteger style = trait.userInterfaceStyle;
+    if (lc_pictureIsUsable(self.lc_launchScreenPictureView)
+        && CGSizeEqualToSize(self.lc_launchScreenPictureSize, size)
+        && self.lc_launchScreenPictureStyle == style) {
+        return self.lc_launchScreenPictureView;
+    }
+
+    NSBundle *bundle = [self lc_guestBundle];
+    NSDictionary *info = bundle.infoDictionary;
+    UIColor *declaredColor = nil;
+    UIView *picture = nil;
+    NSString *source = nil;
+    // The device-suffixed keys are the ones iOS itself reads
+    // for this idiom; the bare key answers only where the
+    // guest declared no suffixed one.
+    UIUserInterfaceIdiom idiom = trait.userInterfaceIdiom;
+    if (idiom == UIUserInterfaceIdiomUnspecified) {
+        idiom = UIDevice.currentDevice.userInterfaceIdiom;
+    }
+    NSString *idiomSuffix = idiom == UIUserInterfaceIdiomPad ? @"~ipad"
+        : idiom == UIUserInterfaceIdiomPhone ? @"~iphone" : nil;
+
+    id launchScreen = idiomSuffix
+        ? info[[@"UILaunchScreen" stringByAppendingString:idiomSuffix]] : nil;
+    if (![launchScreen isKindOfClass:NSDictionary.class]) {
+        launchScreen = info[@"UILaunchScreen"];
+    }
+    if ([launchScreen isKindOfClass:NSDictionary.class] && bundle) {
+        NSDictionary *launch = launchScreen;
+        id colorName = launch[@"UIColorName"];
+        if ([colorName isKindOfClass:NSString.class] && [colorName length]) {
+            declaredColor = [UIColor colorNamed:colorName
+                                       inBundle:bundle
+                 compatibleWithTraitCollection:trait];
+        }
+        id imageName = launch[@"UIImageName"];
+        UIImage *image = nil;
+        if ([imageName isKindOfClass:NSString.class] && [imageName length]) {
+            image = [UIImage imageNamed:imageName
+                               inBundle:bundle
+         compatibleWithTraitCollection:trait];
+        }
+        if (image) {
+            UIView *ground = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+            ground.backgroundColor = declaredColor ?: UIColor.systemBackgroundColor;
+            ground.clipsToBounds = YES;
+            UIImageView *imageView = [[UIImageView alloc] initWithImage:image];
+            imageView.contentMode = UIViewContentModeCenter;
+            imageView.clipsToBounds = YES;
+            imageView.translatesAutoresizingMaskIntoConstraints = NO;
+            [ground addSubview:imageView];
+            id respectsSafeArea = launch[@"UIImageRespectsSafeAreaInsets"];
+            BOOL safeArea = [respectsSafeArea respondsToSelector:@selector(boolValue)]
+                && [respectsSafeArea boolValue];
+            UILayoutGuide *guide = safeArea ? ground.safeAreaLayoutGuide : nil;
+            [NSLayoutConstraint activateConstraints:@[
+                [imageView.centerXAnchor constraintEqualToAnchor:
+                    guide ? guide.centerXAnchor : ground.centerXAnchor],
+                [imageView.centerYAnchor constraintEqualToAnchor:
+                    guide ? guide.centerYAnchor : ground.centerYAnchor],
+                [imageView.widthAnchor constraintLessThanOrEqualToAnchor:
+                    guide ? guide.widthAnchor : ground.widthAnchor],
+                [imageView.heightAnchor constraintLessThanOrEqualToAnchor:
+                    guide ? guide.heightAnchor : ground.heightAnchor],
+            ]];
+            picture = ground;
+            source = @"UILaunchScreen";
+        } else if (declaredColor) {
+            picture = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+            picture.backgroundColor = declaredColor;
+            source = @"UILaunchScreen colour";
+        }
+    }
+
+    if (!picture && bundle) {
+        id storyboardName = idiomSuffix
+            ? info[[@"UILaunchStoryboardName" stringByAppendingString:idiomSuffix]]
+            : nil;
+        if (![storyboardName isKindOfClass:NSString.class]
+            || ![storyboardName length]) {
+            storyboardName = info[@"UILaunchStoryboardName"];
+        }
+        if ([storyboardName isKindOfClass:NSString.class] && [storyboardName length]
+            && ![storyboardName containsString:@"/"]
+            && ![storyboardName containsString:@".."]
+            && [bundle pathForResource:storyboardName ofType:@"storyboardc"]) {
+            @try {
+                UIStoryboard *storyboard =
+                    [UIStoryboard storyboardWithName:storyboardName bundle:bundle];
+                UIViewController *launchVC =
+                    [storyboard instantiateInitialViewController];
+                [launchVC loadViewIfNeeded];
+                UIView *launchView = launchVC.view;
+                if (launchView) {
+                    launchView.frame = CGRectMake(0, 0, size.width, size.height);
+                    if (style == UIUserInterfaceStyleLight
+                        || style == UIUserInterfaceStyleDark) {
+                        launchView.overrideUserInterfaceStyle =
+                            (UIUserInterfaceStyle)style;
+                    }
+                    // Off-window, the launch view has no safe
+                    // area of its own: hand it the host
+                    // window's, as iOS lays the real launch
+                    // screen out inside that window, before
+                    // any layout reads it.
+                    UIWindow *hostWindow = self.view.window
+                        ?: self.appSceneVC.view.window;
+                    if (!hostWindow) {
+                        for (UIScene *scene in
+                             UIApplication.sharedApplication.connectedScenes) {
+                            if ([scene isKindOfClass:UIWindowScene.class]
+                                && ((UIWindowScene *)scene).keyWindow) {
+                                hostWindow = ((UIWindowScene *)scene).keyWindow;
+                                break;
+                            }
+                        }
+                    }
+                    launchVC.additionalSafeAreaInsets =
+                        hostWindow ? hostWindow.safeAreaInsets : UIEdgeInsetsZero;
+                    [launchView layoutIfNeeded];
+                    if (launchView.backgroundColor) {
+                        declaredColor = launchView.backgroundColor;
+                    }
+                    UIGraphicsImageRendererFormat *format =
+                        [UIGraphicsImageRendererFormat preferredFormat];
+                    format.scale = MIN(2.0, UIScreen.mainScreen.scale);
+                    format.opaque = NO;
+                    UIGraphicsImageRenderer *renderer =
+                        [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+                    __block BOOL drew = NO;
+                    UIImage *rendered = [renderer imageWithActions:
+                        ^(UIGraphicsImageRendererContext *context) {
+                            drew = [launchView drawViewHierarchyInRect:
+                                CGRectMake(0, 0, size.width, size.height)
+                                             afterScreenUpdates:YES];
+                        }];
+                    if (drew && rendered.size.width >= 8
+                        && rendered.size.height >= 8) {
+                        UIImageView *imageView =
+                            [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+                        imageView.image = rendered;
+                        imageView.contentMode = UIViewContentModeScaleToFill;
+                        imageView.backgroundColor =
+                            declaredColor ?: UIColor.systemBackgroundColor;
+                        picture = imageView;
+                        source = @"launch storyboard";
+                    }
+                }
+            } @catch (NSException *exception) {
+                LCNavLogF(@"[LCNav] cover launch storyboard refused uuid=%@ name=%@ exception=%@",
+                          self.dataUUID, storyboardName, exception.name);
+            }
+        }
+    }
+
+    if (!picture && bundle) {
+        id launchImages = info[@"UILaunchImages"];
+        if ([launchImages isKindOfClass:NSArray.class]) {
+            BOOL landscape = size.width > size.height;
+            UIImage *best = nil;
+            CGFloat bestDistance = CGFLOAT_MAX;
+            for (id entry in launchImages) {
+                if (![entry isKindOfClass:NSDictionary.class]) continue;
+                NSDictionary *entryDict = entry;
+                id name = entryDict[@"UILaunchImageName"];
+                if (![name isKindOfClass:NSString.class] || ![name length]) continue;
+                id orientation = entryDict[@"UILaunchImageOrientation"];
+                if ([orientation isKindOfClass:NSString.class]) {
+                    BOOL entryLandscape =
+                        [orientation localizedCaseInsensitiveContainsString:@"Landscape"];
+                    BOOL entryPortrait =
+                        [orientation localizedCaseInsensitiveContainsString:@"Portrait"];
+                    if ((landscape && entryPortrait && !entryLandscape)
+                        || (!landscape && entryLandscape && !entryPortrait)) {
+                        continue;
+                    }
+                }
+                CGSize imageSize = CGSizeZero;
+                id sizeValue = entryDict[@"UILaunchImageSize"];
+                if ([sizeValue isKindOfClass:NSString.class]) {
+                    imageSize = CGSizeFromString(sizeValue);
+                }
+                UIImage *image = [UIImage imageNamed:name
+                                            inBundle:bundle
+                      compatibleWithTraitCollection:trait];
+                if (!image) continue;
+                CGFloat distance = imageSize.width >= 8 && imageSize.height >= 8
+                    ? fabs(imageSize.width - size.width)
+                        + fabs(imageSize.height - size.height)
+                    : CGFLOAT_MAX - 1;
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    best = image;
+                }
+            }
+            if (best) {
+                UIImageView *imageView =
+                    [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+                imageView.image = best;
+                imageView.contentMode = UIViewContentModeScaleToFill;
+                imageView.clipsToBounds = YES;
+                imageView.backgroundColor =
+                    declaredColor ?: UIColor.systemBackgroundColor;
+                picture = imageView;
+                source = @"launch image";
+            }
+        }
+    }
+
+    if (!picture) {
+        picture = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+        picture.backgroundColor = declaredColor ?: UIColor.systemBackgroundColor;
+        source = declaredColor ? @"declared launch colour" : @"system background";
+    }
+    picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
+        | UIViewAutoresizingFlexibleHeight;
+    picture.userInteractionEnabled = NO;
+    self.lc_launchScreenPictureView = picture;
+    self.lc_launchScreenPictureSize = size;
+    self.lc_launchScreenPictureStyle = style;
+    LCNavLogF(@"[LCNav] cover launch picture uuid=%@ source=%@ bundle=%@",
+              self.dataUUID, source, bundle ? @"found" : @"missing");
+    return picture;
+}
+
+/// The disk still for the cover, asked for off the main queue
+/// (the store decodes there) and installed on arrival: the
+/// launch picture stands meanwhile, exactly as iOS stands it
+/// until the first frame, and a still that lands while it
+/// stands takes its place under the live window. One load at
+/// a time; a shed meanwhile retires it by generation, and a
+/// still that lands after the guest's real picture already
+/// hid the launch picture is cached for the next open instead
+/// of being swapped in under a running guest.
+- (void)lc_loadDiskStillForCoverIfNeeded {
+    // Only a standing zoom still answers this load. The
+    // switcher clone does not: this door is reached exactly
+    // where copying the clone for the cover failed, and
+    // refusing the disk tier for the clone's sake left the
+    // launch picture standing over a still that was on disk.
+    if (self.lc_coverStillLoadInFlight || !self.dataUUID.length
+        || lc_pictureIsUsable(self.lastZoomSnapshotView)) {
+        return;
+    }
+    self.lc_coverStillLoadInFlight = YES;
+    NSUInteger generation = self.lc_coverStillLoadGeneration;
+    __weak typeof(self) weakSelf = self;
+    [LCSwitcherStillStore lc_loadStillImageForDataUUID:self.dataUUID
+                                            completion:^(UIImage *image) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.lc_coverStillLoadInFlight = NO;
+        if (!image || generation != strongSelf.lc_coverStillLoadGeneration
+            || lc_pictureIsUsable(strongSelf.lastZoomSnapshotView)) {
+            return;
+        }
+        UIImageView *picture = [[UIImageView alloc]
+            initWithFrame:CGRectMake(0, 0, image.size.width, image.size.height)];
+        picture.image = image;
+        picture.contentMode = UIViewContentModeScaleToFill;
+        picture.autoresizingMask = UIViewAutoresizingNone;
+        strongSelf.lastZoomSnapshotView = picture;
+        // A real still stands now; the launch picture's cache
+        // goes (a cover showing it holds its own copy until
+        // the swap below, or its hide gate lands).
+        lc_dropLaunchScreenPicture(strongSelf);
+        LCZoomSnapshotViewController *cover = strongSelf.zoomSnapshotVC;
+        if (cover && cover.snapshotIsLaunchScreen && !cover.isSnapshotHidden) {
+            strongSelf.lc_lastCoverPictureWasLaunchScreen = NO;
+            [cover updateSnapshot:picture isLaunchScreen:NO];
+            // The entrance already landed and its gate was
+            // counting over the launch picture: the still
+            // stands under the live window now, so the gate
+            // counts over it instead. Mid-entrance, the
+            // finish's own restore starts the gate.
+            if (!strongSelf.zoomPresenting) {
+                [cover hideSnapshotAfterLiveRestore];
+            }
+            LCNavLogF(@"[LCNav] cover disk still installed on arrival uuid=%@",
+                      strongSelf.dataUUID);
+        }
+    }];
+}
+
+/// The cover picture when no fresh capture can be taken -- a
+/// hidden scene (reopening, cold) or a capture that came back
+/// blank: the last zoom still, then a copy of the switcher
+/// clone (the clone itself stays for the card), then the disk
+/// still on its way in, with the guest's own launch screen
+/// standing until it lands. Never the bare system background
+/// where the guest declared a launch picture of its own.
+- (UIView *)lc_cachedCoverPicture {
+    if (lc_pictureIsUsable(self.lastZoomSnapshotView)) {
+        self.lc_lastCoverPictureWasLaunchScreen = NO;
+        return self.lastZoomSnapshotView;
+    }
+    UIView *copy = lc_copyOfPicture(self.lc_switcherPictureView);
+    if (copy) {
+        self.lastZoomSnapshotView = copy;
+        self.lc_lastCoverPictureWasLaunchScreen = NO;
+        return copy;
+    }
+    [self lc_loadDiskStillForCoverIfNeeded];
+    self.lc_lastCoverPictureWasLaunchScreen = YES;
+    return [self lc_launchScreenPicture];
+}
+
 /// A picture of the guest scene as it is this instant, and the window's one
 /// cached snapshot from here on. The scene view alone, which is full-bleed in
 /// every state: no traffic lights, no sensor strips, no scrim can be in it by
 /// construction, and nothing has to be hidden to take it — hiding the strip
 /// that owns the closing gesture, even for a synchronous instant, is how that
 /// gesture gets cancelled. A hidden or empty scene keeps the last picture
-/// rather than replacing it with a blank.
+/// rather than replacing it with a blank -- and where no last
+/// picture stands (cold, cap-terminated, shed, consumed), the
+/// fallback chain in `lc_cachedCoverPicture` answers instead
+/// of the bare cover background.
 - (UIView *)lc_captureZoomSnapshot {
     UIView *scene = self.appSceneVC.view;
     if (!scene || self.view.hidden || scene.hidden
         || scene.bounds.size.width < 8 || scene.bounds.size.height < 8) {
-        return self.lastZoomSnapshotView;
+        return [self lc_cachedCoverPicture];
     }
     UIView *snapshot = [scene snapshotViewAfterScreenUpdates:NO];
     if (snapshot.bounds.size.width < 8 || snapshot.bounds.size.height < 8) {
-        return self.lastZoomSnapshotView;
+        return [self lc_cachedCoverPicture];
     }
+    self.lc_lastCoverPictureWasLaunchScreen = NO;
     self.lastZoomSnapshotView = snapshot;
+    // A fresh still stands; the launch picture's cache goes
+    // with it (a cover showing it holds its own copy).
+    lc_dropLaunchScreenPicture(self);
     // The switcher's clone, of the scene itself at this same
     // instant (a snapshot of a snapshot view can come back empty),
     // never put in any hierarchy. Only a usable one replaces the
@@ -797,20 +1186,27 @@ static UIImage *lc_imageFromSwitcherPicture(UIView *picture) {
     return snapshot;
 }
 
-/// The live scene's content read for the card handoff's
-/// dissolve gate (see the header): a server snapshot of the
-/// scene view, sampled on a coarse grid. The snapshot is the
-/// render server's own picture of the remote layers, decoder
-/// layer included -- the black stretch composites into it
-/// exactly as it composites onto the glass, which is what makes
-/// this a content signal and not a clock. Sampling is coarse
-/// (16x16 over the middle of the frame, status bar and home
-/// indicator left out) because the question is only "is there
-/// any picture at all": a guest UI standing round a black video
-/// layer answers NO, and rightly -- dissolving over it reveals
-/// the app, not a dip. Only a frame black everywhere sampled
-/// holds the still.
-- (BOOL)lc_liveSceneIsUniformBlack {
+/// The live scene's content read, sampled once for both
+/// questions asked of it: the card handoff's dissolve gate
+/// (`lc_liveSceneIsUniformBlack`) and the cover picture's hide
+/// gate (`lc_liveSceneHasRealPicture`). A server snapshot of
+/// the scene view, sampled on a coarse grid: the snapshot is
+/// the render server's own picture of the remote layers,
+/// decoder layer included -- the black stretch composites
+/// into it exactly as it composites onto the glass, which is
+/// what makes this a content signal and not a clock. Sampling
+/// is coarse (16x16 over the middle of the frame, status bar
+/// and home indicator left out) because the question is only
+/// "is there any picture at all": a guest UI standing round a
+/// black video layer answers real, and rightly -- dissolving
+/// or hiding over it reveals the app, not a dip. NO where no
+/// usable picture can be taken at all (a hidden scene, no
+/// contents): that proves nothing about black, and it is not
+/// a real picture either.
+- (BOOL)lc_sampleLiveSceneUniformBlack:(BOOL *)uniformBlack
+                       hasRealPicture:(BOOL *)hasRealPicture {
+    if (uniformBlack) *uniformBlack = NO;
+    if (hasRealPicture) *hasRealPicture = NO;
     UIView *scene = self.appSceneVC.view;
     if (!scene || self.view.hidden || scene.hidden
         || scene.bounds.size.width < 8 || scene.bounds.size.height < 8) {
@@ -819,9 +1215,6 @@ static UIImage *lc_imageFromSwitcherPicture(UIView *picture) {
     UIView *snapshot = [scene snapshotViewAfterScreenUpdates:NO];
     id contents = snapshot.layer.contents;
     if (!contents || CFGetTypeID((__bridge CFTypeRef)contents) != CGImageGetTypeID()) {
-        // No picture to read is no evidence of black: the
-        // dissolve proceeds on the settled signal alone, as it
-        // did before this gate existed.
         return NO;
     }
     CGImageRef image = (__bridge CGImageRef)contents;
@@ -847,15 +1240,61 @@ static UIImage *lc_imageFromSwitcherPicture(UIView *picture) {
     if (!middle) return NO;
     NSUInteger brightest = 0;
     NSUInteger total = 0;
+    NSUInteger alphaTotal = 0;
+    NSUInteger pictured = 0;
+    NSUInteger nearBlack = 0;
+    NSUInteger nearWhite = 0;
     for (size_t i = 0; i < grid * grid; i++) {
+        NSUInteger alpha = pixels[i * 4 + 3];
         NSUInteger luminance = (pixels[i * 4] * 54 + pixels[i * 4 + 1] * 182
                                 + pixels[i * 4 + 2] * 19) >> 8;
         total += luminance;
+        alphaTotal += alpha;
         if (luminance > brightest) brightest = luminance;
+        if (alpha >= 32) {
+            // Unpremultiply for the near-black/near-white
+            // read: a half-transparent white frame is still
+            // a white frame, not a grey picture.
+            NSUInteger plain = MIN((NSUInteger)255, luminance * 255 / alpha);
+            pictured++;
+            if (plain <= 24) nearBlack++;
+            if (plain >= 231) nearWhite++;
+        }
     }
     // Black across the grid, not merely dark: mean and peak
     // both at the floor a decoder's empty frame stands at.
-    return total / (grid * grid) <= 6 && brightest <= 24;
+    if (uniformBlack) {
+        *uniformBlack = total / (grid * grid) <= 6 && brightest <= 24;
+    }
+    // A real picture: something pictured at all, with at
+    // least a few sampled points standing clear of each flat
+    // extreme. A transparent frame, the decoder's uniform
+    // black and the empty uniform white a guest stands on
+    // before its first frame are all "not yet" -- one has no
+    // pictured points, the others none clear of their own
+    // extreme. A mostly-white UI with a line of text, or a
+    // mostly-black one with a logo, answers real on the
+    // points that variation actually covers, where a
+    // near-unanimity rule read it as still flat.
+    if (hasRealPicture) {
+        *hasRealPicture = alphaTotal / (grid * grid) > 8
+            && pictured - nearBlack >= 3
+            && pictured - nearWhite >= 3;
+    }
+    return YES;
+}
+
+- (BOOL)lc_liveSceneIsUniformBlack {
+    BOOL uniformBlack = NO;
+    return [self lc_sampleLiveSceneUniformBlack:&uniformBlack
+                                hasRealPicture:NULL] && uniformBlack;
+}
+
+- (BOOL)lc_liveSceneHasRealPicture {
+    BOOL hasRealPicture = NO;
+    return [self lc_sampleLiveSceneUniformBlack:NULL
+                                hasRealPicture:&hasRealPicture]
+        && hasRealPicture;
 }
 
 /// The app switcher's picture of this window, taken: what
@@ -914,25 +1353,43 @@ static UIImage *lc_imageFromSwitcherPicture(UIView *picture) {
 /// next card consuming the full-resolution picture instead, and
 /// the footprint standing. A genie picture still flying in a
 /// hierarchy is left where it is; it is on the glass, not cached.
-/// Refused whole while the cover is up (its still is the zoom
-/// picture itself) or the window stands visible, so the shed can
-/// never blank what the user is looking at; the caller keeps the
-/// most recent guests and asks the rest.
+/// The stills are refused while the cover is up (its still is
+/// the zoom picture itself) or the window stands visible, so
+/// the shed can never blank what the user is looking at; the
+/// caller keeps the most recent guests and asks the rest. The
+/// launch picture's cache is the one exception: it is only a
+/// stand-in, and a cover showing it holds its own copy in its
+/// hierarchy, so the window's reference goes even then.
 - (BOOL)lc_dropCachedPictures {
     BOOL visible = self.view.window && !self.view.hidden && self.view.alpha >= 0.1;
+    BOOL hasLaunch = self.lc_launchScreenPictureView != nil;
     BOOL hasCached = self.lc_switcherPictureView || self.lastZoomSnapshotView
+        || hasLaunch
         || (self.lc_geniePicture && !self.lc_geniePicture.superview);
     if (self.zoomSnapshotVC || visible) {
-        if (hasCached) {
+        if (hasLaunch) {
+            lc_dropLaunchScreenPicture(self);
+            LCNavLogF(@"[LCNav] dropped launch picture cache uuid=%@ cover=%@ visible=%@",
+                      self.dataUUID, self.zoomSnapshotVC ? @"yes" : @"no",
+                      visible ? @"yes" : @"no");
+        }
+        BOOL hasRefused = self.lc_switcherPictureView
+            || self.lastZoomSnapshotView
+            || (self.lc_geniePicture && !self.lc_geniePicture.superview);
+        if (hasRefused) {
             LCNavLogF(@"[LCNav] drop cached pictures refused uuid=%@ cover=%@ visible=%@",
                       self.dataUUID, self.zoomSnapshotVC ? @"yes" : @"no",
                       visible ? @"yes" : @"no");
         }
-        return NO;
+        return hasLaunch;
     }
+    // A disk still load standing meanwhile loses its right to
+    // put a picture back behind the shed, cached or not.
+    self.lc_coverStillLoadGeneration++;
     if (!hasCached) return NO;
     self.lc_switcherPictureView = nil;
     self.lastZoomSnapshotView = nil;
+    lc_dropLaunchScreenPicture(self);
     if (!self.lc_geniePicture.superview) {
         self.lc_geniePicture = nil;
     }
@@ -1714,16 +2171,20 @@ static UIImage *lc_imageFromSwitcherPicture(UIView *picture) {
 
     BOOL liveSwap = !animated && !self.view.hidden;
     // What the system scales: the scene this instant when it is on screen, the
-    // last picture taken when reopening from home, and nothing but the plain
-    // system background on a cold launch. The live swap captures too: its
-    // cover goes up unanimated over the live window and stands there a
-    // runloop before the finish adopts the window above it, so the cover
-    // must carry a picture of this instant -- with no picture it is the
-    // plain system background flashing over the guest at the landing.
+    // last picture taken when reopening from home, and the guest's own
+    // launch screen on a cold launch, as iOS shows it. The live swap
+    // captures too: its cover goes up unanimated over the live window and
+    // stands there a runloop before the finish adopts the window above
+    // it, so the cover must carry a picture of this instant -- with no
+    // picture it is the plain system background flashing over the guest
+    // at the landing.
     UIView *snapshot = [self lc_captureZoomSnapshot];
 
-    LCZoomSnapshotViewController *vc = [[LCZoomSnapshotViewController alloc] initWithSnapshotView:snapshot];
+    LCZoomSnapshotViewController *vc = [[LCZoomSnapshotViewController alloc]
+        initWithSnapshotView:snapshot
+              isLaunchScreen:self.lc_lastCoverPictureWasLaunchScreen];
     __weak typeof(self) weakSelf = self;
+    vc.liveSceneHasRealPicture = ^BOOL { return [weakSelf lc_liveSceneHasRealPicture]; };
     vc.leftEdgeShouldClaim = ^BOOL { return [weakSelf lc_guestLeftEdgeShouldGoHome]; };
     // A close gesture plainly started across: the controls and
     // siblings step aside and the guest pauses, but the live
@@ -2301,7 +2762,9 @@ static UIImage *lc_imageFromSwitcherPicture(UIView *picture) {
     if (animated) {
         // The yellow dot and its kin shrink the screen as it is now, not as it
         // was when the window opened.
-        [vc updateSnapshot:[self lc_captureZoomSnapshot]];
+        UIView *snapshot = [self lc_captureZoomSnapshot];
+        [vc updateSnapshot:snapshot
+            isLaunchScreen:self.lc_lastCoverPictureWasLaunchScreen];
         [self lc_hideSiblingsForZoom];
     }
     UIWindow *window = vc.view.window ?: self.view.window;
@@ -2481,6 +2944,12 @@ static UIImage *lc_imageFromSwitcherPicture(UIView *picture) {
     [self lc_restoreHostOrientationIfForced:goesHome ? @"zoom cover down, going home"
                                                       : @"zoom cover down, staying"];
     if (goesHome) {
+        // Leaving the hand is use: the background cap's
+        // eviction reads this stamp, so a guest just sent home
+        // is the most recently used, however long ago it opened.
+        if (self.dataUUID.length > 0) {
+            [HomeAppSwitcherGuestUse noteGuestUsedWithUUID:self.dataUUID];
+        }
         // The still for the next entrance, captured at this
         // commit home while the live scene still stands as the
         // hand left it (an edge swipe scaled it whole; a code

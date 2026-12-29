@@ -116,7 +116,7 @@ import UIKit
 
 /// A display link that says each frame to a closure, for the
 /// one handoff gate that reads content per frame (the grown
-/// card's dissolve waiting out a guest decoder's black stretch,
+/// card's dissolve waiting for a guest's real picture,
 /// `handOffGrownCard`). Made for that handoff, invalidated with
 /// it; nothing resident, and no frame count or deadline in it --
 /// the closure alone decides, off the content it reads.
@@ -2893,21 +2893,22 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // not that its decoder has presented. So the untouched
         // dissolve waits on the one content read the host has --
         // the render server's snapshot of the live scene
-        // (`lc_liveSceneIsUniformBlack`) -- and only where that
-        // read proves the dip: live frame uniform black under a
-        // still that had a picture. Then the still stands,
-        // sampled frame by frame, until the snapshot has a
-        // picture in it again or the gate's ceiling lands;
-        // that change is the first-frame signal, read off
-        // the content, with no fixed grace. A
-        // hand that touches first dissolves at once as before
-        // and can be shown the black -- its own ask for the
-        // live app now. The residual, honestly: a guest whose
-        // content legitimately went black while away is
-        // indistinguishable from a decoder still black, so its
-        // still stands until the picture changes, the hand
-        // touches, or the gate's ceiling dissolves it over
-        // the live app as it stands.
+        // (`lc_liveSceneHasRealPicture`) -- and only where that
+        // read proves no real picture yet: no contents, a
+        // transparent frame, uniform black or empty uniform
+        // white under a still that had a picture. Then the
+        // still stands, sampled frame by frame, until the
+        // snapshot has a picture in it again or the gate's
+        // ceiling lands; that change is the first-frame
+        // signal, read off the content, with no fixed grace.
+        // A hand that touches first dissolves at once as
+        // before and can be shown the empty frame -- its own
+        // ask for the live app now. The residual, honestly: a
+        // guest whose content legitimately went flat black or
+        // white while away is indistinguishable from one
+        // still coming, so its still stands until the picture
+        // changes, the hand touches, or the gate's ceiling
+        // dissolves it over the live app as it stands.
         func dissolveStill(_ reason: String, duration: TimeInterval) {
             LC35CDebugLog.log("dissolveStill builtIn=\(card.builtInID ?? "no") reason=\(reason) alreadyStarted=\(dissolveStarted) opening=\(self.isOpeningCard)")
             guard !dissolveStarted, self.isOpeningCard else { return }
@@ -2944,27 +2945,28 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 CATransaction.commit()
             }
         }
-        // The untouched dissolve, gated on content where the
-        // dip is proven and on nothing else: built-ins render
-        // in this process (their appearance is a real first
-        // frame), a still with no picture has nothing to dip
-        // from, and a live scene with any picture in it
+        // The untouched dissolve, gated on content where no
+        // real picture is proven and on nothing else:
+        // built-ins render in this process (their appearance
+        // is a real first frame), and a live scene with a real
+        // picture in it
         // dissolves in this breath -- one snapshot read, the
         // same server picture the card itself was made from.
-        // Only a uniform-black live frame under a pictured
-        // still stands the gate, re-read each display frame
+        // A live frame with no real picture yet (no contents,
+        // transparent, uniform black, empty uniform white)
+        // under the still stands the gate, re-read sampled
         // until the guest's picture is back. Each read is a
         // server snapshot, so the gate's frames are logged:
         // if this ever runs long on device, the log says how
-        // long the decoder actually took, in frames.
+        // long the guest actually took, in frames.
         func requestDissolve(_ reason: String, duration: TimeInterval) {
             guard !dissolveStarted, self.isOpeningCard, contentGate == nil else { return }
             guard card.builtInID == nil, let decorated = card.decorated,
-                  decorated.lc_liveSceneIsUniformBlack() else {
+                  !decorated.lc_liveSceneHasRealPicture() else {
                 dissolveStill(reason, duration: duration)
                 return
             }
-            LCNavLog("[LCNav] card-handoff: live scene uniform black under the still %.2fs after tap; still stands on content, bounded",
+            LCNavLog("[LCNav] card-handoff: live scene has no real picture under the still %.2fs after tap; still stands on content, bounded",
                      Date().timeIntervalSince(tappedAt))
             let gate = HomeCardFrameLink()
             contentGate = gate
@@ -2994,7 +2996,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                              contentGateFrames)
                     dissolveStill(reason + ", gate ceiling", duration: duration)
                 } else if contentGateFrames % 4 == 0,
-                          !decorated.lc_liveSceneIsUniformBlack() {
+                          decorated.lc_liveSceneHasRealPicture() {
                     LCNavLog("[LCNav] card-handoff: guest picture back after %d gated frames, dissolving",
                              contentGateFrames)
                     dissolveStill(reason + ", picture back", duration: duration)
@@ -3032,11 +3034,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // growth's own 0.46 landing, the mount having
             // started at the tap), and the untouched
             // dissolve then reads the live scene's server
-            // snapshot -- uniform black under a pictured
-            // still holds the still frame by frame until
-            // the guest's picture is back in the snapshot
-            // (`requestDissolve`), however long the decoder
-            // takes, with no clock anywhere in it.
+            // snapshot -- no real picture yet under a pictured
+            // still holds the still frame by frame until the
+            // guest's picture is back in the snapshot
+            // (`requestDissolve`), however long the guest
+            // takes, bounded by the gate's ceiling.
             //
             // Touches from this frame, growth running or
             // not: the live app proven standing under

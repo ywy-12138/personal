@@ -526,6 +526,27 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// bounds it was captured at, in no hierarchy, keyed by being this
 /// window's own — no registry key to mismatch.
 @property(nonatomic, strong) UIView *lc_switcherPictureView;
+/// The guest's own launch screen, rendered once for a cover that
+/// has no still to grow (cold, cap-terminated, shed or consumed):
+/// iOS shows that picture while an app's first frame is coming,
+/// never a host-invented one. Keyed by the size and appearance it
+/// was rendered at, and dropped as soon as a real still stands
+/// (a fresh capture, the disk tier) or the cached pictures are
+/// shed, so it is never a second standing bitmap tier.
+@property(nonatomic, strong) UIView *lc_launchScreenPictureView;
+@property(nonatomic) CGSize lc_launchScreenPictureSize;
+@property(nonatomic) NSInteger lc_launchScreenPictureStyle;
+/// Whether the picture the last `lc_captureZoomSnapshot` handed
+/// out is that launch screen rather than a still of the guest:
+/// the cover names it so a disk still arriving late may replace
+/// the launch picture, and never a real still.
+@property(nonatomic) BOOL lc_lastCoverPictureWasLaunchScreen;
+/// A disk still load for the cover is already on the store's
+/// queue, and which shed generation it queued under: a memory
+/// warning that sheds the pictures meanwhile retires the load's
+/// right to put one back.
+@property(nonatomic) BOOL lc_coverStillLoadInFlight;
+@property(nonatomic) NSUInteger lc_coverStillLoadGeneration;
 /// When the picture above was captured at an edge touch-down, so the
 /// swipe that follows can use it instead of capturing again on its
 /// first moved frame. 0 when no touch-down capture is standing.
@@ -595,6 +616,14 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_layoutZoomEdgeStrips;
 - (BOOL)lc_guestLeftEdgeShouldGoHome;
 - (UIView *)lc_captureZoomSnapshot;
+/// The cover picture when no fresh capture can be taken: the
+/// last zoom still, then a copy of the switcher clone, then the
+/// disk still (loaded off the main queue and installed on
+/// arrival), with the guest's own launch screen standing until
+/// one of those answers.
+- (UIView *)lc_cachedCoverPicture;
+- (UIView *)lc_launchScreenPicture;
+- (void)lc_loadDiskStillForCoverIfNeeded;
 - (void)lc_installZoomEdgeStrips;
 - (void)lc_removeZoomEdgeStrips;
 - (void)lc_restoreLiveParts;

@@ -932,10 +932,10 @@ class AppInfoProvider {
                 // scheme the fresh launch is about to need.
                 passURLSchemeToView(targetView)
                 // A PiP window is a hidden one; only then is PiPManager even
-                // asked (its shared instance sets up an audio session, which
-                // the plain entrance also only reaches for a hidden window).
+                // asked, and only if it already stands: creating it sets
+                // up an audio session, which a mere PiP question must not do.
                 let inPiP = (targetView.isHidden || targetView.alpha < 0.1)
-                    && decorated.map { PiPManager.shared?.isPiP(withDecoratedVC: $0) } == true
+                    && decorated.map { PiPManager.sharedIfCreated?.isPiP(withDecoratedVC: $0) } == true
                 if #available(iOS 18.0, *),
                    let decoratedVC = decorated,
                    decoratedVC.isMaximized, !inPiP,

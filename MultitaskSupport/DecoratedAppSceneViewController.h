@@ -85,6 +85,14 @@ API_AVAILABLE(ios(16.0))
 /// YES. The grown card's handoff holds its still on this alone,
 /// and only where the still itself was not black.
 - (BOOL)lc_liveSceneIsUniformBlack;
+/// Whether the live guest scene already shows a real picture:
+/// pictured content with variation in it, not no contents, a
+/// transparent frame, the decoder's uniform black or the empty
+/// uniform white before the first frame. The same sampled read
+/// as `lc_liveSceneIsUniformBlack`; NO where no usable picture
+/// can be taken. The card handoff's still dissolve and the zoom
+/// cover's picture hide both wait on this, bounded.
+- (BOOL)lc_liveSceneHasRealPicture;
 /// Opens a full-screen window through the system's zoom transition, growing
 /// out of `rect`: a snapshot of the window is presented by iOS itself, and the
 /// live window is shown the moment that entrance finishes.
