@@ -32,17 +32,25 @@ struct HomeIconContent: View {
     var labelOverride: String? = nil
 
     @Environment(HomeScreenModel.self) private var model
+    /// The icon a card-raised screen is standing in for, hidden
+    /// while that screen stands and while it shrinks back into
+    /// this place (`LCZoomHiddenIconState`): the picture goes,
+    /// the name stays, as iOS leaves it. Read here, once, so
+    /// every icon kind answers the same state the same way.
+    @ObservedObject private var hiddenIcon = LCZoomHiddenIconState.shared
+
+    private var hidesArtwork: Bool { hiddenIcon.itemID == item.id }
 
     var body: some View {
         Group {
             switch item {
             case .settings:
-                HomeSettingsIcon(metrics: metrics, showsLabel: showsLabel, zoomSource: zoomSource)
+                HomeSettingsIcon(metrics: metrics, showsLabel: showsLabel, zoomSource: zoomSource, hidesArtwork: hidesArtwork)
             case .sources:
-                HomeSourcesIcon(metrics: metrics, showsLabel: showsLabel, zoomSource: zoomSource)
+                HomeSourcesIcon(metrics: metrics, showsLabel: showsLabel, zoomSource: zoomSource, hidesArtwork: hidesArtwork)
             case .app:
                 if let app {
-                    HomeAppIcon(app: app, metrics: metrics, showsLabel: showsLabel, darkModeIcon: darkModeIcon, zoomSource: zoomSource, labelOverride: labelOverride)
+                    HomeAppIcon(app: app, metrics: metrics, showsLabel: showsLabel, darkModeIcon: darkModeIcon, zoomSource: zoomSource, labelOverride: labelOverride, hidesArtwork: hidesArtwork)
                 }
             case .folder(let id):
                 HomeFolderIcon(

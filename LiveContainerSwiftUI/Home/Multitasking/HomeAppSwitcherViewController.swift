@@ -746,10 +746,33 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                  source, coverTeardownStarted ? "yes" : "release")
     }
 
+    /// Who a card is, as a desktop item id: a built-in's id
+    /// already is one; a guest is the icon its standing cover
+    /// zoomed out of, checked against the window's own folder
+    /// where that is known, else the app's home key in so
+    /// many words. One telling for the still's faded-back
+    /// icon and for a tapped card noting its zoom source --
+    /// two constructions of the same id could only drift.
+    func desktopItemID(for card: HomeAppSwitcherCard) -> String? {
+        if let builtInID = card.builtInID {
+            return builtInID
+        }
+        guard let app = card.app else { return nil }
+        let relative = app.appInfo?.relativeBundlePath
+        if let source = LCZoomCoverState.shared.cover?.sourceID,
+           relative.map({ source.hasSuffix(":" + $0) }) ?? true {
+            return source
+        }
+        guard let bundle = app.appInfo?.bundleIdentifier(), let relative else {
+            return nil
+        }
+        return "app:\(bundle):\(relative)"
+    }
+
     /// The front app's icon, faded back into its place in
     /// the still, under the one live blur -- iOS 27's own
     /// answer, asked for on device, and the ground tap's
-    /// last frame says why. The system zoom hides the source
+    /// last frame says why. The presentation hides the source
     /// icon while its cover stands, so the still holds an
     /// empty slot; run #66 frames, Settings out of the
     /// cards: the desktop travelled home whole and landed
@@ -786,27 +809,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             LCNavLog("[LCNav] still-icon: no front card icon, slot left empty")
             return
         }
-        // Who the front card is, as a desktop item id: a
-        // built-in's id already is one; a guest is the icon
-        // its standing cover zoomed out of, checked against
-        // the window's own folder where that is known, else
-        // the app's home key in so many words.
-        let id: String?
-        if let builtInID = card.builtInID {
-            id = builtInID
-        } else if let app = card.app {
-            let relative = app.appInfo?.relativeBundlePath
-            if let source = LCZoomCoverState.shared.cover?.sourceID,
-               relative.map({ source.hasSuffix(":" + $0) }) ?? true {
-                id = source
-            } else if let bundle = app.appInfo?.bundleIdentifier(), let relative {
-                id = "app:\(bundle):\(relative)"
-            } else {
-                id = nil
-            }
-        } else {
-            id = nil
-        }
+        let id = desktopItemID(for: card)
         guard let id, let frame = HomeAppSwitcher.desktopIconFrame?(id),
               frame.width > 8, frame.height > 8,
               window.bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) else {
@@ -2415,6 +2418,28 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // keeps its own restore: its place is a window on the
         // desktop, not the full screen, and growing its card to
         // the glass would promise a full screen it is not.
+        // The icon this window's cover zooms from and shrinks
+        // back into, noted afresh at the tap where the desktop
+        // can swear to its place -- the page showing, another
+        // page whole, or the dock (`iconIsOnShowingPage`
+        // answers a plain Bool for exactly those, nil for a
+        // folder's or an unknown icon, whose zoom source
+        // nobody can name). The tap-time note this replaces
+        // was the icon door's alone: an app first raised from
+        // its card, a banner or a small window had no source
+        // noted, so its cover was refused, it showed plain
+        // with no edge swipe, and there was no icon for an
+        // edge swipe home to shrink into. A nil answer keeps
+        // whatever the icon door last noted, untouched.
+        if let decorated = card.decorated, decorated.isMaximized,
+           let app = card.app,
+           let itemID = desktopItemID(for: card),
+           HomeCrossPageClose.iconIsOnShowingPage?(itemID) != nil,
+           let bundle = app.appInfo?.bundleIdentifier() {
+            LCZoomCoverState.shared.noteSource(
+                itemID, bundleId: bundle,
+                relativeBundlePath: app.appInfo?.relativeBundlePath)
+        }
         if let decorated = card.decorated, decorated.isMaximized,
            grow(card, then: {
                decorated.lc_nextZoomOpenUnanimated = true

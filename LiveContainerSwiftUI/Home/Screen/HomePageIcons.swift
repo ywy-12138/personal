@@ -116,8 +116,7 @@ struct HomePageIcons: View {
                         isLifted: placement.isLifted,
                         isOnScreen: placement.slot.page == currentPage,
                         darkModeIcon: darkModeIcon,
-                        zoomNamespace: zoomNamespace,
-                        identity: "page:\(placement.item.id)"
+                        zoomNamespace: zoomNamespace
                     )
                     .id("page:\(placement.item.id)")
                     // The icons around it move out of its way as it grows, so

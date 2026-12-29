@@ -64,15 +64,23 @@ final class LC37ALog: NSObject {
     }
 }
 
-/// The app whose desktop icon a system zoom presentation is currently
-/// standing in for, or nil. The zoom's source is a transparent stand-in
-/// at the icon's frame (the real icon is SwiftUI's and cannot be handed
-/// to UIKit), so without this the real icon stayed sitting on the desktop
-/// while its app grew out of it and shrank back into it — the one thing
-/// the system's own zoom never shows. The window sets it as it presents
-/// and clears it, only if it is still its own, as the presentation comes
-/// down; `HomeAppIcon` hides just the icon picture for it, name left
-/// standing, as iOS does.
+/// The desktop icon a zoom presentation is currently standing in
+/// for, by `HomeItem.id`, or nil. Two doors cannot leave the hiding
+/// to the system: a built-in raised from its switcher card zooms
+/// from a transparent UIKit stand-in at the icon's frame (the real
+/// icon is SwiftUI's and cannot be handed to UIKit), so the system
+/// hides the stand-in and the real icon stayed sitting on the
+/// desktop while Settings grew out of it and shrank back into it;
+/// and a guest raised from its card arrives unanimated under the
+/// grown card, so no zoom entrance ever hid its icon either. The
+/// presentation that raises the screen hides the icon here in the
+/// same breath, and its dismissal report clears it, only if it is
+/// still its own, once the shrink has landed -- never at the
+/// release, where the icon would pop back under the shrinking
+/// picture. `HomeIconContent` hides just the icon picture for it,
+/// name left standing, as iOS does. The icon door's SwiftUI zoom
+/// needs none of this and does not ask: the system hides that
+/// source itself.
 ///
 /// Its own tiny object, not a published property on the dock manager:
 /// every desktop icon observes this, and observing the manager would
@@ -83,8 +91,30 @@ final class LC37ALog: NSObject {
 @objc(LCZoomHiddenIconState)
 final class LCZoomHiddenIconState: NSObject, ObservableObject {
     @objc static let shared = LCZoomHiddenIconState()
-    @Published @objc var bundleId: String?
+    /// The one hidden icon, by desktop item id. One place, as
+    /// there is one full-screen presentation at a time; a newer
+    /// presentation hiding its own icon takes the place whole,
+    /// and the older one's dismissal then clears nothing.
+    @Published private(set) var itemID: String?
     private override init() { super.init() }
+
+    @objc(hideItemID:)
+    func hide(itemID: String) {
+        guard !itemID.isEmpty, self.itemID != itemID else { return }
+        self.itemID = itemID
+        LCNavLog("[LCNav] desktop icon hidden id=%@", itemID)
+    }
+
+    /// The icon back, only where this presentation is the one
+    /// that hid it: a stale dismissal landing after a newer
+    /// screen hid its own icon must not stand that one back up
+    /// under its shrink.
+    @objc(clearItemID:)
+    func clear(itemID: String?) {
+        guard let itemID, self.itemID == itemID else { return }
+        self.itemID = nil
+        LCNavLog("[LCNav] desktop icon back id=%@", itemID)
+    }
 }
 
 /// The one guest-app cover, as SwiftUI state — the single truth for whether
@@ -96,9 +126,11 @@ final class LCZoomHiddenIconState: NSObject, ObservableObject {
 /// could only be handed a transparent stand-in view at the icon's frame, so
 /// the system hid the stand-in and the real icon stayed sitting on the
 /// desktop while its app grew — seen on device, and hiding the icon by hand
-/// never landed on the right frame. SwiftUI's zoom owns the icon itself:
-/// it hides it, grows the cover out of it, and lands back on it, exactly as
-/// App Settings does on device.
+/// never landed on the right frame. SwiftUI's zoom grows the cover
+/// out of the real icon and lands back on it, exactly as App
+/// Settings does on device; the icon's hiding is said here all the
+/// same (`LCZoomHiddenIconState`), because a card-raised cover
+/// arrives unanimated and no entrance hid it.
 @objc(LCZoomCoverState)
 final class LCZoomCoverState: NSObject, ObservableObject {
     @objc static let shared = LCZoomCoverState()
@@ -122,8 +154,9 @@ final class LCZoomCoverState: NSObject, ObservableObject {
             // code clearing the item and SwiftUI clearing it for the
             // system's own dismissal both pass through here.
             if let old = oldValue, cover?.controller !== old.controller,
-               !awaitingDismiss.contains(where: { $0 === old.controller }) {
-                awaitingDismiss.append(old.controller)
+               !awaitingDismiss.contains(where: { $0.controller === old.controller }) {
+                awaitingDismiss.append((controller: old.controller,
+                                        sourceID: old.sourceID))
             }
         }
     }
@@ -134,7 +167,8 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     /// cover's onDismiss arriving and tearing the new window down as if
     /// the user had swiped it home. A queue can only ever claim a
     /// controller that actually left, oldest first.
-    private var awaitingDismiss: [LCZoomSnapshotViewController] = []
+    private var awaitingDismiss: [(controller: LCZoomSnapshotViewController,
+                                   sourceID: String)] = []
     /// Which desktop icon each bundle id was last tapped from, noted by the
     /// Home Screen at tap time (only when that icon is actually on screen).
     /// The window — created layers below, or brought forward, or maximised
@@ -177,10 +211,19 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         // rises — if that missing onDismiss does land late after all,
         // the new cover is still up and not in the queue, so the claim
         // finds nothing and touches nothing.
-        awaitingDismiss.removeAll { $0.dismissalReported }
+        awaitingDismiss.removeAll { $0.controller.dismissalReported }
         // Before the cover state, while the desktop is still
         // on the glass (HomeWallpaperLayer.prepareDesktopBlurForCover).
         HomeWallpaperLayer.prepareDesktopBlurForCover()
+        // The desktop icon this cover stands in for, hidden
+        // from this breath until its dismissal lands
+        // (`handleCoverOnDismiss` / the controller's own
+        // fallback): an icon-door entrance is the system's to
+        // hide and this agrees with it, a card door's
+        // unanimated arrival hid nothing and the icon sat on
+        // the desktop through the whole edge shrink home.
+        controller.zoomSourceID = sourceID
+        LCZoomHiddenIconState.shared.hide(itemID: sourceID)
         if animated {
             cover = Cover(sourceID: sourceID, controller: controller)
         } else {
@@ -209,7 +252,12 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     /// currently up, which a late report used to tear down.
     func handleCoverOnDismiss() {
         guard !awaitingDismiss.isEmpty else { return }
-        awaitingDismiss.removeFirst().coverDidDismiss()
+        let gone = awaitingDismiss.removeFirst()
+        // The shrink has landed: the icon stands back up in
+        // the place the picture just reached, unless a newer
+        // cover has since hidden its own.
+        LCZoomHiddenIconState.shared.clear(itemID: gone.sourceID)
+        gone.controller.coverDidDismiss()
     }
 }
 
@@ -237,6 +285,12 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// onDismiss, or the unanimated fallback when none came). The cover
     /// state drops settled controllers from its onDismiss queue.
     private(set) var dismissalReported = false
+    /// The desktop icon this cover zooms from, named by
+    /// `LCZoomCoverState.present`: the dismissal paths that
+    /// never reach the cover's `onDismiss` (the unanimated
+    /// fallback, a cover that never landed) give that icon
+    /// back by this name, identity-guarded in the state.
+    var zoomSourceID: String?
     private let mirror = HomeNativeZoomMirror()
     private var isDismissing = false
     /// A close gesture ran and its outcome is not settled yet: the live
@@ -1334,7 +1388,9 @@ final class LCZoomSnapshotViewController: UIViewController {
         pendingDismissCompletion = completion
         if !LCZoomCoverState.shared.dismiss(self, animated: animated) {
             // No cover up for this controller (it never landed, or SwiftUI
-            // already took it down): nothing to wait for.
+            // already took it down): nothing to wait for, and
+            // no onDismiss is coming to give the icon back.
+            LCZoomHiddenIconState.shared.clear(itemID: zoomSourceID)
             let done = pendingDismissCompletion
             pendingDismissCompletion = nil
             dismissalReported = true
@@ -1346,6 +1402,7 @@ final class LCZoomSnapshotViewController: UIViewController {
                 guard let self, let done = self.pendingDismissCompletion else { return }
                 self.pendingDismissCompletion = nil
                 self.dismissalReported = true
+                LCZoomHiddenIconState.shared.clear(itemID: self.zoomSourceID)
                 done()
             }
         }

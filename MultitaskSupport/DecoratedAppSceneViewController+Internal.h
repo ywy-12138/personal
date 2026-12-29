@@ -508,9 +508,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// The system zoom presentation standing in for this window: a snapshot
 /// picture the system grows out of the icon and shrinks back into.
 @property(nonatomic, strong) LCZoomSnapshotViewController *zoomSnapshotVC;
-/// The invisible view the system reads its geometry from: it sits where the
-/// tapped icon was, for exactly as long as the presentation lives.
-@property(nonatomic, weak) UIView *zoomSourceView;
 /// A full-screen window waits one runloop for its icon rect (LCUtils sets it on
 /// the window it just got back) before it starts its entrance.
 @property(nonatomic) BOOL pendingZoomOpen;

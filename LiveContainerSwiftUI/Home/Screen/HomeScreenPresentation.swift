@@ -395,6 +395,9 @@ enum HomeCardScreenPresenter {
             // dismissal would keep a state nothing stands for.
             presented.presentationGeneration =
                 HomeBuiltInCardSession.currentGeneration(id: screen.id)
+            // Standing already, its icon is this screen's to
+            // keep hidden however it was raised.
+            LCZoomHiddenIconState.shared.hide(itemID: screen.id)
             // Standing on the glass is the open; the state
             // must say so too, or the cover modifier's next
             // change reads a screen nobody owns and dismisses
@@ -492,6 +495,7 @@ enum HomeCardScreenPresenter {
             // dismissal reports as the current one's.
             presented.presentationGeneration =
                 HomeBuiltInCardSession.currentGeneration(id: screen.id)
+            LCZoomHiddenIconState.shared.hide(itemID: screen.id)
             LC35CDebugLog.log("presentNow id=\(screen.id): already standing, answering waiter")
             HomeAppSwitcher.noteBuiltInOnScreen(id: screen.id, source: "presentNow already standing")
             return
@@ -627,6 +631,10 @@ enum HomeCardScreenPresenter {
             // of.
             hosting.zoomStandIn?.removeFromSuperview()
             hosting.zoomStandIn = nil
+            // The icon is given back below, past the identity
+            // guard: a stale hosting of this same screen
+            // finishing after a newer one stands must not
+            // stand the icon back up under that screen.
             // Identity, not the id alone: a previous hosting
             // of this same screen finishing its dismissal
             // after a newer one stands must not clear the
@@ -643,6 +651,13 @@ enum HomeCardScreenPresenter {
             // breath, whatever the generation says below.
             presentedScreenID = nil
             presented = nil
+            // The dismissal has landed -- edge shrink home,
+            // teardown under the cards, state close alike --
+            // so the desktop icon this screen stood in for
+            // stands back up where the picture reached. A
+            // newer ask for this same screen re-hides it at
+            // its own presentation, in its own breath.
+            LCZoomHiddenIconState.shared.clear(itemID: screen.id)
             LCNavLog("[LCNav] built-in card screen dismissed id=%@", screen.id)
             // The generation this hosting was born under,
             // against the one standing now. A newer ask -- an
@@ -736,6 +751,14 @@ enum HomeCardScreenPresenter {
         presented = hosting
         presentedScreenID = screen.id
         model.presentFromCard(screen, item: item)
+        // The real desktop icon hidden from this breath: the
+        // zoom below is sourced on a transparent stand-in, so
+        // the system hides that and nothing else, and the
+        // icon sat on the desktop through the entrance and
+        // the whole edge shrink back into its place. Given
+        // back by this hosting's dismissal report, or by
+        // `fail` where the presentation never lands.
+        LCZoomHiddenIconState.shared.hide(itemID: screen.id)
         let top = presentingController(from: root)
         installZoomStandIn(hosting: hosting, screen: screen,
                            model: model, over: top)
@@ -769,7 +792,10 @@ enum HomeCardScreenPresenter {
     /// icon-sized where it cannot (another page: the
     /// cross-page close answers that landing itself, and the
     /// pause into the cards never reads this frame). What it
-    /// buys is the transition itself: UIKit installs its
+    /// buys is the transition itself, and the real icon's
+    /// hiding is this presenter's own (`LCZoomHiddenIconState`,
+    /// hid at the presentation, given back at its dismissal):
+    /// UIKit installs its
     /// pinch/edge dismissal interaction only on a zoom
     /// presentation, and that interaction is the one the
     /// edge driver feeds -- a plain full-screen present, as
@@ -885,6 +911,8 @@ enum HomeCardScreenPresenter {
             // source standing in the hierarchy it failed over.
             hosting?.zoomStandIn?.removeFromSuperview()
             hosting?.zoomStandIn = nil
+            // No screen stands in for the icon any more.
+            LCZoomHiddenIconState.shared.clear(itemID: screen.id)
         } else {
             return
         }

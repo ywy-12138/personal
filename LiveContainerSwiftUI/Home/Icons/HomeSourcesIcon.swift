@@ -15,6 +15,11 @@ struct HomeSourcesIcon: View {
     let showsLabel: Bool
     /// Marks the icon as the place Sources zooms out of.
     let zoomSource: HomeZoomSource
+    /// The picture hidden while a card-raised Sources stands
+    /// in for this icon (`LCZoomHiddenIconState`); the name
+    /// stays, and the badge already shrinks away with the
+    /// screen open (`isSourcesOpen`). No fade, as Settings'.
+    var hidesArtwork = false
 
     /// Newer versions waiting in the sources, shown as the red count badge.
     @State private var updateMonitor = NCSourceUpdateMonitor.shared
@@ -53,6 +58,8 @@ struct HomeSourcesIcon: View {
                            value: updateMonitor.badgeCount)
                 .animation(.spring(response: 0.32, dampingFraction: 0.82),
                            value: isSourcesOpen)
+                .opacity(hidesArtwork ? 0 : 1)
+                .animation(nil, value: hidesArtwork)
                 .onAppear { NCSourceUpdateMonitor.shared.refresh() }
             if showsLabel {
                 HomeIconLabel(title: "nc.sources.title".loc)

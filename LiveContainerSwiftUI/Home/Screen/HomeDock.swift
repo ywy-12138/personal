@@ -191,7 +191,7 @@ struct HomeDock: View {
                         .accessibilityHidden(true)
                 }
 
-                ForEach(Array(recents.enumerated()), id: \.element.dockRecentIdentity) { _, item in
+                ForEach(recents, id: \.dockRecentIdentity) { item in
                     cell(item, isLifted: false, metrics: iconMetrics, contentScale: contentScale, isRecent: true)
                         .id(item.dockRecentIdentity)
                         .transition(.scale(scale: HomeDesign.padDockRecentHiddenScale).combined(with: .opacity))
@@ -219,7 +219,6 @@ struct HomeDock: View {
             zoomNamespace: zoomNamespace,
             isRecent: isRecent,
             contentScale: contentScale,
-            identity: isRecent ? item.dockRecentIdentity : item.dockIdentity,
             isDock: true
         )
     }

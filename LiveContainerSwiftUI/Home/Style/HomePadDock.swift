@@ -26,9 +26,9 @@ struct HomePadDock: Equatable {
     /// The glass's corner radius, which stays concentric with its icons'.
     let cornerRadius: Double
     /// The top left corner of the place the person's first icon goes, on screen.
-    let iconsOrigin: CGPoint
+    private let iconsOrigin: CGPoint
     /// The top left corner of the place the first recent app goes, on screen.
-    let recentsOrigin: CGPoint
+    private let recentsOrigin: CGPoint
     /// The line between the person's icons and the recent apps, on screen.
     let divider: CGRect
     /// Whether the divider shows: only with icons on both sides of it.

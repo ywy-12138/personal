@@ -1355,12 +1355,17 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 
 /// The desktop icon back, but only this window's: another app's
 /// presentation may already have claimed the one hidden place.
+/// By the icon's desktop item id, the name the cover hid it
+/// under -- the bundle-id field this used to clear was never
+/// set by anyone, so the clear answered nothing and the icon
+/// it named stayed wherever the system left it. The cover's
+/// own dismissal report is the ordinary door back; this is
+/// the cleanup's, for a teardown that reached here first,
+/// and the state's identity guard makes the second a no-op.
 - (void)lc_clearZoomHiddenIconIfOwn {
-    LCZoomHiddenIconState *hidden = [LCZoomHiddenIconState shared];
-    if (self.appSceneVC.bundleId.length
-        && [hidden.bundleId isEqualToString:self.appSceneVC.bundleId]) {
-        hidden.bundleId = nil;
-    }
+    NSString *sourceID = [[LCZoomCoverState shared]
+        sourceIDForBundleId:self.appSceneVC.bundleId];
+    [[LCZoomHiddenIconState shared] clearItemID:sourceID];
 }
 
 - (void)lc_hideSiblingsForZoom {
@@ -1934,8 +1939,6 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     [self lc_returnToStageFromZoom];
     [self lc_restoreSiblingsAfterZoom];
     [self lc_removeZoomEdgeStrips];
-    [self.zoomSourceView removeFromSuperview];
-    self.zoomSourceView = nil;
     self.zoomPresenting = NO;
     self.zoomInteractionInFlight = NO;
     self.zoomFinishPending = NO;

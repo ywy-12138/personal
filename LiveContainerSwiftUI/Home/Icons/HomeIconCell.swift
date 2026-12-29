@@ -39,34 +39,26 @@ struct HomeIconCell: View {
     /// iPad dock that holds more than fit across it. Its minus badge shrinks
     /// with it, as SpringBoard scales an icon's close box with its content.
     var contentScale = 1.0
-    /// This cell's identity, namespaced by the place it stands
-    /// in -- `dock:` / `dock-recent:` from HomeDock, `page:` from
-    /// HomePageIcons, `folder:<folder id>:` from HomeFolderIcons,
-    /// each plus the item's id -- distinct from the same item's
-    /// cell anywhere else and from every other icon's cell. The
-    /// caller names it and also puts it on the cell itself
-    /// (`.id`) -- there, and nowhere inside the cell: a second
-    /// `.id` on the interaction subtree or on the menu made
-    /// SwiftUI rebuild that subtree under the system while a
-    /// menu stood, and the menu presented could lag or stack
-    /// beside the previous icon's. The one identity on the
-    /// cell is what keeps SwiftUI from reusing another icon's
-    /// view, interaction or menu for this one, and a cell is
-    /// never reused for a
-    /// different icon under an identity that stayed the same:
-    /// Settings in the dock presents Settings' menu, Sources
-    /// presents Sources', and neither is ever answered with an
-    /// installed app's. It is required, with no default derived
-    /// here: a folder cell used to fall back to the pages'
-    /// namespace, so the same item stood in the hierarchy twice
-    /// under one identity while it was dragged between a folder
-    /// and the pages, and which cell a menu belonged to was
-    /// left for SwiftUI to guess.
-    let identity: String
     /// Whether this cell stands in the dock. Only a dock cell
     /// is gated by a folder or search standing over the Home
     /// Screen; the menu mechanism itself is the pages' own
-    /// either way, with nothing dock-only attached to it.
+    /// either way, with nothing dock-only attached to it. The
+    /// cell carries no identity of its own: the caller puts the
+    /// one namespaced `.id` on the cell itself (`dock:` /
+    /// `dock-recent:` from HomeDock, `page:` from
+    /// HomePageIcons, `folder:<folder id>:` from
+    /// HomeFolderIcons, each plus the item's id), and nothing
+    /// inside the cell -- not the interaction subtree, not the
+    /// menu -- carries a second `.id`. That second identity,
+    /// and the identity value this cell used to be handed
+    /// beside the caller's `.id`, are gone: two names for one
+    /// cell could diverge, and a subtree rebuilt under the
+    /// system while a menu stood let the menu lag or stack
+    /// beside the previous icon's. The caller's one identity
+    /// is what keeps SwiftUI from reusing another icon's view,
+    /// interaction or menu for this one, in the dock or across
+    /// to the pages and folders, where the same item can stand
+    /// twice at once while it is dragged between them.
     var isDock = false
 
     @Environment(HomeScreenModel.self) private var model
@@ -314,11 +306,10 @@ struct HomeIconCell: View {
     /// and empty for a dock icon while a folder or search stands over the
     /// Home Screen (`isDockGated`), so the reachable dock opens no menu
     /// then. The menu carries no `.id` of its own (see
-    /// `identity`): its content is built from this cell's item
+    /// `isDock`): its content is built from this cell's item
     /// and app, under the cell's one identity, so the menu
     /// presented is the pressed icon's -- Settings' and
-    /// Sources' in the dock included. The log line stays, so
-    /// a menu that still answers for the wrong icon says so.
+    /// Sources' in the dock included.
     @ViewBuilder
     private var menuItems: some View {
         if !isDockGated,
@@ -326,11 +317,6 @@ struct HomeIconCell: View {
             HomeIconMenu(item: item, app: app, isRecent: isRecent)
                 .environment(model)
                 .environment(\.prefersDarkAppIcons, darkModeIcon)
-                .onAppear {
-                    if isDock {
-                        HomeDockMenuLog.log("menu identity=\(identity) item=\(item.id) isRecent=\(isRecent)")
-                    }
-                }
         }
     }
 
@@ -356,9 +342,6 @@ struct HomeIconCell: View {
         showsLabel ? UnitPoint(x: 0.5, y: metrics.iconSize / 2 / metrics.cellHeight) : .center
     }
 
-    /// How big the icon shows while a dragged icon hovers over it to go in: a
-    /// folder grows to take it, and an app or Settings shrinks into the glass
-    /// of the folder the two would make.
     /// The lifted long-press preview of this icon; the Sources icon enlarges
     /// its shape to keep its update badge whole.
     private var previewShape: HomeIconPreviewShape {
@@ -372,6 +355,9 @@ struct HomeIconCell: View {
                                     badgeCount: badgeCount)
     }
 
+    /// How big the icon shows while a dragged icon hovers over it to go in: a
+    /// folder grows to take it, and an app or Settings shrinks into the glass
+    /// of the folder the two would make.
     private func mergeScale(_ isMergeTarget: Bool) -> Double {
         guard isMergeTarget else {
             return 1
