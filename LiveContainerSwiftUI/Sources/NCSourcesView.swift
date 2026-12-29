@@ -67,6 +67,14 @@ final class SourcesNavigationStore {
     /// detail still pushes with the destination form, outside this
     /// path — but the stack's own shape, as Settings' is.
     private(set) var path: [NCSourcesRoute] = []
+    /// Settings' revision, for this screen: bumped when a
+    /// write is queued or refused, and read in the stack's
+    /// body, so a pop SwiftUI had already begun internally
+    /// (a back tap inside the arrival freeze, a teardown
+    /// emptying the binding) is reconciled against the
+    /// unchanged path in the same turn instead of standing
+    /// at the list while the store still says detail.
+    private(set) var revision = 0
     /// 0 software, 1 updates, 2 downloads.
     private(set) var segment = 0
     /// nil = every source; otherwise the selected entry's address.
@@ -121,11 +129,13 @@ final class SourcesNavigationStore {
             LCNavLog("[LCNav] sources push QUEUED at=+%.2fs frozen=yes depth=%d",
                      HomeBuiltInScreenKeepAlive.secondsSinceArrivalStart(id: "sources"),
                      newPath.count)
+            revision += 1
             return
         }
         guard !isFrozen else {
             LCNavLog("[LCNav] sources path write REFUSED while frozen: wantedDepth=%d kept=%@",
                      newPath.count, describedPlace)
+            revision += 1
             return
         }
         if newPath.count > path.count { lastPushAt = Date() }
@@ -264,6 +274,7 @@ struct NCSourcesView: View {
         // Read here, so a graph rebuilt after a close is handed the
         // place it was left in before its first frame.
         _ = navigation.path
+        _ = navigation.revision
         return NavigationStack(path: Binding(
             get: { navigation.path },
             set: { navigation.setPath($0) }

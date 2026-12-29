@@ -180,6 +180,12 @@ enum HomeBuiltInScreenKeepAlive {
     /// mid-arrival is dropped from here at once: the hand owns
     /// a scroll it is holding, never this.
     private static var pendingScrollRestore: [String: Set<String>] = [:]
+    /// When the owed places were armed, by screen id: the
+    /// bound `applyScrollRestore` answers past the settling.
+    /// Armed, not arrival-started -- the attach arms before
+    /// will-appear says the arrival began, and the previous
+    /// arrival's start would read as a bound already blown.
+    private static var pendingScrollArmedAt: [String: Date] = [:]
     /// Whether this leaving's scroll was already taken at
     /// will-disappear, while the graph was certainly whole, so
     /// the graph-owner fallback can never overwrite it with a
@@ -264,6 +270,7 @@ enum HomeBuiltInScreenKeepAlive {
         // a page from before the swipe.
         keptScrollOffsets[id] = nil
         pendingScrollRestore[id] = nil
+        pendingScrollArmedAt[id] = nil
         scrollRestoreLogged[id] = nil
         scrollCapturedThisLeaving.remove(id)
         guard let kept = controllers.removeValue(forKey: id) else { return }
@@ -273,27 +280,11 @@ enum HomeBuiltInScreenKeepAlive {
         LCNavLog("[LCNav] keepalive reset id=%@: card swiped away, screen and stack dropped whole", id)
     }
 
-    /// Which built-in screen stands in this chain link, by
-    /// the kept controller's own parent chain, said live:
-    /// the card presenter's doomed-chain read asks a link
-    /// who it is, and the cover registry can only name the
-    /// controller the zoom host enclosed, which SwiftUI may
-    /// stand below the link UIKit actually presents. The
-    /// kept screen's ancestors are the container, the cover
-    /// or hosting standing it, and the root -- the caller
-    /// never asks about the root, which is the desktop.
-    /// Nil where no kept screen stands in the link: a
-    /// sheet, an alert, a guest's cover, judged by geometry
-    /// alone exactly as before.
-    static func builtInID(standingIn link: UIViewController) -> String? {
-        for (id, kept) in controllers {
-            var current: UIViewController? = kept
-            while let controller = current {
-                if controller === link { return id }
-                current = controller.parent
-            }
-        }
-        return nil
+    /// Whether the kept screen for `id` stands in this
+    /// container now: the leaving answers only from the
+    /// container the screen is really in.
+    static func isKept(id: String, in container: UIViewController) -> Bool {
+        controllers[id]?.parent === container
     }
 
     // MARK: Borrowing and graph ownership
@@ -371,7 +362,22 @@ enum HomeBuiltInScreenKeepAlive {
         if !scrollCapturedThisLeaving.contains(id) {
             captureScroll(id: id)
         }
+        // The same leaving owes the store its freeze. The
+        // container's will-disappear is the ordinary door, but a
+        // dismantle that never sent one left the store live
+        // while SwiftUI stood the graph-owned hierarchy back at
+        // its root -- and that housekeeping write, unfrozen, was
+        // accepted as the hand's, so the screen reopened at
+        // level 1 with its place erased by the very teardown
+        // meant to keep it. Frozen here, on every transfer, the
+        // next attach freezes arriving and the settling
+        // unfreezes, exactly as a will-disappear leaving does.
+        // A screen a newer cover already took never reaches
+        // here: the guard above is that screen's.
+        if id == "settings" { SettingsNavigationStore.shared.freeze() }
+        if id == "sources" { SourcesNavigationStore.shared.freeze() }
         pendingScrollRestore[id] = nil
+        pendingScrollArmedAt[id] = nil
         swiftUIGraphOwner.takeOwnership(of: kept)
         LCNavLog("[LCNav] keepalive graph-owned id=%@ navDepth=%d",
                  id, navigationController(of: kept)?.viewControllers.count ?? -1)
@@ -578,6 +584,23 @@ enum HomeBuiltInScreenKeepAlive {
                 continue
             }
             let distance = scroll.contentOffset.y + scroll.adjustedContentInset.top
+            // A place still owed its restore is not the hand's
+            // place: the graph rebuilt at its top, or content
+            // too short to reach where it was left, and this
+            // leaving came before the restore could stand it
+            // back. Capturing that top whole would erase the
+            // kept place with the very act meant to keep it --
+            // the fast open-close, and the list that came back
+            // shorter, both reopened at the top from here. The
+            // kept value stands until a capture the hand
+            // really scrolled to replaces it.
+            if pendingScrollRestore[id]?.contains(page.key) == true,
+               let kept = keptScrollOffsets[id]?[page.key],
+               distance < kept - 0.5 {
+                LCNavLog("[LCNav] keepalive scroll capture id=%@ page=%@ kept=%.0f over standing=%.0f: restore still owed",
+                         id, page.label, kept, distance)
+                continue
+            }
             if distance > 0.5 {
                 keptScrollOffsets[id, default: [:]][page.key] = distance
             } else {
@@ -605,6 +628,7 @@ enum HomeBuiltInScreenKeepAlive {
         guard !owed.isEmpty else { return }
         if pendingScrollRestore[id]?.isEmpty != false {
             scrollRestoreLogged[id] = []
+            pendingScrollArmedAt[id] = Date()
         }
         pendingScrollRestore[id] = owed
     }
@@ -630,8 +654,28 @@ enum HomeBuiltInScreenKeepAlive {
     static func applyScrollRestore(id: String) {
         guard let owed = pendingScrollRestore[id], !owed.isEmpty,
               !isApplyingScrollRestore else { return }
+        // Bounded past the settling: a page whose content had
+        // not stood whole by then keeps its place owed into the
+        // layout passes that follow (`finishScrollRestore`), but
+        // an arrival minutes old owes nothing -- a place stood
+        // back under a hand long settled is a jump, not a
+        // restore. The hand grabbing the page drops it sooner,
+        // below, on the pass it is grabbed.
+        if let armedAt = pendingScrollArmedAt[id],
+           Date().timeIntervalSince(armedAt) > 4 {
+            pendingScrollRestore[id] = nil
+            pendingScrollArmedAt[id] = nil
+            LCNavLog("[LCNav] keepalive scroll restore id=%@: dropped, arrival past its bound", id)
+            return
+        }
         isApplyingScrollRestore = true
         defer { isApplyingScrollRestore = false }
+        // A page the screen no longer stands on (the hand
+        // backed out, a queued push landed) is owed nothing:
+        // its key leaves with the place it named, never stood
+        // onto whatever page now holds its stack index.
+        let standingKeys = Set(scrollPages(id: id).map { $0.key })
+        pendingScrollRestore[id] = owed.intersection(standingKeys)
         for page in scrollPages(id: id) where owed.contains(page.key) {
             guard let kept = keptScrollOffsets[id]?[page.key],
                   let scroll = scrollView(id: id, index: page.index),
@@ -655,9 +699,25 @@ enum HomeBuiltInScreenKeepAlive {
                                   - scroll.bounds.height)
             let wanted = min(kept, furthest)
             let standing = scroll.contentOffset.y + inset.top
-            guard abs(standing - wanted) > 0.5 else { continue }
+            guard abs(standing - wanted) > 0.5 else {
+                // Standing where it was left, and the content
+                // can really reach there: the debt is paid.
+                // Standing at a clamp short of the kept place
+                // is not -- the content may yet stand taller
+                // (a list still loading its rows), and the
+                // place stays owed until it can.
+                if furthest >= kept - 0.5 {
+                    pendingScrollRestore[id]?.remove(page.key)
+                }
+                continue
+            }
             scroll.contentOffset = CGPoint(x: scroll.contentOffset.x,
                                            y: wanted - inset.top)
+            // Paid in full where the content could reach the
+            // kept place; a clamp short of it stays owed.
+            if furthest >= kept - 0.5 {
+                pendingScrollRestore[id]?.remove(page.key)
+            }
             if scrollRestoreLogged[id]?.contains(page.key) != true {
                 scrollRestoreLogged[id, default: []].insert(page.key)
                 LCNavLog("[LCNav] keepalive scroll restored id=%@ page=%@ distance=%.0f kept=%.0f content=%.0f inWindow=%@",
@@ -667,25 +727,34 @@ enum HomeBuiltInScreenKeepAlive {
         }
     }
 
-    /// The settling: the last answer, then the arrival owes
-    /// nothing more -- before the store is unfrozen, so a push
-    /// queued on the way in slides a fresh page in at its top
-    /// and can never inherit a place. The log says where each
-    /// owed page really stands now, which is the line that
-    /// convicts whatever is left if a page still comes back at
-    /// its top (no scroll view, content too short at the
-    /// settling, or a graph that moved after it).
+    /// The settling: the last answer before the store is
+    /// unfrozen, so a push queued on the way in slides a fresh
+    /// page in at its top and can never inherit a place -- the
+    /// owed keys are the pages the screen stands on, and a
+    /// queued push's page is never among them. A place paid
+    /// here is done; a place the content could not yet reach
+    /// (no scroll view found, a list still standing shorter
+    /// than the place kept) stays owed into the layout passes
+    /// after the settling, bounded in `applyScrollRestore` --
+    /// clearing it here whole was a page reopening at its top
+    /// whenever its rows arrived a beat after the cover did.
+    /// The log says where each owed page really stands now,
+    /// which is the line that convicts whatever is left if a
+    /// page still comes back at its top.
     static func finishScrollRestore(id: String) {
         guard let owed = pendingScrollRestore[id], !owed.isEmpty else { return }
         applyScrollRestore(id: id)
         for page in scrollPages(id: id) where owed.contains(page.key) {
             let scroll = scrollView(id: id, index: page.index)
-            LCNavLog("[LCNav] keepalive scroll settled id=%@ page=%@ kept=%.0f standing=%.0f content=%.0f",
+            LCNavLog("[LCNav] keepalive scroll settled id=%@ page=%@ kept=%.0f standing=%.0f content=%.0f stillOwed=%@",
                      id, page.label, keptScrollOffsets[id]?[page.key] ?? -1,
                      scroll.map { $0.contentOffset.y + $0.adjustedContentInset.top } ?? -1,
-                     scroll?.contentSize.height ?? -1)
+                     scroll?.contentSize.height ?? -1,
+                     pendingScrollRestore[id]?.contains(page.key) == true ? "yes" : "no")
         }
-        pendingScrollRestore[id] = nil
+        if pendingScrollRestore[id]?.isEmpty == true {
+            pendingScrollRestore[id] = nil
+        }
     }
 
     /// Where the screen is opening, for the log: the typed path
@@ -1004,20 +1073,33 @@ private final class HomeBuiltInContainerViewController: UIViewController {
     }
 
     override func viewWillDisappear(_ animated: Bool) {
-        // Before anything else answers the leaving: the path
-        // frozen where the hand left it, any queued push dropped
-        // with the leaving (the store's own terms), this arrival
-        // voided so nothing queued on the runloop can settle a
-        // screen on its way out.
-        // The scroll first of all, while the graph is certainly
-        // whole and standing where the hand left it.
-        HomeBuiltInScreenKeepAlive.captureScroll(id: id)
+        // Only the container the kept screen still stands in
+        // answers its leaving. A fast reopen attaches the
+        // screen into a newer container while this one springs
+        // out; this container's late will-disappear then froze
+        // the store under a screen already settled open --
+        // writes refused until the next leaving -- and
+        // captured a scroll the restore had not stood back
+        // yet. The newer container's own leaving answers in
+        // its turn.
+        if HomeBuiltInScreenKeepAlive.isKept(id: id, in: self) {
+            // Before anything else answers the leaving: the path
+            // frozen where the hand left it, any queued push dropped
+            // with the leaving (the store's own terms), this arrival
+            // voided so nothing queued on the runloop can settle a
+            // screen on its way out.
+            // The scroll first of all, while the graph is certainly
+            // whole and standing where the hand left it.
+            HomeBuiltInScreenKeepAlive.captureScroll(id: id)
+            if id == "settings" { SettingsNavigationStore.shared.freeze() }
+            if id == "sources" { SourcesNavigationStore.shared.freeze() }
+        } else {
+            LCNavLog("[LCNav] keepalive willDisappear id=%@: screen already taken by a newer cover, leaving not answered here", id)
+        }
         arrivalGeneration += 1
         hasAppeared = false
         transitionPending = false
         hasSettled = false
-        if id == "settings" { SettingsNavigationStore.shared.freeze() }
-        if id == "sources" { SourcesNavigationStore.shared.freeze() }
         super.viewWillDisappear(animated)
     }
 }

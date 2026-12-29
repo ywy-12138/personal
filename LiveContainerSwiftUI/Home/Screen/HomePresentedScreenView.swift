@@ -128,21 +128,12 @@ struct HomePresentedScreenView: View {
                     // Stale, so the state is not this poll's to
                     // nil -- a newer ask owns it, and nil-ing it
                     // here was the flash that closed that ask.
-                    // But the hosting this poll was armed over
-                    // may still stand: the state can move from
-                    // this screen to this same screen (an icon
-                    // tap over the dismissing hosting) with no
-                    // change for the cover modifier to answer,
-                    // and while that hosting stands the cover
-                    // stands aside and the newer ask opens
-                    // nothing. So the superseded hosting is
-                    // still dismissed, by generation, and only
-                    // the nil-ing is skipped; its dismissal
-                    // then clears ownership observably and the
-                    // cover presents the newer ask.
-                    LCCardLog.log("closeCover stale generation id=\(screen.id) poll=\(generation) current=\(session?.presentationGeneration ?? -1) sessionCurrent=\(session?.isCurrent == true) state=\(model?.presentedScreen?.id ?? "nil"): dismissing superseded hosting, state kept")
-                    HomeCardScreenPresenter.dismissIfStanding(
-                        supersededByGeneration: generation, id: screen.id)
+                    // One cover slot stands for every door, so
+                    // there is no superseded hosting beside the
+                    // newer ask to take down: the poll simply
+                    // drops, and the cover the state names is
+                    // the newer ask's own.
+                    LCCardLog.log("closeCover stale generation id=\(screen.id) poll=\(generation) current=\(session?.presentationGeneration ?? -1) sessionCurrent=\(session?.isCurrent == true) state=\(model?.presentedScreen?.id ?? "nil"): dropped, state kept")
                     return
                 }
                 LCCardLog.log("closeCover accepted: id=\(screen.id) generation=\(generation) state=\(model.presentedScreen?.id ?? "nil")")
@@ -281,13 +272,13 @@ final class HomeBuiltInCardSession {
     private var isGone = false
     /// The presentation generation this session was born
     /// under: the ask that raised its presentation had
-    /// already advanced the token (the card presenter's
-    /// issue, the icon door's `present`), so a session born
+    /// already advanced the token (the card door's
+    /// `presentFromCard`, the icon door's `present`), so a session born
     /// at the standing generation is that presentation's,
     /// and one born under an older generation is a previous
     /// presentation's, however late its appearance reports
-    /// land. Re-stamped only where a kept session appears
-    /// for a presentation no card ask owns (`screenDidAppear`).
+    /// land. Re-stamped where a kept session appears for a
+    /// fresh presentation (`screenDidAppear`).
     private var bornGeneration = 0
     /// The cards stand over this cover and it is being taken down
     /// under them. Never cleared on the way through — this session
@@ -326,9 +317,8 @@ final class HomeBuiltInCardSession {
 
     /// The presentation generation standing for each built-in
     /// id: a token advanced by presentation asks alone —
-    /// the card presenter's ask and issue
-    /// (`HomeCardScreenPresenter`) and the icon door's ask
-    /// (`HomeScreenModel.present`) -- never by an appearance
+    /// the card door's ask (`presentFromCard`) and the icon
+    /// door's ask (`HomeScreenModel.present`) -- never by an appearance
     /// report. An appearance advancing it made a stale view
     /// re-appearing after a card tap look like the fresh
     /// presentation itself: it stole session currency,
@@ -373,75 +363,26 @@ final class HomeBuiltInCardSession {
             && (Self.latestHoldGenerationByID[id] ?? generation) > generation
     }
 
-    /// Every cover/hosting controller this screen has stood
-    /// in, weak, by id — the source signal the card
-    /// presenter's doomed-chain read asks for: a chain link
-    /// that is one of these is a built-in screen's own
-    /// presentation, named by id, where a sheet or alert
-    /// over the desktop is nobody's here and keeps the old
-    /// reading whole. Kept past the session that noted it:
-    /// the link that matters is exactly a previous
-    /// presentation's, whose session may already be replaced.
-    private static var coverControllersByID: [String: [WeakController]] = [:]
-    private final class WeakController {
-        weak var controller: UIViewController?
-        init(_ controller: UIViewController) { self.controller = controller }
-    }
-    static func screenID(forCoverController controller: UIViewController) -> String? {
-        for (id, controllers) in coverControllersByID
-        where controllers.contains(where: { $0.controller === controller }) {
-            return id
-        }
-        return nil
-    }
-
     /// Who was presented and where, from the zoom host each time it
     /// attaches. Weak, both: the cover's life is SwiftUI's.
     func note(controller: UIViewController?, window: UIWindow) {
         if let controller {
             self.controller = controller
-            // One controller, one screen: SwiftUI can stand a
-            // new screen in a hosting it already had, and a
-            // stale registration under the old id would name
-            // this link for a screen it no longer shows.
-            for otherID in Self.coverControllersByID.keys where otherID != id {
-                Self.coverControllersByID[otherID]?.removeAll {
-                    $0.controller == nil || $0.controller === controller
-                }
-            }
-            var controllers = (Self.coverControllersByID[id] ?? [])
-                .filter { $0.controller != nil }
-            if !controllers.contains(where: { $0.controller === controller }) {
-                controllers.append(WeakController(controller))
-            }
-            Self.coverControllersByID[id] = controllers
         }
         hostWindow = window
     }
 
     func screenDidAppear() {
         // An appearance is a report, not an ask: it advances
-        // nothing. A session born under the standing
-        // generation is this presentation's and claims it
-        // whole below. A session born under an older one is
-        // either kept across presentations and appearing for
-        // the icon door's fresh cover -- no card ask owns or
-        // has chained this id, so it re-stamps and claims --
-        // or a previous presentation's view re-appearing
-        // after a card ask already owns or has chained this
-        // id, in which case it claims nothing: not currency,
-        // not the on-screen set, not the waiter. That stale
-        // claim was a whole road back to the desktop, and
-        // the generation it used to mint here hid it.
+        // nothing. One cover slot stands for every door, so
+        // an appearance is this presentation's own, whichever
+        // door asked: a session kept across presentations
+        // re-stamps to the generation that ask advanced to
+        // and claims it whole. (The stale re-appearance this
+        // once refused was the card presenter's second
+        // presentation beside the cover; with one slot there
+        // is no second presentation to steal currency from.)
         if bornGeneration != presentationGeneration {
-            let cardAskStands = MainActor.assumeIsolated {
-                HomeCardScreenPresenter.presentedScreenID == id
-                    || HomeCardScreenPresenter.isPending(id: id)
-            }
-            guard !cardAskStands else {
-                LCCardLog.log("screen session didAppear IGNORED stale id=\(id) born=\(bornGeneration) generation=\(presentationGeneration) gone=\(isGone) pending=\(switcherPending)")
-                return
-            }
             LCCardLog.log("screen session didAppear re-stamped id=\(id) born=\(bornGeneration) generation=\(presentationGeneration)")
             bornGeneration = presentationGeneration
         }
@@ -461,12 +402,6 @@ final class HomeBuiltInCardSession {
         switcherPending = false
         lastHeldRect = nil
         HomeAppSwitcher.noteBuiltInOnScreen(id: id, source: "session appear")
-        // Main thread whole, as this class stands; the
-        // presenter is main-actor isolated and the read is
-        // said so, as the card-ask read above says it.
-        MainActor.assumeIsolated {
-            HomeCardScreenPresenter.notePresentAppeared(id: id)
-        }
         scheduleSettledCapture(attempt: 0, generation: bornGeneration)
     }
 

@@ -153,20 +153,6 @@ final class HomeScreenModel {
 
     /// The screen open over the Home Screen, such as Settings.
     var presentedScreen: HomePresentedScreen?
-    /// The screen the card presenter (`HomeCardScreenPresenter`)
-    /// owns, by id, or nil where the SwiftUI cover owns the
-    /// presented screen or none stands. The presenter's
-    /// ownership, kept here where it is observable: the cover
-    /// modifier reads it in its body, so ownership clearing --
-    /// an old card hosting's dismissal landing after a fresh
-    /// icon ask for the same screen -- re-reads the cover in
-    /// that same breath and the cover presents the screen the
-    /// state already names. As a static on the presenter it
-    /// changed under the cover unread, and the ask it stood
-    /// aside for was then cleared by that dismissal whole:
-    /// tap Settings, a flash, the desktop, and only the
-    /// second tap opened it.
-    var cardPresenterOwnedScreenID: String?
     /// Whether a screen covers the Home Screen completely, from the moment it
     /// opens until it has closed. The status bar then follows that screen's
     /// appearance instead of the Home Screen's dark one.

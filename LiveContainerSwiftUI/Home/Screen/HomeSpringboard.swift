@@ -20,10 +20,6 @@ struct HomeSpringboard: View {
     @Environment(HomeScreenModel.self) private var model
     @Environment(WallpaperStore.self) private var wallpaper
     @Environment(SystemAppearance.self) private var system
-    // Captured only to hand a card-presented screen the same
-    // environment the app root injects (HomeCardScreenPresenter).
-    @Environment(AppLaunchCoordinator.self) private var coordinator
-    @Environment(HomeRouter.self) private var router
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.homeButtonEdge) private var homeButtonEdge
     @EnvironmentObject private var sceneDelegate: SceneDelegate
@@ -133,13 +129,17 @@ struct HomeSpringboard: View {
     /// How a Settings or Sources card opens its screen, handed to
     /// the switcher every time the desktop stands — which is
     /// before any edge can pause on it, in an app or on the desktop
-    /// alike. The screen is the icon door's own kept screen and
-    /// the state is the cover's own state; the presentation is
-    /// UIKit's (`HomeCardScreenPresenter`), because the card door
-    /// needs an answer the SwiftUI cover cannot give: setting its
-    /// item while another presentation stood was swallowed whole
-    /// with no callback, and pre-reading every standing
-    /// presentation to refuse on a guess is gone with it.
+    /// alike. The ordinary cover whole, as builds #46/#97 had
+    /// it: the same SwiftUI fullScreenCover the icon raises, its
+    /// zoom sourced on the real icon, the same kept screen
+    /// inside standing where it was left; no second way in to
+    /// drift from it. A grown card's screen arrives unanimated
+    /// under the growth; a card with no picture to grow zooms
+    /// out of its icon as a tap there does. Refused whole while
+    /// another cover stands (`presentFromCard`): presenting into
+    /// a presentation is the failure the switcher's shields
+    /// exist to prevent, and a tap that did nothing, cards still
+    /// standing, is better than a silent second cover.
     private func registerBuiltInCardOpener() {
         let model = model
         // The cross-page close's question, answered by the one
@@ -155,21 +155,12 @@ struct HomeSpringboard: View {
         // Raised in the caller's own breath where the caller is
         // the main thread, which every switcher door is: the
         // Task hop this used to take cost a runloop or more of
-        // a grown card's still standing frozen over nothing,
-        // and since 2026-12-21 that mount is the whole of the
-        // wait before the hand can scroll the screen it tapped
-        // into (the handoff passes touches through the frame
-        // the screen appears). The verdict is synchronous --
-        // issued or chained, with the outcome reported as the
-        // appearance or a settled NO -- so off the main thread
-        // the open is refused outright below rather than hopped:
-        // a handoff cannot wait on an appearance nobody has
-        // promised yet.
-        let environment = HomeCardScreenEnvironment(
-            model: model, wallpaper: wallpaper, system: system,
-            coordinator: coordinator, router: router,
-            sceneDelegate: sceneDelegate,
-            homeButtonEdge: homeButtonEdge)
+        // a grown card's still standing frozen over nothing.
+        // The verdict is synchronous -- issued, with the
+        // appearance as the settled signal, or refused on the
+        // spot -- so off the main thread the open is refused
+        // outright below rather than hopped: a handoff cannot
+        // wait on an appearance nobody has promised yet.
         let openBuiltIn: @MainActor (String, Bool) -> Bool = { id, unanimated in
             let screen: HomePresentedScreen
             let item: HomeItem
@@ -182,32 +173,14 @@ struct HomeSpringboard: View {
             }
             LCNavLog("[LCNav] built-in card open id=%@ unanimated=%@",
                      id, unanimated ? "yes" : "no")
-            LC35CDebugLog.log("opener id=\(id) unanimated=\(unanimated) state=\(model.presentedScreen?.id ?? "nil") presenterOwns=\(HomeCardScreenPresenter.presentedScreenID ?? "none")")
+            LC35CDebugLog.log("opener id=\(id) unanimated=\(unanimated) state=\(model.presentedScreen?.id ?? "nil")")
             // The same kept screen the icon opens; this only
             // names the door in its log.
             HomeBuiltInScreenKeepAlive.noteEntry("card")
-            // Presented by UIKit from the top of the main
-            // window's chain (`HomeCardScreenPresenter`), not
-            // by setting the SwiftUI cover's item: that slot
-            // swallowed a raise whole while any other
-            // presentation stood -- no appearance, no dismissal,
-            // no callback -- and the only answer available was
-            // pre-reading every presentation this view owns and
-            // refusing on the guess. UIKit answers instead:
-            // whatever stands stays under the screen and is
-            // there again when it closes, a running transition
-            // is chained on its coordinator, and a presentation
-            // that does not land reports the open settled NO.
-            // Under a grown card the screen arrives unanimated
-            // (the card was the entrance); without the growth
-            // it arrives on UIKit's own animation, the icon
-            // zoom being the cover's to play and this door not
-            // being the icon's.
-            let accepted = HomeCardScreenPresenter.present(
-                screen: screen, item: item,
-                animated: !unanimated
-                    && !UIAccessibility.isReduceMotionEnabled,
-                environment: environment)
+            let accepted = model.presentFromCard(
+                screen, item: item,
+                unanimated: unanimated
+                    || UIAccessibility.isReduceMotionEnabled)
             LC35CDebugLog.log("opener verdict id=\(id) accepted=\(accepted)")
             return accepted
         }

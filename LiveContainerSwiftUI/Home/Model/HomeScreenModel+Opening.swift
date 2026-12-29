@@ -236,60 +236,6 @@ extension HomeScreenModel {
     /// icon and covers the screen, and so it does on iPad on iOS 17, so the
     /// status bar follows it from then on.
     func present(_ screen: HomePresentedScreen) {
-        // The card presenter first, for a built-in: the screen
-        // asked for may already stand as its hosting, or be
-        // on its way out as one. Standing healthy, this tap
-        // is answered by the screen on the glass -- no
-        // generation advance, which would make that hosting's
-        // own dismissal read as a previous presentation's and
-        // leave the state naming a screen nothing stands, and
-        // no state move beyond naming it where the state had
-        // already left it. Dismissing, the ask is a fresh
-        // presentation of the same screen: its generation
-        // advances now, so the dismissal landing cannot nil
-        // the state or report this ask closed (the presenter's
-        // `onDismissed` reads the generation its hosting was
-        // born under), the reopen is registered with the
-        // presenter to be consumed by that dismissal, and
-        // the state names the screen through it, so the
-        // cover -- standing aside while the presenter owns
-        // the id, re-reading the moment that ownership
-        // clears -- presents it as the old hosting leaves.
-        // Without this the tap flashed and opened nothing:
-        // the cover stood aside for the dying hosting, whose
-        // dismissal then cleared the fresh ask whole, and
-        // only a second tap, ownership by then gone, opened.
-        switch screen {
-        case .settings, .sources:
-            HomeCardScreenPresenter.noteOwnershipModel(self)
-            if HomeCardScreenPresenter.isStanding(id: screen.id) {
-                LCNavLog("[LCNav] built-in present ask id=%@ branch=standing", screen.id)
-                LCCardLog.log("icon present id=\(screen.id): card hosting already standing, nothing raised")
-                if presentedScreen?.id != screen.id {
-                    HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
-                    if HomeScreenPresentation.coversHomeScreen {
-                        isCoveredByScreen = true
-                    }
-                    presentedScreen = screen
-                }
-                return
-            }
-            if HomeCardScreenPresenter.isDismissing(id: screen.id) {
-                HomeCardScreenPresenter.notePresentAsk(id: screen.id, branch: "dismissing")
-                HomeBuiltInCardSession.advancePresentationGeneration(
-                    id: screen.id, reason: "icon present over dismissing card hosting")
-                HomeCardScreenPresenter.registerPendingReopen(id: screen.id)
-                LCCardLog.log("icon present id=\(screen.id): card hosting dismissing, reopen pending generation=\(HomeBuiltInCardSession.currentGeneration(id: screen.id))")
-                HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
-                if HomeScreenPresentation.coversHomeScreen {
-                    isCoveredByScreen = true
-                }
-                presentedScreen = screen
-                return
-            }
-        case .appSettings:
-            break
-        }
         // The icon door's ask, said before the state moves:
         // a built-in's presentation generation advances here,
         // at the ask, so a settle poll armed by its previous
@@ -297,12 +243,10 @@ extension HomeScreenModel {
         // session this cover creates is born under the new
         // generation. Appearance reports advance nothing
         // (`HomeBuiltInCardSession.screenDidAppear`); the
-        // card door's ask is the presenter's, which advances
-        // before `presentFromCard` below is ever reached, so
-        // that door does not advance again here.
+        // card door advances at its own ask
+        // (`presentFromCard`).
         switch screen {
         case .settings, .sources:
-            HomeCardScreenPresenter.notePresentAsk(id: screen.id, branch: "normal")
             HomeBuiltInCardSession.advancePresentationGeneration(
                 id: screen.id, reason: "icon present asked")
         case .appSettings:
@@ -317,29 +261,74 @@ extension HomeScreenModel {
         presentedScreen = screen
     }
 
-    /// A built-in raised from its switcher card, presented by
-    /// UIKit (`HomeCardScreenPresenter`) instead of the SwiftUI
-    /// cover: the state said here exactly as `present` says it
-    /// -- blur stood, covered, screen named, dock recents noted
-    /// -- so every close path that reads `presentedScreen`
-    /// (go home, the edge pause's close, add-app) answers the
-    /// same, while the presentation itself is UIKit's, with a
-    /// completion and a presenter chain that can be read,
-    /// where setting the cover's item into an occupied SwiftUI
-    /// presentation slot was swallowed whole with no callback
-    /// of any kind. The cover modifier stands aside for the
-    /// screen the presenter owns (`HomeScreenPresentation`).
-    /// No icon-open guards here: searching, editing or dragging
-    /// on the desktop under the cards is not a reason a card's
-    /// screen cannot stand over it.
-    func presentFromCard(_ screen: HomePresentedScreen, item: HomeItem) {
-        HomeCardScreenPresenter.notePresentAsk(id: screen.id, branch: "card")
+    /// A built-in raised from its switcher card: the same
+    /// SwiftUI cover the icon raises, the #46/#97 road whole
+    /// -- the card's growth is the entrance and the cover
+    /// arrives unanimated under it, or, with no picture to
+    /// grow, the system's zoom out of the real icon. The
+    /// kept screen inside is the one hierarchy either door
+    /// borrows, so where it was left is where it stands.
+    ///
+    /// Refused whole, synchronously, while another screen or
+    /// a guest cover stands: setting the cover's item into an
+    /// occupied presentation slot is swallowed with no
+    /// callback, and a card tap that did nothing -- cards
+    /// still standing, failure reported in this breath -- is
+    /// better than a silent second cover. That refusal is
+    /// the verdict the grown card's handoff fails on.
+    ///
+    /// Accepted, the appearance is the settled signal
+    /// (`waitForBuiltInOpen`). A raise the system still
+    /// swallows -- a sheet standing over the desktop is the
+    /// known case -- reports itself: past a bound with no
+    /// appearance, the state is rolled back and the waiter
+    /// told NO, so a grown still never stands frozen over a
+    /// screen that never came. The bound only ever reports
+    /// failure; it never re-asks.
+    @discardableResult
+    func presentFromCard(_ screen: HomePresentedScreen, item: HomeItem,
+                         unanimated: Bool) -> Bool {
+        guard presentedScreen == nil,
+              LCZoomCoverState.shared.cover == nil else {
+            LCNavLog("[LCNav] built-in card open refused id=%@: a cover stands state=%@ guestCover=%@",
+                     screen.id, presentedScreen?.id ?? "nil",
+                     LCZoomCoverState.shared.cover != nil ? "yes" : "no")
+            return false
+        }
+        HomeBuiltInCardSession.advancePresentationGeneration(
+            id: screen.id, reason: "card present asked")
+        let generation = HomeBuiltInCardSession.currentGeneration(id: screen.id)
         HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
         if HomeScreenPresentation.coversHomeScreen {
             isCoveredByScreen = true
         }
-        presentedScreen = screen
+        if unanimated {
+            // Under a card already grown to the full screen:
+            // the icon zoom would be a second entrance
+            // underneath the first, so the screen simply
+            // stands, and the switcher's still goes once it
+            // does.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { presentedScreen = screen }
+        } else {
+            presentedScreen = screen
+        }
         noteOpenedBehindScreen(item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self,
+                  HomeBuiltInCardSession.currentGeneration(id: screen.id) == generation,
+                  presentedScreen?.id == screen.id,
+                  !HomeAppSwitcher.builtInOnScreen.contains(screen.id)
+            else { return }
+            LCNavLog("[LCNav] built-in card open id=%@ never appeared: rolling the state back", screen.id)
+            LCCardLog.log("card open never appeared id=\(screen.id) generation=\(generation): state rolled back, waiter told NO")
+            presentedScreen = nil
+            presentedScreenDidClose()
+            HomeAppSwitcher.noteBuiltInOffScreen(
+                id: screen.id, source: "card open never appeared")
+        }
+        return true
     }
 
     /// Hands the status bar back to the Home Screen once the screen over it
