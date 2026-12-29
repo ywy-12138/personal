@@ -57,11 +57,11 @@
 //  scene cannot be scaled into a card without resizing the app itself, and
 //  iOS's own switcher shows snapshots for the same reason. On stage the
 //  picture is captured fresh; out of sight it is the window's
-//  switcher clone, taken and owned by the card
-//  (DecoratedAppSceneViewController lc_takeSwitcherPicture,
-//  consumed, never given back -- the next capture clones
-//  afresh), or the app's icon when the window was never
-//  pictured.
+//  switcher clone, copied for the card
+//  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
+//  the copy is the card's own, the clone stays with the
+//  window for the next raise), or the app's icon when the
+//  window was never pictured.
 //
 //  The entrance, said plainly: from inside an app the front card
 //  shrinks from the geometry the cover reported at the pause

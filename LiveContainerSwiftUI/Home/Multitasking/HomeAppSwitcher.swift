@@ -44,11 +44,11 @@
 //  scene cannot be scaled into a card without resizing the app itself, and
 //  iOS's own switcher shows snapshots for the same reason. On stage the
 //  picture is captured fresh; out of sight it is the window's
-//  switcher clone, taken and owned by the card
-//  (DecoratedAppSceneViewController lc_takeSwitcherPicture,
-//  consumed, never given back -- the next capture clones
-//  afresh). Where memory has shed or an earlier raise has
-//  consumed that clone, the still persisted on disk at
+//  switcher clone, copied for the card
+//  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
+//  the copy is the card's own, the clone stays with the
+//  window for the next raise). Where memory has shed that
+//  clone, the still persisted on disk at
 //  capture (`LCSwitcherStillStore`) is loaded behind the
 //  standing icon and cross-faded in when it lands; the
 //  icon alone stands only where no still exists anywhere.
@@ -686,7 +686,7 @@ enum HomeAppSwitcher {
     /// a silent kill from a musical one.
     ///
     /// Nothing is taken while the cards stand: every card
-    /// has already consumed its window's picture, so a
+    /// already holds a copy of its window's picture, so a
     /// guest killed under its own card would leave a
     /// tombstone with no still and a standing card tapping
     /// into a corpse. The ask is remembered and re-asked at
@@ -726,6 +726,15 @@ enum HomeAppSwitcher {
         }
         var backgroundCount = background.count
         guard backgroundCount > limit else { return }
+        // The measurement sample at the enforcement that is
+        // about to take someone: every counted guest's CPU and
+        // footprint on the record, so an eviction can be read
+        // against what the survivors were holding. Only where
+        // the cap actually bites -- an enforcement that finds
+        // room logs nothing and samples nobody.
+        for guest in background {
+            guest.decorated.lc_logGuestResourceSample("cap-check")
+        }
         let recentlyUsed = Date().addingTimeInterval(-10)
         let candidates = background
             .filter { guest in

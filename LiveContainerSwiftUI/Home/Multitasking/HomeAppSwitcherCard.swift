@@ -44,11 +44,11 @@
 //  scene cannot be scaled into a card without resizing the app itself, and
 //  iOS's own switcher shows snapshots for the same reason. On stage the
 //  picture is captured fresh; out of sight it is the window's
-//  switcher clone, taken and owned by the card
-//  (DecoratedAppSceneViewController lc_takeSwitcherPicture,
-//  consumed, never given back -- the next capture clones
-//  afresh). Where memory has shed or an earlier raise has
-//  consumed that clone, the still persisted on disk at
+//  switcher clone, copied for the card
+//  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
+//  the copy is the card's own, the clone stays with the
+//  window for the next raise). Where memory has shed that
+//  clone, the still persisted on disk at
 //  capture (`LCSwitcherStillStore`) is loaded behind the
 //  standing icon and cross-faded in when it lands; the
 //  icon alone stands only where no still exists anywhere.
@@ -435,9 +435,9 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // its cover and its cached picture stands in that cover's
         // hierarchy, so asking the window would get nothing (or a
         // genie picture of some earlier screen). Every other
-        // guest's is taken from its window -- consumed, this
-        // card's own from here, the next capture cloning afresh
-        // for whoever asks next. A built-in's is the image it
+        // guest's is copied from its window -- this card's own
+        // copy from here, the standing clone left for whoever
+        // asks next. A built-in's is the image it
         // was noted with, at that image's own size, so the
         // layout below stands it whole inside the card by
         // transform like any guest's; no picture noted leaves
@@ -450,8 +450,8 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             // The record's still, lent to this card: teardown
             // unparents it and the record keeps its hold, so
             // the next raise stands the same picture again --
-            // unlike a running guest's, which is consumed and
-            // cloned afresh by its window's next capture.
+            // as a running guest's card holds a copy of the
+            // standing clone its window keeps.
             if picture == nil { picture = guest.picture }
         case .builtIn(let builtIn):
             if picture == nil, let image = builtIn.picture,
@@ -494,9 +494,9 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         pictureView.addSubview(edgeView)
 
         // Last tier before the icon: no picture in memory --
-        // shed by a memory warning, consumed by an earlier
-        // raise, or a tombstone born picture-less -- asks
-        // the disk for the still persisted at capture. The
+        // shed by a memory warning, or a tombstone born
+        // picture-less -- asks the disk for the still
+        // persisted at capture. The
         // order stands whole: handed in, fresh, memory,
         // disk, icon; disk never pre-empts memory, and a
         // built-in has no container and no file to ask for.

@@ -6,9 +6,17 @@
 #import "Localization.h"
 #include <notify.h>
 #import <mach-o/dyld.h>
+#import <mach/mach.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <math.h>
+#include <errno.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/time.h>
+#include <unistd.h>
 
 UIInterfaceOrientation LCOrientationLock = UIInterfaceOrientationUnknown;
 NSMutableArray<NSString*>* LCSupportedUrlSchemes = nil;
@@ -640,6 +648,20 @@ static BOOL LCGuestBackgroundHeld = NO;
 /// same lock, from one masked decode of the host's state, so
 /// tier, held and inactive can never be read out of sync.
 static BOOL LCGuestBackgroundForced = NO;
+/// The stand-down ladder's rungs as last applied: downgraded
+/// (priority lowered, memory warning taken) and suspended
+/// (threads frozen, watcher aside). Both imply Held, both are
+/// set from the same masked decode under the same lock, and
+/// the clear takes both back in the one word.
+static BOOL LCGuestBackgroundDowngraded = NO;
+static BOOL LCGuestBackgroundSuspended = NO;
+/// The process priority standing before the downgrade lowered
+/// it, and whether that lowering is ours to undo. Read and
+/// written under the pause lock on the apply side; the watcher
+/// thread restores from its own copies below, in pure C, while
+/// every other thread stands frozen.
+static int LCGuestSavedPriority = 0;
+static BOOL LCGuestPriorityLowered = NO;
 /// The clear landed before this app became fully active (or the
 /// post-handler play is queued): the resume is still owed.
 static BOOL LCGuestResumePending = NO;
@@ -910,7 +932,19 @@ static void LCGuestPublishGuestAudioPlaying(void) {
                 }
             }
         }
-        state = LCGuestPlayersTurning().allObjects.count > 0 ? 1 : 0;
+        // State 2: nothing turning, but an audio-tier hold
+        // stands over a wanted or hold-paused player -- the
+        // paused video the Control Center can restart, which
+        // only a live guest can answer. The suspend rung reads
+        // it as an exemption; the cap reads 1 alone, sound
+        // actually made. A forced hold publishes no 2: its
+        // session is deactivated and no remote play is owed.
+        BOOL remoteResumable = LCGuestBackgroundHeld
+            && !LCGuestBackgroundForced
+            && (LCGuestPlayersWanted().count > 0
+                || LCGuestPlayersPausedByHold().count > 0);
+        state = LCGuestPlayersTurning().allObjects.count > 0 ? 1
+            : remoteResumable ? 2 : 0;
         if (!LCGuestAudioPlayingRegistered) {
             int token = 0;
             if (notify_register_check(LCGuestAudioPlayingName(), &token)
@@ -2319,6 +2353,279 @@ static BOOL LCGuestDeliverSyntheticBecomeActive(void) {
     return YES;
 }
 
+/// One resource sample of this process, at a transition the
+/// caller names, in the same fields the host logs from its
+/// side: the difference between the held and foreground lines
+/// is what the background spell burned. From inside, the
+/// numbers need no one's permission -- getrusage for CPU,
+/// task_info for the footprint -- so they stand even where
+/// the host's proc_pid_rusage is refused by the sandbox.
+/// Event-driven only; nothing here polls.
+static void LCGuestLogResourceSample(const char *event) {
+    struct rusage usage;
+    double userSec = -1, sysSec = -1;
+    if (getrusage(RUSAGE_SELF, &usage) == 0) {
+        userSec = usage.ru_utime.tv_sec
+            + usage.ru_utime.tv_usec / 1e6;
+        sysSec = usage.ru_stime.tv_sec
+            + usage.ru_stime.tv_usec / 1e6;
+    }
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    double footprintMB = -1;
+    if (task_info(mach_task_self(), TASK_VM_INFO,
+                  (task_info_t)&info, &count) == KERN_SUCCESS) {
+        footprintMB = (double)info.phys_footprint
+            / (1024.0 * 1024.0);
+    }
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] guest resource sample event=%s pid=%d cpuUserSec=%.3f cpuSysSec=%.3f footprintMB=%.1f source=guest",
+        event, (int)getpid(), userSec, sysSec, footprintMB]);
+}
+
+/// The downgrade rung, taken once per spell: process priority
+/// down, and a synthetic memory warning so caches the app
+/// would shed under real pressure go now instead of standing
+/// against the host's cap. The private _performMemoryWarning
+/// is the whole warning -- delegate, view controllers and
+/// notification, as the system delivers it; where it does not
+/// answer, the notification alone is posted, which reaches
+/// observers but not applicationDidReceiveMemoryWarning: or
+/// the view-controller door, and the log says which stood.
+/// Priority is the blunt half: setpriority moves the whole
+/// process, every thread the app runs, which is the point --
+/// a background guest's timers and network keep working, they
+/// just stop competing with the window on the glass.
+static void LCGuestApplyDowngrade(void) {
+    errno = 0;
+    int standing = getpriority(PRIO_PROCESS, 0);
+    if (standing == -1 && errno != 0) standing = 0;
+    @synchronized (LCGuestPauseLock()) {
+        if (!LCGuestPriorityLowered) {
+            LCGuestSavedPriority = standing;
+            LCGuestPriorityLowered = YES;
+        }
+    }
+    int lowered = setpriority(PRIO_PROCESS, 0, 10);
+    UIApplication *app = UIApplication.sharedApplication;
+    SEL warning = NSSelectorFromString(@"_performMemoryWarning");
+    BOOL wholeWarning = [app respondsToSelector:warning];
+    if (wholeWarning) {
+        ((void (*)(id, SEL))objc_msgSend)(app, warning);
+    } else {
+        [NSNotificationCenter.defaultCenter
+            postNotificationName:
+                UIApplicationDidReceiveMemoryWarningNotification
+                          object:app];
+    }
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] guest downgrade applied priority %d->10 result=%d errno=%d memoryWarning=%@",
+        standing, lowered, lowered == 0 ? 0 : errno,
+        wholeWarning ? @"whole" : @"notification-only"]);
+}
+
+/// The downgrade taken back, on the clear: priority restored
+/// to what stood before it. The memory warning is not
+/// un-taken -- caches shed stay shed, as after a real one.
+static void LCGuestRestorePriority(void) {
+    int saved;
+    BOOL lowered;
+    @synchronized (LCGuestPauseLock()) {
+        saved = LCGuestSavedPriority;
+        lowered = LCGuestPriorityLowered;
+        LCGuestPriorityLowered = NO;
+    }
+    if (!lowered) return;
+    int restored = setpriority(PRIO_PROCESS, 0, saved);
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] guest downgrade restored priority->%d result=%d errno=%d",
+        saved, restored, restored == 0 ? 0 : errno]);
+}
+
+// MARK: - Guest self-suspend (the ladder's last rung)
+//
+// The host cannot freeze this process -- no one here holds
+// RunningBoard's privilege over another process -- so the
+// guest freezes itself: every thread suspended but one
+// watcher, which blocks on the host's clear signal and
+// resumes the rest. The watcher is pure C and preallocated:
+// while the other threads stand frozen, one of them may hold
+// the malloc or ObjC runtime lock, so the watcher calls no
+// ObjC, allocates nothing and logs nothing; it reads the
+// notify fd, checks the standing state, resumes the threads
+// it was handed and restores the priority from plain globals.
+// The log line for the resume is the apply's, delivered on
+// the main queue the moment the main thread runs again.
+//
+// Honest limits: a thread born after the enumeration is not
+// frozen -- with the main thread and every worker suspended
+// there is ordinarily nobody left to birth one, the watcher
+// aside, and it creates none. Timers, sockets and clocks
+// stand still and answer late on resume, exactly as under
+// iOS's own suspension; a guest holding a file lock frozen
+// is the 0xdead10cc shape if the host itself backgrounds,
+// which the switch and the device checklist exist to catch.
+// The suspend word only ever arrives about seventy seconds
+// into a background spell, so the resign and background
+// callbacks have long since run; nothing here races them.
+
+static volatile int LCGuestSuspendWatcherStarted = 0;
+static volatile int LCGuestSuspendWatcherReady = 0;
+static pthread_t LCGuestSuspendWatcherThread;
+static char LCGuestSuspendStateName[256];
+// Preallocated, never malloc'd or free'd by the watcher: a
+// frozen thread may hold the malloc lock, and a watcher
+// blocked in free() after resuming everyone would still be
+// a watcher lost to the next spell.
+static thread_act_t LCGuestSuspendedThreadStorage[1024];
+static thread_act_t *LCGuestSuspendedThreads = NULL;
+static mach_msg_type_number_t LCGuestSuspendedThreadCount = 0;
+static volatile int LCGuestThreadsSuspended = 0;
+static volatile int LCGuestWatcherSavedPriority = 0;
+static volatile int LCGuestWatcherPriorityLowered = 0;
+
+static void *LCGuestSuspendWatcherMain(void *unused) {
+    (void)unused;
+    int token = 0;
+    int fd = -1;
+    if (notify_register_file_descriptor(LCGuestSuspendStateName,
+                                        &fd, 0, &token)
+            != NOTIFY_STATUS_OK || fd < 0) {
+        return NULL;
+    }
+    // Ready only once the fd stands: the suspend side waits
+    // for this before freezing anything, so a clear posted
+    // in the registration gap cannot be missed whole and
+    // leave the process frozen past its reopen.
+    LCGuestSuspendWatcherReady = 1;
+    for (;;) {
+        int32_t delivered = 0;
+        ssize_t readCount = read(fd, &delivered, sizeof(delivered));
+        if (readCount <= 0) {
+            if (readCount < 0 && errno == EINTR) continue;
+            return NULL;
+        }
+        if (!LCGuestThreadsSuspended) continue;
+        uint64_t state = 0;
+        if (notify_get_state(token, &state) != NOTIFY_STATUS_OK) {
+            continue;
+        }
+        if ((state & LC_GUEST_BACKGROUND_STATE_BASE_MASK)
+                != LC_GUEST_BACKGROUND_STATE_FOREGROUND) {
+            continue;
+        }
+        thread_act_t *threads = LCGuestSuspendedThreads;
+        mach_msg_type_number_t count = LCGuestSuspendedThreadCount;
+        LCGuestSuspendedThreads = NULL;
+        LCGuestSuspendedThreadCount = 0;
+        LCGuestThreadsSuspended = 0;
+        for (mach_msg_type_number_t i = 0; i < count; i++) {
+            thread_resume(threads[i]);
+            mach_port_deallocate(mach_task_self(), threads[i]);
+        }
+        if (LCGuestWatcherPriorityLowered) {
+            setpriority(PRIO_PROCESS, 0,
+                        LCGuestWatcherSavedPriority);
+            LCGuestWatcherPriorityLowered = 0;
+        }
+    }
+    return NULL;
+}
+
+/// Freeze every thread but the watcher, the calling (main)
+/// thread last: this call returns only when the host's clear
+/// has resumed the process, so the apply that asked for it
+/// must treat everything after as a new spell. Idempotent by
+/// the flag -- a second suspend word cannot even be delivered
+/// while frozen, and the standing state it would read on
+/// delivery is the clear that woke it. NO where the watcher
+/// could not be stood up or the enumeration failed, with the
+/// guest left running downgraded rather than half-frozen.
+static BOOL LCGuestSuspendSelf(void) {
+    if (LCGuestThreadsSuspended) return YES;
+    if (!LCGuestSuspendWatcherStarted) {
+        const char *name = LCGuestBackgroundStateName();
+        strncpy(LCGuestSuspendStateName, name,
+                sizeof(LCGuestSuspendStateName) - 1);
+        LCGuestSuspendStateName[sizeof(LCGuestSuspendStateName) - 1]
+            = '\0';
+        if (pthread_create(&LCGuestSuspendWatcherThread, NULL,
+                           LCGuestSuspendWatcherMain, NULL) != 0) {
+            LCGuestNavLog(@"[LCNav] guest suspend refused reason=watcher-create-failed");
+            return NO;
+        }
+        pthread_detach(LCGuestSuspendWatcherThread);
+        LCGuestSuspendWatcherStarted = 1;
+        for (int attempt = 0;
+             attempt < 200 && !LCGuestSuspendWatcherReady;
+             attempt++) {
+            usleep(1000);
+        }
+        if (!LCGuestSuspendWatcherReady) {
+            LCGuestNavLog(@"[LCNav] guest suspend refused reason=watcher-not-ready");
+            return NO;
+        }
+    }
+    thread_act_array_t threads = NULL;
+    mach_msg_type_number_t count = 0;
+    kern_return_t result = task_threads(mach_task_self(),
+                                        &threads, &count);
+    if (result != KERN_SUCCESS || !threads || count == 0) {
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest suspend refused reason=task-threads kr=%d",
+            result]);
+        return NO;
+    }
+    thread_act_t watcher =
+        pthread_mach_thread_np(LCGuestSuspendWatcherThread);
+    thread_act_t selfThread = mach_thread_self();
+    if (count > 1024) {
+        for (mach_msg_type_number_t i = 0; i < count; i++) {
+            mach_port_deallocate(mach_task_self(), threads[i]);
+        }
+        vm_deallocate(mach_task_self(), (vm_address_t)threads,
+                      count * sizeof(thread_act_t));
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest suspend refused reason=too-many-threads count=%u",
+            (unsigned)count]);
+        return NO;
+    }
+    thread_act_t *frozen = LCGuestSuspendedThreadStorage;
+    mach_msg_type_number_t frozenCount = 0;
+    for (mach_msg_type_number_t i = 0; i < count; i++) {
+        if (threads[i] == watcher) {
+            mach_port_deallocate(mach_task_self(), threads[i]);
+            continue;
+        }
+        frozen[frozenCount++] = threads[i];
+    }
+    vm_deallocate(mach_task_self(), (vm_address_t)threads,
+                  count * sizeof(thread_act_t));
+    @synchronized (LCGuestPauseLock()) {
+        LCGuestWatcherSavedPriority = LCGuestSavedPriority;
+        LCGuestWatcherPriorityLowered = LCGuestPriorityLowered;
+    }
+    LCGuestSuspendedThreads = frozen;
+    LCGuestSuspendedThreadCount = frozenCount;
+    // Logged before anyone freezes: the log's own lock is
+    // exactly the kind a frozen thread could be holding.
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] guest suspend freezing threads=%u",
+        (unsigned)frozenCount]);
+    LCGuestThreadsSuspended = 1;
+    for (mach_msg_type_number_t i = 0; i < frozenCount; i++) {
+        if (frozen[i] == selfThread) continue;
+        thread_suspend(frozen[i]);
+    }
+    // The calling thread last: from here the process stands
+    // until the watcher's clear. A suspend of self that
+    // somehow fails leaves the others frozen with the watcher
+    // still answering the clear, so the spell still ends.
+    thread_suspend(selfThread);
+    LCGuestNavLog(@"[LCNav] guest suspend resumed");
+    return YES;
+}
+
 /// The host's word, read off the state so a post this process
 /// was not yet listening for is still obeyed. The base state
 /// and the audio bit are decoded apart, always: foreground
@@ -2339,7 +2646,16 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
         || base == LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE;
     BOOL inactive = base == LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE;
     BOOL forced = held && !audioAllowed;
+    // The stand-down bits stand only beside plain held: a
+    // downgrade or suspend word arriving on any other base is
+    // no rung at all, and the clear below takes both back.
+    BOOL downgraded = base == LC_GUEST_BACKGROUND_STATE_HELD
+        && lc_guest_background_downgraded(state);
+    BOOL suspended = base == LC_GUEST_BACKGROUND_STATE_HELD
+        && lc_guest_background_suspended(state);
     BOOL changed;
+    BOOL downgradeChanged = NO;
+    BOOL suspendChanged = NO;
     BOOL reactivateStaleSession = NO;
     @synchronized (LCGuestPauseLock()) {
         changed = LCGuestBackgroundHeld != held;
@@ -2351,8 +2667,12 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
         // only; the players stay paused until the user or the
         // app plays, or the clear's owed resume repays them.
         reactivateStaleSession = held && !forced && LCGuestAudioDeactivated;
+        downgradeChanged = LCGuestBackgroundDowngraded != downgraded;
+        suspendChanged = LCGuestBackgroundSuspended != suspended;
         LCGuestBackgroundHeld = held;
         LCGuestBackgroundForced = forced;
+        LCGuestBackgroundDowngraded = downgraded;
+        LCGuestBackgroundSuspended = suspended;
         if (held) LCGuestResumePending = NO;
     }
     if (held) {
@@ -2417,6 +2737,32 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
             LCGuestSyntheticResignStanding = NO;
             LCGuestNavLog(@"[LCNav] guest synthetic resign retired, real background follows");
         }
+        // The audio word republished under the hold as it now
+        // stands: state 2, the remote-resumable paused player,
+        // exists only while held in the audio tier, and the
+        // suspend rung reads it standing.
+        LCGuestPublishGuestAudioPlaying();
+        if (changed && !inactive) {
+            LCGuestLogResourceSample("held");
+        }
+        if (downgradeChanged && downgraded) {
+            LCGuestLogResourceSample("downgrade");
+            LCGuestApplyDowngrade();
+        } else if (downgradeChanged && !downgraded) {
+            // The ladder cancelled under a finger
+            // (held-inactive) rather than by the clear: the
+            // priority comes back with the word either way.
+            LCGuestRestorePriority();
+        }
+        if (suspendChanged && suspended) {
+            // Last, and returning only on the clear: by the
+            // time this answers, the spell is over and the
+            // clear's own apply is queued behind this one, so
+            // nothing below may run on the stale word.
+            LCGuestLogResourceSample("suspend");
+            LCGuestSuspendSelf();
+            return;
+        }
     } else if (changed) {
         if (LCGuestSyntheticResignStanding) {
             LCGuestSyntheticResignStanding = NO;
@@ -2440,8 +2786,21 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
                 LCGuestDeliverSyntheticBecomeActive();
             }
         }
+        // The ladder taken back with the hold: priority
+        // restored (the watcher may already have, restoring
+        // again answers nothing), the audio word settled, and
+        // the spell's closing sample on the record.
+        if (downgradeChanged || suspendChanged) {
+            LCGuestRestorePriority();
+        }
+        LCGuestPublishGuestAudioPlaying();
+        LCGuestLogResourceSample("foreground");
         LCGuestResumeFromBackgroundHold();
     } else {
+        if (downgradeChanged || suspendChanged) {
+            LCGuestRestorePriority();
+            LCGuestPublishGuestAudioPlaying();
+        }
         // An unchanged clear still answers a pending resume:
         // the host de-duplicates its signal, so a clear that
         // was posted before the guest could act on it is never

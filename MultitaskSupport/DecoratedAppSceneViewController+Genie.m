@@ -78,6 +78,16 @@
     // the close itself, not whenever the process is heard from.
     [[MultitaskDockManager shared] refreshWindowVisibility];
     if ([_appSceneVC isAppRunning]) {
+        // A stand-down-suspended guest's threads are frozen:
+        // SIGTERM would stand pending behind them until the
+        // SIGKILL three seconds later, a corpse in the dock
+        // meanwhile. Wake it with the clear first -- the same
+        // word a reopen sends -- so terminate's SIGTERM is
+        // answered at once; the SIGKILL behind it still stands
+        // for a guest that does not go.
+        if ([self lc_guestBackgroundSuspended]) {
+            [self lc_signalGuestBackgroundHeld:NO];
+        }
         [_appSceneVC terminate];
     } else {
         [self appSceneVCAppDidExit:self.appSceneVC];

@@ -647,6 +647,12 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_clearSceneHoldForReopen;
 - (void)lc_pauseGuestForZoomInteraction;
 - (void)lc_resumeGuestAfterZoomInteraction;
+/// Whether the stand-down ladder has suspended this guest's
+/// threads (the suspend bit standing on its background
+/// signal), for the close path: a frozen guest cannot answer
+/// SIGTERM until it is woken.
+- (BOOL)lc_guestBackgroundSuspended;
+- (void)lc_signalGuestBackgroundHeld:(BOOL)held;
 - (void)lc_parkSceneVC;
 - (void)lc_unparkSceneVC;
 - (void)showSplitPickerForOtherHalf;

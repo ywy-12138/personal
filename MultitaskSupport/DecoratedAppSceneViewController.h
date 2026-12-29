@@ -27,11 +27,18 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, readonly) BOOL lc_isDead;
 /// A still picture of this window for the app switcher's card, or nil
 /// when there is none to show (the card draws the app's icon instead).
-/// Taken, never lent: the caller owns the picture and never gives it
-/// back. On stage it is a fresh capture of the guest scene; out of
-/// sight the standing clone (or cached zoom/genie picture) is consumed
-/// here and cloned afresh by the next capture.
+/// The caller owns what comes back and never gives it back, but it is
+/// a copy: the standing clone (or cached zoom/genie picture) stays
+/// with the window, so a later card raise pictures the guest again
+/// instead of falling to the disk tier or the icon. On stage it is a
+/// fresh capture of the guest scene.
 - (nullable UIView *)lc_takeSwitcherPicture;
+/// One resource sample of this window's guest, logged at a state
+/// transition the caller names (the background cap's enforcement):
+/// CPU time and footprint read from the host by pid where the
+/// sandbox allows it, the failure logged with its errno where it
+/// does not. Event-driven only -- nothing polls.
+- (void)lc_logGuestResourceSample:(NSString *)event;
 /// Drops the still pictures this window keeps cached for the
 /// switcher and the zoom (the switcher clone, the cached zoom
 /// picture, the genie picture), for a memory warning: the next

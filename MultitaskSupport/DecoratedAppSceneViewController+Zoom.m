@@ -1,5 +1,7 @@
 #import "DecoratedAppSceneViewController+Internal.h"
 #import <ImageIO/ImageIO.h>
+#import <errno.h>
+#import <mach/mach.h>
 #import <sys/stat.h>
 
 /// The one timed backstop a zoom presentation keeps: seconds
@@ -722,6 +724,55 @@ static UIImage *LCSwitcherStillFlattenedImage(UIImage *image) {
 
 @end
 
+/// The downgrade standing on this window, and the generation
+/// of the grace timer that may set it: shared keys, because
+/// the signal below reads the flag on every post while the
+/// schedule/cancel doors write it from elsewhere in the file.
+static const void *LCGuestDowngradedKey = &LCGuestDowngradedKey;
+static const void *LCGuestSuspendedKey = &LCGuestSuspendedKey;
+static const void *LCGuestDowngradeGenerationKey =
+    &LCGuestDowngradeGenerationKey;
+
+/// proc_pid_rusage's v4 record, declared here because the iOS
+/// SDK headers this target builds against do not hand it over
+/// (the same reason the repo carries its own libproc.h for
+/// proc_pidinfo). Only the fields read below are named past
+/// the prefix the kernel fills whole; the record is sized as
+/// the kernel's, so a shorter declaration cannot truncate the
+/// write. Times stand in mach absolute units, converted at
+/// the log line.
+typedef struct {
+    uint8_t ri_uuid[16];
+    uint64_t ri_user_time;
+    uint64_t ri_system_time;
+    uint64_t ri_pkg_idle_wkups;
+    uint64_t ri_interrupt_wkups;
+    uint64_t ri_pageins;
+    uint64_t ri_wired_size;
+    uint64_t ri_resident_size;
+    uint64_t ri_phys_footprint;
+    uint64_t ri_proc_start_abstime;
+    uint64_t ri_proc_exit_abstime;
+    uint64_t ri_child_user_time;
+    uint64_t ri_child_system_time;
+    uint64_t ri_child_pkg_idle_wkups;
+    uint64_t ri_child_interrupt_wkups;
+    uint64_t ri_child_pageins;
+    uint64_t ri_child_elapsed_abstime;
+    uint64_t ri_diskio_bytesread;
+    uint64_t ri_diskio_byteswritten;
+    uint64_t ri_cpu_time_qos_default;
+    uint64_t ri_cpu_time_qos_maintenance;
+    uint64_t ri_cpu_time_qos_background;
+    uint64_t ri_cpu_time_qos_utility;
+    uint64_t ri_cpu_time_qos_legacy;
+    uint64_t ri_cpu_time_qos_user_initiated;
+    uint64_t ri_cpu_time_qos_user_interactive;
+    uint64_t ri_billed_system_time;
+    uint64_t ri_serviced_system_time;
+} LCRusageInfoV4;
+extern int proc_pid_rusage(int pid, int flavor, void *buffer);
+
 @implementation DecoratedAppSceneViewController (Zoom)
 
 #pragma mark - System zoom open / close (full screen)
@@ -1126,25 +1177,66 @@ static UIView *lc_downscaledSwitcherPicture(UIView *clone) {
 /// layer's contents, wrapped at the scale the pixels stand at
 /// over the bounds. Wrapping only -- no encode, no redraw -- so
 /// the capture breath pays a retain, and the store's queue pays
-/// the rest. Nil where neither shape answers; the still then
-/// simply is not kept, and the card keeps its icon.
+/// the rest. Where neither shape answers (a snapshot whose
+/// contents are not a plain CGImage), the picture is rendered
+/// into an image instead: that redraw is the expensive path and
+/// is paid only where wrapping failed, but a capture that
+/// really pictured the scene must always reach the disk tier --
+/// the old answer, no image and no file, left the second card
+/// raise with the icon alone. The render reads the bounds
+/// whole, transform aside, at the clone's own @2x cap; the
+/// standing picture's alpha/hidden are lent back exactly as
+/// found, in the same turn, so nothing on the glass moves.
+/// Nil only where even the render comes back empty.
 static UIImage *lc_imageFromSwitcherPicture(UIView *picture) {
     if ([picture isKindOfClass:UIImageView.class]) {
         UIImage *image = ((UIImageView *)picture).image;
         if (image) return image;
     }
     id contents = picture.layer.contents;
-    if (!contents || CFGetTypeID((__bridge CFTypeRef)contents) != CGImageGetTypeID()) {
+    if (contents && CFGetTypeID((__bridge CFTypeRef)contents) == CGImageGetTypeID()) {
+        CGImageRef image = (__bridge CGImageRef)contents;
+        CGFloat boundsWidth = picture.bounds.size.width;
+        CGFloat scale = boundsWidth > 0
+            ? (CGFloat)CGImageGetWidth(image) / boundsWidth : 1;
+        if (!(scale > 0) || !isfinite(scale)) scale = 1;
+        return [UIImage imageWithCGImage:image
+                                   scale:scale
+                             orientation:UIImageOrientationUp];
+    }
+    CGRect bounds = picture.bounds;
+    if (bounds.size.width < 8 || bounds.size.height < 8) return nil;
+    UIGraphicsImageRendererFormat *format =
+        [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = MIN(2.0, UIScreen.mainScreen.scale);
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:bounds.size
+                                               format:format];
+    CGFloat standingAlpha = picture.alpha;
+    BOOL standingHidden = picture.hidden;
+    picture.alpha = 1;
+    picture.hidden = NO;
+    UIImage *rendered = [renderer imageWithActions:
+        ^(UIGraphicsImageRendererContext *context) {
+        CGRect rect = CGRectMake(0, 0, bounds.size.width,
+                                 bounds.size.height);
+        if (![picture drawViewHierarchyInRect:rect
+                           afterScreenUpdates:NO]) {
+            [picture.layer renderInContext:context.CGContext];
+        }
+    }];
+    picture.alpha = standingAlpha;
+    picture.hidden = standingHidden;
+    if (!rendered || rendered.size.width < 1
+            || rendered.size.height < 1) {
+        LCNavLogF(@"[LCNav] switcher still render fallback failed bounds=%.0fx%.0f",
+                  bounds.size.width, bounds.size.height);
         return nil;
     }
-    CGImageRef image = (__bridge CGImageRef)contents;
-    CGFloat boundsWidth = picture.bounds.size.width;
-    CGFloat scale = boundsWidth > 0
-        ? (CGFloat)CGImageGetWidth(image) / boundsWidth : 1;
-    if (!(scale > 0) || !isfinite(scale)) scale = 1;
-    return [UIImage imageWithCGImage:image
-                               scale:scale
-                         orientation:UIImageOrientationUp];
+    LCNavLogF(@"[LCNav] switcher still render fallback used bounds=%.0fx%.0f",
+              bounds.size.width, bounds.size.height);
+    return rendered;
 }
 
 static BOOL lc_pictureIsUsable(UIView *picture) {
@@ -1660,44 +1752,104 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     // A fresh still stands; the launch picture's cache goes
     // with it (a cover showing it holds its own copy).
     lc_dropLaunchScreenPicture(self);
-    // The switcher's clone, of the scene itself at this same
-    // instant (a snapshot of a snapshot view can come back empty),
-    // never put in any hierarchy. Only a usable one replaces the
-    // last, so a failed clone cannot blank a card that had one.
-    UIView *clone = [scene snapshotViewAfterScreenUpdates:NO];
-    if (clone.bounds.size.width >= 8 && clone.bounds.size.height >= 8) {
-        clone.autoresizingMask = UIViewAutoresizingNone;
-        // Retained at card resolution, not the glass's (see
-        // lc_downscaledSwitcherPicture); the zoom picture above
-        // stays full resolution for the entrance.
-        UIView *picture = lc_downscaledSwitcherPicture(clone);
-        self.lc_switcherPictureView = picture;
-        // The same clone, kept on disk under the memory tier
-        // (LCSwitcherStillStore): only here, where a new clone
-        // really was stored -- a capture that stood on the last
-        // picture above writes nothing, so the file is always
-        // the last scene actually pictured, never a re-encode
-        // of a standing still. Handed over as an image and
-        // encoded on the store's queue; this breath, which is
-        // a finger letting go, pays the wrapping alone.
-        UIImage *still = lc_imageFromSwitcherPicture(picture);
-        if (still) {
-            NSString *containerFolder = nil;
-            NSString *expectedAppIdentifier = nil;
-            LCSwitcherStillContainerState containerState =
-                [self lc_switcherStillContainerState:&containerFolder
-                               expectedAppIdentifier:&expectedAppIdentifier];
-            [LCSwitcherStillStore lc_persistStillImage:still
-                                         forDataUUID:self.dataUUID
-                                 containerFolderPath:containerFolder
-                                      containerState:containerState
-                               expectedAppIdentifier:expectedAppIdentifier];
-        } else {
-            LCNavLogF(@"[LCNav] switcher still persist skipped uuid=%@ reason=no-image",
-                      self.dataUUID);
-        }
-    }
+    [self lc_storeSwitcherCloneFromScene:scene];
     return snapshot;
+}
+
+/// The switcher's clone, of the scene itself at this instant
+/// (a snapshot of a snapshot view can come back empty), never
+/// put in any hierarchy. Only a usable one replaces the last,
+/// so a failed clone cannot blank a card that had one. The
+/// same clone is kept on disk under the memory tier
+/// (LCSwitcherStillStore): only here, where a new clone really
+/// was stored -- a capture that stood on the last picture
+/// writes nothing, so the file is always the last scene
+/// actually pictured, never a re-encode of a standing still.
+/// Handed over as an image and encoded on the store's queue;
+/// this breath pays the wrapping (or, where wrapping cannot
+/// answer, the render fallback) alone. NO where no usable
+/// clone could be taken and the standing picture was left.
+- (BOOL)lc_storeSwitcherCloneFromScene:(UIView *)scene {
+    UIView *clone = [scene snapshotViewAfterScreenUpdates:NO];
+    if (clone.bounds.size.width < 8 || clone.bounds.size.height < 8) {
+        LCNavLogF(@"[LCNav] switcher clone refused uuid=%@ reason=unusable-snapshot",
+                  self.dataUUID);
+        return NO;
+    }
+    clone.autoresizingMask = UIViewAutoresizingNone;
+    // Retained at card resolution, not the glass's (see
+    // lc_downscaledSwitcherPicture); the zoom picture stays
+    // full resolution for the entrance.
+    UIView *picture = lc_downscaledSwitcherPicture(clone);
+    self.lc_switcherPictureView = picture;
+    UIImage *still = lc_imageFromSwitcherPicture(picture);
+    if (still) {
+        NSString *containerFolder = nil;
+        NSString *expectedAppIdentifier = nil;
+        LCSwitcherStillContainerState containerState =
+            [self lc_switcherStillContainerState:&containerFolder
+                           expectedAppIdentifier:&expectedAppIdentifier];
+        [LCSwitcherStillStore lc_persistStillImage:still
+                                     forDataUUID:self.dataUUID
+                             containerFolderPath:containerFolder
+                                  containerState:containerState
+                           expectedAppIdentifier:expectedAppIdentifier];
+    } else {
+        LCNavLogF(@"[LCNav] switcher still persist skipped uuid=%@ reason=no-image-after-render-fallback",
+                  self.dataUUID);
+    }
+    return YES;
+}
+
+/// The card's still, captured before the guest is told it is
+/// being taken away -- the one order that pictures the app as
+/// the hand left it. Every door that signals held first and
+/// captured after read whatever the resign left behind: a
+/// privacy mask, a paused UI, a video's black frame, which
+/// the blank refusal then quite rightly rejected, and the
+/// card stood with the icon alone (or a still from an earlier
+/// trip). iOS takes its switcher snapshot as the app leaves,
+/// before the app can cover itself; this is that instant for
+/// the edge finger and for a code dismissal alike. Only the
+/// clone and its disk still are taken -- the cover's own
+/// picture is the zoom's to capture at its commit, and
+/// replacing it under a standing cover is a change nobody
+/// asked for. The cost is one snapshot and the @2x downscale
+/// on the finger's breath, the encode coalesced onto the
+/// store's utility queue; a spring-back wastes that much and
+/// no more, and what it leaves behind is a fresher clone, not
+/// a wrong one -- the blank refusal still protects the
+/// standing picture whole. Repeated edge fingers inside two
+/// seconds stand on the clone already taken: the frame has
+/// barely moved, and the gesture's first frames are not the
+/// place to spend a full-screen redraw twice. Maximized only:
+/// a small or split window is never signalled held, its card
+/// picture is captured at its own minimize, and nothing here
+/// may pause or picture one by mistake.
+- (void)lc_captureSwitcherStillBeforeBackgroundHold {
+    if (!self.isMaximized || [self lc_pictureWipeBlocked]) return;
+    UIView *scene = self.appSceneVC.view;
+    if (!scene || self.view.hidden || scene.hidden
+        || scene.bounds.size.width < 8
+        || scene.bounds.size.height < 8) {
+        return;
+    }
+    static const void *stillCaptureKey = &stillCaptureKey;
+    NSTimeInterval now = CACurrentMediaTime();
+    NSNumber *last = objc_getAssociatedObject(self, stillCaptureKey);
+    if (last && now - last.doubleValue < 2.0
+        && lc_pictureIsUsable(self.lc_switcherPictureView)) {
+        return;
+    }
+    if (![self lc_liveSceneHasRealPicture]) {
+        LCNavLogF(@"[LCNav] switcher still pre-capture refused blank uuid=%@",
+                  self.dataUUID);
+        return;
+    }
+    if ([self lc_storeSwitcherCloneFromScene:scene]) {
+        objc_setAssociatedObject(self, stillCaptureKey, @(now),
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 
 /// The live scene's content read, sampled once for both
@@ -1811,23 +1963,26 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
         && hasRealPicture;
 }
 
-/// The app switcher's picture of this window, taken: what
-/// comes back is the caller's own, consumed and never given
-/// back, so no borrower geometry is ever restored and no
-/// standing picture is lent twice. On stage it is a fresh
-/// capture of the guest scene, the window's cached pictures
-/// left exactly as they were -- the switcher looking in is
-/// neither a close nor a reopen. Out of sight the guest
-/// cannot be pictured again (a snapshot of a hidden remote
-/// scene can come back blank), so the switcher clone stands
-/// in, consumed here and cloned afresh by the next capture
-/// (`lc_captureZoomSnapshot` clones at every capture);
-/// failing that the zoom's cached picture, then the genie's
-/// flyer from the trip into the icon, each consumed the
-/// same way -- a later capture or trip makes the next one.
-/// Nil is a perfectly good answer -- a window never
-/// pictured, in picture in picture since launch, say -- and
-/// the card shows the icon.
+/// The app switcher's picture of this window: what comes
+/// back is the caller's own copy, never the standing picture
+/// itself, so no borrower geometry is ever written back onto
+/// the clone and no view is ever lent into two hierarchies.
+/// On stage it is a fresh capture of the guest scene, the
+/// window's cached pictures left exactly as they were -- the
+/// switcher looking in is neither a close nor a reopen. Out
+/// of sight the guest cannot be pictured again (a snapshot
+/// of a hidden remote scene can come back blank), so a copy
+/// of the switcher clone stands in; failing that a copy of
+/// the zoom's cached picture, then of the genie's flyer from
+/// the trip into the icon. The standing pictures stay where
+/// they stand: the old consuming take left the second card
+/// raise to the disk tier alone, and where no file had landed
+/// the card fell to the icon for a guest whose picture was
+/// in memory all along. A copy shares the bitmap where the
+/// picture carries one, so keeping the original costs the
+/// view, not a second full-screen image. Nil is a perfectly
+/// good answer -- a window never pictured, in picture in
+/// picture since launch, say -- and the card shows the icon.
 - (UIView *)lc_takeSwitcherPicture {
     if ([self lc_pictureWipeBlocked]) {
         // The wiped state pictures nothing for a card, fresh
@@ -1846,24 +2001,27 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
         // Nothing fresh worth showing: the standing picture
         // below beats an empty card.
     }
-    UIView *own = self.lc_switcherPictureView;
-    if (own && own.bounds.size.width >= 8 && own.bounds.size.height >= 8) {
-        self.lc_switcherPictureView = nil;
-        return own;
-    }
-    UIView *cached = self.lastZoomSnapshotView;
-    if (cached && cached.bounds.size.width >= 8 && cached.bounds.size.height >= 8) {
-        self.lastZoomSnapshotView = nil;
-        return cached;
-    }
+    // Copies, never the standing views: the card, the cover
+    // and the cap's tombstone each put what they are handed
+    // into a hierarchy and restyle it (transform, alpha,
+    // shadow), and the next raise asks again. The tombstone
+    // is the one caller whose window is about to die; a copy
+    // serves it exactly as well, and one rule for every
+    // caller is what keeps a picture out of two hierarchies.
+    UIView *own = lc_copyOfPicture(self.lc_switcherPictureView);
+    if (own) return own;
+    UIView *cached = lc_copyOfPicture(self.lastZoomSnapshotView);
+    if (cached) return cached;
     UIView *genie = self.lc_geniePicture;
-    if (genie && !genie.superview
-        && genie.bounds.size.width >= 8 && genie.bounds.size.height >= 8) {
-        self.lc_geniePicture = nil;
-        return genie;
+    if (genie && !genie.superview) {
+        UIView *copy = lc_copyOfPicture(genie);
+        if (copy) return copy;
     }
-    LCNavLogF(@"[LCNav] switcher picture MISSING uuid=%@ cached=%@ genie=%@",
-              self.dataUUID, cached ? @"unusable" : @"none", genie ? @"unusable" : @"none");
+    LCNavLogF(@"[LCNav] switcher picture MISSING uuid=%@ clone=%@ cached=%@ genie=%@",
+              self.dataUUID,
+              self.lc_switcherPictureView ? @"unusable" : @"none",
+              self.lastZoomSnapshotView ? @"unusable" : @"none",
+              genie ? @"unusable" : @"none");
     return nil;
 }
 
@@ -2056,6 +2214,52 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     return resolved.boolValue;
 }
 
+/// One resource sample of this window's guest, at a transition
+/// the caller names: the commit home, the downgrade, the
+/// reopen, the cap's enforcement. Event-driven only -- the
+/// question is what a guest burned while it stood in the
+/// background, and the difference between its held and
+/// foreground lines answers it; nothing polls, so the
+/// measuring itself costs no wakeups. Read from the host by
+/// pid where the sandbox allows it; where it does not (the
+/// guest is another process, and proc_pid_rusage may answer
+/// EPERM for it), the failure is logged with its errno and
+/// the guest's own sample lines -- same event names, from
+/// inside the process -- carry the numbers instead. Either
+/// way the event itself is on the record.
+- (void)lc_logGuestResourceSample:(NSString *)event {
+    int pid = self.appSceneVC.pid;
+    if (pid <= 0) {
+        LCNavLogF(@"[LCNav] guest resource sample event=%@ uuid=%@ bundle=%@ pid=%d result=no-pid",
+                  event, self.dataUUID, self.appSceneVC.bundleId, pid);
+        return;
+    }
+    LCRusageInfoV4 info;
+    memset(&info, 0, sizeof(info));
+    errno = 0;
+    // RUSAGE_INFO_V4.
+    int result = proc_pid_rusage(pid, 4, &info);
+    if (result != 0) {
+        LCNavLogF(@"[LCNav] guest resource sample event=%@ uuid=%@ bundle=%@ pid=%d result=failed errno=%d",
+                  event, self.dataUUID, self.appSceneVC.bundleId,
+                  pid, errno);
+        return;
+    }
+    mach_timebase_info_data_t timebase;
+    double secondsPerUnit = 1e-9;
+    if (mach_timebase_info(&timebase) == KERN_SUCCESS
+        && timebase.denom != 0) {
+        secondsPerUnit = (double)timebase.numer
+            / (double)timebase.denom * 1e-9;
+    }
+    LCNavLogF(@"[LCNav] guest resource sample event=%@ uuid=%@ bundle=%@ pid=%d cpuUserSec=%.3f cpuSysSec=%.3f footprintMB=%.1f residentMB=%.1f",
+              event, self.dataUUID, self.appSceneVC.bundleId, pid,
+              (double)info.ri_user_time * secondsPerUnit,
+              (double)info.ri_system_time * secondsPerUnit,
+              (double)info.ri_phys_footprint / (1024.0 * 1024.0),
+              (double)info.ri_resident_size / (1024.0 * 1024.0));
+}
+
 /// The guest told, in so many words, that a maximized window is
 /// being taken away (held: an edge gesture has the finger, then
 /// the cards or the desktop if it commits; held inactive: that
@@ -2084,14 +2288,31 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 - (void)lc_signalGuestBackgroundState:(uint64_t)state {
     if (state != LC_GUEST_BACKGROUND_STATE_FOREGROUND && !self.isMaximized) return;
     if (!self.dataUUID.length) return;
+    // Coming back cancels the whole stand-down ladder -- grace
+    // timer, downgrade and suspend alike -- before the wire
+    // state is composed, so the clear never carries either bit
+    // and the guest restores priority and threads on the same
+    // word that resumes its players. Held-inactive cancels
+    // too: a finger on the window is not background, whatever
+    // an earlier commit left standing.
+    if (state != LC_GUEST_BACKGROUND_STATE_HELD) {
+        [self lc_cancelGuestBackgroundStandDown];
+    }
     // The tier rides every post, foreground included, so the
     // standing state always carries it and a guest that only ever
     // reads that state still learns its tier; callers keep passing
     // the base state, and the wire state is what dedupes, posts
-    // and stands.
+    // and stands. The downgrade and suspend bits ride only the
+    // plain held base they were earned under.
     BOOL audioAllowed = [self lc_guestAudioBackgroundAllowed];
+    BOOL downgraded = state == LC_GUEST_BACKGROUND_STATE_HELD
+        && [objc_getAssociatedObject(self, LCGuestDowngradedKey) boolValue];
+    BOOL suspended = state == LC_GUEST_BACKGROUND_STATE_HELD
+        && [objc_getAssociatedObject(self, LCGuestSuspendedKey) boolValue];
     uint64_t wireState = state
-        | (audioAllowed ? LC_GUEST_BACKGROUND_STATE_AUDIO_ALLOWED : 0);
+        | (audioAllowed ? LC_GUEST_BACKGROUND_STATE_AUDIO_ALLOWED : 0)
+        | (downgraded ? LC_GUEST_BACKGROUND_STATE_DOWNGRADED : 0)
+        | (suspended ? LC_GUEST_BACKGROUND_STATE_SUSPENDED : 0);
     static const void *signalKey = &signalKey;
     NSNumber *standing = objc_getAssociatedObject(self, signalKey);
     if (standing && standing.unsignedLongLongValue == wireState) return;
@@ -2115,17 +2336,177 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     objc_setAssociatedObject(self, signalKey, @(wireState),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [LC37ALog log:[NSString stringWithFormat:
-        @"guest background signal held=%@ audioAllowed=%@ bundle=%@ uuid=%@",
+        @"guest background signal held=%@ audioAllowed=%@ downgraded=%@ suspended=%@ bundle=%@ uuid=%@",
         state == LC_GUEST_BACKGROUND_STATE_HELD ? @"yes"
             : state == LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE ? @"inactive"
             : @"no", audioAllowed ? @"yes" : @"no",
+        downgraded ? @"yes" : @"no", suspended ? @"yes" : @"no",
         self.appSceneVC.bundleId, self.dataUUID]];
+    // The measurement sample rides the transition itself: held
+    // is the background spell's opening balance, foreground
+    // its closing one, and a downgrade/suspend re-post of the
+    // same base is a mid-spell reading. Held-inactive is a
+    // finger, not a spell, and samples nothing.
+    if (state == LC_GUEST_BACKGROUND_STATE_HELD
+        || state == LC_GUEST_BACKGROUND_STATE_FOREGROUND) {
+        [self lc_logGuestResourceSample:
+            suspended ? @"suspend"
+            : downgraded ? @"downgrade"
+            : state == LC_GUEST_BACKGROUND_STATE_HELD ? @"held"
+            : @"foreground"];
+    }
 }
 
 - (void)lc_signalGuestBackgroundHeld:(BOOL)held {
     [self lc_signalGuestBackgroundState:held
         ? LC_GUEST_BACKGROUND_STATE_HELD
         : LC_GUEST_BACKGROUND_STATE_FOREGROUND];
+}
+
+/// Whether this window still stands in the one shape the
+/// stand-down ladder may touch: maximized, hidden, no split
+/// slot, not under its zoom presentation, not in picture in
+/// picture. Read fresh at every rung, never remembered from
+/// the commit: a guest brought back, shrunk to a small window
+/// or put in PiP inside the grace is simply not background
+/// any more, whatever the timer was armed for. The clear
+/// signal cancels the ladder on the ordinary way back; this
+/// read is the second opinion for the doors that change the
+/// window's shape without a clear (a down-swap, PiP).
+- (BOOL)lc_guestStandsBackgroundHeldForStandDown {
+    return self.isMaximized && self.snapSlot == 0
+        && !self.isZoomPresented
+        && (self.view.hidden || self.view.alpha < 0.1)
+        && [PiPManager.sharedIfCreated
+               isPiPWithDecoratedVC:self] != YES;
+}
+
+- (BOOL)lc_guestBackgroundSuspended {
+    return [objc_getAssociatedObject(self, LCGuestSuspendedKey)
+        boolValue];
+}
+
+/// The ladder cancelled whole: generation moved so any timer
+/// already queued answers nothing, flags down so the next
+/// wire state carries neither bit. The clear that usually
+/// calls this is the guest's restore word; cancelling here
+/// only stops the host asking for more.
+- (void)lc_cancelGuestBackgroundStandDown {
+    NSNumber *generation = objc_getAssociatedObject(
+        self, LCGuestDowngradeGenerationKey);
+    objc_setAssociatedObject(self, LCGuestDowngradeGenerationKey,
+        @((generation.unsignedIntegerValue + 1) ?: 1),
+        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, LCGuestDowngradedKey, @NO,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, LCGuestSuspendedKey, @NO,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+/// The stand-down ladder, armed at a maximized commit home:
+/// about twenty seconds of grace -- most switches back land
+/// inside it and cost nothing -- then the downgrade, then at
+/// about seventy seconds in total the suspend. Each rung
+/// re-reads the window's shape and the guest's published
+/// audio word before it asks for anything: playing audio is
+/// never downgraded or suspended (the rung re-arms instead,
+/// so a song that ends in the background still stands down
+/// after it), and a remote-resumable paused player is
+/// downgraded but never suspended, because a frozen guest
+/// cannot answer the Control Center play the user was
+/// promised. The suspend rung also reads the user's
+/// LCBackgroundSuspendEnabled switch (default on): off, the
+/// ladder ends at the downgrade. Generation-guarded
+/// throughout, the foreground-hold pattern: a reopen, a
+/// shape change or a newer commit moves the generation and
+/// every queued rung of the old spell answers nothing.
+- (void)lc_scheduleGuestBackgroundStandDown {
+    if (!self.isMaximized) return;
+    NSNumber *standing = objc_getAssociatedObject(
+        self, LCGuestDowngradeGenerationKey);
+    NSUInteger generation = (standing.unsignedIntegerValue + 1) ?: 1;
+    objc_setAssociatedObject(self, LCGuestDowngradeGenerationKey,
+        @(generation), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(20 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf lc_guestBackgroundStandDownRung:generation
+                                          suspend:NO];
+    });
+}
+
+- (void)lc_guestBackgroundStandDownRung:(NSUInteger)generation
+                                suspend:(BOOL)suspend {
+    NSNumber *standing = objc_getAssociatedObject(
+        self, LCGuestDowngradeGenerationKey);
+    if (standing.unsignedIntegerValue != generation) return;
+    if (![self lc_guestStandsBackgroundHeldForStandDown]) {
+        LCNavLogF(@"[LCNav] guest stand-down skipped rung=%@ uuid=%@ reason=not-background-held",
+                  suspend ? @"suspend" : @"downgrade", self.dataUUID);
+        return;
+    }
+    uint64_t audioState = [self lc_guestAudioPlayingState];
+    if (audioState == 1) {
+        // Sound actually playing: neither rung lands, and the
+        // same rung asks again after another grace, so the
+        // stand-down follows the music ending instead of
+        // never arriving. Bounded by the spell itself -- the
+        // clear moves the generation and the re-arm dies.
+        LCNavLogF(@"[LCNav] guest stand-down deferred rung=%@ uuid=%@ reason=audio-playing",
+                  suspend ? @"suspend" : @"downgrade", self.dataUUID);
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                     (int64_t)(20 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [weakSelf lc_guestBackgroundStandDownRung:generation
+                                              suspend:suspend];
+        });
+        return;
+    }
+    if (!suspend) {
+        objc_setAssociatedObject(self, LCGuestDowngradedKey, @YES,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        LCNavLogF(@"[LCNav] guest stand-down downgrade uuid=%@ bundle=%@",
+                  self.dataUUID, self.appSceneVC.bundleId);
+        [self lc_signalGuestBackgroundHeld:YES];
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                     (int64_t)(50 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [weakSelf lc_guestBackgroundStandDownRung:generation
+                                              suspend:YES];
+        });
+        return;
+    }
+    NSNumber *suspendEnabled = [NSUserDefaults.lcSharedDefaults
+        objectForKey:@"LCBackgroundSuspendEnabled"];
+    if (suspendEnabled && !suspendEnabled.boolValue) {
+        LCNavLogF(@"[LCNav] guest stand-down suspend skipped uuid=%@ reason=switch-off",
+                  self.dataUUID);
+        return;
+    }
+    if (audioState == 2) {
+        // The paused video the Control Center can restart:
+        // downgraded it stands, frozen it could not answer.
+        // Asked again after a minute, in case the player ends
+        // or the user takes it back meanwhile.
+        LCNavLogF(@"[LCNav] guest stand-down suspend deferred uuid=%@ reason=remote-resumable",
+                  self.dataUUID);
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                     (int64_t)(60 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [weakSelf lc_guestBackgroundStandDownRung:generation
+                                              suspend:YES];
+        });
+        return;
+    }
+    objc_setAssociatedObject(self, LCGuestSuspendedKey, @YES,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    LCNavLogF(@"[LCNav] guest stand-down suspend uuid=%@ bundle=%@",
+              self.dataUUID, self.appSceneVC.bundleId);
+    [self lc_signalGuestBackgroundHeld:YES];
 }
 
 /// The guest's published playing state, read standing (see the
@@ -2138,21 +2519,28 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// playback, never proof the guest is silent. Unknown -- no
 /// container, a registration or read that fails -- is NO the same
 /// way, and a failed registration is retried at the next ask.
-- (BOOL)lc_guestAudioPlaying {
-    if (!self.dataUUID.length) return NO;
+- (uint64_t)lc_guestAudioPlayingState {
+    if (!self.dataUUID.length) return 0;
     static const void *playingTokenKey = &playingTokenKey;
     NSNumber *cachedToken = objc_getAssociatedObject(self, playingTokenKey);
     int token = cachedToken.intValue;
     if (!cachedToken) {
         NSString *name = [NSString stringWithFormat:@"%s%@",
             LC_GUEST_AUDIO_PLAYING_NOTIFICATION_PREFIX, self.dataUUID];
-        if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return NO;
+        if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return 0;
         objc_setAssociatedObject(self, playingTokenKey, @(token),
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     uint64_t state = 0;
-    if (notify_get_state(token, &state) != NOTIFY_STATUS_OK) return NO;
-    return state == 1;
+    if (notify_get_state(token, &state) != NOTIFY_STATUS_OK) return 0;
+    return state;
+}
+
+- (BOOL)lc_guestAudioPlaying {
+    // State 1 alone is sound actually made; state 2, the
+    // remote-resumable paused player, is the suspend rung's
+    // exemption and deliberately not the cap's.
+    return [self lc_guestAudioPlayingState] == 1;
 }
 
 /// The live window's own parts back on: scene, background, controls. The
@@ -2534,6 +2922,14 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// reaches here, and keeps playing.
 - (void)lc_pauseGuestForZoomInteraction {
     if (self.zoomPauseHoldGeneration || self.zoomPauseHoldIsBackground) return;
+    // The card's still first, before the signal below tells
+    // the guest to resign and pause: pictured after that word,
+    // the scene is whatever the resign left -- a privacy mask,
+    // a black video frame -- and the blank refusal quite
+    // rightly keeps it off the card. See
+    // lc_captureSwitcherStillBeforeBackgroundHold for the
+    // spring-back cost this pays and why it is bounded.
+    [self lc_captureSwitcherStillBeforeBackgroundHold];
     FBScene *scene = self.appSceneVC.presenter.scene;
     BOOL canDeactivate = LCSceneCanHoldDeactivated(scene);
     [self lc_signalGuestBackgroundState:canDeactivate || !scene
@@ -2635,10 +3031,11 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
         self.zoomForegroundHoldGeneration = 0;
     }
     // The still is captured here, at the commit into the cards,
-    // and nowhere earlier in the swipe: the live scene stood
-    // visible under the finger the whole way, so this is the
-    // screen as the hand left it, for the card's clone and the
-    // reopen entrance alike. Then the true pause is told plain
+    // for the reopen entrance; the card's clone was already
+    // taken at the finger, before the resign word (the pause's
+    // pre-capture), and where the scene has since masked or
+    // blacked itself this capture is blank-refused and that
+    // clone stands whole. Then the true pause is told plain
     // held -- ordinarily standing since the finger, so no
     // second post; the retry for a signal whose first
     // registration failed, and the door for a commit no edge
@@ -2652,6 +3049,10 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     self.zoomPauseHoldGeneration = 0;
     self.zoomPauseHoldIsBackground = YES;
     LCSceneHoldBackground(scene);
+    // The stand-down ladder arms at the commit: grace, then
+    // downgrade, then suspend, each re-reading the window
+    // before it asks (lc_scheduleGuestBackgroundStandDown).
+    [self lc_scheduleGuestBackgroundStandDown];
     [LC37ALog log:@"maximized guest background-held for switcher; still card stands"];
     // And parked in the same breath (lc_parkSceneVC): the card
     // is already up over a copied picture and the cover is
@@ -3065,8 +3466,12 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// replaces -- intent hiding the live scene for a still, the
 /// settle unhiding it with the still hiding frames later -- was
 /// the flash on sliding in and back out, however each step was
-/// cushioned. A still is captured only at a commit: into the
-/// cards in lc_holdGuestBackgroundForSwitcher, home in cleanup.
+/// cushioned. The card's still is captured at the pause,
+/// before the guest is told to resign (a still pictured after
+/// that word is the mask or black frame the resign left, and
+/// the card stood pictureless for it); the cover's own
+/// picture still captures at a commit: into the cards in
+/// lc_holdGuestBackgroundForSwitcher, home in cleanup.
 /// The entrance picture, if it still stands under the live window
 /// inside its first frames, hides here where nothing can see it
 /// go, so no stale frame shows through a transparent region of
@@ -3333,6 +3738,13 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// window — a small window, a half, picture in picture — from the completion,
 /// with the presentation, strips and source already gone.
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion {
+    // The still before the word, as at the edge finger: a
+    // code dismissal that signals first and captures after
+    // pictures the resign's mask or black frame, and the
+    // blank refusal leaves the card the icon. The animated
+    // shrink's own capture below then stands on this one
+    // where the scene has since covered itself.
+    if (goesHome) [self lc_captureSwitcherStillBeforeBackgroundHold];
     // Going home by code (the yellow dot, another app opening):
     // the guest is told to truly pause as the shrink begins, not
     // when cleanup lands after it. Maximized only, checked in
@@ -3588,6 +4000,13 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
         // window into the dock (hideInDock) does not, and keeps
         // playing exactly as it always has.
         LCSceneHoldBackground(self.appSceneVC.presenter.scene);
+        // The stand-down ladder arms at this commit home too
+        // (the cards' door arms its own; a spell that passed
+        // through both simply re-arms, generation moved, the
+        // grace read from the later commit).
+        if (self.isMaximized) {
+            [self lc_scheduleGuestBackgroundStandDown];
+        }
         // Hidden before the stage, window and scene alike: re-parenting
         // a visible window into the host is an appearance, and the
         // foreground diff it earns should never be provoked in the
