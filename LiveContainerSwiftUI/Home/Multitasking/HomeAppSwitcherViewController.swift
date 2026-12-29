@@ -136,6 +136,29 @@ private final class HomeCardFrameLink: NSObject {
     @objc private func tick() { onFrame?() }
 }
 
+/// A passive touch witness on the main window for one
+/// handoff: the grown card's still, transferred into the
+/// main hierarchy at settled (see `handOffGrownCard`),
+/// dissolves at the hand's first touch exactly as the
+/// switcher window's hit test used to say it -- but the
+/// switcher window is already down by then, so nothing
+/// of its teardown can race the first edge dismissal.
+/// Claims nothing: touches not cancelled, simultaneous
+/// with everything, failed at the touch it reports.
+private final class HomeHandoffTouchObserver: UIGestureRecognizer {
+    var onTouch: (() -> Void)?
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        onTouch?()
+        state = .failed
+    }
+}
+
 /// One noted built-in: Settings or Sources as a card can know it
 /// — an id its opener answers to, a name, an icon, and a picture
 /// of it as it was left where one was handed over.
@@ -332,6 +355,26 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     var openingGrowthDone = false
     var openingFastForwarded = false
     var openingGrowthDoneWork: (() -> Void)?
+    /// The grown still and ground now stand in the main
+    /// window and this switcher is already down: teardown
+    /// must not take the transferred ground with it, and
+    /// this controller is held whole until the dissolve
+    /// lands (`handoffRetain`).
+    var handoffTransferredToMainWindow = false
+    var handoffTouchObserver: HomeHandoffTouchObserver?
+    private static var handoffRetain: HomeAppSwitcherViewController?
+    /// The handoff's own views and gate, named here so
+    /// every terminal path -- dissolve, failure, and
+    /// `tearDown` alike -- can take them down whole
+    /// instead of only the path that made them.
+    var handoffOverlay: UIView?
+    var handoffGrowthShadow: UIView?
+    var handoffContentGate: HomeCardFrameLink?
+    var handoffDissolveStarted = false
+    /// The dismiss that takes this switcher down at the
+    /// transfer itself: its `tearDown` is mid-handoff,
+    /// not terminal, and must not clean the handoff up.
+    var handoffTransferDismissInFlight = false
     /// Stood off the left edge under a desktop drag, not yet the
     /// switcher: no blur, no touches, the desktop unmoved.
     var isPeeking = false
@@ -1158,7 +1201,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         holdDesktopShrink()
         if quarantineCover?.window == nil {
             shrinkGuardFrames += 1
-            if quarantineEnded { restoreQuarantineSiblings() }
+            if quarantineEnded {
+                restoreQuarantineSiblings()
+                // The old cover truly out: stage work held
+                // at `noteStageReady` runs now, in order.
+                if coverStillStanding { noteStageReady() }
+            }
             if shrinkGuardFrames >= 4 {
                 quarantineLink?.invalidate()
                 quarantineLink = nil
@@ -1423,6 +1471,20 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// for it. The gestures were never waiting — this only
     /// releases what they committed.
     func noteStageReady() {
+        // True exit, not a report of one: the teardown
+        // completion can land while SwiftUI still has the
+        // old cover in the window (the quarantine link
+        // already knows this race), and stage work run
+        // then raised the next presentation over a cover
+        // still leaving -- its dismissal the new cover's
+        // scan then found. Queued work waits until the
+        // quarantined cover is out of every window; the
+        // quarantine tick says so the frame it leaves.
+        if coverStillStanding, quarantineCover?.window != nil {
+            LCNavLog("[LCNav] switcher stage-ready held: old cover still in window")
+            startQuarantineLink()
+            return
+        }
         let wasStanding = coverStillStanding
         coverStillStanding = false
         let waiting = stageWaiters
@@ -2165,17 +2227,55 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         let done = exitDone; exitDone = nil; done?()
     }
 
+    /// The handoff's own remains, taken down whole:
+    /// content gate stopped, touch observer off its
+    /// window, overlay and growth shadow out of
+    /// whichever hierarchy they stand in, retain let
+    /// go. Idempotent; every terminal path runs it.
+    func cleanupHandoff() {
+        handoffContentGate?.stop()
+        handoffContentGate = nil
+        if let observer = handoffTouchObserver {
+            observer.view?.removeGestureRecognizer(observer)
+            observer.onTouch = nil
+            handoffTouchObserver = nil
+        }
+        openingGrowthDoneWork = nil
+        handoffOverlay?.removeFromSuperview()
+        handoffOverlay = nil
+        handoffGrowthShadow?.removeFromSuperview()
+        handoffGrowthShadow = nil
+        if Self.handoffRetain === self { Self.handoffRetain = nil }
+        handoffTransferredToMainWindow = false
+        handoffDissolveStarted = false
+        isOpeningCard = false
+    }
+
     /// Every card's picture dropped and everything swiped away
     /// closed, so no picture, card or half-closed app outlives
     /// the window.
     func tearDown() {
+        // Mid-handoff at the transfer's own dismiss, the
+        // overlay, shadow, observer and retain are the
+        // handoff still standing in the main window --
+        // cleaning them here would take the still down
+        // in the breath it was transferred to survive.
+        // Every other tearDown is terminal for the
+        // handoff too, and cleans it whole.
+        if handoffTransferDismissInFlight {
+            handoffTransferDismissInFlight = false
+        } else {
+            cleanupHandoff()
+        }
         // Unanimated exits (an app whole on the glass, a peek
         // retreated) give the desktop back in this same
         // transaction; a spring already carrying it home is
         // left to land -- its model is identity already.
         if desktopShrinkHeld { releaseDesktopShrink(duration: nil) }
-        desktopStill?.removeFromSuperview()
-        desktopStill = nil
+        if !handoffTransferredToMainWindow {
+            desktopStill?.removeFromSuperview()
+            desktopStill = nil
+        }
         desktopStillRoot = nil
         desktopStillWallpaper = nil
         desktopStillTransform = nil
@@ -2264,6 +2364,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // view itself, never one a card stands under. The pan takes
         // a finger anywhere and lets its direction decide.
         gestureRecognizer === groundTap ? touch.view === stackView : true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        gestureRecognizer is HomeHandoffTouchObserver
+            || other is HomeHandoffTouchObserver
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -2463,16 +2569,29 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // whatever the icon door last noted, untouched.
         if let decorated = card.decorated, decorated.isMaximized,
            let app = card.app,
-           let itemID = desktopItemID(for: card),
-           HomeCrossPageClose.iconIsOnShowingPage?(itemID) != nil,
            let bundle = app.appInfo?.bundleIdentifier() {
-            LCZoomCoverState.shared.noteSource(
-                itemID, bundleId: bundle,
-                relativeBundlePath: app.appInfo?.relativeBundlePath)
+            // The landing modelled at the tap: on the page
+            // showing or plainly another page, the source
+            // is this icon and the cover records which
+            // landing it owes. A folder's or unknown icon
+            // (nil) clears whatever source an earlier tap
+            // noted -- stale, it zoomed this cover from
+            // another place whole.
+            if let itemID = desktopItemID(for: card),
+               HomeCrossPageClose.iconIsOnShowingPage?(itemID) != nil {
+                LCZoomCoverState.shared.noteSource(
+                    itemID, bundleId: bundle,
+                    relativeBundlePath: app.appInfo?.relativeBundlePath)
+            } else {
+                LCZoomCoverState.shared.clearSource(
+                    bundleId: bundle,
+                    relativeBundlePath: app.appInfo?.relativeBundlePath)
+            }
         }
         if let decorated = card.decorated, decorated.isMaximized,
            grow(card, then: {
                decorated.lc_nextZoomOpenUnanimated = true
+               decorated.lc_nextZoomOpenFromCard = true
                // The bring's own verdict is the open's synchronous
                // signal: false (dead, gone, no scene) fails the
                // handoff in this breath instead of at a deadline.
@@ -2599,6 +2718,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         openingGrowthDone = false
         openingFastForwarded = false
         openingGrowthDoneWork = nil
+        handoffOverlay = nil
+        handoffGrowthShadow = nil
+        handoffContentGate = nil
+        handoffDissolveStarted = false
+        handoffTransferredToMainWindow = false
         let tappedAt = Date()
         // The opaque ground first, before anything moves: the
         // live app mounts under it in parallel with the growth
@@ -2831,6 +2955,9 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                  openingGrowthDone ? "landed" : "running",
                  desktopStill != nil ? "opaque still+blur" : "NONE (old order)")
         let began = Date()
+        handoffOverlay = overlay
+        handoffGrowthShadow = growthShadow
+        handoffDissolveStarted = false
         var dissolveStarted = false
         // The content gate's link, where the untouched dissolve
         // is held on the guest's picture itself (below); nil
@@ -2909,13 +3036,25 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // still coming, so its still stands until the picture
         // changes, the hand touches, or the gate's ceiling
         // dissolves it over the live app as it stands.
-        func dissolveStill(_ reason: String, duration: TimeInterval) {
+        // Weak self whole: the observer, the gate and
+        // the growth work all hold this closure, and a
+        // strong capture made each of them a retain
+        // cycle standing until the dissolve happened.
+        var dissolveStill: (String, TimeInterval) -> Void = { _, _ in }
+        dissolveStill = { [weak self] reason, duration in
+            guard let self else { return }
             LC35CDebugLog.log("dissolveStill builtIn=\(card.builtInID ?? "no") reason=\(reason) alreadyStarted=\(dissolveStarted) opening=\(self.isOpeningCard)")
             guard !dissolveStarted, self.isOpeningCard else { return }
             dissolveStarted = true
+            self.handoffDissolveStarted = true
             contentGate?.stop()
             contentGate = nil
+            self.handoffContentGate = nil
             self.openingGrowthDoneWork = nil
+            if let observer = self.handoffTouchObserver {
+                observer.view?.removeGestureRecognizer(observer)
+                self.handoffTouchObserver = nil
+            }
             (self.view.window as? HomeAppSwitcherWindow)?.onLiveAppTouch = nil
             // The ground out whole in this same breath, while
             // the picture is still the opaque screen: left
@@ -2938,11 +3077,20 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             UIView.animate(withDuration: duration, delay: 0,
                            options: [.curveEaseInOut, .beginFromCurrentState]) {
                 overlay.alpha = 0
-            } completion: { _ in
+            } completion: { [weak self] _ in
+                // The transferred overlay out whole: left
+                // at alpha nought in the main window it
+                // stood over the live app for good, a
+                // full-screen view nothing owned. Cleanup
+                // takes shadow, observer, gate and retain
+                // with it, whichever hierarchy they stand in.
+                overlay.removeFromSuperview()
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 HomeAppSwitcher.dismiss(animated: false, liveAppAlreadyInHand: true)
                 CATransaction.commit()
+                self?.cleanupHandoff()
+                self?.isOpeningCard = false
             }
         }
         // The untouched dissolve, gated on content where no
@@ -2959,22 +3107,28 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // server snapshot, so the gate's frames are logged:
         // if this ever runs long on device, the log says how
         // long the guest actually took, in frames.
-        func requestDissolve(_ reason: String, duration: TimeInterval) {
+        var requestDissolve: (String, TimeInterval) -> Void = { _, _ in }
+        requestDissolve = { [weak self] reason, duration in
+            guard let self else { return }
             guard !dissolveStarted, self.isOpeningCard, contentGate == nil else { return }
             guard card.builtInID == nil, let decorated = card.decorated,
                   !decorated.lc_liveSceneHasRealPicture() else {
-                dissolveStill(reason, duration: duration)
+                dissolveStill(reason, duration)
                 return
             }
             LCNavLog("[LCNav] card-handoff: live scene has no real picture under the still %.2fs after tap; still stands on content, bounded",
                      Date().timeIntervalSince(tappedAt))
             let gate = HomeCardFrameLink()
             contentGate = gate
+            self.handoffContentGate = gate
             let gateBegan = Date()
-            gate.onFrame = {
-                guard self.isOpeningCard, !dissolveStarted else {
+            gate.onFrame = { [weak self] in
+                guard let self, self.isOpeningCard, !dissolveStarted else {
                     gate.stop()
                     if contentGate === gate { contentGate = nil }
+                    if self?.handoffContentGate === gate {
+                        self?.handoffContentGate = nil
+                    }
                     return
                 }
                 contentGateFrames += 1
@@ -2994,12 +3148,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 if Date().timeIntervalSince(gateBegan) >= 0.9 {
                     LCNavLog("[LCNav] card-handoff: content gate ceiling after %d frames; dissolving over the live app as it stands",
                              contentGateFrames)
-                    dissolveStill(reason + ", gate ceiling", duration: duration)
+                    dissolveStill(reason + ", gate ceiling", duration)
                 } else if contentGateFrames % 4 == 0,
                           decorated.lc_liveSceneHasRealPicture() {
                     LCNavLog("[LCNav] card-handoff: guest picture back after %d gated frames, dissolving",
                              contentGateFrames)
-                    dissolveStill(reason + ", picture back", duration: duration)
+                    dissolveStill(reason + ", picture back", duration)
                 }
             }
             gate.start()
@@ -3072,13 +3226,14 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // remainder, and the ground never goes from
             // round a card not yet whole. Landed, it
             // dissolves straight away, as before.
-            func firstTouch() {
-                guard self.isOpeningCard, !dissolveStarted else { return }
+            var firstTouch: () -> Void = {}
+            firstTouch = { [weak self] in
+                guard let self, self.isOpeningCard, !dissolveStarted else { return }
                 LCNavLog("[LCNav] card-handoff: first touch %.2fs after tap, growth %@",
                          Date().timeIntervalSince(tappedAt),
                          self.openingGrowthDone ? "landed" : "running, fast-forwarding")
                 if self.openingGrowthDone {
-                    dissolveStill("first touch", duration: 0.16)
+                    dissolveStill("first touch", 0.16)
                     return
                 }
                 guard !self.openingFastForwarded else { return }
@@ -3102,21 +3257,74 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                     layer.add(corners, forKey: "lcCardCorners")
                 }
                 UIView.animate(withDuration: 0.14, delay: 0,
-                               options: [.curveEaseOut, .beginFromCurrentState]) {
+                               options: [.curveEaseOut, .beginFromCurrentState]) { [weak self] in
                     overlay.transform = .identity
                     overlay.alpha = 1
                     growthShadow.transform = .identity
                     growthShadow.alpha = 1
-                    for other in self.cards where other !== card {
+                    for other in self?.cards ?? [] where other !== card {
                         other.applyCardTransform()
                     }
                     card.setHeaderAlpha(0, icon: 0)
-                } completion: { _ in
-                    self.openingGrowthDone = true
-                    dissolveStill("first touch mid-growth", duration: 0.12)
+                } completion: { [weak self] _ in
+                    self?.openingGrowthDone = true
+                    dissolveStill("first touch mid-growth", 0.12)
                 }
             }
-            if let window = self.view.window as? HomeAppSwitcherWindow {
+            // The still into the main hierarchy at the
+            // growth's landing, and this switcher window
+            // down in the same breath: the first edge
+            // swipe then drives the cover in the window
+            // it stands in, with no overlay window left
+            // to tear down mid-gesture -- that teardown,
+            // landing inside the first dismissal,
+            // distorted its touch readings and hierarchy
+            // under the hand. Only at the landing:
+            // transferred mid-growth, reparenting killed
+            // the growth animation whole and the still
+            // jumped to the full screen its model already
+            // named. Settled before the landing, touches
+            // go live through this window's passthrough
+            // at once and the transfer queues into the
+            // growth completion; a first touch there
+            // fast-forwards and dissolves in this window,
+            // and no transfer follows it. The ground
+            // returns to the main window first, shadow
+            // and still over it, and a passive observer
+            // on that window says the first touch the hit
+            // test used to say, immediately -- its
+            // touchesBegan is no hit test, and a runloop
+            // of delay was a frame of frozen still over
+            // an app already scrolling. Where no main
+            // window can be named, the old passthrough
+            // stands whole.
+            var transferToMainWindow: () -> Bool = { false }
+            transferToMainWindow = { [weak self] in
+                guard let self, !dissolveStarted, self.isOpeningCard,
+                      let mainWindow = self.desktopWindow,
+                      mainWindow !== self.view.window else { return false }
+                if let still = self.desktopStill {
+                    HomeWallpaperLayer.returnDesktopGround(still: still, to: mainWindow)
+                }
+                mainWindow.addSubview(growthShadow)
+                mainWindow.addSubview(overlay)
+                self.handoffTransferredToMainWindow = true
+                Self.handoffRetain = self
+                let observer = HomeHandoffTouchObserver(target: nil, action: nil)
+                observer.delegate = self
+                observer.onTouch = { firstTouch() }
+                mainWindow.addGestureRecognizer(observer)
+                self.handoffTouchObserver = observer
+                self.handoffTransferDismissInFlight = true
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                HomeAppSwitcher.dismiss(animated: false, liveAppAlreadyInHand: true)
+                CATransaction.commit()
+                LCNavLog("[LCNav] card-handoff: still transferred to main window, switcher down at landing")
+                return true
+            }
+            func standPassthrough() {
+                guard let window = self.view.window as? HomeAppSwitcherWindow else { return }
                 window.onLiveAppTouch = {
                     // A runloop on, never inside the hit
                     // test routing this very touch.
@@ -3127,26 +3335,24 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             LCNavLog("[LCNav] card-handoff: touches live %.2fs after tap (mount %.2fs, growth %@), still stands until the landing unless touched",
                      Date().timeIntervalSince(tappedAt), elapsed,
                      self.openingGrowthDone ? "landed" : "running")
-            // Untouched: the dissolve waits on the second of
-            // the two signals, never a clock. Settled after
-            // the landing (a slow mount), it dissolves from
-            // here; settled before it, the landing dissolves
-            // it. #87's frame measurement stands as the
-            // caution it was -- the still-to-live swap in the
-            // very frames the eye follows the card home read
-            // as a flash -- and the cross-fade's own 0.22
-            // eased both ways, starting only once the picture
-            // is the whole screen, is what now spreads that
-            // swap; the fixed grace past the landing that
-            // used to spread it further is gone. The hand
-            // loses nothing either way: touches went live
-            // above, at the mount, and a first touch dissolves
-            // at once whenever it lands.
+            // Untouched: transfer and dissolve wait on
+            // the second of the two signals, never a
+            // clock. Settled after the landing (a slow
+            // mount), both run from here; settled before
+            // it, the landing runs them. The hand loses
+            // nothing either way: touches went live
+            // above, at the mount, and a first touch
+            // fast-forwards at once whenever it lands.
             if self.openingGrowthDone {
-                requestDissolve("settled and landed", duration: 0.22)
+                if !transferToMainWindow() { standPassthrough() }
+                requestDissolve("settled and landed", 0.22)
             } else if !self.openingFastForwarded {
-                self.openingGrowthDoneWork = {
-                    requestDissolve("settled, then landed", duration: 0.22)
+                standPassthrough()
+                self.openingGrowthDoneWork = { [weak self] in
+                    guard let self, !dissolveStarted,
+                          !self.openingFastForwarded else { return }
+                    _ = transferToMainWindow()
+                    requestDissolve("settled, then landed", 0.22)
                 }
             }
         }
@@ -3164,8 +3370,10 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             cancelSettled = nil
             contentGate?.stop()
             contentGate = nil
-            self.openingGrowthDoneWork = nil
             (self.view.window as? HomeAppSwitcherWindow)?.onLiveAppTouch = nil
+            // Gate, observer, overlay, shadow and retain
+            // whole, as every terminal path owes them.
+            self.cleanupHandoff()
             LCNavLog("[LCNav] switcher card growth: open failed %.2fs after tap, reason=%@, cards restored",
                      Date().timeIntervalSince(tappedAt), reason)
             // The cards stand again, so the bar the

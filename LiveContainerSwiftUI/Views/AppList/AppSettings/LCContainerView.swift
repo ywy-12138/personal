@@ -401,8 +401,13 @@ struct LCContainerView : View {
         // being deleted, so it is not exempted beside the plist.
         // Said explicitly first, in place, so the still goes even
         // if it ever lives outside that enumeration; idempotent.
-        // The container and app stand, so no card is forgotten here.
+        // The container and app stand, so no card is forgotten
+        // here -- but every in-memory picture of the wiped state
+        // goes with the file: the tombstone record's still and a
+        // running window's cached pictures must not resurrect
+        // what the wipe deleted.
         LCSwitcherStillStore.lc_deleteStill(forDataUUID: container.folderName)
+        HomeAppSwitcher.wipeGuestPictures(uuid: container.folderName)
         let renamesIntoTmp = container.storageBookMark == nil
         do {
             let fm = FileManager.default

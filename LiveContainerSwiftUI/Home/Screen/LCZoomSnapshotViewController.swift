@@ -147,7 +147,25 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         /// zoom transition names as its source.
         let sourceID: String
         let controller: LCZoomSnapshotViewController
+        /// Which presentation this is, counted at the
+        /// present: every completion, dismissal report and
+        /// cleanup names it, so a stale one can never
+        /// settle the cover that replaced it.
+        let generation: Int
+        /// Raised from its switcher card, unanimated under
+        /// the grown still: its dismissal is reported by
+        /// the controller itself, by identity, never
+        /// claimed from the onDismiss queue.
+        let cardGate: Bool
+        /// The landing, modelled at the present: the icon
+        /// stands on the page showing (system zoom lands
+        /// on it), or it plainly does not (the cross-page
+        /// centre landing answers the close). Read once
+        /// here, never re-derived at the release from a
+        /// source id a later tap may have overwritten.
+        let landingCrossPage: Bool
     }
+    private var nextGeneration = 0
     @Published var cover: Cover? {
         didSet {
             // Whoever leaves queues for onDismiss, in leaving order —
@@ -156,7 +174,9 @@ final class LCZoomCoverState: NSObject, ObservableObject {
             if let old = oldValue, cover?.controller !== old.controller,
                !awaitingDismiss.contains(where: { $0.controller === old.controller }) {
                 awaitingDismiss.append((controller: old.controller,
-                                        sourceID: old.sourceID))
+                                        sourceID: old.sourceID,
+                                        generation: old.generation,
+                                        cardGate: old.cardGate))
             }
         }
     }
@@ -168,7 +188,9 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     /// the user had swiped it home. A queue can only ever claim a
     /// controller that actually left, oldest first.
     private var awaitingDismiss: [(controller: LCZoomSnapshotViewController,
-                                   sourceID: String)] = []
+                                   sourceID: String,
+                                   generation: Int,
+                                   cardGate: Bool)] = []
     /// Which desktop icon each bundle id was last tapped from, noted by the
     /// Home Screen at tap time (only when that icon is actually on screen).
     /// The window — created layers below, or brought forward, or maximised
@@ -197,12 +219,34 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         LCNavLog("[LCNav] sourceID lookup key=%@ -> %@", bundleId, found ?? "MISS")
         return found
     }
+    /// The icon's place can no longer be sworn to (a
+    /// folder, an unknown id): the last noted source is
+    /// stale and must not stand in for this open -- a
+    /// cover zooming from another app's icon, or landing
+    /// on a page the icon left. Cleared whole; the open
+    /// then shows plain or waits for a sworn note.
+    func clearSource(bundleId: String, relativeBundlePath: String?) {
+        if !bundleId.isEmpty { sourceByBundleId[bundleId] = nil }
+        if let relativeBundlePath, !relativeBundlePath.isEmpty {
+            sourceByBundleId[relativeBundlePath] = nil
+        }
+        LCNavLog("[LCNav] clearSource bundleId=%@ relativeBundlePath=%@",
+              bundleId, relativeBundlePath ?? "nil")
+    }
     @objc var isCoverUp: Bool { cover != nil }
 
     /// Puts the cover up. Refuses when one is already up — one guest cover
     /// exists at a time, and a second would tear the first's window down.
     @objc(presentController:sourceID:animated:)
     func present(_ controller: LCZoomSnapshotViewController, sourceID: String, animated: Bool) -> Bool {
+        present(controller, sourceID: sourceID, animated: animated, cardGate: false)
+    }
+
+    /// The card gate's present: unanimated under the grown
+    /// still, generation-bound whole (see `Cover`).
+    @objc(presentController:sourceID:animated:cardGate:)
+    func present(_ controller: LCZoomSnapshotViewController, sourceID: String,
+                 animated: Bool, cardGate: Bool) -> Bool {
         guard cover == nil else { return false }
         // An unanimated removal may never call onDismiss at all; its
         // controller was settled by the fallback in `dismissZoom`, and
@@ -223,13 +267,21 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         // unanimated arrival hid nothing and the icon sat on
         // the desktop through the whole edge shrink home.
         controller.zoomSourceID = sourceID
+        nextGeneration += 1
+        let generation = nextGeneration
+        controller.coverGeneration = generation
+        controller.isCardGateCover = cardGate
+        let landingCrossPage = HomeCrossPageClose.isCrossPage(sourceID)
         LCZoomHiddenIconState.shared.hide(itemID: sourceID)
+        let made = Cover(sourceID: sourceID, controller: controller,
+                         generation: generation, cardGate: cardGate,
+                         landingCrossPage: landingCrossPage)
         if animated {
-            cover = Cover(sourceID: sourceID, controller: controller)
+            cover = made
         } else {
             var transaction = Transaction()
             transaction.disablesAnimations = true
-            withTransaction(transaction) { cover = Cover(sourceID: sourceID, controller: controller) }
+            withTransaction(transaction) { cover = made }
         }
         return true
     }
@@ -251,6 +303,10 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     /// queue of controllers that left, oldest first — never the cover
     /// currently up, which a late report used to tear down.
     func handleCoverOnDismiss() {
+        // Entries already reported by identity (the card
+        // gate's own report below) claim nothing here: a
+        // late onDismiss must not swallow the next cover's.
+        awaitingDismiss.removeAll { $0.controller.dismissalReported }
         guard !awaitingDismiss.isEmpty else { return }
         let gone = awaitingDismiss.removeFirst()
         // The shrink has landed: the icon stands back up in
@@ -258,6 +314,32 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         // cover has since hidden its own.
         LCZoomHiddenIconState.shared.clear(itemID: gone.sourceID)
         gone.controller.coverDidDismiss()
+    }
+
+    /// A card-gate cover gone, reported by its own
+    /// controller at its disappearance, by identity and
+    /// generation: the queue entry is removed by name,
+    /// never claimed oldest-first, so no other cover's
+    /// late report can be answered with this one's
+    /// teardown, and this one's cannot be answered with
+    /// another's. False where the generation no longer
+    /// names a standing or queued cover (already
+    /// reported whole).
+    @discardableResult
+    func noteCardGateDismissed(controller: LCZoomSnapshotViewController,
+                               generation: Int) -> Bool {
+        guard controller.coverGeneration == generation,
+              !controller.dismissalReported else { return false }
+        let queued = awaitingDismiss.firstIndex {
+            $0.controller === controller && $0.generation == generation
+        }
+        let standing = cover?.controller === controller
+            && cover?.generation == generation
+        guard queued != nil || standing else { return false }
+        if let queued { awaitingDismiss.remove(at: queued) }
+        LCZoomHiddenIconState.shared.clear(itemID: controller.zoomSourceID)
+        controller.coverDidDismiss()
+        return true
     }
 }
 
@@ -291,6 +373,19 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// fallback, a cover that never landed) give that icon
     /// back by this name, identity-guarded in the state.
     var zoomSourceID: String?
+    /// The generation `LCZoomCoverState` raised this
+    /// cover under, and whether it came through the card
+    /// gate: dismissal and completion reports name both.
+    var coverGeneration = 0
+    var isCardGateCover = false
+    /// This cover's own dismissal interaction is attached
+    /// to the driver (the mirror's installed flag, read
+    /// where it stands): a card gate's settled report
+    /// waits on this, not on a scan having run.
+    @objc var dismissalAttached: Bool { mirror.isDismissalAttached }
+    /// Said at the attach itself, for a settled report
+    /// deferred until the dismissal stood.
+    @objc var onDismissalAttached: (() -> Void)?
     private let mirror = HomeNativeZoomMirror()
     private var isDismissing = false
     /// A close gesture ran and its outcome is not settled yet: the live
@@ -379,6 +474,11 @@ final class LCZoomSnapshotViewController: UIViewController {
     private var systemTookGesture = false
     private var dismissalCompletionRegistered = false
     private var gestureWatchToken = 0
+    /// Which close gesture stands, advanced at every
+    /// began: a coordinator completion registered under
+    /// an older gesture may not settle the one that
+    /// replaced it.
+    private var interactionGeneration = 0
     /// The app switcher's cards stand over this cover and the cover
     /// is being taken down under them (see `edgeInteractionHeld`).
     /// From the moment the cards are asked for, no path here may
@@ -449,6 +549,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         mirror.diagnosticLabel = "guest"
         mirror.onEdgeInteractionBegan = { [weak self] in
             guard let self else { return }
+            self.interactionGeneration += 1
             self.interactionUnsettled = true
             self.interactionCommittedToClose = false
             self.releaseOutcome = nil
@@ -476,6 +577,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         mirror.onEdgeInteractionHeld = { [weak self] scale, edge in self?.edgeInteractionHeld(driverScale: scale, edge: edge) ?? false }
         mirror.onEdgeHoldArmedMoved = { [weak self] _, rect in self?.noteHeldRect(rect) }
         mirror.onEdgeCrossPageClose = { [weak self] rect in self?.crossPageClose(from: rect) ?? false }
+        mirror.onDismissalAttached = { [weak self] in self?.onDismissalAttached?() }
     }
 
     required init?(coder: NSCoder) {
@@ -718,7 +820,7 @@ final class LCZoomSnapshotViewController: UIViewController {
               let rect, rect.width > 8, rect.height > 8,
               let window = viewIfLoaded?.window,
               LCZoomCoverState.shared.cover?.controller === self,
-              HomeCrossPageClose.isCrossPage(LCZoomCoverState.shared.cover?.sourceID),
+              LCZoomCoverState.shared.cover?.landingCrossPage == true,
               let decorated = children.compactMap({ $0 as? DecoratedAppSceneViewController }).first
                 ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow(),
               // Captured at this commit from the live scene, as
@@ -1232,6 +1334,16 @@ final class LCZoomSnapshotViewController: UIViewController {
         // for a landing that already left.
         snapshotHideGeneration += 1
         cancelSnapshotHide()
+        // The card gate's dismissal, reported here by
+        // identity: gone means being dismissed or no
+        // presenter left -- a cover merely covered by
+        // another presentation reports nothing.
+        if isCardGateCover, !dismissalReported,
+           isBeingDismissed || coverAncestor.isBeingDismissed
+            || coverAncestor.presentingViewController == nil {
+            LCZoomCoverState.shared.noteCardGateDismissed(
+                controller: self, generation: coverGeneration)
+        }
     }
 
     /// The window finished the open itself (its timeout found the cover up
@@ -1312,10 +1424,16 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
         if let coordinator, !dismissalCompletionRegistered {
             dismissalCompletionRegistered = true
+            let generation = interactionGeneration
             let registered = coordinator.animate(alongsideTransition: nil) { [weak self] context in
-                guard let self else { return }
+                guard let self, generation == self.interactionGeneration else {
+                    LCEdgeFlashLog.log("stale coordinator completion ignored gen=\(generation)")
+                    return
+                }
                 LCEdgeFlashLog.log("coordinator finished cancelled=\(context.isCancelled) outcome=\(self.releaseOutcome.map { String(describing: $0) } ?? "none")")
-                if context.isCancelled { self.settleInteraction(closed: false) }
+                if context.isCancelled {
+                    self.settleInteraction(closed: false, generation: generation)
+                }
             }
             // No transition in flight to register against: the
             // coordinator outlived its animation, its completion
@@ -1407,7 +1525,8 @@ final class LCZoomSnapshotViewController: UIViewController {
         settleInteraction(closed: false)
     }
 
-    private func settleInteraction(closed: Bool) {
+    private func settleInteraction(closed: Bool, generation: Int? = nil) {
+        if let generation, generation != interactionGeneration { return }
         guard interactionUnsettled, !switcherTeardownPending else { return }
         LCEdgeFlashLog.log("settle closed=\(closed) outcome=\(releaseOutcome.map { String(describing: $0) } ?? "none")")
         // A flick cleared the zoom blur on its way home and then
@@ -1421,6 +1540,11 @@ final class LCZoomSnapshotViewController: UIViewController {
         releaseOutcome = nil
         systemTookGesture = false
         if !closed {
+            // The rebound stands whole; its edge is
+            // re-armed and self-checked here, at the
+            // settle, so the next swipe is never answered
+            // by a flag standing over a dead attach.
+            mirror.rearmAfterRebound(in: viewIfLoaded?.window)
             onInteractionCancelled?()
             // After the restore, and reading the entrance
             // flag before it is cleared: an entrance that

@@ -623,14 +623,13 @@ enum HomeCardScreenPresenter {
             // stale hosting included: it stands in the
             // presenting hierarchy only to be this zoom's
             // source and landing, and left behind it would
-            // sit transparent over the desktop (or a sheet)
-            // for the next presentation to trip over. Removed
-            // here, where the dismissal has landed -- never
-            // at the state leaving, which can precede the
-            // zoom-out animation the stand-in is the landing
-            // of.
-            hosting.zoomStandIn?.removeFromSuperview()
-            hosting.zoomStandIn = nil
+            // sit over the desktop (or a sheet) for the next
+            // presentation to trip over. Where this hosting
+            // still owns the icon, the icon is cleared first
+            // below and the stand-in goes after the next
+            // render -- removed in this breath, the landing
+            // slot stood empty for the publish-and-render
+            // the clear still owed, the断层 itself.
             // The icon is given back below, past the identity
             // guard: a stale hosting of this same screen
             // finishing after a newer one stands must not
@@ -642,6 +641,11 @@ enum HomeCardScreenPresenter {
             // the screen now on the glass -- that stale
             // report was a whole road back to the desktop.
             guard presented === hosting else {
+                // Stale: its stand-in goes now whole -- the
+                // icon is the newer hosting's to keep hidden,
+                // and no clear here may stand it back up.
+                hosting.zoomStandIn?.removeFromSuperview()
+                hosting.zoomStandIn = nil
                 LC35CDebugLog.log("stale hosting dismissed id=\(screen.id) ignored: presenter owns \(presentedScreenID ?? "none")")
                 return
             }
@@ -658,6 +662,7 @@ enum HomeCardScreenPresenter {
             // newer ask for this same screen re-hides it at
             // its own presentation, in its own breath.
             LCZoomHiddenIconState.shared.clear(itemID: screen.id)
+            removeZoomStandInAfterNextRender(hosting)
             LCNavLog("[LCNav] built-in card screen dismissed id=%@", screen.id)
             // The generation this hosting was born under,
             // against the one standing now. A newer ask -- an
@@ -752,10 +757,10 @@ enum HomeCardScreenPresenter {
         presentedScreenID = screen.id
         model.presentFromCard(screen, item: item)
         // The real desktop icon hidden from this breath: the
-        // zoom below is sourced on a transparent stand-in, so
-        // the system hides that and nothing else, and the
-        // icon sat on the desktop through the entrance and
-        // the whole edge shrink back into its place. Given
+        // zoom below is sourced on a stand-in carrying the
+        // icon's artwork, so the system hides that and
+        // nothing else, and the real icon must not sit on
+        // the desktop through the entrance beside it. Given
         // back by this hosting's dismissal report, or by
         // `fail` where the presentation never lands.
         LCZoomHiddenIconState.shared.hide(itemID: screen.id)
@@ -780,14 +785,14 @@ enum HomeCardScreenPresenter {
     }
 
     /// The zoom transition for a card presentation, sourced
-    /// on a transparent stand-in at the screen's desktop
-    /// icon. The real icon is SwiftUI's and cannot be handed
+    /// on a stand-in at the screen's desktop icon, carrying
+    /// that icon's artwork where its frame is sworn to. The real icon is SwiftUI's and cannot be handed
     /// to UIKit (the guest cover's old lesson), and the card
     /// itself stands in the switcher's window, which is torn
     /// down whole at the handoff -- a source there would die
     /// with it, taking the dismissal interaction with it.
     /// The stand-in stands in the presenting controller's
-    /// view instead, interaction off, clear, at the icon's
+    /// view instead, interaction off, at the icon's
     /// frame where the desktop can swear to one and centred
     /// icon-sized where it cannot (another page: the
     /// cross-page close answers that landing itself, and the
@@ -816,6 +821,27 @@ enum HomeCardScreenPresenter {
     /// longer in a hierarchy answers nil, and UIKit falls
     /// back to its default dismissal rather than zooming to
     /// a view that is not there.
+    /// The stand-in out after the next render, never in
+    /// the breath that cleared the real icon: the clear
+    /// publishes, SwiftUI renders the icon back, and only
+    /// then does the artwork tile leave -- two main-queue
+    /// turns, the publish's update and its render commit,
+    /// so the slot is never empty between them. Captured
+    /// by identity: a newer presentation's stand-in is
+    /// another view and untouched.
+    private static func removeZoomStandInAfterNextRender(
+        _ hosting: HomeCardScreenHostingController
+    ) {
+        let standIn = hosting.zoomStandIn
+        hosting.zoomStandIn = nil
+        guard let standIn else { return }
+        DispatchQueue.main.async {
+            DispatchQueue.main.async {
+                standIn.removeFromSuperview()
+            }
+        }
+    }
+
     private static func installZoomStandIn(
         hosting: HomeCardScreenHostingController,
         screen: HomePresentedScreen,
@@ -830,14 +856,32 @@ enum HomeCardScreenPresenter {
             LCCardLog.log("zoom stand-in skipped id=\(screen.id): no zoom presentation on this system")
             return
         }
-        let standIn = UIView()
+        // The stand-in IS the zoom source, so where the
+        // desktop can swear to the icon's frame it carries
+        // that icon's artwork: the dismissal lands on a
+        // picture of the icon, and the real SwiftUI icon's
+        // return (a publish and a render after
+        // `viewDidDisappear`) hands over to an identical
+        // tile instead of popping into an empty slot --
+        // the断层 a transparent stand-in left on every
+        // card-reopened Settings/Sources close. Where no
+        // frame can be sworn to (another page, a folder),
+        // it stays transparent at the centre fallback:
+        // no icon may float mid-screen, and the
+        // cross-page close answers that landing itself.
+        // App settings has no bundled artwork door here,
+        // so it keeps the transparent stand-in whole.
+        let standIn = UIImageView()
         standIn.backgroundColor = .clear
+        standIn.contentMode = .scaleAspectFill
+        standIn.clipsToBounds = true
+        standIn.layer.cornerCurve = .continuous
         standIn.isUserInteractionEnabled = false
         standIn.isAccessibilityElement = false
         top.view.addSubview(standIn)
         hosting.zoomStandIn = standIn
         let screenID = screen.id
-        placeZoomStandIn(standIn, screenID: screenID, model: model)
+        placeZoomStandIn(standIn, screen: screen, model: model)
         hosting.preferredTransition = .zoom { [weak standIn, weak model] _ in
             // Asked on the way in and again on the way out,
             // on the main thread by construction; the model
@@ -847,8 +891,8 @@ enum HomeCardScreenPresenter {
                     LCCardLog.log("zoom stand-in asked id=\(screenID): gone, default dismissal")
                     return nil
                 }
-                placeZoomStandIn(standIn, screenID: screenID, model: model)
-                LCCardLog.log("zoom stand-in asked id=\(screenID) frame=\(standIn.frame) iconFrame=\(model?.desktopIconFrame(screenID).map { "\($0)" } ?? "none")")
+                placeZoomStandIn(standIn, screen: screen, model: model)
+                LCCardLog.log("zoom stand-in asked id=\(screenID) frame=\(standIn.frame) iconFrame=\(model?.desktopIconFrame(screenID).map { "\($0)" } ?? "none") artwork=\(standIn.image != nil)")
                 return standIn
             }
         }
@@ -864,17 +908,49 @@ enum HomeCardScreenPresenter {
     /// frame, no guess at a place: centred and icon-sized,
     /// where the cross-page close or the cards take the
     /// landing from there.
-    private static func placeZoomStandIn(_ standIn: UIView,
-                                         screenID: String,
+    private static func placeZoomStandIn(_ standIn: UIImageView,
+                                         screen: HomePresentedScreen,
                                          model: HomeScreenModel?) {
         guard let superview = standIn.superview else { return }
         let window = standIn.window ?? MainWindow.window
-        let glass = model?.desktopIconFrame(screenID) ?? window.map {
+        let iconFrame = model?.desktopIconFrame(screen.id)
+        let glass = iconFrame ?? window.map {
             CGRect(x: $0.bounds.midX - 32, y: $0.bounds.midY - 32,
                    width: 64, height: 64)
         }
         guard let glass else { return }
         standIn.frame = window.map { superview.convert(glass, from: $0) } ?? glass
+        // Artwork only on a sworn frame the desktop
+        // actually exposes: stand-in standing in the
+        // root's own view, where the icon it pictures
+        // stands. Over a sheet, an alert or another
+        // cover the icon is not on the glass at that
+        // frame, and an artwork tile there would float
+        // over whatever does stand -- transparent whole,
+        // the zoom landing on the hierarchy it returns
+        // to. Refreshed at every ask, in the icon's own
+        // appearance (`LCAppearance.isDarkIcon`, the
+        // desktop's answer, not this view's trait), so
+        // an appearance change under the standing screen
+        // lands on the tile the dismissal returns to.
+        // The radius is the desktop icon's own.
+        let iconExposed = superview === window?.rootViewController?.view
+        if iconFrame != nil, iconExposed {
+            let isDark = LCAppearance.isDarkIcon
+            switch screen {
+            case .settings:
+                standIn.image = HomeSettingsArtwork.image(isDark: isDark)
+            case .sources:
+                standIn.image = HomeSourcesArtwork.image(isDark: isDark)
+            case .appSettings:
+                standIn.image = nil
+            }
+            standIn.layer.cornerRadius =
+                glass.width * CGFloat(HomeDesign.iconCornerFraction)
+        } else {
+            standIn.image = nil
+            standIn.layer.cornerRadius = 0
+        }
     }
 
     /// The presentation did not land: the state rolled back
@@ -907,12 +983,11 @@ enum HomeCardScreenPresenter {
                 presentedScreenID = nil
                 presented = nil
             }
-            // A presentation that never landed leaves no zoom
-            // source standing in the hierarchy it failed over.
-            hosting?.zoomStandIn?.removeFromSuperview()
-            hosting?.zoomStandIn = nil
-            // No screen stands in for the icon any more.
+            // No screen stands in for the icon any more:
+            // cleared first, stand-in out after the next
+            // render, as at a dismissal that landed.
             LCZoomHiddenIconState.shared.clear(itemID: screen.id)
+            if let hosting { removeZoomStandInAfterNextRender(hosting) }
         } else {
             return
         }

@@ -5,6 +5,16 @@
 
 import UIKit
 
+/// One touch reading at the driver's input definition: the
+/// bounded point consumers may use, the raw point the system
+/// reported, and whether the frame was rejected whole as a
+/// distorted reading (see `sample(of:in:)`).
+struct EdgePinchTouchSample {
+    let point: CGPoint?
+    let rawPoint: CGPoint
+    let rejected: Bool
+}
+
 extension EdgePinchDismissDriver {
     func cancelDwell(reason: String? = nil) {
         if dwellAnchor != nil, let reason {
@@ -324,11 +334,16 @@ extension EdgePinchDismissDriver {
         guard hasBegun, let window else { return .cards }
         let width = max(window.bounds.width, 320)
         let outward: CGFloat = edge == .left ? 1 : -1
-        var velocity = currentVelocity
+        // Freshness whole: one point in the window, or a
+        // span too short to read, is velocity zero --
+        // never the standing velocity of an older frame
+        // deciding home or opening for a still hand.
+        var velocity: CGFloat = 0
         var windowSamples = samples
         windowSamples.append((timestamp, point))
         while let first = windowSamples.first, timestamp - first.time > 0.06 { windowSamples.removeFirst() }
-        if let last = windowSamples.last, let first = windowSamples.first,
+        if windowSamples.count > 1,
+           let last = windowSamples.last, let first = windowSamples.first,
            last.time - first.time > 0.008 {
             let dt = CGFloat(last.time - first.time)
             velocity = -((outward * (last.point.x - first.point.x) / dt) / width)
@@ -466,6 +481,11 @@ extension EdgePinchDismissDriver {
         CATransaction.flush()
         currentVelocity = 0
         currentTranslationVelocity = .zero
+        // The held geometry stands until the next claimed
+        // touch, as a spring-back's does: the cards and the
+        // unseen spring under them may still read it, and
+        // `reset` zeroing it was the one asymmetry left.
+        landingGeometryInFlight = true
         if state == .possible || state == .began || state == .changed {
             state = .cancelled
         }
@@ -495,7 +515,7 @@ extension EdgePinchDismissDriver {
         // tracked; the spring's values stand until the next
         // claimed touch overwrites them whole, exactly as
         // `reset` leaves them.
-        guard !springBackInFlight else { return }
+        guard !springBackInFlight, !landingGeometryInFlight else { return }
         startEdge = nil
         hasLocation = false
         currentScale = 1
@@ -504,24 +524,39 @@ extension EdgePinchDismissDriver {
         if state == .possible { state = .failed }
     }
 
-    func point(of touch: UITouch, in explicitWindow: UIWindow? = nil) -> CGPoint? {
+    /// The one definition of where the finger is. A small
+    /// overshoot past the glass (a thumb rolling off the rim)
+    /// clamps to the bounds; a reading further out than the
+    /// 24-point epsilon is not a finger position at all -- it
+    /// is a coordinate read while the hierarchy under the
+    /// touch is being torn down (the switcher still dissolving
+    /// over a card just reopened reported y=1611 on an
+    /// 874-tall phone). Clamping that frame saturated it into
+    /// the opposite-bottom corner whole, so it is rejected
+    /// whole instead: `point` is nil, the raw reading stands
+    /// for the diagnostics, and every caller skips the frame
+    /// -- no geometry, no dispatch, no velocity sample, no
+    /// dwell update. 24 points is past any real overshoot a
+    /// tracked touch reports and far inside the distortion
+    /// seen on device.
+    func sample(of touch: UITouch, in explicitWindow: UIWindow? = nil) -> EdgePinchTouchSample? {
         guard let window = explicitWindow ?? self.window else { return nil }
-        // The one definition of where the finger is, clamped to
-        // the glass it is on: a touch read while the hierarchy
-        // under it is being torn down (the switcher still
-        // dissolving over a card just reopened) can report a
-        // point off the window altogether -- y=1611 on an
-        // 874-tall phone, x jumping 178 points in a frame --
-        // and every consumer downstream (travel, scale,
-        // translation, velocity, the dwell) faithfully turned
-        // that one distorted frame into the picture parked in
-        // the far corner. A finger cannot leave the window it
-        // is tracked in, so the reading is bounded where it is
-        // taken and nothing downstream needs to know.
-        let point = touch.location(in: window)
+        let raw = touch.location(in: window)
         let bounds = window.bounds
-        return CGPoint(x: min(max(point.x, bounds.minX), bounds.maxX),
-                       y: min(max(point.y, bounds.minY), bounds.maxY))
+        let epsilon: CGFloat = 24
+        guard raw.x.isFinite, raw.y.isFinite,
+              raw.x >= bounds.minX - epsilon, raw.x <= bounds.maxX + epsilon,
+              raw.y >= bounds.minY - epsilon, raw.y <= bounds.maxY + epsilon else {
+            return EdgePinchTouchSample(point: nil, rawPoint: raw, rejected: true)
+        }
+        return EdgePinchTouchSample(
+            point: CGPoint(x: min(max(raw.x, bounds.minX), bounds.maxX),
+                           y: min(max(raw.y, bounds.minY), bounds.maxY)),
+            rawPoint: raw, rejected: false)
+    }
+
+    func point(of touch: UITouch, in explicitWindow: UIWindow? = nil) -> CGPoint? {
+        sample(of: touch, in: explicitWindow)?.point
     }
 
     func stripEdge(for touch: UITouch) -> LCEdgeSide? {

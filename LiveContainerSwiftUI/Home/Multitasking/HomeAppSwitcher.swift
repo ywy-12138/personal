@@ -253,13 +253,21 @@ enum HomeAppSwitcher {
     /// categories, so this is the one stamp they call (through
     /// `HomeAppSwitcherGuestUse` above); whichever thread the
     /// landing reported on, the stamp lands on the main one
-    /// with every other door here. No cap ask rides on it: the
-    /// next open asks, and reads this stamp then.
+    /// with every other door here. The cap is asked for too: a
+    /// guest sent home is exactly when the maximized background
+    /// class can grow past its bound with no open following, and
+    /// the ask's own delay plus the ten-second just-used
+    /// exemption keep the guest just sent home from being the
+    /// one taken.
     static func noteGuestUsed(uuid: String) {
-        if Thread.isMainThread {
+        let stamp = {
             lastUsed[guestKey(uuid)] = Date()
+            scheduleGuestCapEnforcement(justOpened: nil)
+        }
+        if Thread.isMainThread {
+            stamp()
         } else {
-            DispatchQueue.main.async { lastUsed[guestKey(uuid)] = Date() }
+            DispatchQueue.main.async(execute: stamp)
         }
     }
 
@@ -483,8 +491,6 @@ enum HomeAppSwitcher {
         /// persisted still, and only no file stands the
         /// icon instead.
         var picture: UIView?
-        let wasMaximized: Bool
-        let snapSlot: Int
     }
 
     /// Cap-terminated guests, oldest termination first.
@@ -503,8 +509,10 @@ enum HomeAppSwitcher {
     /// and never squeeze a maximized guest out.
     static let backgroundGuestLimit = 6
 
-    /// Guests whose cached pictures a memory warning spares,
-    /// most recently opened first (see `handleMemoryWarning`).
+    /// Hidden guests whose cached pictures a memory warning
+    /// spares, most recently used first (see
+    /// `handleMemoryWarning`); a visible guest's picture is
+    /// never the shed's to take and consumes no place here.
     static let memoryWarningKeepPictures = 3
 
     /// Records a cap-terminated guest for its card. Its
@@ -525,9 +533,8 @@ enum HomeAppSwitcher {
             LCNavLog("[LCNav] switcher terminated card dropped (registry full): uuid=%@ title=%@ kept=%d",
                      dropped.uuid, dropped.title, terminatedGuests.count)
         }
-        LCNavLog("[LCNav] switcher terminated guest noted: uuid=%@ title=%@ picture=%@ maximized=%@ snapSlot=%d tombstones=%d",
+        LCNavLog("[LCNav] switcher terminated guest noted: uuid=%@ title=%@ picture=%@ tombstones=%d",
                  guest.uuid, guest.title, guest.picture != nil ? "yes" : "no",
-                 guest.wasMaximized ? "yes" : "no", guest.snapSlot,
                  terminatedGuests.count)
     }
 
@@ -555,6 +562,34 @@ enum HomeAppSwitcher {
                  uuid, terminatedGuests.count)
     }
 
+    /// A container's data wiped under it: every picture of
+    /// the state being deleted goes, whole -- the tombstone
+    /// record's still (the record and card stand,
+    /// pictureless), the disk still in the container folder
+    /// where it lives (deleted here, not left to whichever
+    /// door asked; the delete also retires any card load
+    /// queued before it), and every window standing for
+    /// this uuid, visible or under its cover, dead or not:
+    /// each clears its three pictures unconditionally and
+    /// caches/persists no further still for the wiped state,
+    /// so a running guest going home cannot write it back.
+    static func wipeGuestPictures(uuid: String) {
+        for index in terminatedGuests.indices
+        where terminatedGuests[index].uuid == uuid {
+            terminatedGuests[index].picture = nil
+        }
+        LCSwitcherStillStore.lc_deleteStill(forDataUUID: uuid)
+        var seen = Set<ObjectIdentifier>()
+        for app in MultitaskDockManager.shared.apps {
+            guard let decorated = app.view?.lc_windowController()
+                    as? DecoratedAppSceneViewController,
+                  app.appUUID == uuid || decorated.dataUUID == uuid,
+                  seen.insert(ObjectIdentifier(decorated)).inserted
+            else { continue }
+            decorated.lc_wipeCachedPictures()
+        }
+    }
+
     /// A terminated card tapped: no growth (a fresh launch
     /// has no window yet to register a settled signal on, so
     /// there is nothing honest to grow into), the switcher
@@ -563,7 +598,7 @@ enum HomeAppSwitcher {
     /// for a locked app and all -- looked up by the
     /// container the guest ran in. Forgotten only where the
     /// open lands; a refusal (no coordinator standing, the
-    /// container no longer the app's selected one, Face ID
+    /// container no longer among the app's own, Face ID
     /// cancelled) keeps the card for another tap.
     static func relaunchTerminatedGuest(uuid: String) {
         Task { @MainActor in
@@ -592,7 +627,14 @@ enum HomeAppSwitcher {
     /// just-opened exemption always names the newest guest.
     static var pendingCapWork: DispatchWorkItem?
 
-    static func scheduleGuestCapEnforcement(justOpened uuid: String) {
+    /// A cap ask that landed while the cards stood, with the
+    /// just-opened exemption it carried: the switcher's own
+    /// teardown re-asks it, so a deferred ask is answered at
+    /// the cards' close instead of waiting for a next open
+    /// that may never come.
+    static var capDeferredWhileCards: (justOpened: String?)?
+
+    static func scheduleGuestCapEnforcement(justOpened uuid: String?) {
         pendingCapWork?.cancel()
         let work = DispatchWorkItem {
             pendingCapWork = nil
@@ -636,12 +678,15 @@ enum HomeAppSwitcher {
     /// has already consumed its window's picture, so a
     /// guest killed under its own card would leave a
     /// tombstone with no still and a standing card tapping
-    /// into a corpse. The next open asks again.
+    /// into a corpse. The ask is remembered and re-asked at
+    /// the switcher's teardown (`dismiss`).
     static func enforceGuestCap(limit: Int, justOpened: String? = nil) {
         guard !isShown else {
+            capDeferredWhileCards = (justOpened: justOpened)
             LCNavLog("[LCNav] guest cap deferred: cards standing")
             return
         }
+        capDeferredWhileCards = nil
         var seen = Set<String>()
         var background: [(app: DockAppModel,
                           decorated: DecoratedAppSceneViewController,
@@ -692,11 +737,15 @@ enum HomeAppSwitcher {
                 ?? app.appInfo?.cachedHomeScreenIconIsDarkIcon(LCAppearance.isDarkIcon)
             noteTerminatedGuest(TerminatedGuest(
                 uuid: app.appUUID, title: app.appName, icon: icon,
-                picture: picture, wasMaximized: decorated.isMaximized,
-                snapSlot: decorated.snapSlot))
-            let audioAllowed = app.appInfo?.relativeBundlePath.flatMap {
-                MultitaskManager.guestAllowsBackgroundAudio(relativeBundlePath: $0)
-            }
+                picture: picture))
+            // Exact bundle identity where the dock model
+            // carries it; the relative door only where exact
+            // answers unknown (it is nil on disagreement).
+            let audioAllowed = app.appInfo?.bundlePath().flatMap {
+                    MultitaskManager.guestAllowsBackgroundAudio(bundlePath: $0)
+                } ?? app.appInfo?.relativeBundlePath.flatMap {
+                    MultitaskManager.guestAllowsBackgroundAudio(relativeBundlePath: $0)
+                }
             LCNavLog("[LCNav] guest cap terminated: uuid=%@ title=%@ reason=background-cap background=%d limit=%d picture=%@ audioAllowed=%@ audioPlaying=no",
                      app.appUUID, app.appName, backgroundCount, limit,
                      picture != nil ? "yes" : "no",
@@ -729,8 +778,8 @@ enum HomeAppSwitcher {
             }
     }
 
-    /// The memory-warning shed: every guest past the most
-    /// recently opened `memoryWarningKeepPictures` drops its
+    /// The memory-warning shed: every hidden guest past the most
+    /// recently used `memoryWarningKeepPictures` drops its
     /// cached stills (`lc_dropCachedPictures`, which itself
     /// refuses a visible or cover-standing window, so nothing
     /// on the glass blanks), tombstone pictures past the
@@ -748,25 +797,36 @@ enum HomeAppSwitcher {
         var seen = Set<String>()
         var guests: [(uuid: String,
                       decorated: DecoratedAppSceneViewController,
-                      opened: Date)] = []
+                      used: Date)] = []
         for app in MultitaskDockManager.shared.apps
         where seen.insert(app.appUUID).inserted {
             guard let decorated = app.view?.lc_windowController()
                     as? DecoratedAppSceneViewController,
                   !decorated.lc_isDead else { continue }
+            // Visible (or under its zoom cover) is excluded
+            // whole: its picture is on the glass, the drop
+            // would refuse it anyway, and counting it in the
+            // kept few would shed a hidden guest the hand
+            // used a moment ago.
+            let view = app.view ?? decorated.view
+            guard !decorated.isZoomPresented,
+                  view.isHidden || view.alpha < 0.1 else { continue }
             guests.append((app.appUUID, decorated,
-                           lastOpened[guestKey(app.appUUID)]
+                           lastUsed[guestKey(app.appUUID)]
+                               ?? lastOpened[guestKey(app.appUUID)]
                                ?? app.appInfo?.lastLaunched
                                ?? .distantPast))
         }
-        guests.sort { $0.opened > $1.opened }
+        guests.sort { $0.used > $1.used }
         var dropped = 0
         for guest in guests.dropFirst(memoryWarningKeepPictures) {
             if guest.decorated.lc_dropCachedPictures() { dropped += 1 }
         }
         let keptTombstones = Set(terminatedGuests
-            .sorted { (lastOpened[guestKey($0.uuid)] ?? .distantPast)
-                        > (lastOpened[guestKey($1.uuid)] ?? .distantPast) }
+            .sorted { (lastUsed[guestKey($0.uuid)]
+                        ?? lastOpened[guestKey($0.uuid)] ?? .distantPast)
+                        > (lastUsed[guestKey($1.uuid)]
+                        ?? lastOpened[guestKey($1.uuid)] ?? .distantPast) }
             .prefix(memoryWarningKeepPictures)
             .map { $0.uuid })
         var tombstonePicturesDropped = 0
@@ -1423,6 +1483,17 @@ enum HomeAppSwitcher {
             window.isHidden = true
             window.rootViewController = nil
             then?()
+            // A cap ask deferred while these cards stood is
+            // answered now the cards are down, on this event
+            // rather than a timer: after `then`, so a card
+            // tap's open is already issued and its guest
+            // stands under the just-used exemption, never
+            // taken by the ask its own tap released.
+            if let deferred = capDeferredWhileCards {
+                capDeferredWhileCards = nil
+                enforceGuestCap(limit: backgroundGuestLimit,
+                                justOpened: deferred.justOpened)
+            }
         }
         if !animated, !liveAppAlreadyInHand {
             // A card's app already whole on the glass, or a peek

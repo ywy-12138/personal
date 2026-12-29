@@ -89,6 +89,24 @@ final class HomeNativeZoomMirror {
     /// transaction, and no ended is reported for that finger.
     /// False, or nil, is the ordinary system close whole.
     var onEdgeCrossPageClose: ((CGRect?) -> Bool)?
+    /// This presentation's own dismissal interaction attached
+    /// to the driver, said at the attach itself: a card gate
+    /// whose settled report waits on that attach (never on a
+    /// scan that merely ran) hears it here.
+    var onDismissalAttached: (() -> Void)?
+    /// Which presentation this mirror is serving, advanced
+    /// at every reset for a new one: a completion or retry
+    /// armed under an older generation may not settle or
+    /// attach the presentation that replaced it.
+    private(set) var presentationGeneration = 0
+    /// The dismissal this mirror itself claimed, and the
+    /// generation it claimed it under: identity unchanged
+    /// across a rebound or a re-ask is this presentation's
+    /// own interaction still, to be restored -- never
+    /// marked spent or prepared away by the very door
+    /// meant to re-arm it. Weak: the system owns it.
+    weak var claimedPinch: UIGestureRecognizer?
+    var claimedGeneration = -1
     /// Which cover this is, for the drive log: guest, settings,
     /// sources or appSettings, so one device log never has to guess.
     var diagnosticLabel = "settings" {
@@ -121,9 +139,11 @@ final class HomeNativeZoomMirror {
     /// a fresh one, but only if the witness outlives the
     /// mirror that saw it spent. A dismissal is claimed
     /// where `attempt` joins it to a driver, and spent
-    /// where that presentation ends by any door -- hold
-    /// accepted into the cards, committed home, cross-page
-    /// close, reset for a new presentation, teardown -- so
+    /// where that presentation is torn down -- reset for a
+    /// new presentation or `remove`, never at the commit,
+    /// hold or cross-page decision itself, where the claim
+    /// below is what guards the interaction while it is
+    /// still finishing -- so
     /// a cover still standing under the cards refuses its
     /// interaction to the next cover even before its own
     /// teardown has run, and a torn-down one refuses it
@@ -177,6 +197,82 @@ final class HomeNativeZoomMirror {
             || SystemZoomDismissal.targets(of: pinch).contains {
                 spentDismissals.contains($0.target)
             }
+    }
+
+    /// The driver's dismissal is the one this mirror
+    /// claimed for the presentation standing now, unspent
+    /// and not consumed into the cards: restoring it is
+    /// re-arming, never a new presentation's cleanup.
+    var standsOnOwnClaim: Bool {
+        guard let pinch = driver?.systemPinch,
+              pinch === claimedPinch,
+              claimedGeneration == presentationGeneration,
+              driver?.holdConsumed != true,
+              !Self.isSpent(pinch) else { return false }
+        return true
+    }
+
+    /// Attached in so many words, for a settled report
+    /// waiting on it: flag standing, driver on the
+    /// window, targets joined, and the claimed dismissal
+    /// itself standing in that window -- a nil-view
+    /// source, or one detached under a standing flag,
+    /// is not attached however the flag reads.
+    var isDismissalAttached: Bool {
+        guard isInstalledFlag, standsOnOwnClaim,
+              let driver, let window = installedWindow,
+              driver.view === window, driver.pinchTargetsInstalled,
+              let pinch = driver.systemPinch,
+              pinch.view?.window === window else { return false }
+        return true
+    }
+
+    /// This presentation's own claim restored whole:
+    /// driver back on the window (the touch-down door
+    /// stands whether or not the dismissal does),
+    /// coordinate view re-named, claim re-said. The
+    /// installed flag answers only for a dismissal
+    /// standing in the window; identity alone never
+    /// settles a card gate.
+    @discardableResult
+    func restoreOwnClaim(in window: UIWindow) -> Bool {
+        guard standsOnOwnClaim, let driver,
+              let pinch = driver.systemPinch else { return false }
+        installedWindow = window
+        driver.driverWindow = window
+        if driver.view !== window {
+            driver.view?.removeGestureRecognizer(driver)
+            window.addGestureRecognizer(driver)
+        }
+        driver.isTrackingEnabled = edgeInteractionEnabled
+        driver.coordinateView = presentedController?.view ?? window
+        Self.claimedDismissals.add(pinch)
+        for pair in SystemZoomDismissal.targets(of: pinch) {
+            Self.claimedDismissals.add(pair.target)
+        }
+        isInstalledFlag = driver.pinchTargetsInstalled
+            && pinch.view?.window === window
+        if isInstalledFlag { onDismissalAttached?() }
+        return true
+    }
+
+    /// A built-in attach that found nothing leaves its
+    /// driver on the window all the same: the driver is
+    /// the touch-down door whose scan asks again at the
+    /// finger, and a failed scan that took it off the
+    /// window left no door for that ask to arrive by.
+    func restoreBuiltInDriverForTouchDown(in window: UIWindow) {
+        guard strips.isEmpty else { return }
+        let gesture = driver ?? makeDriver(guest: false)
+        gesture.driverWindow = window
+        gesture.isTrackingEnabled = edgeInteractionEnabled
+        gesture.coordinateView = presentedController?.view ?? window
+        if gesture.view !== window {
+            gesture.view?.removeGestureRecognizer(gesture)
+            window.addGestureRecognizer(gesture)
+        }
+        driver = gesture
+        installedWindow = window
     }
 
     /// The strips' tint off while the system scales the cover (they are
@@ -386,9 +482,20 @@ final class HomeNativeZoomMirror {
             // Prepared here, at the one door every guest
             // install and attempt passes, so no caller has
             // to remember a teardown that never came.
+            // Identity unchanged is the exception whole:
+            // this presentation's own claimed dismissal,
+            // flag fallen under a rebound or a re-ask, is
+            // restored -- driver, coordinate view and
+            // claim -- never marked spent or prepared away
+            // by its own re-arm.
+            if standsOnOwnClaim {
+                restoreOwnClaim(in: window)
+                return
+            }
             if driver.holdConsumed
                 || (driver.pinchTargetsInstalled && !isInstalledFlag) {
                 Self.markSpent(driver.systemPinch)
+                claimedPinch = nil
                 (driver.view ?? installedWindow)?.removeGestureRecognizer(driver)
                 driver.prepareForNewPresentation()
                 driver.isTrackingEnabled = edgeInteractionEnabled
@@ -454,13 +561,16 @@ final class HomeNativeZoomMirror {
             self?.retryDeferredAttemptIfNeeded()
         }
         gesture.onCommitted = { [weak self] in
-            // Committed home: this dismissal is finishing
-            // and no later presentation may resume it,
-            // whatever teardown the owner then runs or
-            // misses. Said at the decision, before the
-            // drive home, so a cover raised over the
-            // closing one already refuses it.
-            Self.markSpent(self?.driver?.systemPinch)
+            // Committed home: this dismissal is finishing.
+            // It is NOT spent at the decision -- the claim
+            // taken at attach guards it whole while the
+            // drive home and the teardown run, and only
+            // that teardown (`remove`, or the reset that
+            // replaces this presentation) marks it spent.
+            // Spent at commit, a rebound the system then
+            // handed back stood over a dismissal its own
+            // mirror had already buried, and the next swipe
+            // had nothing sound to drive.
             self?.onEdgeInteractionCommitted?()
         }
         gesture.onTouchBegan = { [weak self] window in
@@ -490,19 +600,21 @@ final class HomeNativeZoomMirror {
             let took = self?.onEdgeInteractionHeld?(scale, edge) ?? false
             // The cards took the screen: this presentation
             // is torn down under them and its dismissal,
-            // left mid-progress by the pause, is spent
+            // left mid-progress by the pause, stays claimed
             // from this breath -- before the teardown
             // poll, before any card can be tapped open
-            // over it. A refused hold spends nothing; the
-            // swipe is still this presentation's own.
-            if took { Self.markSpent(self?.driver?.systemPinch) }
+            // over it -- and is marked spent only by that
+            // teardown or the reset that replaces it. A
+            // refused hold claims nothing new; the swipe
+            // is still this presentation's own.
             return took
         }
         gesture.onHoldArmedMoved = { [weak self] scale, rect in self?.onEdgeHoldArmedMoved?(scale, rect) }
         gesture.onCrossPageClose = { [weak self] rect in
-            let took = self?.onEdgeCrossPageClose?(rect) ?? false
-            if took { Self.markSpent(self?.driver?.systemPinch) }
-            return took
+            // As the commit: claimed through the close the
+            // owner runs, spent at its teardown, never at
+            // the decision.
+            self?.onEdgeCrossPageClose?(rect) ?? false
         }
         gesture.holdSupported = onEdgeInteractionHeld != nil
         gesture.onBindSystemPans = { [weak self] window in
@@ -581,6 +693,7 @@ final class HomeNativeZoomMirror {
     /// never swiped again.
     func resetForNewPresentation(previous: UIViewController,
                                  next: UIViewController) {
+        presentationGeneration += 1
         let residuals = driver.map {
             "holdConsumed=\($0.holdConsumed) holdArmed=\($0.holdArmed) begun=\($0.hasBegun) springBack=\($0.springBackInFlight) pinchTargets=\($0.pinchTargetsInstalled)"
         } ?? "no driver"
@@ -600,6 +713,7 @@ final class HomeNativeZoomMirror {
         if let driver {
             driver.cancelDwell()
             Self.markSpent(driver.systemPinch)
+            claimedPinch = nil
             (driver.view ?? installedWindow)?.removeGestureRecognizer(driver)
             driver.prepareForNewPresentation()
             // The mirror's own settings re-said to the reused
@@ -650,6 +764,7 @@ final class HomeNativeZoomMirror {
             resetForNewPresentation(previous: presentedController,
                                     next: presentedController)
         } else if isInstalledFlag, let presentedController,
+                  !standsOnOwnClaim,
                   driver == nil || driver?.view !== window
                     || Self.isSpent(driver?.systemPinch)
                     || (driver?.systemPinch?.view != nil
@@ -705,7 +820,31 @@ final class HomeNativeZoomMirror {
             // is in what the system reads, not in these numbers.
             driver?.coordinateView = presentedController.view
         }
-        if installedWindow === window, isInstalledFlag { return true }
+        // Identity unchanged: restore this presentation's
+        // own claim whole and answer for the attach as it
+        // stands -- never reset, mark spent or rescan
+        // over a dismissal this mirror already owns.
+        if standsOnOwnClaim {
+            restoreOwnClaim(in: window)
+            return isInstalledFlag
+        }
+        if installedWindow === window, isInstalledFlag {
+            // The flag alone is not the attach: a driver
+            // taken off the window, targets never joined,
+            // or a dismissal spent or detached under a
+            // standing flag answered every later ask with
+            // an edge that could not swipe. Verified here,
+            // at the early return itself; anything short
+            // falls through and attaches for real.
+            let pinch = driver?.systemPinch
+            if let driver, driver.view === window,
+               driver.pinchTargetsInstalled,
+               let pinch, !Self.isSpent(pinch),
+               pinch.view?.window === window {
+                return true
+            }
+            isInstalledFlag = false
+        }
         // `installedWindow` is the window this mirror is working in, set
         // below whether or not the pinch has been found: asking again in
         // the same window (viewWillAppear, then viewDidAppear) must not
@@ -763,7 +902,17 @@ final class HomeNativeZoomMirror {
     }
 
     func attempt(in window: UIWindow) {
-        guard !isInstalledFlag else { return }
+        // Identity unchanged first: restoring this
+        // presentation's own claim is the whole answer,
+        // attached only where the dismissal stands in
+        // the window. A flag standing over anything else
+        // falls through and attaches for real.
+        if standsOnOwnClaim {
+            restoreOwnClaim(in: window)
+            return
+        }
+        if isDismissalAttached { return }
+        isInstalledFlag = false
         if driver?.isTrackingTouch == true {
             // Never join the system's targets to a driver a finger is
             // already on: the interaction's first sight of this gesture
@@ -801,6 +950,7 @@ final class HomeNativeZoomMirror {
         // untouched (`isInstalledFlag` answered above).
         if let driver, driver.holdConsumed || driver.pinchTargetsInstalled {
             Self.markSpent(driver.systemPinch)
+            claimedPinch = nil
             if strips.isEmpty {
                 driver.cancelDwell()
                 (driver.view ?? installedWindow)?.removeGestureRecognizer(driver)
@@ -814,9 +964,35 @@ final class HomeNativeZoomMirror {
                 ensureWindowDriver(in: window)
             }
         }
-        guard let source = findPinchDismiss(in: window) else { return }
+        guard let source = findPinchDismiss(in: window) else {
+            restoreBuiltInDriverForTouchDown(in: window)
+            return
+        }
         let pairs = SystemZoomDismissal.targets(of: source)
-        guard !pairs.isEmpty else { return }
+        guard !pairs.isEmpty, source.view?.window === window else {
+            restoreBuiltInDriverForTouchDown(in: window)
+            return
+        }
+        // A source already driving, or disabled, is not
+        // this presentation's to join: copying its targets
+        // mid-flight anchors the swipe on progress no
+        // began of ours named -- the picture running to
+        // the opposite corner -- and a disabled source
+        // feeds an interaction that cannot answer. Refused
+        // whole; the existing retry signals (settled, the
+        // transition's completion, touch-down, the deferred
+        // touch's end) ask again when it stands possible.
+        guard source.state == .possible, source.isEnabled else {
+            attemptDeferredUntilTouchEnds = true
+            if !didLogRefusedStalePinch {
+                didLogRefusedStalePinch = true
+                LCNavLog("[LCNav] pinch scan refused a driving/disabled dismissal: state=%d enabled=%@ label=%@",
+                         source.state.rawValue,
+                         source.isEnabled ? "yes" : "no", diagnosticLabel)
+            }
+            restoreBuiltInDriverForTouchDown(in: window)
+            return
+        }
         // A spent or already-claimed interaction, by
         // identity, recognizer and targets both (see
         // `spentDismissals`), and any source standing in
@@ -840,6 +1016,7 @@ final class HomeNativeZoomMirror {
                          source.view.map { NSStringFromClass(type(of: $0)) } ?? "none",
                          diagnosticLabel)
             }
+            restoreBuiltInDriverForTouchDown(in: window)
             return
         }
         // This presentation's interaction, nobody else's. The scan
@@ -870,6 +1047,7 @@ final class HomeNativeZoomMirror {
                          NSStringFromClass(type(of: presentedView)),
                          diagnosticLabel)
             }
+            restoreBuiltInDriverForTouchDown(in: window)
             return
         }
         if strips.isEmpty {
@@ -926,6 +1104,8 @@ final class HomeNativeZoomMirror {
         // cover raised over it.
         Self.claimedDismissals.add(source)
         for pair in pairs { Self.claimedDismissals.add(pair.target) }
+        claimedPinch = source
+        claimedGeneration = presentationGeneration
         LCNavLog("[LCNav] system pinch dismissal installed on window driver (%@), guest=%@",
               NSStringFromClass(type(of: source)), strips.isEmpty ? "no" : "yes")
         if strips.isEmpty {
@@ -934,8 +1114,40 @@ final class HomeNativeZoomMirror {
         installedWindow = window
         isInstalledFlag = true
         attemptDeferredUntilTouchEnds = false
+        onDismissalAttached?()
         if strips.isEmpty { Self.active = self }
 
+    }
+
+    /// A rebound settled: the presentation stands whole
+    /// again, and its edge must answer the next swipe.
+    /// Self-checked here, at the settle, never assumed:
+    /// a healthy driver on the window with its claimed
+    /// dismissal unspent and in the window is simply
+    /// re-armed (tracking said again, coordinate view
+    /// re-named); anything short -- driver off the
+    /// window, targets gone, dismissal spent or detached
+    /// -- drops the installed flag and attaches afresh
+    /// through the ordinary scan, whose claimed/spent
+    /// guards refuse the old interaction whole. Without
+    /// this, one rebound left the flag standing over a
+    /// dead attach and every later edge swipe was refused
+    /// by the early return above.
+    func rearmAfterRebound(in window: UIWindow?) {
+        guard let window else { return }
+        // Identity unchanged: driver, coordinate view
+        // and claim restored, nothing else -- no scan
+        // over its own claimed dismissal, no spent mark,
+        // no preparation. Marking spent belongs to
+        // teardown and to the reset that replaces this
+        // presentation, never to its rebound.
+        if standsOnOwnClaim {
+            restoreOwnClaim(in: window)
+            return
+        }
+        isInstalledFlag = false
+        if !strips.isEmpty { ensureWindowDriver(in: window) }
+        attempt(in: window)
     }
 
     func remove(detachingStrips: Bool = true) {
@@ -955,6 +1167,7 @@ final class HomeNativeZoomMirror {
         // the window's own views and only a teardown takes them.
         driver?.cancelDwell()
         Self.markSpent(driver?.systemPinch)
+        claimedPinch = nil
         if let driver { (driver.view ?? installedWindow)?.removeGestureRecognizer(driver) }
         driver = nil
         if detachingStrips {

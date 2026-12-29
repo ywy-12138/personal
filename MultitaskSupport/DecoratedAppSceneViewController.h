@@ -41,6 +41,14 @@ API_AVAILABLE(ios(16.0))
 /// on the glass blanks. YES only where a cached picture really
 /// went.
 - (BOOL)lc_dropCachedPictures;
+/// Data-wipe picture clearing: unconditional, unlike the
+/// memory-warning shed above. The switcher clone, zoom
+/// picture and genie picture go even while visible or under
+/// the cover, any disk-still load standing loses its right
+/// to install, and this window captures/persists no further
+/// still for the wiped state (a transient close picture may
+/// still be taken, never cached or written).
+- (void)lc_wipeCachedPictures;
 /// Whether the guest says its audio is playing right now, read
 /// off the standing state it publishes for its container (see
 /// LC_GUEST_AUDIO_PLAYING_NOTIFICATION_PREFIX in utils.h), for
@@ -102,6 +110,11 @@ API_AVAILABLE(ios(16.0))
 /// glass). Everything else about the open — cover, strips, edge
 /// swipes — is the ordinary one.
 @property(nonatomic) BOOL lc_nextZoomOpenUnanimated;
+/// One shot beside it: that unanimated open came through
+/// the switcher's card gate, so its cover is raised
+/// generation-bound and its settled report waits on its
+/// own dismissal interaction attaching.
+@property(nonatomic) BOOL lc_nextZoomOpenFromCard;
 - (void)lc_openFullScreenWithZoomFromRect:(CGRect)rect NS_SWIFT_NAME(lc_openFullScreenWithZoom(fromRect:));
 /// Closes it the same way, shrinking into the icon. The window hides when
 /// the picture is gone; the guest is left exactly as a minimized window
@@ -202,6 +215,24 @@ API_AVAILABLE(ios(16.0))
 /// synchronous: encoding, reading and deleting all run on one
 /// serial background queue, in call order, so a delete can
 /// never be overtaken by a persist queued before it.
+/// What the caller knows about the owning container folder.
+/// Known: `containerFolderPath` is that folder, verified
+/// against its `LCContainerInfo.plist` before use.
+/// ExternalUnknown: the container stands outside the probed
+/// roots (a bookmark container), or several probed folders
+/// claim it and the owner cannot be told apart -- persist
+/// and load refuse rather than answer from a stranger's
+/// folder. NotFound: no container stands. LegacyProbe is
+/// the uuid-only doors below, for callers with no window:
+/// the probed roots answer only where exactly one folder
+/// carries a container identity.
+typedef NS_ENUM(NSInteger, LCSwitcherStillContainerState) {
+    LCSwitcherStillContainerStateLegacyProbe = 0,
+    LCSwitcherStillContainerStateKnown,
+    LCSwitcherStillContainerStateExternalUnknown,
+    LCSwitcherStillContainerStateNotFound,
+};
+
 @interface LCSwitcherStillStore : NSObject
 /// Keeps `image` as the still for the container `dataUUID`
 /// names, replacing whatever stood there. Coalesced per uuid:
@@ -209,15 +240,42 @@ API_AVAILABLE(ios(16.0))
 /// that names no standing container folder -- or is no folder
 /// name at all -- keeps nothing.
 + (void)lc_persistStillImage:(UIImage * _Nonnull)image forDataUUID:(NSString * _Nonnull)dataUUID;
+/// The same, with the owning container folder named by
+/// the caller that knows it (the window that captured
+/// the still): the file lands in that folder whole,
+/// never in a same-named folder under another root.
+/// A nil folder keeps the identity-verified lookup.
++ (void)lc_persistStillImage:(UIImage * _Nonnull)image
+                 forDataUUID:(NSString * _Nonnull)dataUUID
+         containerFolderPath:(NSString * _Nullable)containerFolderPath;
++ (void)lc_persistStillImage:(UIImage * _Nonnull)image
+                 forDataUUID:(NSString * _Nonnull)dataUUID
+         containerFolderPath:(NSString * _Nullable)containerFolderPath
+              containerState:(LCSwitcherStillContainerState)containerState
+       expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier;
 /// The still kept for `dataUUID`, decoded off the main queue,
 /// or nil where none stands or the file will not decode.
 /// `completion` is called exactly once, on the main queue.
 + (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
++ (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID
+                 containerFolderPath:(NSString * _Nullable)containerFolderPath
+                          completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
++ (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID
+                 containerFolderPath:(NSString * _Nullable)containerFolderPath
+                      containerState:(LCSwitcherStillContainerState)containerState
+               expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier
+                          completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
 /// Takes the still away, from every root it might stand in,
 /// and invalidates any persist still queued for the uuid, so
 /// a write already on its way cannot resurrect the file
 /// behind the delete.
 + (void)lc_deleteStillForDataUUID:(NSString * _Nonnull)dataUUID;
++ (void)lc_deleteStillForDataUUID:(NSString * _Nonnull)dataUUID
+              containerFolderPath:(NSString * _Nullable)containerFolderPath;
++ (void)lc_deleteStillForDataUUID:(NSString * _Nonnull)dataUUID
+              containerFolderPath:(NSString * _Nullable)containerFolderPath
+                   containerState:(LCSwitcherStillContainerState)containerState
+            expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier;
 /// Takes away every still whose container folder is not in
 /// `keepDataUUIDs` -- the containers that no longer exist, or
 /// no longer stand in the switcher. Kept folders are never

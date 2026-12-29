@@ -163,12 +163,25 @@ extension HomeNativeZoomMirror {
             tier: recognizerTierProvider(in: window),
             exactTiers: looseTiers, looseTiers: looseTiers,
             refusing: { source in
+                // Driving or disabled candidates are skipped
+                // inside the scan, like spent ones: returning
+                // the first and refusing it whole in `attempt`
+                // never reached this presentation's own
+                // dismissal standing behind it, and a card
+                // gate waiting on that attach waited for good.
+                if source.state != .possible || !source.isEnabled {
+                    return true
+                }
                 if Self.isSpentOrClaimed(
                     source, pairs: SystemZoomDismissal.targets(of: source)) {
                     return true
                 }
-                guard let sourceView = source.view else { return false }
-                if sourceView !== window, sourceView.window !== window {
+                // No view, no claim: a recognizer standing
+                // in no hierarchy cannot be this
+                // presentation's dismissal in this window,
+                // whatever its targets name.
+                guard let sourceView = source.view else { return true }
+                if sourceView.window !== window {
                     return true
                 }
                 if let presentedView, sourceView !== window,

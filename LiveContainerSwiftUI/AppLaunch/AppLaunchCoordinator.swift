@@ -926,9 +926,9 @@ final class AppLaunchCoordinator {
     /// opened or came forward, which it doesn't when Face ID is cancelled or
     /// running it fails.
     @discardableResult
-    func open(_ app: LCAppModel, forceJIT: Bool? = nil, multitask: Bool? = nil, sourceRect: CGRect? = nil, willLaunch: (@MainActor () async -> Void)? = nil) async -> Bool {
+    func open(_ app: LCAppModel, forceJIT: Bool? = nil, multitask: Bool? = nil, containerFolderName: String? = nil, sourceRect: CGRect? = nil, willLaunch: (@MainActor () async -> Void)? = nil) async -> Bool {
         if #available(iOS 16.0, *),
-           let folderName = app.uiSelectedContainer?.folderName,
+           let folderName = containerFolderName ?? app.uiSelectedContainer?.folderName,
            MultitaskManager.isUsing(container: folderName) {
             var found = false
             if #available(iOS 16.1, *) {
@@ -965,7 +965,7 @@ final class AppLaunchCoordinator {
         }
 
         do {
-            try await app.runApp(multitask: multitask, forceJIT: forceJIT, willLaunch: willLaunch, sourceRect: sourceRect)
+            try await app.runApp(multitask: multitask, containerFolderName: containerFolderName, forceJIT: forceJIT, willLaunch: willLaunch, sourceRect: sourceRect)
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -973,23 +973,31 @@ final class AppLaunchCoordinator {
         }
     }
 
-    /// Relaunches the app whose selected container is
+    /// Relaunches the app that owns container
     /// `containerFolderName`, as a terminated guest's
     /// switcher card asks: the same `open` an icon tap
     /// takes -- Face ID for a locked app, the install-busy
     /// refusal, errors shown the same way -- with multitask
-    /// forced, since the card stood for a window. False
-    /// where no installed app's selected container answers
-    /// to the folder (the selection moved since the guest
-    /// ran, or the app is gone), so the card stands for
-    /// another tap rather than launching a different
-    /// container under its picture.
+    /// forced, since the card stood for a window, and in
+    /// that container itself, selected or not: the card
+    /// stood for the guest that ran there, and a selection
+    /// moved since must not strand its tap forever or
+    /// launch a different container under its picture.
+    /// False only where no installed app owns the folder
+    /// any more (the container was removed or unbound, or
+    /// the app is gone), so the card stands for another
+    /// tap rather than launching the wrong thing.
     @discardableResult
     func open(containerFolderName: String) async -> Bool {
         guard let app = (sharedModel.apps + sharedModel.hiddenApps)
-            .first(where: { $0.uiSelectedContainer?.folderName == containerFolderName })
+            .first(where: { app in
+                app.uiContainers.contains {
+                    $0.folderName == containerFolderName
+                }
+            })
         else { return false }
-        return await open(app, multitask: true)
+        return await open(app, multitask: true,
+                          containerFolderName: containerFolderName)
     }
 
     /// Launches the app installed in the folder `bundleId`, as launch links and
