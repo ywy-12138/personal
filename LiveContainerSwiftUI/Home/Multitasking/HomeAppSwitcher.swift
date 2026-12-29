@@ -595,8 +595,8 @@ enum HomeAppSwitcher {
             guard let decorated = app.view?.lc_windowController()
                     as? DecoratedAppSceneViewController,
                   !decorated.lc_isDead else { continue }
-            let view = app.view ?? decorated.view
-            guard view.isHidden || view.alpha < 0.1 else { continue }
+            guard let view = app.view ?? decorated.view,
+                  view.isHidden || view.alpha < 0.1 else { continue }
             background.append((app, decorated,
                                lastOpened[guestKey(app.appUUID)]
                                    ?? app.appInfo?.lastLaunched
@@ -1311,7 +1311,7 @@ enum HomeAppSwitcher {
             }
             LCNavLog("[LCNav] switcher still sweep: keeping=%d", keeping.count)
             DispatchQueue.global(qos: .utility).async {
-                LCSwitcherStillStore.lc_sweepStillFiles(keepingDataUUIDs: keeping)
+                LCSwitcherStillStore.lc_sweepStillFilesKeepingDataUUIDs(keeping)
             }
         }
     }

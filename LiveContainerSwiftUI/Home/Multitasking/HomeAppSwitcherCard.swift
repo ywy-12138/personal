@@ -171,8 +171,7 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             // never comes through here: it records its
             // tombstone and closes the window itself, and
             // that still is the tombstone card's to keep.
-            let uuid = app?.appUUID ?? decorated.dataUUID
-            if !uuid.isEmpty {
+            if let uuid = app?.appUUID ?? decorated.dataUUID, !uuid.isEmpty {
                 LCSwitcherStillStore.lc_deleteStill(forDataUUID: uuid)
             }
         } else if let builtInID {
