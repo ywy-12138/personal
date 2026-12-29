@@ -29,6 +29,18 @@ class AppInfoProvider {
     private let cacheQueue = DispatchQueue(label: "com.kdt.ncontainer.appinfoprovider.cachequeue", attributes: .concurrent)
     
     private init() {}
+
+    /// Clears both info caches whole, for a memory warning
+    /// (HomeAppSwitcher.handleMemoryWarning): every entry
+    /// rebuilds on its next ask, from the shared model or
+    /// disk, so nothing standing loses its app info -- a
+    /// window holds its own LCAppInfo, not the cache's.
+    public func purgeCaches() {
+        cacheQueue.async(flags: .barrier) {
+            self.infoCacheByUUID.removeAll()
+            self.infoCacheByName.removeAll()
+        }
+    }
     
     public func findAppInfo(appName: String, dataUUID: String) -> LCAppInfo? {
         if let appInfo = findAppInfoFromSharedModel(appName: appName, dataUUID: dataUUID) {

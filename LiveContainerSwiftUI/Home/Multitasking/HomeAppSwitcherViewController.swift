@@ -201,6 +201,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         enum Kind {
             case guest(app: DockAppModel, decorated: DecoratedAppSceneViewController)
             case builtIn(HomeAppSwitcherBuiltIn)
+            /// A guest the background cap terminated, kept as
+            /// data (HomeAppSwitcher.TerminatedGuest): no
+            /// window stands behind this card, a tap relaunches
+            /// the app fresh, a swipe up forgets the record.
+            case terminated(HomeAppSwitcher.TerminatedGuest)
         }
 
         let kind: Kind
@@ -223,7 +228,15 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         }
 
         var guestUUID: String? {
-            if case .guest(let app, _) = kind { return app.appUUID }
+            switch kind {
+            case .guest(let app, _): return app.appUUID
+            case .terminated(let guest): return guest.uuid
+            case .builtIn: return nil
+            }
+        }
+
+        var terminatedGuest: HomeAppSwitcher.TerminatedGuest? {
+            if case .terminated(let guest) = kind { return guest }
             return nil
         }
     }
@@ -2353,15 +2366,16 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // (the grow, no-growth and small-restore lines below):
         // a tap whose cards simply vanished reads here as the
         // path that took them, not as a guess.
-        LCNavLog("[LCNav] switcher card tapped: builtIn=%@ maximized=%@ coverStanding=%@ entrance=%@",
+        LCNavLog("[LCNav] switcher card tapped: builtIn=%@ terminated=%@ maximized=%@ coverStanding=%@ entrance=%@",
                  card.builtInID ?? "no",
+                 card.terminatedUUID ?? "no",
                  card.decorated?.isMaximized == true ? "yes" : "no",
                  coverStillStanding ? "yes" : "no",
                  entranceBegun ? "begun" : "not begun")
         // Opened by this tap, so the newest card from here: the
         // desktop's cards centre it, and a pause inside it
         // centres the app this one was chosen over.
-        HomeAppSwitcher.noteCardOpened(guestUUID: card.app?.appUUID,
+        HomeAppSwitcher.noteCardOpened(guestUUID: card.app?.appUUID ?? card.terminatedUUID,
                                        builtInID: card.builtInID)
         if let id = card.builtInID {
             LCNavLog("[LCNav] switcher built-in card tapped: %@ opener=%@",
@@ -2401,6 +2415,22 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 } else {
                     self?.handCommitted = false
                     self?.updateStackInteraction()
+                }
+            }
+            return
+        }
+        if let terminatedUUID = card.terminatedUUID {
+            // A cap-terminated guest: no window stands to grow
+            // into or bring forward, and a fresh launch has no
+            // settled signal to hand a grown still to, so no
+            // growth -- the cards down whole first, then the
+            // ordinary icon-zoom launch through
+            // AppLaunchCoordinator, forgotten where it lands
+            // (HomeAppSwitcher.relaunchTerminatedGuest).
+            LCNavLog("[LCNav] switcher terminated card tapped: uuid=%@ relaunch=no-grow", terminatedUUID)
+            commitToStage("terminated card relaunch") {
+                HomeAppSwitcher.dismiss(animated: false) {
+                    HomeAppSwitcher.relaunchTerminatedGuest(uuid: terminatedUUID)
                 }
             }
             return

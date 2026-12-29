@@ -17,6 +17,14 @@ final class AppLaunchCoordinator {
     /// The installed apps and the hidden-app state the flows work on.
     @ObservationIgnored let sharedModel: SharedModel
 
+    /// The coordinator standing for the Home Screen, for the
+    /// one caller with no SwiftUI environment to read it
+    /// from: the app switcher's terminated-guest card,
+    /// relaunching through `open(containerFolderName:)`.
+    /// Weak -- the root view owns the coordinator, this only
+    /// finds it; set in init, nil once it is gone.
+    static weak var current: AppLaunchCoordinator?
+
     /// Downloads the IPAs that install links point at. `downloadAlert(helper:)`
     /// shows its progress.
     @ObservationIgnored let downloadHelper = DownloadHelper()
@@ -111,6 +119,7 @@ final class AppLaunchCoordinator {
     /// deletes what installs cut short left in tmp.
     init(sharedModel: SharedModel) {
         self.sharedModel = sharedModel
+        Self.current = self
         for app in sharedModel.apps + sharedModel.hiddenApps {
             app.delegate = self
         }
@@ -942,6 +951,25 @@ final class AppLaunchCoordinator {
             errorMessage = error.localizedDescription
             return false
         }
+    }
+
+    /// Relaunches the app whose selected container is
+    /// `containerFolderName`, as a terminated guest's
+    /// switcher card asks: the same `open` an icon tap
+    /// takes -- Face ID for a locked app, the install-busy
+    /// refusal, errors shown the same way -- with multitask
+    /// forced, since the card stood for a window. False
+    /// where no installed app's selected container answers
+    /// to the folder (the selection moved since the guest
+    /// ran, or the app is gone), so the card stands for
+    /// another tap rather than launching a different
+    /// container under its picture.
+    @discardableResult
+    func open(containerFolderName: String) async -> Bool {
+        guard let app = (sharedModel.apps + sharedModel.hiddenApps)
+            .first(where: { $0.uiSelectedContainer?.folderName == containerFolderName })
+        else { return false }
+        return await open(app, multitask: true)
     }
 
     /// Launches the app installed in the folder `bundleId`, as launch links and

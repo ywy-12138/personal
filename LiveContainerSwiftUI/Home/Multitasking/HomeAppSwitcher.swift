@@ -184,10 +184,28 @@ enum HomeAppSwitcher {
     /// one with every other door here.
     static func noteGuestOpened(uuid: String) {
         if Thread.isMainThread {
-            lastOpened[guestKey(uuid)] = Date()
+            guestOpened(uuid: uuid)
         } else {
-            DispatchQueue.main.async { lastOpened[guestKey(uuid)] = Date() }
+            DispatchQueue.main.async { guestOpened(uuid: uuid) }
         }
+    }
+
+    /// The one main-thread landing of `noteGuestOpened`: the
+    /// stamp, the tombstone a standing guest no longer needs,
+    /// the memory-warning observer stood once, and the
+    /// background cap asked for -- deferred, see
+    /// `scheduleGuestCapEnforcement`.
+    private static func guestOpened(uuid: String) {
+        // A guest standing again (a fresh launch through
+        // `addRunningAppWithInfo`, or a window brought forward)
+        // is not terminated any more: its tombstone card would
+        // only duplicate the running one `runningEntries`
+        // already stands, so it goes here, whichever door
+        // relaunched it -- icon, dock, banner or its own card.
+        forgetTerminatedGuest(uuid: uuid)
+        lastOpened[guestKey(uuid)] = Date()
+        registerMemoryWarningObserverIfNeeded()
+        scheduleGuestCapEnforcement(justOpened: uuid)
     }
 
     /// A card tapped here, opened by that tap whatever door it
@@ -390,6 +408,301 @@ enum HomeAppSwitcher {
         HomeBuiltInScreenKeepAlive.forget(id: id)
     }
 
+    // MARK: Terminated guests (the background cap's cards)
+
+    /// A guest the background cap terminated, kept as a card
+    /// the way a built-in is kept: data, not a window. The
+    /// dead window itself is never kept -- `lc_isDead`, the
+    /// dock entry's removal and the presenter's destruction
+    /// are load-bearing corpse defences, and a card standing
+    /// on a kept corpse is how a tap used to bring back an
+    /// app that would not open. What stands instead is this
+    /// record: who it was, the picture taken from its window
+    /// before the close, and the shape it stood in. Tapping
+    /// the card relaunches the app fresh through
+    /// `AppLaunchCoordinator`, the icon tap's own door;
+    /// swiping it up forgets the record, picture and all.
+    /// Memory only, like the built-ins: after a relaunch
+    /// there is no guest to promise a card for.
+    struct TerminatedGuest {
+        let uuid: String
+        let title: String
+        let icon: UIImage?
+        /// The still taken before the close, owned here and
+        /// lent to each card that stands for it (the card
+        /// unparents it at teardown, never drops the record's
+        /// hold), so the card shows the same picture at every
+        /// raise until the record is forgotten or a memory
+        /// warning sheds it. Nil stands the icon instead.
+        var picture: UIView?
+        let wasMaximized: Bool
+        let snapSlot: Int
+    }
+
+    /// Cap-terminated guests, oldest termination first.
+    static var terminatedGuests: [TerminatedGuest] = []
+
+    /// Tombstones kept at most: each holds a card still, so
+    /// an unbounded registry would re-create in pictures the
+    /// footprint the cap took out of guest processes. Past
+    /// this the oldest record goes whole, card and picture.
+    static let terminatedGuestLimit = 12
+
+    /// Background guests kept at most (see
+    /// `enforceGuestCap`): hidden windows past this are
+    /// terminated oldest first, their cards kept above.
+    static let backgroundGuestLimit = 6
+
+    /// Guests whose cached pictures a memory warning spares,
+    /// most recently opened first (see `handleMemoryWarning`).
+    static let memoryWarningKeepPictures = 3
+
+    /// Records a cap-terminated guest for its card. Its
+    /// place in the stack is the `lastOpened` it already
+    /// holds -- the cap takes the oldest, and stamping the
+    /// termination would jump that oldest card to the front
+    /// of the stack it was just taken from the back of.
+    static func noteTerminatedGuest(_ guest: TerminatedGuest) {
+        terminatedGuests.removeAll { $0.uuid == guest.uuid }
+        terminatedGuests.append(guest)
+        while terminatedGuests.count > terminatedGuestLimit {
+            let dropped = terminatedGuests.removeFirst()
+            LCNavLog("[LCNav] switcher terminated card dropped (registry full): uuid=%@ title=%@ kept=%d",
+                     dropped.uuid, dropped.title, terminatedGuests.count)
+        }
+        LCNavLog("[LCNav] switcher terminated guest noted: uuid=%@ title=%@ picture=%@ maximized=%@ snapSlot=%d tombstones=%d",
+                 guest.uuid, guest.title, guest.picture != nil ? "yes" : "no",
+                 guest.wasMaximized ? "yes" : "no", guest.snapSlot,
+                 terminatedGuests.count)
+    }
+
+    /// Drops a terminated guest's card -- its swipe up, or
+    /// the guest standing again (`guestOpened`, a card tap's
+    /// relaunch landing). `lastOpened` is left standing: a
+    /// relaunched guest is restamped by its own opening, and
+    /// a forgotten one's stale date is read by no entry.
+    static func forgetTerminatedGuest(uuid: String) {
+        guard terminatedGuests.contains(where: { $0.uuid == uuid }) else { return }
+        terminatedGuests.removeAll { $0.uuid == uuid }
+        LCNavLog("[LCNav] switcher terminated guest forgotten: uuid=%@ tombstones=%d",
+                 uuid, terminatedGuests.count)
+    }
+
+    /// A terminated card tapped: no growth (a fresh launch
+    /// has no window yet to register a settled signal on, so
+    /// there is nothing honest to grow into), the switcher
+    /// already down whole, and the app relaunched through
+    /// `AppLaunchCoordinator` -- the icon tap's door, Face ID
+    /// for a locked app and all -- looked up by the
+    /// container the guest ran in. Forgotten only where the
+    /// open lands; a refusal (no coordinator standing, the
+    /// container no longer the app's selected one, Face ID
+    /// cancelled) keeps the card for another tap.
+    static func relaunchTerminatedGuest(uuid: String) {
+        Task { @MainActor in
+            guard let coordinator = AppLaunchCoordinator.current else {
+                LCNavLog("[LCNav] switcher terminated relaunch refused: uuid=%@ no launch coordinator standing", uuid)
+                return
+            }
+            let opened = await coordinator.open(containerFolderName: uuid)
+            LCNavLog("[LCNav] switcher terminated relaunch: uuid=%@ opened=%@",
+                     uuid, opened ? "yes" : "no")
+            if opened {
+                HomeAppSwitcher.forgetTerminatedGuest(uuid: uuid)
+            }
+        }
+    }
+
+    /// The background cap, asked for a beat after a guest
+    /// opens rather than in the opening's own breath: a
+    /// newly standing window joins the dock's list in a
+    /// main-queue block queued after the stamp, and the
+    /// guest it replaced is still visible or under its zoom
+    /// cover in that breath, so a count taken at once would
+    /// exempt the very guest the cap exists to bound and
+    /// never bite on that open. One pending ask at a time --
+    /// a newer open replaces the older ask whole, so the
+    /// just-opened exemption always names the newest guest.
+    static var pendingCapWork: DispatchWorkItem?
+
+    static func scheduleGuestCapEnforcement(justOpened uuid: String) {
+        pendingCapWork?.cancel()
+        let work = DispatchWorkItem {
+            pendingCapWork = nil
+            enforceGuestCap(limit: backgroundGuestLimit, justOpened: uuid)
+        }
+        pendingCapWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    }
+
+    /// Bounds the background guests, iOS's jetsam in
+    /// miniature: hidden windows past `limit` are terminated
+    /// oldest-opened first, each keeping its card as a
+    /// `TerminatedGuest`. The count is every hidden guest,
+    /// the front and visible ones never counted. Exempt from
+    /// being taken, whatever the count: the just-opened
+    /// guest and any opened in the last ten seconds (a hand
+    /// still moving between apps is not background yet), a
+    /// zoom-presented window, a picture-in-picture one, a
+    /// hidden small or split window (those keep playing by
+    /// design and publish no signal to ask -- the cap bounds
+    /// the maximized guests, the paused ones), and a guest
+    /// publishing that its audio is playing
+    /// (`lc_guestAudioPlaying`).
+    ///
+    /// Audio, said plainly: a maximized hidden guest allowed
+    /// background audio may be playing music, and the
+    /// playing signal is its only exemption -- allowed but
+    /// not playing is a candidate like any other, and its
+    /// state goes the way a jetsammed app's goes on iOS.
+    /// The signal is the guest's own publish and only as
+    /// complete as its player hooks, so no signal is not
+    /// proof of silence; the termination log names the
+    /// allowance beside the signal so a device log can tell
+    /// a silent kill from a musical one.
+    ///
+    /// Nothing is taken while the cards stand: every card
+    /// has already consumed its window's picture, so a
+    /// guest killed under its own card would leave a
+    /// tombstone with no still and a standing card tapping
+    /// into a corpse. The next open asks again.
+    static func enforceGuestCap(limit: Int, justOpened: String? = nil) {
+        guard !isShown else {
+            LCNavLog("[LCNav] guest cap deferred: cards standing")
+            return
+        }
+        var seen = Set<String>()
+        var background: [(app: DockAppModel,
+                          decorated: DecoratedAppSceneViewController,
+                          opened: Date)] = []
+        for app in MultitaskDockManager.shared.apps
+        where seen.insert(app.appUUID).inserted {
+            guard let decorated = app.view?.lc_windowController()
+                    as? DecoratedAppSceneViewController,
+                  !decorated.lc_isDead else { continue }
+            let view = app.view ?? decorated.view
+            guard view.isHidden || view.alpha < 0.1 else { continue }
+            background.append((app, decorated,
+                               lastOpened[guestKey(app.appUUID)]
+                                   ?? app.appInfo?.lastLaunched
+                                   ?? .distantPast))
+        }
+        var backgroundCount = background.count
+        guard backgroundCount > limit else { return }
+        let recentlyOpened = Date().addingTimeInterval(-10)
+        let candidates = background
+            .filter { guest in
+                guest.app.appUUID != justOpened
+                    && guest.opened < recentlyOpened
+                    && guest.decorated.isMaximized
+                    && guest.decorated.snapSlot == 0
+                    && !guest.decorated.isZoomPresented
+                    && PiPManager.shared?.isPiP(withDecoratedVC: guest.decorated) != true
+                    && !guest.decorated.lc_guestAudioPlaying()
+            }
+            .sorted { $0.opened < $1.opened }
+        for candidate in candidates {
+            guard backgroundCount > limit else { break }
+            let app = candidate.app
+            let decorated = candidate.decorated
+            // The picture before the close, never after: the
+            // close hides the scene and takes the presenter
+            // down, and a capture asked then returns a stale
+            // still or none. Taken, it is the tombstone's.
+            let picture = decorated.lc_takeSwitcherPicture()
+            let icon = MultitaskDockManager.shared.cachedIconImage(
+                    forAppUUID: app.appUUID, appName: app.appName)
+                ?? app.appInfo?.cachedHomeScreenIconIsDarkIcon(LCAppearance.isDarkIcon)
+            noteTerminatedGuest(TerminatedGuest(
+                uuid: app.appUUID, title: app.appName, icon: icon,
+                picture: picture, wasMaximized: decorated.isMaximized,
+                snapSlot: decorated.snapSlot))
+            let audioAllowed = app.appInfo?.relativeBundlePath.flatMap {
+                MultitaskManager.guestAllowsBackgroundAudio(relativeBundlePath: $0)
+            }
+            LCNavLog("[LCNav] guest cap terminated: uuid=%@ title=%@ reason=background-cap background=%d limit=%d picture=%@ audioAllowed=%@ audioPlaying=no",
+                     app.appUUID, app.appName, backgroundCount, limit,
+                     picture != nil ? "yes" : "no",
+                     audioAllowed.map { $0.boolValue ? "yes" : "no" } ?? "unknown")
+            // The red dot's own close: SIGTERM, SIGKILL behind
+            // it, the dock entry dropped by the exit report.
+            decorated.closeWindow()
+            backgroundCount -= 1
+        }
+        if backgroundCount > limit {
+            LCNavLog("[LCNav] guest cap unmet: background=%d limit=%d candidates=%d (the rest exempt: visible, small/split, PiP, zoom, audio, just opened)",
+                     backgroundCount, limit, candidates.count)
+        }
+    }
+
+    // MARK: Memory warning
+
+    /// Stood once, at the first guest opened or the first
+    /// cards presented, and kept for the process: a memory
+    /// warning is the one moment retained stills must go
+    /// before the system takes the host instead.
+    static var memoryWarningObserver: NSObjectProtocol?
+
+    static func registerMemoryWarningObserverIfNeeded() {
+        guard memoryWarningObserver == nil else { return }
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil, queue: .main) { _ in
+                HomeAppSwitcher.handleMemoryWarning()
+            }
+    }
+
+    /// The memory-warning shed: every guest past the most
+    /// recently opened `memoryWarningKeepPictures` drops its
+    /// cached stills (`lc_dropCachedPictures`, which itself
+    /// refuses a visible or cover-standing window, so nothing
+    /// on the glass blanks), tombstone pictures past the
+    /// same few go with them (the records and icons stand),
+    /// and the app-info caches are cleared whole -- they
+    /// rebuild on the next ask. Built-in pictures stand:
+    /// there are two, and their screens are kept alive on
+    /// purpose. A purged guest's next card is its icon on
+    /// the dark ground, never a blank; its next capture
+    /// clones afresh.
+    static func handleMemoryWarning() {
+        var seen = Set<String>()
+        var guests: [(uuid: String,
+                      decorated: DecoratedAppSceneViewController,
+                      opened: Date)] = []
+        for app in MultitaskDockManager.shared.apps
+        where seen.insert(app.appUUID).inserted {
+            guard let decorated = app.view?.lc_windowController()
+                    as? DecoratedAppSceneViewController,
+                  !decorated.lc_isDead else { continue }
+            guests.append((app.appUUID, decorated,
+                           lastOpened[guestKey(app.appUUID)]
+                               ?? app.appInfo?.lastLaunched
+                               ?? .distantPast))
+        }
+        guests.sort { $0.opened > $1.opened }
+        var dropped = 0
+        for guest in guests.dropFirst(memoryWarningKeepPictures) {
+            if guest.decorated.lc_dropCachedPictures() { dropped += 1 }
+        }
+        let keptTombstones = Set(terminatedGuests
+            .sorted { (lastOpened[guestKey($0.uuid)] ?? .distantPast)
+                        > (lastOpened[guestKey($1.uuid)] ?? .distantPast) }
+            .prefix(memoryWarningKeepPictures)
+            .map { $0.uuid })
+        var tombstonePicturesDropped = 0
+        for index in terminatedGuests.indices
+        where !keptTombstones.contains(terminatedGuests[index].uuid)
+            && terminatedGuests[index].picture != nil {
+            terminatedGuests[index].picture = nil
+            tombstonePicturesDropped += 1
+        }
+        AppInfoProvider.shared.purgeCaches()
+        LCNavLog("[LCNav] memory warning purge: guests=%d keptPictures=%d dropped=%d tombstones=%d tombstonePicturesDropped=%d appInfoCaches=cleared",
+                 guests.count,
+                 min(guests.count, memoryWarningKeepPictures), dropped,
+                 terminatedGuests.count, tombstonePicturesDropped)
+    }
+
     /// The pause read, said by the hand as lightly as the Taptic
     /// Engine can say it: a light impact at well under half
     /// strength, never the full tap a button gives. At the pause
@@ -459,13 +772,25 @@ enum HomeAppSwitcher {
     /// stop.
     static func runningEntries() -> [HomeAppSwitcherViewController.Entry] {
         var seen = Set<String>()
+        var running = Set<String>()
         var dated: [(entry: HomeAppSwitcherViewController.Entry, opened: Date)] = []
         for app in MultitaskDockManager.shared.apps where seen.insert(app.appUUID).inserted {
             guard let decorated = app.view?.lc_windowController() as? DecoratedAppSceneViewController,
                   !decorated.lc_isDead else { continue }
+            running.insert(app.appUUID)
             dated.append((.init(kind: .guest(app: app, decorated: decorated)),
                           lastOpened[guestKey(app.appUUID)]
                               ?? app.appInfo?.lastLaunched ?? .distantPast))
+        }
+        // Cap-terminated guests stand in the same order by
+        // the opening they last had, skipping any running
+        // again -- that guest's running card is the one card
+        // it gets, and its tombstone is forgotten at its
+        // opening besides. A dead corpse still listed by the
+        // dock is not running, so its tombstone stands.
+        for guest in terminatedGuests where !running.contains(guest.uuid) {
+            dated.append((.init(kind: .terminated(guest)),
+                          lastOpened[guestKey(guest.uuid)] ?? .distantPast))
         }
         for builtIn in builtIns {
             dated.append((.init(kind: .builtIn(builtIn)),
@@ -855,6 +1180,7 @@ enum HomeAppSwitcher {
                                 coverStanding: Bool,
                                 sourceRect: CGRect?, peek: Bool = false,
                                 centredIndex: Int = 0) -> Bool {
+        registerMemoryWarningObserverIfNeeded()
         guard window == nil, !entries.isEmpty,
               let scene = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })

@@ -75,6 +75,24 @@ enum MultitaskMode : Int {
         return usingMultitaskContainers.count > 0
     }
 
+    /// Whether the installed app answering to this relative bundle
+    /// path (`<Name>.app` -- what a window's `bundleId` actually
+    /// holds, not a CFBundleIdentifier) declares the audio
+    /// background mode in its own Info.plist. nil = no installed
+    /// app answers to it (a bundleIdOverride launch, a since-removed
+    /// app): the caller must treat unknown as not allowed, and may
+    /// ask again next transition. arm32EmuApps is searched too, for
+    /// completeness, though those run classic-mode and never get a
+    /// zoom cover to be held under.
+    @objc class func guestAllowsBackgroundAudio(relativeBundlePath: String) -> NSNumber? {
+        let model = DataManager.shared.model
+        guard let app = model.apps.first(where: { $0.appInfo.relativeBundlePath == relativeBundlePath })
+                ?? model.hiddenApps.first(where: { $0.appInfo.relativeBundlePath == relativeBundlePath })
+                ?? model.arm32EmuApps.first(where: { $0.appInfo.relativeBundlePath == relativeBundlePath })
+        else { return nil }
+        return NSNumber(value: app.appInfo.allowsBackgroundAudio)
+    }
+
     // MARK: - Split screen
 
     /// The half the next window to open should fill, asked for by the

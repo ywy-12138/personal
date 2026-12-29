@@ -62,11 +62,45 @@
 /// relaunched, or playing only after the commit -- read the hold
 /// standing and obey it, and what it syncs from on becoming
 /// active so a clear already posted is never answered with a
-/// re-pause on the landing.
+/// re-pause on the landing. The audio-allowed bit below narrows
+/// what a hold may stop for a guest whose own bundle declares
+/// the audio background mode: the hold is then lifecycle only --
+/// the guest resigns / backgrounds as above, but must not stop
+/// its sound, its players or its audio session. Without the bit
+/// the hold is forced exactly as it always was: players paused,
+/// session deactivated, nothing playing on at the desktop.
 #define LC_GUEST_BACKGROUND_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestBackgroundState."
 #define LC_GUEST_BACKGROUND_STATE_FOREGROUND 0
 #define LC_GUEST_BACKGROUND_STATE_HELD 1
 #define LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE 2
+/// Bit above the base state: the guest's own Info.plist declares
+/// the audio background mode, so a hold pauses its picture and
+/// resigns it as before but must not stop its sound (see the
+/// guest hooks). Set by the host on every post, foreground
+/// included, so the standing state always carries the tier; a
+/// standing state without it (posted before this bit existed)
+/// reads as not allowed. The host's and LiveProcess's own audio
+/// declarations never set it -- only the guest bundle's does.
+#define LC_GUEST_BACKGROUND_STATE_AUDIO_ALLOWED (1ULL << 2)
+#define LC_GUEST_BACKGROUND_STATE_BASE_MASK 0x3ULL
+
+static inline uint64_t lc_guest_background_base_state(uint64_t state) {
+    return state & LC_GUEST_BACKGROUND_STATE_BASE_MASK;
+}
+static inline bool lc_guest_background_audio_allowed(uint64_t state) {
+    return (state & LC_GUEST_BACKGROUND_STATE_AUDIO_ALLOWED) != 0;
+}
+
+/// The Darwin notification whose *state* a LiveProcess guest keeps
+/// up to date with whether its audio is actually playing,
+/// followed by the folder name of its container, the guestNavState
+/// pattern. State 1 while a player is turning, 0 otherwise. The
+/// host reads the standing state when it enforces its background
+/// cap, so a guest making sound is not the one taken away; the
+/// state is the whole channel -- the guest sets it as playback
+/// starts and stops, and no post is needed for a reader that only
+/// asks at enforcement time.
+#define LC_GUEST_AUDIO_PLAYING_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestAudioPlaying."
 
 const char **_CFGetProgname(void) __attribute__((weak_import));
 const char **_CFGetProcessPath(void) __attribute__((weak_import));

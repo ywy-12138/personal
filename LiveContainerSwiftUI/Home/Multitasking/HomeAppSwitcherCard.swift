@@ -145,6 +145,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     let app: DockAppModel?
     let decorated: DecoratedAppSceneViewController?
     let builtInID: String?
+    /// A cap-terminated guest's container, nil on a running
+    /// guest's or a built-in's card: no window stands behind
+    /// it, only the record in HomeAppSwitcher.terminatedGuests.
+    let terminatedUUID: String?
 
     /// This card closed for good: a guest's window through the
     /// red dot's own close, a built-in simply forgotten — there
@@ -156,6 +160,11 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             decorated.closeWindow()
         } else if let builtInID {
             HomeAppSwitcher.forgetBuiltIn(id: builtInID)
+        } else if let terminatedUUID {
+            // Already terminated by the cap: swiping the card
+            // up is saying the kept place is done, record and
+            // picture with it.
+            HomeAppSwitcher.forgetTerminatedGuest(uuid: terminatedUUID)
         }
     }
     var onTap: ((HomeAppSwitcherCard) -> Void)?
@@ -307,12 +316,20 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             self.app = app
             self.decorated = decorated
             builtInID = nil
+            terminatedUUID = nil
             title = app.appName
         case .builtIn(let builtIn):
             app = nil
             decorated = nil
             builtInID = builtIn.id
+            terminatedUUID = nil
             title = builtIn.title
+        case .terminated(let guest):
+            app = nil
+            decorated = nil
+            builtInID = nil
+            terminatedUUID = guest.uuid
+            title = guest.title
         }
         super.init(frame: .zero)
         isAccessibilityElement = true
@@ -331,6 +348,9 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
                 ?? app.appInfo?.cachedHomeScreenIconIsDarkIcon(LCAppearance.isDarkIcon)
         case .builtIn(let builtIn):
             icon = builtIn.icon
+        case .terminated(let guest):
+            icon = guest.icon
+                ?? MultitaskDockManager.shared.cachedIconImage(forAppUUID: guest.uuid, appName: guest.title)
         }
         iconView.image = icon
         iconView.backgroundColor = icon == nil ? UIColor.white.withAlphaComponent(0.22) : .clear
@@ -397,6 +417,13 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         switch entry.kind {
         case .guest(_, let decorated):
             if picture == nil { picture = decorated.lc_takeSwitcherPicture() }
+        case .terminated(let guest):
+            // The record's still, lent to this card: teardown
+            // unparents it and the record keeps its hold, so
+            // the next raise stands the same picture again --
+            // unlike a running guest's, which is consumed and
+            // cloned afresh by its window's next capture.
+            if picture == nil { picture = guest.picture }
         case .builtIn(let builtIn):
             if picture == nil, let image = builtIn.picture,
                image.size.width > 0, image.size.height > 0 {

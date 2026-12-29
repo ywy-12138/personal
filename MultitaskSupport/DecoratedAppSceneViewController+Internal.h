@@ -599,7 +599,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_removeZoomEdgeStrips;
 - (void)lc_restoreLiveParts;
 - (void)lc_beginZoomInteraction;
-- (void)lc_prepareZoomInteraction;
 - (void)lc_finishCloseWindow;
 - (void)lc_resumeLiveAfterZoomCancel;
 - (DecoratedAppSceneViewController *)lc_otherZoomPresentedWindow;

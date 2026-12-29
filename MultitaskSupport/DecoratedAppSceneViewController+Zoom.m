@@ -272,6 +272,56 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     self.zoomEdgeStrips.firstObject.hidden = ![self lc_guestLeftEdgeShouldGoHome];
 }
 
+/// The switcher's clone at card resolution: the same bounds (the
+/// card layout scales by transform alone, so the bounds are the
+/// scene's), redrawn at no more than @2x. A maximized clone kept
+/// at @3x is a full-screen bitmap retained for every background
+/// guest, for pixels no card shows -- the card stands at about
+/// @2x of the scene, and only the growth back to full screen
+/// goes slightly soft, for its half second; the zoom's own
+/// picture stays full resolution, as the entrance grown to the
+/// glass. Any failure -- contents that are not a CGImage, a
+/// redraw that comes back empty -- hands the raw clone back: a
+/// card that had a picture never blanks for the saving.
+static UIView *lc_downscaledSwitcherPicture(UIView *clone) {
+    id contents = clone.layer.contents;
+    if (!contents || CFGetTypeID((__bridge CFTypeRef)contents) != CGImageGetTypeID()) {
+        return clone;
+    }
+    CGImageRef image = (__bridge CGImageRef)contents;
+    CGSize bounds = clone.bounds.size;
+    CGFloat targetScale = MIN(2.0, UIScreen.mainScreen.scale);
+    size_t targetWidth = (size_t)lround(bounds.width * targetScale);
+    size_t targetHeight = (size_t)lround(bounds.height * targetScale);
+    if (targetWidth < 1 || targetHeight < 1
+        || (targetWidth >= CGImageGetWidth(image)
+            && targetHeight >= CGImageGetHeight(image))) {
+        // Already at or under the cap (a small window, a @2x
+        // screen): the clone stands as captured.
+        return clone;
+    }
+    UIGraphicsImageRendererFormat *format =
+        [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = targetScale;
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:bounds format:format];
+    UIImage *source = [UIImage imageWithCGImage:image];
+    UIImage *redrawn = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [source drawInRect:CGRectMake(0, 0, bounds.width, bounds.height)];
+    }];
+    if (!redrawn || redrawn.size.width < 1 || redrawn.size.height < 1) {
+        return clone;
+    }
+    UIImageView *picture = [[UIImageView alloc] initWithFrame:clone.frame];
+    picture.image = redrawn;
+    picture.contentMode = UIViewContentModeScaleToFill;
+    picture.backgroundColor = clone.backgroundColor;
+    picture.opaque = clone.opaque;
+    picture.autoresizingMask = UIViewAutoresizingNone;
+    return picture;
+}
+
 /// A picture of the guest scene as it is this instant, and the window's one
 /// cached snapshot from here on. The scene view alone, which is full-bleed in
 /// every state: no traffic lights, no sensor strips, no scrim can be in it by
@@ -297,7 +347,10 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     UIView *clone = [scene snapshotViewAfterScreenUpdates:NO];
     if (clone.bounds.size.width >= 8 && clone.bounds.size.height >= 8) {
         clone.autoresizingMask = UIViewAutoresizingNone;
-        self.lc_switcherPictureView = clone;
+        // Retained at card resolution, not the glass's (see
+        // lc_downscaledSwitcherPicture); the zoom picture above
+        // stays full resolution for the entrance.
+        self.lc_switcherPictureView = lc_downscaledSwitcherPicture(clone);
     }
     return snapshot;
 }
@@ -413,6 +466,38 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     return nil;
 }
 
+/// The memory-warning shed (see the header): all three cached
+/// stills go, because the card's fallback walks clone, then zoom
+/// picture, then genie -- dropping only the clone would leave the
+/// next card consuming the full-resolution picture instead, and
+/// the footprint standing. A genie picture still flying in a
+/// hierarchy is left where it is; it is on the glass, not cached.
+/// Refused whole while the cover is up (its still is the zoom
+/// picture itself) or the window stands visible, so the shed can
+/// never blank what the user is looking at; the caller keeps the
+/// most recent guests and asks the rest.
+- (BOOL)lc_dropCachedPictures {
+    BOOL visible = self.view.window && !self.view.hidden && self.view.alpha >= 0.1;
+    BOOL hasCached = self.lc_switcherPictureView || self.lastZoomSnapshotView
+        || (self.lc_geniePicture && !self.lc_geniePicture.superview);
+    if (self.zoomSnapshotVC || visible) {
+        if (hasCached) {
+            LCNavLogF(@"[LCNav] drop cached pictures refused uuid=%@ cover=%@ visible=%@",
+                      self.dataUUID, self.zoomSnapshotVC ? @"yes" : @"no",
+                      visible ? @"yes" : @"no");
+        }
+        return NO;
+    }
+    if (!hasCached) return NO;
+    self.lc_switcherPictureView = nil;
+    self.lastZoomSnapshotView = nil;
+    if (!self.lc_geniePicture.superview) {
+        self.lc_geniePicture = nil;
+    }
+    LCNavLogF(@"[LCNav] dropped cached pictures uuid=%@", self.dataUUID);
+    return YES;
+}
+
 /// Puts the two sensors where they belong: inside this container, above the
 /// scene, below the traffic lights and the resize handle, 16 points of each
 /// edge for the whole height. The guest keeps everything between them, and the
@@ -462,6 +547,40 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
     }
 }
 
+/// The guest's audio tier, resolved once per window from its own
+/// bundle declaration (MultitaskManager -> LCAppInfo), never from
+/// the host's. Unknown (no installed app answers to the window's
+/// relative bundle path -- `appSceneVC.bundleId` holds that path,
+/// `<Name>.app`, not a CFBundleIdentifier) is not allowed and is
+/// asked again on the next transition; a resolved answer stands
+/// for the window's life, as the guest process in it does.
+- (BOOL)lc_guestAudioBackgroundAllowed {
+    static const void *tierKey = &tierKey;
+    NSNumber *cached = objc_getAssociatedObject(self, tierKey);
+    if (cached) return cached.boolValue;
+    NSNumber *resolved = [MultitaskManager
+        guestAllowsBackgroundAudioWithRelativeBundlePath:self.appSceneVC.bundleId ?: @""];
+    if (!resolved) {
+        // Once per window: an unknown answer is retried on every
+        // transition, and the clear door is named far oftener than
+        // transitions happen, so the retry must not log each time.
+        static const void *tierUnknownLoggedKey = &tierUnknownLoggedKey;
+        if (!objc_getAssociatedObject(self, tierUnknownLoggedKey)) {
+            objc_setAssociatedObject(self, tierUnknownLoggedKey, @YES,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [LC37ALog log:[NSString stringWithFormat:
+                @"guest audio tier unknown, treating as not allowed bundle=%@ uuid=%@",
+                self.appSceneVC.bundleId, self.dataUUID]];
+        }
+        return NO;
+    }
+    objc_setAssociatedObject(self, tierKey, resolved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [LC37ALog log:[NSString stringWithFormat:
+        @"guest audio tier allowed=%@ bundle=%@ uuid=%@",
+        resolved.boolValue ? @"yes" : @"no", self.appSceneVC.bundleId, self.dataUUID]];
+    return resolved.boolValue;
+}
+
 /// The guest told, in so many words, that a maximized window is
 /// being taken away (held: an edge gesture has the finger, then
 /// the cards or the desktop if it commits; held inactive: that
@@ -475,7 +594,9 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 /// played on under the finger, under the cards and at the
 /// desktop -- so the guest itself pauses its players and
 /// deactivates its audio session on this signal, and resumes what
-/// it paused when the signal clears (TweakLoader's guest hooks).
+/// it paused when the signal clears (TweakLoader's guest hooks) --
+/// unless the audio-allowed bit rides the state, where the hold
+/// is lifecycle only and its sound is left playing (see utils.h).
 /// The state of a Darwin notification named for the container,
 /// the guestNavState pattern in the other direction, so a guest
 /// that missed the post can still read the hold standing. Only
@@ -488,9 +609,17 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 - (void)lc_signalGuestBackgroundState:(uint64_t)state {
     if (state != LC_GUEST_BACKGROUND_STATE_FOREGROUND && !self.isMaximized) return;
     if (!self.dataUUID.length) return;
+    // The tier rides every post, foreground included, so the
+    // standing state always carries it and a guest that only ever
+    // reads that state still learns its tier; callers keep passing
+    // the base state, and the wire state is what dedupes, posts
+    // and stands.
+    BOOL audioAllowed = [self lc_guestAudioBackgroundAllowed];
+    uint64_t wireState = state
+        | (audioAllowed ? LC_GUEST_BACKGROUND_STATE_AUDIO_ALLOWED : 0);
     static const void *signalKey = &signalKey;
     NSNumber *standing = objc_getAssociatedObject(self, signalKey);
-    if (standing && standing.unsignedLongLongValue == state) return;
+    if (standing && standing.unsignedLongLongValue == wireState) return;
     NSString *name = [NSString stringWithFormat:@"%s%@",
         LC_GUEST_BACKGROUND_STATE_NOTIFICATION_PREFIX, self.dataUUID];
     static const void *tokenKey = &tokenKey;
@@ -506,21 +635,49 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
         objc_setAssociatedObject(self, tokenKey, @(token),
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    notify_set_state(token, state);
+    notify_set_state(token, wireState);
     notify_post(name.UTF8String);
-    objc_setAssociatedObject(self, signalKey, @(state),
+    objc_setAssociatedObject(self, signalKey, @(wireState),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [LC37ALog log:[NSString stringWithFormat:
-        @"guest background signal held=%@ uuid=%@",
+        @"guest background signal held=%@ audioAllowed=%@ bundle=%@ uuid=%@",
         state == LC_GUEST_BACKGROUND_STATE_HELD ? @"yes"
             : state == LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE ? @"inactive"
-            : @"no", self.dataUUID]];
+            : @"no", audioAllowed ? @"yes" : @"no",
+        self.appSceneVC.bundleId, self.dataUUID]];
 }
 
 - (void)lc_signalGuestBackgroundHeld:(BOOL)held {
     [self lc_signalGuestBackgroundState:held
         ? LC_GUEST_BACKGROUND_STATE_HELD
         : LC_GUEST_BACKGROUND_STATE_FOREGROUND];
+}
+
+/// The guest's published playing state, read standing (see the
+/// header): one check registration cached on the window, the
+/// signal's own pattern in the other direction, and no dispatch
+/// handler -- the cap asks at enforcement time, so there is no
+/// change to hear. The publish is the guest's, and only as
+/// complete as its AVPlayer-based hooks: playback no hooked
+/// player carries publishes nothing, so NO here is no published
+/// playback, never proof the guest is silent. Unknown -- no
+/// container, a registration or read that fails -- is NO the same
+/// way, and a failed registration is retried at the next ask.
+- (BOOL)lc_guestAudioPlaying {
+    if (!self.dataUUID.length) return NO;
+    static const void *playingTokenKey = &playingTokenKey;
+    NSNumber *cachedToken = objc_getAssociatedObject(self, playingTokenKey);
+    int token = cachedToken.intValue;
+    if (!cachedToken) {
+        NSString *name = [NSString stringWithFormat:@"%s%@",
+            LC_GUEST_AUDIO_PLAYING_NOTIFICATION_PREFIX, self.dataUUID];
+        if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return NO;
+        objc_setAssociatedObject(self, playingTokenKey, @(token),
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    uint64_t state = 0;
+    if (notify_get_state(token, &state) != NOTIFY_STATUS_OK) return NO;
+    return state == 1;
 }
 
 /// The live window's own parts back on: scene, background, controls. The

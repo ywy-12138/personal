@@ -32,6 +32,22 @@ API_AVAILABLE(ios(16.0))
 /// sight the standing clone (or cached zoom/genie picture) is consumed
 /// here and cloned afresh by the next capture.
 - (nullable UIView *)lc_takeSwitcherPicture;
+/// Drops the still pictures this window keeps cached for the
+/// switcher and the zoom (the switcher clone, the cached zoom
+/// picture, the genie picture), for a memory warning: the next
+/// card for this window falls back to its icon, and the next
+/// capture clones afresh. Refused -- nothing dropped, NO -- while
+/// the zoom cover is up or the window stands visible, so nothing
+/// on the glass blanks. YES only where a cached picture really
+/// went.
+- (BOOL)lc_dropCachedPictures;
+/// Whether the guest says its audio is playing right now, read
+/// off the standing state it publishes for its container (see
+/// LC_GUEST_AUDIO_PLAYING_NOTIFICATION_PREFIX in utils.h), for
+/// the background cap: a guest making sound is not the one taken
+/// away. NO where nothing is published or the read fails -- and
+/// NO is not proof of silence, only of no published playback.
+- (BOOL)lc_guestAudioPlaying;
 /// Told once how an open settled: standing YES where the live
 /// window stands on the glass (a zoom presentation finished, a
 /// plain restore landed, a cover already up), NO where the open
