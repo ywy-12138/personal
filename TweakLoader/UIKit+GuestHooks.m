@@ -482,9 +482,14 @@ static void LCScheduleGuestOrientationEvaluation(NSString *source) {
 // behind it. Coming back reverses exactly what was done: the
 // session reactivates where deactivating it was ours to undo, and
 // the remembered players play again at their rate, once this app
-// is active -- the clear can land before the scene activates, and
-// a resume then would play into the desktop if the reopen fell
-// through, so it waits for becoming active. A player the app
+// is fully active and its own become-active handlers have run --
+// the clear can land while the scene is still foreground-inactive
+// under the reopening picture, and playing then, straight past
+// the app's state machine, left its handler to find a player
+// already turning (or to pause it again) with its UI still
+// showing paused. So the resume waits for foreground-active,
+// lets the become-active delivery finish, and only then plays
+// what the app has not already resumed itself. A player the app
 // itself paused while held stays remembered: off screen there is
 // no user pause to honour, only the app reacting to leaving, and
 // reopening is the user asking it back.
@@ -527,9 +532,14 @@ static NSObject *LCGuestPauseLock(void) {
 /// said. Read by the player hooks on whatever thread the app
 /// plays from, so every access is under the lock.
 static BOOL LCGuestBackgroundHeld = NO;
-/// The clear landed before this app became active: the resume
-/// waits for becoming active instead of playing into the desktop.
+/// The clear landed before this app became fully active (or the
+/// post-handler play is queued): the resume is still owed.
 static BOOL LCGuestResumePending = NO;
+/// One resume/recheck block is already queued on the main queue,
+/// so a second word (the synthetic become's own notification,
+/// the scene and app activations both arriving) cannot queue a
+/// second play. Main queue only, like the resume itself.
+static BOOL LCGuestResumeScheduled = NO;
 /// The audio session was deactivated by the hold, and the
 /// category it stood in then (whether reactivating is ours).
 static BOOL LCGuestAudioDeactivated = NO;
@@ -545,7 +555,8 @@ static NSHashTable *LCGuestPlayersSeen(void) {
     return players;
 }
 /// Players the app last asked to play, with that rate, until the
-/// app itself pauses one while active (a user pause, honoured) --
+/// app itself stops one while fully active -- pause or setRate:0,
+/// a user pause, honoured --
 /// a pause taken while resigning/backgrounding keeps the entry,
 /// because that pause is the lifecycle's, not the user's, and a
 /// hold signal that lands after it must still know this player
@@ -574,6 +585,53 @@ static NSMapTable *LCGuestPlayersPausedByHold(void) {
 static BOOL LCGuestIsBackgroundHeld(void) {
     @synchronized (LCGuestPauseLock()) {
         return LCGuestBackgroundHeld;
+    }
+}
+
+/// Fully active, strictly: the app active, a scene foreground-
+/// active, and no scene foreground-inactive. Background and
+/// unattached scenes say nothing either way -- counting them
+/// against it (the old pause test) meant a second, background
+/// scene made every user pause look like a lifecycle pause, so
+/// wanted was never cleared and a later hold resurrected a
+/// player the user had stopped. A resign handler runs with its
+/// scene already foreground-inactive, so it still fails this,
+/// as it must. No scenes at all (a classic app-delegate guest):
+/// the application state is the only word there is.
+static BOOL LCGuestIsFullyActive(void) {
+    if (UIApplication.sharedApplication.applicationState
+            != UIApplicationStateActive) {
+        return NO;
+    }
+    BOOL anyScene = NO;
+    BOOL anyForegroundActive = NO;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        anyScene = YES;
+        if (scene.activationState
+                == UISceneActivationStateForegroundInactive) {
+            return NO;
+        }
+        if (scene.activationState
+                == UISceneActivationStateForegroundActive) {
+            anyForegroundActive = YES;
+        }
+    }
+    return anyForegroundActive || !anyScene;
+}
+
+/// The app stopped a player itself (pause, setRate:0): honoured
+/// as the user's own stop only while fully active and not held.
+/// Under the hold, or while resigning/backgrounding, the stop is
+/// the lifecycle's -- wanted and the hold's memory both stand,
+/// so the hold still knows this player was playing when the
+/// window was taken away, and a become-active handler that
+/// stops it on the way back is honoured by the resume finding
+/// it already gone from the remembered set.
+static void LCGuestNotePlayerStopped(id player) {
+    if (LCGuestIsBackgroundHeld() || !LCGuestIsFullyActive()) return;
+    @synchronized (LCGuestPauseLock()) {
+        [LCGuestPlayersWanted() removeObjectForKey:player];
+        [LCGuestPlayersPausedByHold() removeObjectForKey:player];
     }
 }
 
@@ -688,103 +746,123 @@ static void LCGuestPauseForBackgroundHold(void) {
         (unsigned long)paused, category ?: @"none"]);
 }
 
-/// Foreground, active or on its way there: a card opening
-/// signals the clear while the scene is still foreground-
-/// inactive under the growing picture, and waiting for the
-/// fully-active word alone left the resume a whole activation
-/// behind the glass -- the still dissolved over a player that
-/// had not restarted yet, or stood on the content gate while
-/// it waited. Foreground-inactive is the scene in front,
-/// transitioning; the clear is only ever posted by a reopen
-/// door (card, icon, spring-back), never at the desktop, so
-/// resuming here cannot play into the home screen. Background
-/// is the one state that still waits.
-static BOOL LCGuestIsActive(void) {
-    if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
-        return YES;
-    }
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (scene.activationState == UISceneActivationStateForegroundActive
-                || scene.activationState == UISceneActivationStateForegroundInactive) {
-            return YES;
-        }
-    }
-    return NO;
-}
-
 /// Coming back: the session first, then the remembered players
-/// at their rate. Only once active; before that the resume is
-/// pending and becoming active runs this again.
+/// at their rate -- but only once fully active, and only after
+/// the become-active delivery that got us here has finished.
+/// The clear lands while the scene is still foreground-inactive
+/// under the reopening picture; playing at that word, straight
+/// past the app's state machine, is what left its become-active
+/// handler to find a player already turning under a paused UI
+/// (or to pause it again). So foreground-inactive waits, the
+/// play itself is queued one main-queue turn past the gate --
+/// every synchronous handler of the become-active delivery, and
+/// any main-queue observer enqueued by it, runs first -- and at
+/// the play moment each remembered player's rate is read again:
+/// one the app's handler already resumed is left turning, not
+/// played a second time, and one it stopped is already out of
+/// the remembered set (the stop hooks honour it while active).
+/// The remembered set is only taken at that moment, so a hold
+/// re-engaging in between finds it intact. Main queue only.
 static void LCGuestResumeFromBackgroundHold(void) {
     @synchronized (LCGuestPauseLock()) {
         if (LCGuestBackgroundHeld) return;
+        LCGuestResumePending = YES;
+        if (LCGuestResumeScheduled) return;
+        LCGuestResumeScheduled = YES;
     }
-    if (!LCGuestIsActive()) {
-        @synchronized (LCGuestPauseLock()) {
-            LCGuestResumePending = YES;
-        }
+    if (!LCGuestIsFullyActive()) {
         // One recheck a runloop on, beside the becoming-active
         // observers: an activation whose notification was
         // consumed before this pending was set (the clear and
         // the activation racing on this same main queue) sends
         // no second word, and the resume stood pending for
-        // good. The recheck only ever runs the same resume,
-        // under the same held/active gates.
+        // good. The recheck does not re-arm itself: still not
+        // fully active there, the pending resume waits for the
+        // becoming-active word proper instead of spinning the
+        // main queue for the whole transition.
         dispatch_async(dispatch_get_main_queue(), ^{
-            BOOL pending;
             @synchronized (LCGuestPauseLock()) {
-                pending = LCGuestResumePending;
+                LCGuestResumeScheduled = NO;
+                if (LCGuestBackgroundHeld || !LCGuestResumePending) return;
             }
-            if (pending) LCGuestResumeFromBackgroundHold();
+            if (LCGuestIsFullyActive()) LCGuestResumeFromBackgroundHold();
         });
         return;
     }
-    BOOL reactivate;
-    NSString *category;
-    // Player/rate pairs, not a dictionary: a player is no
-    // dictionary key (it does not copy), and the snapshot must
-    // hold it strongly only for this resume.
-    NSMutableArray *paused = [NSMutableArray array];
-    @synchronized (LCGuestPauseLock()) {
-        LCGuestResumePending = NO;
-        reactivate = LCGuestAudioDeactivated;
-        category = LCGuestAudioCategory;
-        LCGuestAudioDeactivated = NO;
-        LCGuestAudioCategory = nil;
-        for (id player in LCGuestPlayersPausedByHold()) {
-            NSNumber *rate = [LCGuestPlayersPausedByHold() objectForKey:player];
-            if (rate) [paused addObject:@[player, rate]];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @synchronized (LCGuestPauseLock()) {
+            LCGuestResumeScheduled = NO;
+            if (LCGuestBackgroundHeld) return;
         }
-        [LCGuestPlayersPausedByHold() removeAllObjects];
-    }
-    // Reactivating is ours only where deactivating could have
-    // silenced something: a player resumes below, or the session
-    // stood in a category an app activates to be heard. A
-    // solo-ambient session nobody was playing through is left
-    // alone, so reopening an app that never made a sound does
-    // not silence whatever is playing elsewhere; an app that
-    // was sounding in it reactivates its own on becoming
-    // active, as it always has.
-    if (reactivate && (paused.count > 0
-            || (category && ![category isEqualToString:@"AVAudioSessionCategorySoloAmbient"]))) {
-        LCGuestSetAudioSessionActive(LCGuestAudioSession(), YES, 0);
-    }
-    for (NSArray *entry in paused) {
-        id player = entry[0];
-        float rate = [entry[1] floatValue];
-        if (rate > 0 && rate != 1
-                && [player respondsToSelector:@selector(playImmediatelyAtRate:)]) {
-            ((void (*)(id, SEL, float))objc_msgSend)(
-                player, @selector(playImmediatelyAtRate:), rate);
-        } else {
-            ((void (*)(id, SEL))objc_msgSend)(player, @selector(play));
+        if (!LCGuestIsFullyActive()) {
+            // Resigned again inside the deferral: still owed,
+            // and the next becoming active runs this again.
+            @synchronized (LCGuestPauseLock()) {
+                LCGuestResumePending = YES;
+            }
+            return;
         }
-    }
-    if (paused.count > 0) {
-        LCGuestNavLog([NSString stringWithFormat:
-            @"[LCNav] guest background cleared: resumed %lu player(s)",
-            (unsigned long)paused.count]);
-    }
+        BOOL reactivate;
+        NSString *category;
+        // Player/rate pairs, not a dictionary: a player is no
+        // dictionary key (it does not copy), and the snapshot
+        // must hold it strongly only for this resume.
+        NSMutableArray *paused = [NSMutableArray array];
+        @synchronized (LCGuestPauseLock()) {
+            LCGuestResumePending = NO;
+            reactivate = LCGuestAudioDeactivated;
+            category = LCGuestAudioCategory;
+            LCGuestAudioDeactivated = NO;
+            LCGuestAudioCategory = nil;
+            for (id player in LCGuestPlayersPausedByHold()) {
+                NSNumber *rate = [LCGuestPlayersPausedByHold() objectForKey:player];
+                if (rate) [paused addObject:@[player, rate]];
+            }
+            [LCGuestPlayersPausedByHold() removeAllObjects];
+        }
+        // Reactivating is ours only where deactivating could
+        // have silenced something: a player resumes below, or
+        // the session stood in a category an app activates to
+        // be heard. A solo-ambient session nobody was playing
+        // through is left alone, so reopening an app that never
+        // made a sound does not silence whatever is playing
+        // elsewhere; an app that was sounding in it reactivates
+        // its own on becoming active, as it always has.
+        if (reactivate && (paused.count > 0
+                || (category && ![category isEqualToString:@"AVAudioSessionCategorySoloAmbient"]))) {
+            LCGuestSetAudioSessionActive(LCGuestAudioSession(), YES, 0);
+        }
+        NSUInteger resumed = 0;
+        NSUInteger already = 0;
+        for (NSArray *entry in paused) {
+            id player = entry[0];
+            float rate = [entry[1] floatValue];
+            // The app's become-active handler had its turn
+            // first: a player already turning (or waiting to
+            // turn, timeControlStatus 1) is the app's own
+            // resume, and playing it again would only stomp
+            // the rate it chose.
+            float currentRate = [[player valueForKey:@"rate"] floatValue];
+            NSInteger status = [[player valueForKey:@"timeControlStatus"] integerValue];
+            if (currentRate > 0 || status == 1 || status == 2) {
+                already++;
+                continue;
+            }
+            if (rate > 0 && rate != 1
+                    && [player respondsToSelector:@selector(playImmediatelyAtRate:)]) {
+                ((void (*)(id, SEL, float))objc_msgSend)(
+                    player, @selector(playImmediatelyAtRate:), rate);
+            } else {
+                ((void (*)(id, SEL))objc_msgSend)(player, @selector(play));
+            }
+            resumed++;
+        }
+        if (paused.count > 0) {
+            LCGuestNavLog([NSString stringWithFormat:
+                @"[LCNav] guest background cleared: resumed %lu player(s), %lu already playing",
+                (unsigned long)resumed, (unsigned long)already]);
+        }
+    });
 }
 
 /// A synthetic resign-active is standing: this side told the
@@ -795,6 +873,11 @@ static void LCGuestResumeFromBackgroundHold(void) {
 /// queue only (the dispatch handler and the becoming-active
 /// observers all run there), so no lock.
 static BOOL LCGuestSyntheticResignStanding = NO;
+/// Inside a become-active observer's standing-state sync: a
+/// clear applied from there is answered by the real become-
+/// active already being delivered, so a synthetic one on top
+/// would run the app's handler twice. Main queue only.
+static BOOL LCGuestInBecomeActiveSync = NO;
 
 /// The app told it resigns active, in the words UIKit itself
 /// uses: the scene delegate and UISceneWillDeactivateNotification
@@ -912,7 +995,25 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
     } else if (changed) {
         if (LCGuestSyntheticResignStanding) {
             LCGuestSyntheticResignStanding = NO;
-            LCGuestDeliverSyntheticBecomeActive();
+            if (LCGuestInBecomeActiveSync) {
+                // The commit's reopen, synced from the real
+                // become-active itself: that delivery is the
+                // answer to the resign, and a synthetic one
+                // here would run the app's handler a second
+                // time. The resume below still queues its play
+                // past this delivery and reads each rate then.
+                LCGuestNavLog(@"[LCNav] guest synthetic resign answered by real become-active");
+            } else {
+                // Spring-back: the synthetic become-active is
+                // delivered first, in full, and only then does
+                // the resume queue its play -- the app's handler
+                // sees the player as the hold left it and makes
+                // its own call before anything plays. NO from
+                // the delivery (a real deactivation landed under
+                // the synthetic resign) leaves the resume gated
+                // on the real becoming active, as it should be.
+                LCGuestDeliverSyntheticBecomeActive();
+            }
         }
         LCGuestResumeFromBackgroundHold();
     } else {
@@ -1005,23 +1106,52 @@ static void LCInstallGuestBackgroundHold(void) {
             // apply itself; syncing an unchanged clear does
             // nothing, and a resume left pending by a clear
             // that landed before activation is run below.
+            LCGuestInBecomeActiveSync = YES;
             BOOL synced = LCGuestBackgroundStateToken != 0
                 ? LCGuestSyncBackgroundStateFromStanding()
                 : LCGuestRegisterBackgroundHold(YES);
+            LCGuestInBecomeActiveSync = NO;
             if (!synced && LCGuestIsBackgroundHeld()) {
                 // No state to read, and the flag says held:
                 // active under a standing hold is the cards'
                 // spring-back replay or a reopen the clear has
                 // not reached yet, and the hold answers it.
                 LCGuestPauseForBackgroundHold();
-                return;
-            }
-            if (!LCGuestIsBackgroundHeld()) {
+            } else if (!LCGuestIsBackgroundHeld()) {
                 BOOL pending;
                 @synchronized (LCGuestPauseLock()) {
                     pending = LCGuestResumePending;
                 }
                 if (pending) LCGuestResumeFromBackgroundHold();
+            }
+            if (LCGuestIsBackgroundHeld()) {
+                // This observer is one handler among the app's
+                // own, in no promised order: a handler running
+                // after it can resume a player (or reactivate
+                // the session) under a hold that still stands --
+                // the commit's reopen becoming active a beat
+                // before its clear, or the cards' replay. Sync
+                // once more after this delivery has finished, so
+                // the standing word, whichever it is by then, is
+                // the last one applied: still held re-pauses what
+                // the handler restarted, a clear landed meanwhile
+                // resumes past the handler, rate read then.
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    BOOL resynced = LCGuestBackgroundStateToken != 0
+                        ? LCGuestSyncBackgroundStateFromStanding()
+                        : NO;
+                    if (!resynced && LCGuestIsBackgroundHeld()) {
+                        LCGuestPauseForBackgroundHold();
+                        return;
+                    }
+                    if (!LCGuestIsBackgroundHeld()) {
+                        BOOL pending;
+                        @synchronized (LCGuestPauseLock()) {
+                            pending = LCGuestResumePending;
+                        }
+                        if (pending) LCGuestResumeFromBackgroundHold();
+                    }
+                });
             }
         };
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
@@ -1072,38 +1202,28 @@ static void LCGuestImageLoaded(const struct mach_header *header, intptr_t slide)
 }
 - (void)hook_lcPlayerPlayImmediatelyAtRate:(float)rate {
     if (rate > 0 && LCGuestNotePlayerWantsToPlay(self, rate)) return;
+    // A rate of zero is a stop, whichever door it came through:
+    // without this, wanted kept the old rate and a later hold
+    // resurrected a player the user had stopped with setRate:0.
+    if (rate == 0) LCGuestNotePlayerStopped(self);
     [self hook_lcPlayerPlayImmediatelyAtRate:rate];
 }
 - (void)hook_lcPlayerSetRate:(float)rate {
     if (rate > 0 && LCGuestNotePlayerWantsToPlay(self, rate)) return;
+    if (rate == 0) LCGuestNotePlayerStopped(self);
     [self hook_lcPlayerSetRate:rate];
 }
 - (void)hook_lcPlayerPause {
-    // A pause the app takes while active is the user's (or the
-    // app's own choice in front of them): the player stops
-    // being wanted, and no reopen resumes it. A pause under
-    // the hold, or while resigning/backgrounding, is the
+    // A pause the app takes while fully active is the user's
+    // (or the app's own choice in front of them): the player
+    // stops being wanted, and no reopen resumes it. A pause
+    // under the hold, or while resigning/backgrounding, is the
     // lifecycle's: wanted stands, so the hold -- whenever its
     // signal lands -- still remembers a player that was
-    // playing when the window was taken away.
-    // Fully active, strictly: a resign handler pauses with the
-    // scene already foreground-inactive (or the app on its way
-    // out), a user pause lands with everything active.
-    BOOL fullyActive = UIApplication.sharedApplication.applicationState
-        == UIApplicationStateActive;
-    if (fullyActive) {
-        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if (scene.activationState != UISceneActivationStateForegroundActive) {
-                fullyActive = NO;
-            }
-        }
-    }
-    if (!LCGuestIsBackgroundHeld() && fullyActive) {
-        @synchronized (LCGuestPauseLock()) {
-            [LCGuestPlayersWanted() removeObjectForKey:self];
-            [LCGuestPlayersPausedByHold() removeObjectForKey:self];
-        }
-    }
+    // playing when the window was taken away. The fully-active
+    // test is the shared one: a background second scene no
+    // longer makes a user pause look like a lifecycle pause.
+    LCGuestNotePlayerStopped(self);
     [self hook_lcPlayerPause];
 }
 @end
