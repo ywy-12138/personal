@@ -36,9 +36,7 @@ struct NContainerPage: View {
             // a secondary copy only reports that it is one.
             if !certificate.isSecondary {
                 Section {
-                    NavigationLink {
-                        LCJITLessDiagnoseView()
-                    } label: {
+                    NavigationLink(value: SettingsPage.jitLessDiagnose) {
                         Label("lc.settings.jitlessDiagnose".loc, systemImage: "stethoscope")
                     }
                 } header: {
@@ -64,7 +62,6 @@ private struct NContainerPageHeader: View {
     var body: some View {
         VStack(spacing: SettingsDesign.headerSpacing) {
             NContainerMark(size: SettingsDesign.headerMarkSize)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 
             VStack(spacing: SettingsDesign.subtitleSpacing) {
                 Text("nc.settings.title".loc)

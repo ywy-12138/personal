@@ -78,6 +78,15 @@ struct LCTweakFolderView : View {
         self.isRoot = isRoot
     }
 
+    /// The folder's path under the tweaks root, the name
+    /// `SettingsPage.tweakFolder` carries; nil outside it.
+    static func relativeTweakPath(of url: URL) -> String? {
+        let root = LCPath.tweakPath.standardizedFileURL.path
+        let path = url.standardizedFileURL.path
+        guard path.hasPrefix(root + "/") else { return nil }
+        return String(path.dropFirst(root.count + 1))
+    }
+
     var body: some View {
         List {
             Section {
@@ -91,12 +100,26 @@ struct LCTweakFolderView : View {
                             if tweakItem.isFolder && !tweakItem.isFramework {
                                 // hidden link so the row navigates without the toggle triggering it
                                 ZStack {
-                                    NavigationLink {
-                                        LCTweakFolderView(baseUrl: tweakItem.fileUrl, isRoot: false)
-                                    } label: {
-                                        EmptyView()
+                                    // By value where the folder stands
+                                    // under the tweaks root, so its
+                                    // place is data on Settings' path
+                                    // and reopens where it was left;
+                                    // a folder elsewhere (an app's
+                                    // own tweaks) keeps the
+                                    // destination form.
+                                    if let relative = Self.relativeTweakPath(of: tweakItem.fileUrl) {
+                                        NavigationLink(value: SettingsPage.tweakFolder(relative)) {
+                                            EmptyView()
+                                        }
+                                        .opacity(0)
+                                    } else {
+                                        NavigationLink {
+                                            LCTweakFolderView(baseUrl: tweakItem.fileUrl, isRoot: false)
+                                        } label: {
+                                            EmptyView()
+                                        }
+                                        .opacity(0)
                                     }
-                                    .opacity(0)
                                     HStack {
                                         Label(tweakItem.displayName, systemImage: "folder.fill")
                                         Spacer()

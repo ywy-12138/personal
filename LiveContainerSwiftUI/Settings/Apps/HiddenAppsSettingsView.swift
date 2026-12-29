@@ -21,10 +21,16 @@ struct HiddenAppsSettingsView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(hiddenApps, id: \.self) { app in
-                        NavigationLink {
-                            SettingsAppPage(app: app)
-                        } label: {
-                            SettingsAppRow(app: app)
+                        if let key = app.homeKey {
+                            NavigationLink(value: SettingsPage.app(key)) {
+                                SettingsAppRow(app: app)
+                            }
+                        } else {
+                            NavigationLink {
+                                SettingsAppPage(app: app)
+                            } label: {
+                                SettingsAppRow(app: app)
+                            }
                         }
                     }
                 }

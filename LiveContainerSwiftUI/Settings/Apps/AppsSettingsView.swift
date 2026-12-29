@@ -36,10 +36,16 @@ struct AppsSettingsView: View {
             ForEach(sections) { section in
                 Section(section.title) {
                     ForEach(section.apps, id: \.self) { app in
-                        NavigationLink {
-                            SettingsAppPage(app: app)
-                        } label: {
-                            SettingsAppRow(app: app)
+                        if let key = app.homeKey {
+                            NavigationLink(value: SettingsPage.app(key)) {
+                                SettingsAppRow(app: app)
+                            }
+                        } else {
+                            NavigationLink {
+                                SettingsAppPage(app: app)
+                            } label: {
+                                SettingsAppRow(app: app)
+                            }
                         }
                     }
                 }

@@ -42,13 +42,15 @@ import SwiftUI
 /// must not be the thing that decides where Settings reopens.
 /// The log names every write, accepted or refused.
 ///
-/// What this does not claim: pages past the second level (an app's
-/// settings under Apps, Tweaks' folders, the LiveContainer pages'
-/// own links) still push with the destination form, because those
-/// pages are reused whole and their links are theirs. They do not
-/// appear in this path, so a screen left at level 3 reopens at
-/// its level-2 page, not at level 1 and not at level 3. Typed
-/// routes for those pages are the way further, page by page.
+/// The third level and deeper stand on this path too, each page
+/// named by a typed case (SettingsPage) carrying only what
+/// survives the cover. What still pushes with the destination
+/// form is what cannot be named that way: an app's container and
+/// preference pages (built on live delegate and binding objects),
+/// a storage detail (an async-computed snapshot), and Hidden
+/// Apps, which must ask Face ID again rather than reopen
+/// standing open. A screen left on one of those reopens at the
+/// typed page under it.
 ///
 /// Memory only, no timer, no observer standing: a few enum values
 /// for the run of the app, gone with it, like the cards.
@@ -56,10 +58,9 @@ import SwiftUI
 final class SettingsNavigationStore {
     static let shared = SettingsNavigationStore()
 
-    /// The pages pushed over Settings' root, in order. At most
-    /// one today — every row of the root list pushes exactly its
-    /// page — but the stack's own shape, so nothing here changes
-    /// if a typed route is ever added deeper.
+    /// The pages pushed over Settings' root, in order, as deep
+    /// as the hand went: root rows and the typed third level
+    /// under them alike.
     private(set) var path: [SettingsPage] = []
     /// Bumped when a write is queued or refused, and read in
     /// the stack's body: the path itself did not move, so
@@ -240,10 +241,10 @@ final class SettingsNavigationStore {
 ///
 /// On a phone the root's pages are pushed by value onto
 /// `SettingsNavigationStore`'s path, held outside this hierarchy so the
-/// page left is the page reopened (see the store). The pages themselves
-/// still push theirs with NavigationLink's destination form — the
-/// LiveContainer pages reused here do — which SwiftUI carries over a
-/// path-bound stack without entering the path.
+/// page left is the page reopened (see the store). The pages
+/// themselves push theirs by value on the same path wherever
+/// the page can be named as data (see the store for the few
+/// that cannot).
 struct SettingsView: View {
     /// The certificate state the pages share.
     @State private var certificate = CertificateState()

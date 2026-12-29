@@ -1,5 +1,5 @@
 //
-//  HomeAppSwitcher.swift
+//  HomeAppSwitcherCard.swift
 //  LiveContainerSwiftUI
 //
 //  The app switcher, iOS's, reached by one gesture: swipe in

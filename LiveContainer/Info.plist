@@ -49,6 +49,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>ncontainer</string>
+				<string>livecontainer</string>
 			</array>
 		</dict>
 	</array>

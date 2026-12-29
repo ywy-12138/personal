@@ -1,5 +1,5 @@
 //
-//  HomeAppSwitcher.swift
+//  HomeAppSwitcherViewController.swift
 //  LiveContainerSwiftUI
 //
 //  The app switcher, iOS's, reached by one gesture: swipe in
@@ -60,8 +60,13 @@
 //  switcher clone, copied for the card
 //  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
 //  the copy is the card's own, the clone stays with the
-//  window for the next raise), or the app's icon when the
-//  window was never pictured.
+//  window for the next raise). The still persisted on disk
+//  (`LCSwitcherStillStore`) is asked for either way and
+//  cross-faded in where it is newer than memory's picture
+//  -- memory's can be a black decoder frame, the guest's
+//  later self-capture on disk the real interface -- or
+//  where memory has shed its clone altogether; the icon
+//  alone stands only where no still exists anywhere.
 //
 //  The entrance, said plainly: from inside an app the front card
 //  shrinks from the geometry the cover reported at the pause

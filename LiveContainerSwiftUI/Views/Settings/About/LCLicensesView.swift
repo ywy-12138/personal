@@ -13,9 +13,7 @@ struct LCLicensesView: View {
         Form {
             Section {
                 ForEach(LCLicense.thirdParty) { license in
-                    NavigationLink {
-                        LCLicenseView(license: license)
-                    } label: {
+                    NavigationLink(value: SettingsPage.license(license.id)) {
                         LCAboutRowLabel(title: license.name, detail: license.licenseName)
                     }
                 }

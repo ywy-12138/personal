@@ -65,6 +65,64 @@ struct SettingsPageView: View {
             } else {
                 AppsSettingsView()
             }
+        case .about:
+            LCAboutView()
+                .settingsPageMargins()
+        case .licenses:
+            LCLicensesView()
+                .settingsPageMargins()
+        case .license(let fileName):
+            if let license = ([LCLicense.Ncontainer] + LCLicense.thirdParty)
+                .first(where: { $0.id == fileName }) {
+                LCLicenseView(license: license)
+                    .settingsPageMargins()
+            } else {
+                LCLicensesView()
+                    .settingsPageMargins()
+            }
+        case .storageManagement:
+            LCStorageManagementView()
+                .settingsPageMargins()
+        case .dataManagement:
+            LCDataManagementView()
+                .settingsPageMargins()
+        case .reset:
+            ResetSettingsView()
+                .settingsPageMargins()
+        case .keepAlive:
+            LCKeepAliveSettingsView()
+                .settingsPageMargins()
+        case .keepAliveLog:
+            LCKeepAliveLogView()
+                .settingsPageMargins()
+        case .multiLC:
+            LCMultiLCManagementView()
+                .settingsPageMargins()
+        case .jit:
+            JITSettingsView()
+                .settingsPageMargins()
+        case .jitLessDiagnose:
+            LCJITLessDiagnoseView()
+                .settingsPageMargins()
+        case .entitlements(let isLiveProcess):
+            LCEntitlementView(isLiveProcess: isLiveProcess)
+                .settingsPageMargins()
+        case .developer:
+            DeveloperSettingsView()
+                .settingsPageMargins()
+        case .tweakFolder(let relativePath):
+            LCTweakFolderView(
+                baseUrl: LCPath.tweakPath.appendingPathComponent(relativePath),
+                isRoot: false)
+                .settingsPageMargins()
+        case .addOnSettings(let identifier):
+            if let builder = LCUITweakHelper.settingsPage(forAddOn: identifier) {
+                LCAddOnSettingsPage(builder: builder)
+                    .ignoresSafeArea(.container)
+            } else {
+                LCAddOnsView()
+                    .settingsPageMargins()
+            }
         }
         }
         .listStyle(.insetGrouped)

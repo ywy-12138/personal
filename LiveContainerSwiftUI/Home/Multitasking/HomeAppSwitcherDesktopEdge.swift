@@ -1,5 +1,5 @@
 //
-//  HomeAppSwitcher.swift
+//  HomeAppSwitcherDesktopEdge.swift
 //  LiveContainerSwiftUI
 //
 //  The app switcher, iOS's, reached by one gesture: swipe in
@@ -43,11 +43,17 @@
 //  What a card shows is a still picture, never the live guest: a remote
 //  scene cannot be scaled into a card without resizing the app itself, and
 //  iOS's own switcher shows snapshots for the same reason. On stage the
-//  picture is captured fresh; out of sight it is the window's one cached
-//  picture, taken and owned by the card
-//  (DecoratedAppSceneViewController lc_takeSwitcherPicture),
-//  or the app's icon when the window was never
-//  pictured.
+//  picture is captured fresh; out of sight it is the window's
+//  switcher clone, copied for the card
+//  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
+//  the copy is the card's own, the clone stays with the
+//  window for the next raise). The still persisted on disk
+//  (`LCSwitcherStillStore`) is asked for either way and
+//  cross-faded in where it is newer than memory's picture
+//  -- memory's can be a black decoder frame, the guest's
+//  later self-capture on disk the real interface -- or
+//  where memory has shed its clone altogether; the icon
+//  alone stands only where no still exists anywhere.
 //
 //  The entrance, said plainly: from inside an app the front card
 //  shrinks from the geometry the cover reported at the pause

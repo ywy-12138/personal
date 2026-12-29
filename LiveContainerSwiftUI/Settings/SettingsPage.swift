@@ -44,6 +44,43 @@ enum SettingsPage: Hashable {
     /// from the app's name, as the Settings app's search does.
     case app(String)
 
+    // The third level and deeper, as data on the same path, so a
+    // screen left there reopens there (SettingsNavigationStore).
+    // Each case names its page by what survives the cover: a
+    // fixed page by itself, a dynamic one by its stable key.
+    /// Settings > General > About.
+    case about
+    /// Settings > General > About > Licenses.
+    case licenses
+    /// One license's text, by its file name (`LCLicense.id`).
+    case license(String)
+    /// Settings > General > Storage.
+    case storageManagement
+    /// Settings > General > Data Management.
+    case dataManagement
+    /// Settings > General > Reset.
+    case reset
+    /// Settings > Advanced > Keep Alive.
+    case keepAlive
+    /// Settings > Advanced > Keep Alive > Log.
+    case keepAliveLog
+    /// Settings > Advanced > Multi-Ncontainer.
+    case multiLC
+    /// Settings > Advanced > JIT.
+    case jit
+    /// The JIT-less diagnosis, from Advanced or the certificate page.
+    case jitLessDiagnose
+    /// One entitlements page under the diagnosis; true is LiveProcess's.
+    case entitlements(Bool)
+    /// Settings > Advanced > Developer.
+    case developer
+    /// A tweak folder under Settings > Tweaks, by its path
+    /// relative to the tweaks root, so folders nest as data.
+    case tweakFolder(String)
+    /// An add-on's own settings page, by the add-on's identifier;
+    /// its builder is looked up again when the page stands.
+    case addOnSettings(String)
+
     /// The page that shows for this one: the attention row's is the
     /// certificate page.
     /// The iPad's detail column is rebuilt only when this changes, so moving

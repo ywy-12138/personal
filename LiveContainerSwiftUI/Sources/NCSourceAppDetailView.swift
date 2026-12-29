@@ -13,6 +13,10 @@ import UIKit
 
 struct NCSourceAppDetailView: View {
     let app: AltStoreSourceApp
+    /// The source this detail was opened from, carried into a
+    /// version page's route so the place is data on Sources'
+    /// path and reopens where it was left.
+    var sourceAddress: String? = nil
     /// Installs a chosen version (an older release row).
     let install: (AltStoreSourceAppVersion) -> Void
     /// Shared action-control state for the header, kept in sync with the
@@ -171,9 +175,12 @@ struct NCSourceAppDetailView: View {
             if !historyVersions.isEmpty {
                 Section {
                     ForEach(historyVersions) { version in
-                        NavigationLink {
-                            NCSourceVersionDetailView(app: app, version: version, install: install)
-                        } label: {
+                        NavigationLink(value: NCSourcesRoute(
+                            bundleID: app.bundleIdentifier,
+                            sourceAddress: sourceAddress,
+                            version: version.version,
+                            buildVersion: version.buildVersion,
+                            downloadURL: version.downloadURL.absoluteString)) {
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(versionTitle(version))
@@ -342,7 +349,7 @@ struct NCSourceAppDetailView: View {
 }
 
 /// A single release's metadata, notes, install and copy-link actions.
-private struct NCSourceVersionDetailView: View {
+struct NCSourceVersionDetailView: View {
     let app: AltStoreSourceApp
     let version: AltStoreSourceAppVersion
     let install: (AltStoreSourceAppVersion) -> Void

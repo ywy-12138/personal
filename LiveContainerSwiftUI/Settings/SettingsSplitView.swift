@@ -48,6 +48,9 @@ struct SettingsSplitView: View {
             if let page {
                 NavigationStack {
                     SettingsPageView(page: page.shownPage)
+                        .navigationDestination(for: SettingsPage.self) { page in
+                            SettingsPageView(page: page)
+                        }
                 }
                 // Another page starts afresh, without what was pushed on the
                 // last one.

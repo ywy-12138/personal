@@ -204,12 +204,9 @@ struct LCAddOnsView: View {
             NCTweakSignatureMark(fileURL: addOn.fileURL,
                                  isFramework: addOn.name.hasSuffix(".framework"))
             Group {
-                if let builder = LCUITweakHelper.settingsPage(forAddOn: addOn.identifier) {
+                if LCUITweakHelper.settingsPage(forAddOn: addOn.identifier) != nil {
                     ZStack {
-                        NavigationLink {
-                            LCAddOnSettingsPage(builder: builder)
-                                .ignoresSafeArea(.container)
-                        } label: {
+                        NavigationLink(value: SettingsPage.addOnSettings(addOn.identifier)) {
                             EmptyView()
                         }
                         .opacity(0)
@@ -285,7 +282,7 @@ struct LCAddOnsView: View {
 
 /// An add-on's own settings page, built by the add-on when opened,
 /// as official's management page presents it.
-private struct LCAddOnSettingsPage: UIViewControllerRepresentable {
+struct LCAddOnSettingsPage: UIViewControllerRepresentable {
     let builder: LCUISettingsPageBuilder
 
     func makeUIViewController(context: Context) -> UIViewController {

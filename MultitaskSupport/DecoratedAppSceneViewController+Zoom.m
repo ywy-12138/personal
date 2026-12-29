@@ -3067,11 +3067,11 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// only then hide the window.
 - (void)lc_restoreLivePartsKeepingSceneHidden:(BOOL)keepingSceneHidden {
     if (!keepingSceneHidden) {
-        // The live window is what shows: whatever a maximized
-        // commit paused in the guest resumes. Transitions only,
-        // so the entrance finish, a spring-back and a staying
-        // cleanup naming this again cost nothing.
-        [self lc_signalGuestBackgroundHeld:NO];
+        // No guest clear is sent here. The reopen wake has one
+        // funnel, lc_clearSceneHoldForReopen, which every door
+        // back on stage passes before its entrance; the gesture
+        // pause's resume is lc_resumeGuestAfterZoomInteraction's
+        // alone. This restore only puts the live parts back.
         // Every caller here means the live scene showing (an
         // entrance landed, a spring-back, a cover found still
         // up on a reopen), so a scene somehow still parked --
@@ -3345,6 +3345,21 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// guest is told it is in the foreground in so many words, since a
 /// window merely unhidden may earn no diff of its own. No hold, no
 /// write: a small window out of the dock keeps its old path exactly.
+///
+/// This is the one reopen wake funnel. Every door back on stage
+/// passes here before its entrance -- the zoom door
+/// (lc_openFullScreenWithZoomAnimated, which icon, dock, card,
+/// banner, URL and live-swap opens all reach), restoreFromDock
+/// and prepareToReturnToStage (small, split, Reduce Motion and
+/// PiP returns) -- so the clear that wakes a stand-down-suspended
+/// guest is sent here and nowhere else on a reopen. A suspended
+/// guest by construction has no cover up (the ladder's shape
+/// check), so the guard below never refuses its wake. The only
+/// other clear senders are the gesture pause's resume
+/// (lc_resumeGuestAfterZoomInteraction, a visible window that
+/// was never suspended) and the close path's wake before
+/// SIGTERM. A new reopen door must pass here; it must not send
+/// its own clear.
 - (void)lc_clearSceneHoldForReopen {
     // Never under a cover up or on its way: the hold standing then
     // is the swap's own foreground one.
@@ -3372,12 +3387,16 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     BOOL cleared = LCSceneClearHold(self.appSceneVC.presenter.scene);
     // Coming back, whichever door: what a maximized commit paused
     // in the guest resumes (on its becoming active; the guest
-    // holds the resume until then if this lands first).
+    // holds the resume until then if this lands first). Read the
+    // suspended flag before the clear cancels the ladder, so the
+    // log names a wake for what it was.
+    BOOL wasSuspended = [self lc_guestBackgroundSuspended];
     [self lc_signalGuestBackgroundHeld:NO];
     [self lc_unparkSceneVC];
     self.appSceneVC.view.hidden = NO;
-    LCNavLogF(@"[LCNav] reopen: holdCleared=%@ shellHidden=%@ inWindow=%@ bundleId=%@",
-              cleared ? @"yes" : @"no", self.view.hidden ? @"yes" : @"no",
+    LCNavLogF(@"[LCNav] reopen: holdCleared=%@ suspendedWake=%@ shellHidden=%@ inWindow=%@ bundleId=%@",
+              cleared ? @"yes" : @"no", wasSuspended ? @"yes" : @"no",
+              self.view.hidden ? @"yes" : @"no",
               self.view.window ? @"yes" : @"no", self.appSceneVC.bundleId);
     // No foreground pin on reopen: unparking and unhiding earn
     // the hosting controller's own activation, and the pin here
@@ -3473,7 +3492,10 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// path): the pause comes off and the guest is told it is in front
 /// and active in so many words — a merely unhidden scene may earn
 /// no diff of its own, and the pin writes only when the scene really
-/// stands deactivated or in the background.
+/// stands deactivated or in the background. This clear answers
+/// the gesture pause only: the window stood visible throughout,
+/// so its guest was never stand-down-suspended. Reopen wakes
+/// belong to lc_clearSceneHoldForReopen alone.
 - (void)lc_resumeGuestAfterZoomInteraction {
     // Staying, by spring-back or by a down-swap: no background
     // hold may outlive it in the guest either.

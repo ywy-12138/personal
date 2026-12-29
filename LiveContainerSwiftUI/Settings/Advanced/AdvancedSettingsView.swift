@@ -43,10 +43,7 @@ struct AdvancedSettingsView: View {
     var body: some View {
         List {
             Section {
-                NavigationLink {
-                    LCKeepAliveSettingsView()
-                        .settingsPageMargins()
-                } label: {
+                NavigationLink(value: SettingsPage.keepAlive) {
                     Text("lc.keepAlive.entry".loc)
                 }
             } footer: {
@@ -55,10 +52,7 @@ struct AdvancedSettingsView: View {
 
             if sharedModel.multiLCStatus != 2 {
                 Section {
-                    NavigationLink {
-                        LCMultiLCManagementView()
-                            .settingsPageMargins()
-                    } label: {
+                    NavigationLink(value: SettingsPage.multiLC) {
                         Text("lc.settings.multiLC".loc)
                     }
                 } footer: {
@@ -67,10 +61,7 @@ struct AdvancedSettingsView: View {
             }
 
             Section {
-                NavigationLink {
-                    JITSettingsView()
-                        .settingsPageMargins()
-                } label: {
+                NavigationLink(value: SettingsPage.jit) {
                     LabeledContent("nc.settings.advanced.jit".loc, value: displayedJITName)
                 }
 
@@ -125,18 +116,12 @@ struct AdvancedSettingsView: View {
             }
 
             Section {
-                NavigationLink {
-                    LCJITLessDiagnoseView()
-                        .settingsPageMargins()
-                } label: {
+                NavigationLink(value: SettingsPage.jitLessDiagnose) {
                     Text("lc.settings.jitlessDiagnose".loc)
                 }
 
                 if sharedModel.developerMode {
-                    NavigationLink {
-                        DeveloperSettingsView()
-                            .settingsPageMargins()
-                    } label: {
+                    NavigationLink(value: SettingsPage.developer) {
                         Text("nc.settings.developer".loc)
                     }
                 }

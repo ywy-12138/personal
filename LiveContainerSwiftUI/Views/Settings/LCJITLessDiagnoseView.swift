@@ -224,15 +224,11 @@ struct LCJITLessDiagnoseView : View {
                                 .foregroundStyle(.gray)
                         }
                     }
-                    NavigationLink {
-                        LCEntitlementView(isLiveProcess: false)
-                    } label: {
+                    NavigationLink(value: SettingsPage.entitlements(false)) {
                         Text("Ncontainer Entitlements")
                     }
                     if sharedModel.multiLCStatus == 0 {
-                        NavigationLink {
-                            LCEntitlementView(isLiveProcess: true)
-                        } label: {
+                        NavigationLink(value: SettingsPage.entitlements(true)) {
                             Text("LiveProcess Entitlements".loc)
                         }
                     }

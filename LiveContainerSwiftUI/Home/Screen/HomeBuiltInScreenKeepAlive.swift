@@ -478,23 +478,20 @@ enum HomeBuiltInScreenKeepAlive {
     // MARK: The scroll each page was left at
 
     /// The pages whose scroll is kept, as the store says the
-    /// screen stands: the root, and the typed second level over
-    /// it, each by its place in the navigation stack and a key
-    /// naming the page itself. Past the second level nothing is
-    /// kept, on the stores' own terms: a third level is not in
-    /// the path and does not reopen, so its scroll must never be
-    /// stood onto the second level it lands on -- which is why
-    /// the pages are taken by stack index, never "the top one".
+    /// screen stands: the root and every typed page over it,
+    /// each by its place in the navigation stack and a key
+    /// naming the page itself -- the pages are taken by stack
+    /// index, never "the top one", so a place is only ever
+    /// stood back onto the very page it was taken from.
     /// Sources' list is keyed by the segment, source and search
-    /// it was left under, so a place is only ever stood back
-    /// onto the very list it was taken from; the search text is
+    /// it was left under for the same reason; the search text is
     /// in the key and, as everywhere, never in the log (the
     /// label is what the log says).
     private static func scrollPages(id: String) -> [(index: Int, key: String, label: String)] {
         if id == "settings" {
             var pages = [(index: 0, key: "root", label: "root")]
-            if let page = SettingsNavigationStore.shared.path.first {
-                pages.append((index: 1,
+            for (offset, page) in SettingsNavigationStore.shared.path.enumerated() {
+                pages.append((index: offset + 1,
                               key: "page:\(String(describing: page))",
                               label: String(describing: page)))
             }
@@ -504,10 +501,14 @@ enum HomeBuiltInScreenKeepAlive {
         var pages = [(index: 0,
                       key: "list:\(store.segment):\(store.selectedSource ?? ""):\(store.query)",
                       label: "list segment=\(store.segment)")]
-        if let route = store.path.first {
-            pages.append((index: 1,
-                          key: "detail:\(route.bundleID):\(route.sourceAddress ?? "")",
-                          label: "detail \(route.bundleID)"))
+        for (offset, route) in store.path.enumerated() {
+            pages.append((index: offset + 1,
+                          key: route.isVersionPage
+                              ? "version:\(route.bundleID):\(route.version ?? ""):\(route.buildVersion ?? "")"
+                              : "detail:\(route.bundleID):\(route.sourceAddress ?? "")",
+                          label: route.isVersionPage
+                              ? "version \(route.bundleID)"
+                              : "detail \(route.bundleID)"))
         }
         return pages
     }

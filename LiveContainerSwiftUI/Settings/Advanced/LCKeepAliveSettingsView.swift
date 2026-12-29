@@ -79,9 +79,7 @@ struct LCKeepAliveSettingsView: View {
                 .onChange(of: keepAliveLogEnabled) { newValue in
                     CZFHostKeepAlive.setLogEnabled(newValue)
                 }
-                NavigationLink {
-                    LCKeepAliveLogView()
-                } label: {
+                NavigationLink(value: SettingsPage.keepAliveLog) {
                     Text("lc.keepAlive.logView".loc)
                 }
             }

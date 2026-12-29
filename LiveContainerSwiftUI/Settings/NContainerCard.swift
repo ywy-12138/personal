@@ -27,7 +27,6 @@ struct NContainerCard: View {
 
         layout {
             NContainerMark(size: SettingsDesign.cardMarkSize)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 
             VStack(alignment: .leading, spacing: SettingsDesign.subtitleSpacing) {
                 Text("Ncontainer")

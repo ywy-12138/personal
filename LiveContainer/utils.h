@@ -107,8 +107,9 @@
 /// remote-resumable audio (a frozen guest cannot answer the
 /// Control Center), and never where the user's
 /// LCBackgroundSuspendEnabled switch is off. The clear is the
-/// only word that resumes it, so every reopen door's clear is
-/// load-bearing in a way it was not before.
+/// only word that resumes it, so the host sends it from one
+/// reopen funnel every door passes
+/// (lc_clearSceneHoldForReopen), never per door.
 #define LC_GUEST_BACKGROUND_STATE_SUSPENDED (1ULL << 4)
 #define LC_GUEST_BACKGROUND_STATE_BASE_MASK 0x3ULL
 

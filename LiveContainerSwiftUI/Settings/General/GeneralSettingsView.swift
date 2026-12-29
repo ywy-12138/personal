@@ -17,10 +17,7 @@ struct GeneralSettingsView: View {
             SettingsPageHeader(page: .general, detail: "nc.settings.general.detail".loc)
 
             Section {
-                NavigationLink {
-                    LCAboutView()
-                        .settingsPageMargins()
-                } label: {
+                NavigationLink(value: SettingsPage.about) {
                     // The Settings app's About, which is about the device.
                     SettingsRow(title: "nc.settings.about".loc, systemImage: SharedModel.isPhone ? "iphone" : "ipad", color: .gray, graphicIcon: "com.apple.graphic-icon.about-current-device") {
                         Text(Self.version)
@@ -33,29 +30,20 @@ struct GeneralSettingsView: View {
             Section {
                 // A second Ncontainer keeps no apps of its own to measure.
                 if sharedModel.multiLCStatus != 2 {
-                    NavigationLink {
-                        LCStorageManagementView()
-                            .settingsPageMargins()
-                    } label: {
+                    NavigationLink(value: SettingsPage.storageManagement) {
                         // iPhone Storage's.
                         SettingsRow(title: "nc.settings.storage".loc, systemImage: "internaldrive.fill", color: .gray, graphicIcon: "com.apple.graphic-icon.internal-drive")
                     }
                 }
 
-                NavigationLink {
-                    LCDataManagementView()
-                        .settingsPageMargins()
-                } label: {
+                NavigationLink(value: SettingsPage.dataManagement) {
                     // A folder, for the apps' data folders it tidies.
                     SettingsRow(title: "lc.settings.dataManagement".loc, systemImage: "folder.fill", color: .cyan, graphicIcon: "com.apple.graphic-icon.file-sharing")
                 }
             }
 
             Section {
-                NavigationLink {
-                    ResetSettingsView()
-                        .settingsPageMargins()
-                } label: {
+                NavigationLink(value: SettingsPage.reset) {
                     // Transfer or Reset iPhone's, or iPad's.
                     SettingsRow(title: "lc.common.reset".loc, systemImage: "arrow.counterclockwise", color: .gray, graphicIcon: SharedModel.isPhone ? "com.apple.graphic-icon.transfer-or-reset-iphone" : "com.apple.graphic-icon.transfer-or-reset-ipad")
                 }

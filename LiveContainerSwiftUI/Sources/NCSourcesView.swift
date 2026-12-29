@@ -21,6 +21,14 @@ import SwiftUI
 struct NCSourcesRoute: Hashable {
     let bundleID: String
     let sourceAddress: String?
+    /// One version's page under the detail, named by what
+    /// survives a catalogue refresh: its version, build and
+    /// download address. All nil is the detail itself.
+    var version: String? = nil
+    var buildVersion: String? = nil
+    var downloadURL: String? = nil
+
+    var isVersionPage: Bool { version != nil }
 }
 
 /// Where Sources stands, held OUTSIDE the screen's SwiftUI hierarchy —
@@ -47,10 +55,7 @@ struct NCSourcesRoute: Hashable {
 /// back up, never the hand. The log names every place write,
 /// accepted or refused; the search text itself is never logged.
 ///
-/// What this does not claim: the third level (one version's page
-/// under the detail, still pushed with the destination form — a
-/// screen left there reopens at the detail, as Settings' third
-/// level reopens at its second) and the detail's expanded notes
+/// What this does not claim: the detail's expanded notes
 /// are still the graph's, and the search bar reopens with its text in
 /// place rather than raised and focused. The list's and the detail's
 /// scroll are data too, kept beside this store in
@@ -62,10 +67,9 @@ struct NCSourcesRoute: Hashable {
 final class SourcesNavigationStore {
     static let shared = SourcesNavigationStore()
 
-    /// The pages pushed over the list, in order. At most one today —
-    /// a card opens its app's detail, and the version page under the
-    /// detail still pushes with the destination form, outside this
-    /// path — but the stack's own shape, as Settings' is.
+    /// The pages pushed over the list, in order: a card opens
+    /// its app's detail, and one version's page stands over
+    /// that, both as data on this path.
     private(set) var path: [NCSourcesRoute] = []
     /// Settings' revision, for this screen: bumped when a
     /// write is queued or refused, and read in the stack's
@@ -111,7 +115,7 @@ final class SourcesNavigationStore {
     }
 
     var describedPlace: String {
-        let page = path.last.map { "detail \($0.bundleID)" } ?? "root"
+        let page = path.last.map { $0.isVersionPage ? "version \($0.bundleID) \($0.version ?? "")" : "detail \($0.bundleID)" } ?? "root"
         return "\(page) segment=\(segment)"
     }
 
@@ -836,20 +840,27 @@ struct NCSourcesView: View {
 
     @ViewBuilder
     private func detail(for route: NCSourcesRoute) -> some View {
-        if let detailApp = app(for: route) {
-            NCSourceAppDetailView(
-                app: detailApp,
-                install: { version in install(detailApp, version: version) },
-                isBusy: isInstalling(route.bundleID),
-                hasUpdate: updates.updates.contains { $0.id == route.bundleID },
-                isInstalled: installedVersions[route.bundleID] != nil,
-                onUpdate: {
-                    if let item = updates.updates.first(where: { $0.id == route.bundleID }) {
-                        updateApp(item)
-                    }
-                },
-                onOpen: { openApp(route.bundleID) }
-            )
+        if let detailApp = app(for: route), route.isVersionPage {
+            // The version page, resolved from the catalogue as it
+            // stands: flat versions and every channel's releases,
+            // matched on version, build and download address. A
+            // version the source has dropped since falls back to
+            // the detail under it, said by standing there.
+            if let version = (detailApp.versions
+                + detailApp.releaseChannels.flatMap(\.releases))
+                .first(where: {
+                    $0.version == route.version
+                        && $0.buildVersion == route.buildVersion
+                        && $0.downloadURL.absoluteString == route.downloadURL
+                }) {
+                NCSourceVersionDetailView(
+                    app: detailApp, version: version,
+                    install: { version in install(detailApp, version: version) })
+            } else {
+                detailPage(for: route, app: detailApp)
+            }
+        } else if let detailApp = app(for: route) {
+            detailPage(for: route, app: detailApp)
         } else {
             // Every source has dropped the app since its page was left
             // open. Said plainly, with the way back where it always is,
@@ -858,6 +869,24 @@ struct NCSourcesView: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func detailPage(for route: NCSourcesRoute,
+                            app detailApp: AltStoreSourceApp) -> some View {
+        NCSourceAppDetailView(
+            app: detailApp,
+            sourceAddress: route.sourceAddress,
+            install: { version in install(detailApp, version: version) },
+            isBusy: isInstalling(route.bundleID),
+            hasUpdate: updates.updates.contains { $0.id == route.bundleID },
+            isInstalled: installedVersions[route.bundleID] != nil,
+            onUpdate: {
+                if let item = updates.updates.first(where: { $0.id == route.bundleID }) {
+                    updateApp(item)
+                }
+            },
+            onOpen: { openApp(route.bundleID) }
+        )
     }
 
     // MARK: - Actions

@@ -48,7 +48,7 @@ enum AppLink: Equatable {
                 return nil
             }
             self = .openURL(target)
-        case "ncontainer-launch":
+        case "ncontainer-launch", "livecontainer-launch":
             var bundleName: String?
             var containerFolderName: String?
             var target: String?

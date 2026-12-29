@@ -41,7 +41,7 @@ enum HomeRoute: Equatable {
             return
         }
         switch url.host?.lowercased() {
-        case "ncontainer-launch", "install", "open-web-page", "open-url":
+        case "ncontainer-launch", "livecontainer-launch", "install", "open-web-page", "open-url":
             self = .home
         case "certificate":
             guard let link = CertificateLink(url: url) else {

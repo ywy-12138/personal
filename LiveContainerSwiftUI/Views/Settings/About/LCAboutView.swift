@@ -35,14 +35,10 @@ struct LCAboutView: View {
             Section {
                 LCAboutLinkRow(title: "lc.about.sourceCode".loc, detail: LCAboutLinks.display(LCAboutLinks.source),
                                url: LCAboutLinks.source)
-                NavigationLink {
-                    LCLicenseView(license: .Ncontainer)
-                } label: {
+                NavigationLink(value: SettingsPage.license(LCLicense.Ncontainer.id)) {
                     LCAboutRowLabel(title: LCLicense.Ncontainer.licenseName, detail: "lc.about.licenseDetail".loc)
                 }
-                NavigationLink {
-                    LCLicensesView()
-                } label: {
+                NavigationLink(value: SettingsPage.licenses) {
                     LCAboutRowLabel(title: "lc.about.licenses".loc, detail: "lc.about.licensesDetail".loc)
                 }
             } header: {

@@ -2,63 +2,19 @@
 //  LCAppearance.swift
 //  LiveContainerSwiftUI
 //
-//  Appearance mode (Ncontainer-style settings round,
-//  2026-12-13): one three-state choice — automatic
-//  (follow iOS), light, or dark — replaces the old
-//  "dark mode icon" switch. The mode is stored in the
-//  app-group defaults under LCAppearanceMode
-//  (0 automatic / 1 light / 2 dark; absent means
-//  automatic, so the old darkModeIcon value is simply
-//  ignored) and applied at window level through
-//  overrideUserInterfaceStyle, so the whole host UI —
-//  desktop, settings, dock — switches together and
-//  SwiftUI's colorScheme follows. Icons do NOT rely
-//  on that override reaching their window: every icon
-//  source observes the stored mode itself and resolves
-//  it through isDarkIcon(modeRawValue:systemIsDark:)
-//  (manual light/dark answer directly, automatic
-//  follows the system), so a mode change re-renders
-//  them at once even where colorScheme has not moved.
-//  Non-view callers use LCAppearance.isDarkIcon.
+//  Whether guest/desktop icons use their dark variant, for
+//  callers without a view. The appearance choice itself lives
+//  in Settings > Appearance (ZCAppearance, given to every
+//  scene as a system trait by SystemAppearance); this file
+//  only reads the resolved dark-artwork answer AppIconAppearance
+//  saved in the app group. The old LCAppearanceMode key has
+//  no writer and no reader left.
 //
 
 import SwiftUI
 import UIKit
 
-enum LCAppearanceMode: Int {
-    case automatic = 0
-    case light = 1
-    case dark = 2
-}
-
 enum LCAppearance {
-    static let defaultsKey = "LCAppearanceMode"
-
-    /// The stored mode; anything missing or unknown
-    /// reads as automatic.
-    static var mode: LCAppearanceMode {
-        LCAppearanceMode(rawValue: LCUtils.appGroupUserDefault.integer(forKey: defaultsKey)) ?? .automatic
-    }
-
-    /// The one icon-variant rule, shared by every icon
-    /// source: explicit light/dark answer directly and
-    /// never consult the system; automatic follows it.
-    /// Views pass their colorScheme as systemIsDark —
-    /// in automatic the window carries no override, so
-    /// colorScheme IS the system appearance there.
-    static func isDarkIcon(modeRawValue: Int, systemIsDark: Bool) -> Bool {
-        // The mode is not consulted any more. Settings > Appearance
-        // writes ZCAppearance and SystemAppearance gives it to every
-        // scene as a system trait, so the colour scheme a view reads --
-        // and the scene trait the caller below reads -- already IS the
-        // choice, Automatic included. LCAppearanceMode has had no
-        // writer since that change, and a value an older build left in
-        // the app group must not hold icons in an appearance nobody
-        // chose. The parameter stays for legacy callers. Icon artwork
-        // itself follows the effective answer below, not this.
-        systemIsDark
-    }
-
     /// The app-group key AppIconAppearance writes the
     /// resolved dark-artwork answer under
     /// (`effective.isDarkArtwork`: icon style choice and
