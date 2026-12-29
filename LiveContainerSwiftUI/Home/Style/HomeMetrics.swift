@@ -314,7 +314,8 @@ struct HomeMetrics: Equatable {
         // An iPad's columns are wide, and iPadOS cuts long names off near
         // their icon rather than letting them run across the column.
         cellWidth = isPhone ? nameWidth : min(nameWidth, iconSize + HomeDesign.padNameOverhang * 2 * scale)
-        cellHeight = (baseIconSize + labelBlock) * iconScale
+        let iconFactor = baseIconSize > 0 ? iconSize / baseIconSize : 1
+        cellHeight = (baseIconSize + labelBlock) * iconFactor
         dockCornerRadius = if isDockFlush {
             0
         } else if isPhone {
