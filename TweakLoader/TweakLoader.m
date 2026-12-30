@@ -24,7 +24,7 @@ static void LCAddOnLog(NSString *format, ...) {
     va_end(args);
     Class sharedUtils = NSClassFromString(@"LCSharedUtils");
     if ([sharedUtils respondsToSelector:@selector(appendNavLogLine:)]) {
-        [(id)sharedUtils appendNavLogLine:line];
+        [sharedUtils performSelector:@selector(appendNavLogLine:) withObject:line];
     } else {
         NSLog(@"%@", line);
     }
