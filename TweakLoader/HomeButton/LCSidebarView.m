@@ -442,7 +442,11 @@ static UIImage *LCSidebarLockImage(void) {
 - (void)homeTapped {
     LCSidebarLogF(@"[LCSidebar] home row tapped");
     @try {
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+        if (@available(iOS 17.0, *)) {
+            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight view:self] impactOccurred];
+        } else {
+            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+        }
     } @catch (NSException *exception) {
         LCSidebarLogF(@"[LCSidebar] haptic failed: %@", exception.name);
     }
@@ -461,7 +465,11 @@ static UIImage *LCSidebarLockImage(void) {
     LCSidebarLogF(@"[LCSidebar] app row tapped: %@ current=%d locked=%d",
           app.relativeBundlePath, app.isCurrentApp, app.isLocked);
     @try {
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+        if (@available(iOS 17.0, *)) {
+            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight view:self] impactOccurred];
+        } else {
+            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+        }
     } @catch (NSException *exception) {
         LCSidebarLogF(@"[LCSidebar] haptic failed: %@", exception.name);
     }

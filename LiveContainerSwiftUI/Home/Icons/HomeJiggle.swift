@@ -3,6 +3,7 @@
 //  LiveContainerSwiftUI
 //
 
+import Combine
 import SwiftUI
 
 /// The wobble icons make in edit mode, as SpringBoard makes it: three
@@ -23,19 +24,28 @@ struct HomeJiggle: ViewModifier {
     /// How much of the wobble may show yet; see `HomeJiggleRamp`.
     var ramp = HomeJiggleRamp.full
 
+    /// Low Power Mode stills the wobble whole, as Reduce
+    /// Motion does at the call sites: no timeline redraws.
+    @State private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
     func body(content: Content) -> some View {
-        TimelineView(.animation(minimumInterval: nil, paused: !isActive)) { timeline in
+        let jiggling = isActive && !isLowPower
+        TimelineView(.animation(minimumInterval: nil, paused: !jiggling)) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
-            let motion = isActive
+            let motion = jiggling
                 ? HomeJiggleMotion(time: time, seed: seed, strength: strength, amplitude: ramp.amplitude(at: time))
                 : .rest
             // Only the motion's own change back to rest animates, not every
             // step while it jiggles, nor anything else in the icon.
-            content.animation(isActive ? nil : HomeDesign.jiggleSettle) { icon in
+            content.animation(jiggling ? nil : HomeDesign.jiggleSettle) { icon in
                 icon
                     .rotationEffect(.radians(motion.tilt), anchor: anchor)
                     .offset(x: motion.x, y: motion.y)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: ProcessInfo.powerStateDidChangeNotification)) { _ in
+            isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
     }
 }

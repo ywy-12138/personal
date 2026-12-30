@@ -197,6 +197,16 @@ final class HomeWallpaperLayer {
     private var desktopBlurFadeGeneration = 0
     var desktopBlurIsShown: Bool { desktopBlurWanted }
 
+    /// Low Power Mode: no live backdrop pass stands at all --
+    /// the fraction stays the truth (the exit, the folder sum
+    /// and a toggle back all read it), the effect is nil and
+    /// no travel link walks it. The folder's dim share stays,
+    /// so its ground is still darkened and readable.
+    static var isLowPower: Bool {
+        ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+    private var powerStateObserver: NSObjectProtocol?
+
     /// Settings > Appearance: the desktop blurred while a screen
     /// zooms out of its icon and back. On until turned off. The
     /// switcher's own ground and the pause's blur are not this
@@ -312,6 +322,20 @@ final class HomeWallpaperLayer {
         container.addSubview(flipHost)
         flipHost.addSubview(imageView)
         flipHost.addSubview(dimmingView)
+        powerStateObserver = NotificationCenter.default.addObserver(
+            forName: ProcessInfo.powerStateDidChangeNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if Self.isLowPower {
+                    self.desktopBlurTravel = nil
+                    self.folderBlurTravel = nil
+                    self.stopBlurLinkIfIdle()
+                }
+                self.renderDesktopBlur()
+                self.applyFolderBlurFraction()
+            }
+        }
     }
 
     /// Puts the wallpaper at the bottom of `window`, under its root view.
@@ -643,7 +667,8 @@ final class HomeWallpaperLayer {
         opening: Bool,
         coordinator: UIViewControllerTransitionCoordinator?
     ) {
-        guard Self.desktopBlurSystemFade || desktopBlurRadiusActive,
+        guard !Self.isLowPower,
+              Self.desktopBlurSystemFade || desktopBlurRadiusActive,
               desktopBlurWanted || !opening,
               desktopBlurView.superview != nil,
               let coordinator, coordinator.isAnimated else { return }
@@ -756,6 +781,13 @@ final class HomeWallpaperLayer {
     /// one place and switching it in Settings is answered by
     /// the next door that stands the layer up.
     private func renderDesktopBlur() {
+        if Self.isLowPower {
+            desktopBlurAnimator?.stopAnimation(true)
+            desktopBlurAnimator = nil
+            desktopBlurView.effect = nil
+            desktopBlurView.alpha = 1
+            return
+        }
         if desktopBlurRadiusActive {
             desktopBlurAnimator?.stopAnimation(true)
             desktopBlurAnimator = nil
@@ -1124,6 +1156,13 @@ final class HomeWallpaperLayer {
     /// it, and an interrupted travel is taken over where it
     /// stands.
     private func travelFolderBlur(to target: CGFloat, duration: TimeInterval) {
+        if Self.isLowPower {
+            folderBlurTravel = nil
+            folderBlurFraction = target
+            applyFolderBlurFraction()
+            stopBlurLinkIfIdle()
+            return
+        }
         let distance = abs(target - folderBlurFraction)
         guard distance > 0.001 else {
             folderBlurTravel = nil
@@ -1163,6 +1202,12 @@ final class HomeWallpaperLayer {
         guard let view = folderBlurView else { return }
         folderBlurDimView?.alpha = HomeDesign.folderDim
             * min(folderBlurFraction / Self.desktopBlurHeldFraction, 1)
+        if Self.isLowPower {
+            folderBlurAnimator?.stopAnimation(true)
+            folderBlurAnimator = nil
+            view.effect = nil
+            return
+        }
         guard folderBlurFraction > 0 else {
             folderBlurAnimator?.stopAnimation(true)
             folderBlurAnimator = nil
@@ -1231,6 +1276,19 @@ final class HomeWallpaperLayer {
     /// nothing builds one -- so starting a travel never
     /// tears the backdrop down and rebuilds it first.
     private func travelDesktopBlur(to target: CGFloat, duration: TimeInterval) {
+        if Self.isLowPower {
+            desktopBlurTravel = nil
+            desktopBlurFadeGeneration += 1
+            if target == 0 {
+                clearDesktopBlur()
+            } else {
+                desktopBlurFraction = target
+                renderDesktopBlur()
+                syncFolderBlurWithDesktopBlur()
+                stopBlurLinkIfIdle()
+            }
+            return
+        }
         if Self.desktopBlurSystemFade {
             travelDesktopBlurFade(to: target, duration: duration)
             return
@@ -1645,7 +1703,7 @@ final class HomeWallpaperLayer {
     /// and one raised for real in between is never taken down
     /// by the flash's own clock.
     func flashDesktopBlur() {
-        guard !desktopBlurWanted, !folderBlurShown else { return }
+        guard !Self.isLowPower, !desktopBlurWanted, !folderBlurShown else { return }
         setDesktopBlur(true, duration: 0.14)
         let generation = desktopBlurGeneration
         Task { @MainActor in

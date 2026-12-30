@@ -40,19 +40,25 @@
 //  and picture in picture included, rather than a second way back on stage
 //  that could drift from it.
 //
-//  What a card shows is a still picture, never the live guest: a remote
-//  scene cannot be scaled into a card without resizing the app itself, and
-//  iOS's own switcher shows snapshots for the same reason. The
-//  picture is the standing still from the last slow slide into
-//  the cards -- the only capture any leaving makes -- copied
-//  for the card
+//  What a card shows is a still picture by default, as iOS's
+//  own switcher shows snapshots: the standing still from the
+//  last slow slide into the cards -- the only capture any
+//  leaving makes -- copied for the card
 //  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
 //  the copy is the card's own, the clone stays with the
-//  window for the next raise). Where memory has no picture
-//  -- shed, or never captured -- the card stands its plain
-//  ground, and no icon stands in the card's middle where
-//  no still exists. Pictures live in memory only and die
-//  with the container, as the cards themselves do.
+//  window for the next raise). Settings > Appearance can
+//  instead ask for a live picture: a private _UIPortalView
+//  mirroring the guest's hosting view into the card, scaled
+//  by transform alone so the app itself is never resized.
+//  Where the private class is missing or the mirror cannot
+//  be stood, that card falls back to its still whole.
+//  Built-in pages and a terminated guest's kept card have
+//  no live guest to mirror and always stand their still.
+//  Where memory has no picture -- shed, or never captured
+//  -- the card stands its plain ground, and no icon stands
+//  in the card's middle where no still exists. Pictures
+//  live in memory only and die with the container, as the
+//  cards themselves do.
 //
 //  The entrance, said plainly: from inside an app the front card
 //  shrinks from the geometry the cover reported at the pause
@@ -126,6 +132,80 @@ func springVelocity(throw velocity: CGFloat, over distance: CGFloat) -> CGFloat 
 final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     static let headerHeight: CGFloat = 30
     static let headerGap: CGFloat = 10
+
+    /// What a guest card's face shows, from Settings >
+    /// Appearance: "still", the standing picture it has
+    /// always shown, or "live", a portal mirroring the
+    /// guest's hosting view. Still until changed; read
+    /// when a card's face is stood, so changing it takes
+    /// effect the next time the cards open.
+    static let pictureStyleKey = "LCCardPicture"
+    static var wantsLivePicture: Bool {
+        UserDefaults.standard.string(forKey: pictureStyleKey) == "live"
+    }
+
+    /// A live mirror of `source` -- the guest's hosting
+    /// view -- through the private _UIPortalView, or nil
+    /// where the class is missing or the mirror cannot be
+    /// verified standing, and the caller falls back to the
+    /// still whole. The portal stands at the source's own
+    /// bounds and the card scales it by transform, exactly
+    /// as it scales a still, so the guest is never resized
+    /// for its card. It must not follow the source's
+    /// position, transform or alpha (the card's layout owns
+    /// where the face stands, and a minimized guest's
+    /// hidden window must not blank its card), must not
+    /// hide the source (the window is the app's own, to
+    /// show and hide as it already does), and takes no
+    /// touches (the card's gestures are the face's).
+    static func makeLivePicture(source: UIView) -> UIView? {
+        guard source.bounds.width >= 8, source.bounds.height >= 8 else {
+            LCNavLog("[LCNav] switcher card portal refused: source %.0fx%.0f",
+                     source.bounds.width, source.bounds.height)
+            return nil
+        }
+        guard let portalClass = NSClassFromString("_UIPortalView") as? NSObject.Type else {
+            LCNavLog("[LCNav] switcher card portal refused: no _UIPortalView")
+            return nil
+        }
+        let portal: UIView?
+        if portalClass.instancesRespond(to: NSSelectorFromString("initWithSourceView:")),
+           let allocated = portalClass.perform(NSSelectorFromString("alloc"))?
+               .takeUnretainedValue() as? NSObject {
+            // Retained, not unretained: alloc/init hands over
+            // its one ownership, and this reference is the
+            // one that will give it back when the card drops
+            // its picture -- unretained would leak a portal
+            // (and the guest view it holds) per card raised.
+            portal = allocated
+                .perform(NSSelectorFromString("initWithSourceView:"), with: source)?
+                .takeRetainedValue() as? UIView
+        } else if let made = (portalClass as? UIView.Type)?.init(),
+                  made.responds(to: NSSelectorFromString("setSourceView:")) {
+            made.setValue(source, forKey: "sourceView")
+            portal = made
+        } else {
+            portal = nil
+        }
+        // Asked before read: KVC on a key the class does not
+        // carry raises instead of answering nil.
+        guard let portal,
+              portal.responds(to: NSSelectorFromString("sourceView")),
+              portal.value(forKey: "sourceView") as? UIView === source else {
+            LCNavLog("[LCNav] switcher card portal refused: mirror did not stand")
+            return nil
+        }
+        for key in ["hidesSourceView", "matchesPosition", "matchesTransform",
+                    "matchesAlpha", "allowsHitTesting"] {
+            let setter = NSSelectorFromString("set\(key.prefix(1).uppercased())\(key.dropFirst()):")
+            if portal.responds(to: setter) {
+                portal.setValue(false, forKey: key)
+            }
+        }
+        portal.frame = CGRect(origin: .zero, size: source.bounds.size)
+        portal.isUserInteractionEnabled = false
+        return portal
+    }
 
     /// The display's corner radius as iOS gives it, read
     /// once the way `HomeMetrics` reads it for the dock, or
@@ -303,7 +383,15 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         guard abs(pictureAspect - screenAspect) / screenAspect < 0.10
         else { return nil }
         let copy: UIView
-        if picture.subviews.isEmpty,
+        if let liveSourceView {
+            // A live face grows live: a second portal of the
+            // same guest, never a snapshot of the first. If
+            // the mirror cannot be stood again there is no
+            // growth to show and the ordinary door opens.
+            guard let portal = Self.makeLivePicture(source: liveSourceView)
+            else { return nil }
+            copy = portal
+        } else if picture.subviews.isEmpty,
            let bitmap = Self.sharedBitmap(of: picture) {
             let imageView = UIImageView(frame: picture.bounds)
             imageView.image = bitmap
@@ -384,9 +472,18 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// (`dropPicture`); nothing is ever given back, so no
     /// geometry is kept to restore.
     var picture: UIView?
+    /// The guest hosting view the standing picture mirrors,
+    /// where the picture is a live portal; nil on a still.
+    /// Weak: the window owns its guest view, and this card
+    /// already holds the window. Kept so a tapped card can
+    /// grow a second portal of the same guest instead of
+    /// snapshotting the first, which a portal does not
+    /// promise to render into.
+    private weak var liveSourceView: UIView?
     /// Where the standing picture came from, for the one
-    /// log line that names it: injected, fresh/clone, or
-    /// none where no picture stands at all -- the card
+    /// log line that names it: portal, injected,
+    /// fresh/clone, or none where no picture stands at
+    /// all -- the card
     /// face is its plain dark ground then, never the app
     /// icon large in the middle (the header carries the
     /// icon, as iOS's cards do).
@@ -537,7 +634,16 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         iconView.image = icon
         iconView.backgroundColor = icon == nil ? UIColor.white.withAlphaComponent(0.22) : .clear
 
-        // Handed in first: the front window's scene is hidden under
+        // Live first where Settings asks for it: a portal
+        // mirroring the guest's hosting view replaces the
+        // still whole, the front window's handed-in picture
+        // included -- a mirror of the guest as it stands
+        // now is the point of the setting. Where the mirror
+        // cannot be stood, the still below stands exactly as
+        // it always has. Built-in and terminated cards never
+        // reach the portal: no live guest stands behind them.
+        //
+        // Otherwise handed in first: the front window's scene is hidden under
         // its cover and its cached picture stands in that cover's
         // hierarchy, so asking the window would get nothing (or a
         // genie picture of some earlier screen). Every other
@@ -552,7 +658,14 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         if picture != nil { pictureSource = "injected" }
         switch entry.kind {
         case .guest(_, let decorated):
-            if picture == nil {
+            if Self.wantsLivePicture,
+               let sceneVC = decorated.appSceneVC,
+               let source = sceneVC.contentView,
+               let portal = Self.makeLivePicture(source: source) {
+                picture = portal
+                liveSourceView = source
+                pictureSource = "portal"
+            } else if picture == nil {
                 picture = decorated.lc_takeSwitcherPicture()
                 if picture != nil { pictureSource = "fresh/clone" }
             }
@@ -645,6 +758,7 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             picture.removeFromSuperview()
         }
         picture = nil
+        liveSourceView = nil
         pictureSource = "none"
     }
 

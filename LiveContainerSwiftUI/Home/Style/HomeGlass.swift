@@ -66,6 +66,20 @@ enum HomeGlassStyle {
 }
 
 extension View {
+    /// Groups nearby glass so iOS 26 fuses it as one material
+    /// where the pieces come within `spacing` of each other
+    /// (`GlassEffectContainer`), instead of each sampling and
+    /// rimming alone. Before iOS 26, or with Liquid Glass off,
+    /// the content stands exactly as it did.
+    @ViewBuilder
+    func homeGlassContainer(spacing: CGFloat = 20) -> some View {
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            GlassEffectContainer(spacing: spacing) { self }
+        } else {
+            self
+        }
+    }
+
     /// Puts the Home Screen's glass behind this view, in the given shape and style.
     func homeGlass(_ shape: HomeGlassShape, isInteractive: Bool = false, style: HomeGlassStyle = .regular) -> some View {
         modifier(HomeGlass(shape: shape, isInteractive: isInteractive, style: style))

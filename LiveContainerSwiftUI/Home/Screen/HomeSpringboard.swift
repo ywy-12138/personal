@@ -3,6 +3,7 @@
 //  LiveContainerSwiftUI
 //
 
+import Combine
 import SwiftUI
 
 /// Everything on the Home Screen itself, laid out on the whole screen: the
@@ -39,6 +40,9 @@ struct HomeSpringboard: View {
     /// whole-page blur frame by frame.
     @AppStorage(HomeSearchBackdropStyle.settingKey)
     private var searchBackdropStyle = HomeSearchBackdropStyle.pageBlur
+    /// Low Power Mode: the pages sink behind search unblurred
+    /// rather than redrawing a whole-page blur each frame.
+    @State private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -49,7 +53,7 @@ struct HomeSpringboard: View {
                 // sink: the material over them does the blurring.
                 HomePagesView(metrics: metrics, zoomNamespace: zoomNamespace)
                     .scaleEffect(1 - (1 - HomeDesign.searchScale) * model.searchBackdropPresence)
-                    .blur(radius: searchBackdropStyle == .pageBlur
+                    .blur(radius: searchBackdropStyle == .pageBlur && !isLowPower
                           ? HomeDesign.searchBlur * model.searchBackdropPresence : 0)
 
                 // The dock only fades away as search comes in on iPhone, as on
@@ -144,6 +148,10 @@ struct HomeSpringboard: View {
             model.refreshAddOnPages()
         }
         .onAppear(perform: registerBuiltInCardOpener)
+        .onReceive(NotificationCenter.default.publisher(
+            for: ProcessInfo.powerStateDidChangeNotification)) { _ in
+            isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
     }
 
     /// How a Settings or Sources card opens its screen, handed to

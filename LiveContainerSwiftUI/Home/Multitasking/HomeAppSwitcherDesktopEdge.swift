@@ -653,14 +653,17 @@ struct HomeAppSwitcherDesktopEdge: UIViewRepresentable {
     }
 }
 
-/// The desktop's way home, walked by hand for its 0.46s and
-/// then gone: one display link, no resident work, no second
-/// blur or snapshot. Retained by itself while it runs so the
-/// switcher's teardown (0.38s, before this lands) cannot drop
-/// the still mid-return -- that drop was the one-frame pop.
-/// Critically-damped spring shape, normalised to land exactly
-/// at identity, synced with the cards leaving and the blur
-/// clearing on their own clocks.
+/// The desktop's way home over its short travel, then gone:
+/// one `UIViewPropertyAnimator` ease-in-out (the blur's own
+/// shape -- the old spring was 82% home halfway, which read
+/// as the desktop enlarging at once, run #62; no overshoot),
+/// run by the render server with no per-frame work of ours,
+/// no second blur or snapshot. Retained by `active` while it
+/// runs so the switcher's teardown cannot drop the still
+/// mid-return -- that drop was the one-frame pop. A single
+/// deadline fallback finishes it whole if the animator is
+/// ever swallowed (the failure the hand-walked link was
+/// built against), so nothing can be left shrunk.
 final class HomeDesktopReturn: NSObject {
     static var active: HomeDesktopReturn?
     weak var root: UIView?
@@ -668,8 +671,8 @@ final class HomeDesktopReturn: NSObject {
     weak var stillRoot: UIView?
     let from: CGAffineTransform
     let duration: TimeInterval
-    let began = CACurrentMediaTime()
-    var link: CADisplayLink?
+    var animator: UIViewPropertyAnimator?
+    var finished = false
     let done: () -> Void
     init(root: UIView?, still: UIView?, stillRoot: UIView?,
                  from: CGAffineTransform, duration: TimeInterval,
@@ -684,26 +687,24 @@ final class HomeDesktopReturn: NSObject {
         let made = HomeDesktopReturn(root: root, still: still, stillRoot: stillRoot,
                                      from: from, duration: duration, done: done)
         active = made
-        let link = CADisplayLink(target: made, selector: #selector(tick))
-        link.add(to: .main, forMode: .common)
-        made.link = link
-    }
-    @objc func tick() {
-        let t = min(max((CACurrentMediaTime() - began) / duration, 0), 1)
-        if t >= 1 { finish(); return }
-        // Ease in and out, the blur's formula: the old spring
-        // was 82% home halfway, which read as the desktop
-        // enlarging at once (run #62). No overshoot.
-        let p = CGFloat(t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2)
-        let m = CGAffineTransform(
-            a: from.a + (1 - from.a) * p, b: 0, c: 0,
-            d: from.d + (1 - from.d) * p,
-            tx: from.tx * (1 - p), ty: from.ty * (1 - p))
-        root?.transform = m
-        stillRoot?.transform = m
+        root?.transform = from
+        stillRoot?.transform = from
+        let animator = UIViewPropertyAnimator(duration: duration, curve: .easeInOut) {
+            root?.transform = .identity
+            stillRoot?.transform = .identity
+        }
+        animator.addCompletion { [weak made] _ in made?.finish() }
+        made.animator = animator
+        animator.startAnimation()
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.1) { [weak made] in
+            made?.finish()
+        }
     }
     func finish() {
-        link?.invalidate(); link = nil
+        guard !finished else { return }
+        finished = true
+        if animator?.state == .active { animator?.stopAnimation(true) }
+        animator = nil
         root?.transform = .identity
         stillRoot?.transform = .identity
         still?.removeFromSuperview()

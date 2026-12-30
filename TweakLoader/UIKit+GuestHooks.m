@@ -81,6 +81,96 @@ static void LCGuestNavLogImpl(NSString *line) {
     if (LCGuestDiagnosticLogEnabled()) LCGuestNavLogImpl(__VA_ARGS__); \
 } while (0)
 
+/// The scene probe's guest half (LCSceneProbeEnabled, off by
+/// default; see LCSharedUtils): whether the resign / active /
+/// background signals actually reach this guest, and what
+/// state the app and its scenes stand in when they do, into
+/// the same LCNav.log as the host's [LCSceneProbe] lines.
+/// The observers stand from the constructor either way, so
+/// the switch can be turned on under a running guest; off,
+/// each delivery is one defaults bool and out, and nothing
+/// here answers, swallows or re-posts a signal -- the app's
+/// own handlers see exactly what they saw before.
+static BOOL LCGuestIsMinimized(void);
+static BOOL LCGuestSceneProbeEnabled(void) {
+    Class sharedUtils = NSClassFromString(@"LCSharedUtils");
+    return [sharedUtils respondsToSelector:@selector(sceneProbeEnabled)]
+        && [sharedUtils sceneProbeEnabled];
+}
+static void LCGuestSceneProbeLogImpl(NSString *line) {
+    Class sharedUtils = NSClassFromString(@"LCSharedUtils");
+    if([sharedUtils respondsToSelector:@selector(appendSceneProbeLine:)]) {
+        [sharedUtils appendSceneProbeLine:line];
+    }
+}
+#define LCGuestSceneProbeLog(...) do { \
+    if (LCGuestSceneProbeEnabled()) LCGuestSceneProbeLogImpl(__VA_ARGS__); \
+} while (0)
+
+static NSString *LCGuestSceneProbeActivationName(UISceneActivationState state) {
+    switch (state) {
+        case UISceneActivationStateForegroundActive: return @"foregroundActive";
+        case UISceneActivationStateForegroundInactive: return @"foregroundInactive";
+        case UISceneActivationStateBackground: return @"background";
+        case UISceneActivationStateUnattached: return @"unattached";
+    }
+    return [NSString stringWithFormat:@"state%ld", (long)state];
+}
+
+static void LCInstallGuestSceneProbe(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        void (^probe)(NSNotification *) = ^(NSNotification *note) {
+            if (!LCGuestSceneProbeEnabled()) return;
+            NSMutableArray<NSString *> *scenes = [NSMutableArray array];
+            if ([note.object isKindOfClass:UIScene.class]) {
+                UIScene *scene = note.object;
+                [scenes addObject:[NSString stringWithFormat:@"%@:%@",
+                    NSStringFromClass(scene.class),
+                    LCGuestSceneProbeActivationName(scene.activationState)]];
+            } else {
+                for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+                    [scenes addObject:[NSString stringWithFormat:@"%@:%@",
+                        NSStringFromClass(scene.class),
+                        LCGuestSceneProbeActivationName(scene.activationState)]];
+                }
+            }
+            UIApplicationState appState = UIApplication.sharedApplication.applicationState;
+            LCGuestSceneProbeLogImpl([NSString stringWithFormat:
+                @"[LCSceneProbe] guest signal=%@ bundleId=%@ appState=%@ "
+                @"scenes=[%@] minimized=%@",
+                note.name, NSBundle.mainBundle.bundleIdentifier,
+                appState == UIApplicationStateActive ? @"active"
+                    : appState == UIApplicationStateInactive ? @"inactive"
+                    : @"background",
+                [scenes componentsJoinedByString:@","],
+                LCGuestIsMinimized() ? @"yes" : @"no"]);
+        };
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        for (NSNotificationName name in @[
+                UIApplicationWillResignActiveNotification,
+                UIApplicationDidBecomeActiveNotification,
+                UIApplicationDidEnterBackgroundNotification,
+                UIApplicationWillEnterForegroundNotification,
+                UISceneWillDeactivateNotification,
+                UISceneDidActivateNotification,
+                UISceneDidEnterBackgroundNotification,
+                UISceneWillEnterForegroundNotification]) {
+            [center addObserverForName:name object:nil
+                                 queue:NSOperationQueue.mainQueue
+                            usingBlock:probe];
+        }
+        // One line where the probe already stands on at
+        // launch, so a round with no resign line after it
+        // reads as "not delivered", not "probe missing".
+        // Turned on under a running guest there is no such
+        // line; the first signal line is the proof instead.
+        LCGuestSceneProbeLog([NSString stringWithFormat:
+            @"[LCSceneProbe] guest probe installed bundleId=%@",
+            NSBundle.mainBundle.bundleIdentifier]);
+    });
+}
+
 static const char *LCGuestNavStateName(void) {
     static char name[256];
     static dispatch_once_t once;
@@ -2309,6 +2399,7 @@ static void UIKitGuestHooksInit() {
         // loads -- now, if it already has, and on each image
         // after, for a guest that only loads it at first play.
         LCInstallGuestMinimizedState();
+        LCInstallGuestSceneProbe();
         LCInstallGuestPlayerHooks();
         _dyld_register_func_for_add_image(LCGuestImageLoaded);
     }

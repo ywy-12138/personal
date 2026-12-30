@@ -403,6 +403,23 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     var quarantineSignature: [ObjectIdentifier] = []
     var quarantineHidSibling = false
     var quarantineLink: CADisplayLink?
+    /// The cover leaving its window, reported from inside it
+    /// (`didMoveToWindow`): the event that releases stage
+    /// waiters and ends the shrink guard, a runloop on so a
+    /// transient reparent cannot fire it. The link above
+    /// stays only as the fallback re-hide/guard -- a system
+    /// clone's arrival has no callback to trust (see
+    /// `HomeCrossPageCloneIsolation`), so it is not deleted,
+    /// but an unchanged frame already costs it only the
+    /// signature compare in `applyQuarantine`.
+    final class QuarantineCoverProbe: UIView {
+        var onWindow: ((UIWindow?) -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onWindow?(window)
+        }
+    }
+    var quarantineCoverProbe: QuarantineCoverProbe?
     /// The dimming was taken away with the quarantine and its
     /// share is already being travelled (below), so the
     /// teardown must not soften a step that no longer exists.
@@ -682,7 +699,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         desktopShrinkReleasing = true
         desktopStill = nil; desktopStillRoot = nil; desktopStillWallpaper = nil; desktopStillTransform = nil; desktopStillBakedShrink = nil
         desktopRoot?.transform = start
-        LCNavLog("[LCNav] desktop-return: link from scale=%.3f over %.2fs still=%@",
+        LCNavLog("[LCNav] desktop-return: animator from scale=%.3f over %.2fs still=%@",
                  start.a, duration, still != nil ? "yes" : "no")
         HomeDesktopReturn.run(root: desktopRoot, still: still,
                               stillRoot: stillRoot, from: start,
@@ -1024,6 +1041,21 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // early return then left no root, no cover and no link
         // for the shrink to ever be armed from.
         quarantineCover = coverView
+        quarantineCoverProbe?.onWindow = nil
+        quarantineCoverProbe?.removeFromSuperview()
+        let probe = QuarantineCoverProbe(frame: .zero)
+        probe.isHidden = true
+        probe.isUserInteractionEnabled = false
+        probe.onWindow = { [weak self] window in
+            guard window == nil else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.quarantineCover?.window == nil,
+                      self.quarantineLink != nil else { return }
+                self.quarantineTick()
+            }
+        }
+        coverView.addSubview(probe)
+        quarantineCoverProbe = probe
         desktopRoot = root
         desktopWindow = window
         noteDesktopShrink()
@@ -1354,6 +1386,9 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         quarantineSignature = []
         quarantineLink?.invalidate()
         quarantineLink = nil
+        quarantineCoverProbe?.onWindow = nil
+        quarantineCoverProbe?.removeFromSuperview()
+        quarantineCoverProbe = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for entry in quarantined { entry.view.view?.isHidden = entry.wasHidden }
@@ -3594,7 +3629,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         cards.remove(at: index)
         departing.append(card)
         card.isUserInteractionEnabled = false
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIImpactFeedbackGenerator(style: .light, view: view).impactOccurred()
         // The same card stays centred where one can: a card gone
         // from in front of the centre walks the drag back a step,
         // the centred card itself gone leaves the drag where it is

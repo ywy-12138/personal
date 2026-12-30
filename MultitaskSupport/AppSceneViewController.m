@@ -56,7 +56,17 @@
 @property(nonatomic) NSExtension* extension;
 @property(nonatomic) bool isAppTerminationCleanUpCalled;
 @property(nonatomic) BOOL lcPresenterSetupFailed;
+/// The last scene-probe state tuple logged (see the probe
+/// helpers below), so a settings diff that changed nothing
+/// the probe reads logs nothing.
+@property(nonatomic) NSString *lcLastSceneProbeState;
 - (void)lc_beginGuestSpawnWithItem:(NSExtensionItem *)item;
+- (void)lc_probeSceneExtensions:(UIApplicationSceneSpecification *)specification
+                  hostingConfig:(id)config;
+- (void)lc_probeSceneState:(NSString *)where
+                  settings:(id)settings
+                actionType:(NSInteger)actionType
+              onlyOnChange:(BOOL)onlyOnChange;
 @end
 
 @implementation AppSceneViewController
@@ -198,6 +208,151 @@
     [self.delegate appSceneVC:self didInitializeWithError:error];
 }
 
+/// Scene probe (LCSceneProbeEnabled, off by default; see
+/// LCSharedUtils): read-only lines about this guest scene --
+/// its extensions, the presenter's active state, and the
+/// scene settings' foreground / deactivation / occlusion
+/// state -- into LCNav.log beside the guest's own resign
+/// lines. Nothing here writes a setting, activates or
+/// deactivates anything, or answers a diff: off, each helper
+/// is one defaults bool and out; on, it only reads. Private
+/// reads that may not stand on this iOS are guarded
+/// (respondsToSelector, @try) and log as unavailable rather
+/// than failing the setup they stand beside.
+- (NSString *)lc_sceneProbeNames:(id)extensions {
+    if (!extensions) return @"<none>";
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    @try {
+        for (id extension in extensions) {
+            if ([extension isKindOfClass:NSString.class]) {
+                [names addObject:extension];
+                continue;
+            }
+            // A Class names itself; an instance names its class.
+            Class cls = [extension class] == extension
+                ? (Class)extension : [extension class];
+            [names addObject:NSStringFromClass(cls) ?: @"<?>"];
+        }
+    } @catch (NSException *exception) {
+        return [NSString stringWithFormat:@"<unreadable %@>",
+                NSStringFromClass([extensions class])];
+    }
+    return names.count ? [names componentsJoinedByString:@","] : @"<empty>";
+}
+
+- (void)lc_probeSceneExtensions:(UIApplicationSceneSpecification *)specification
+                  hostingConfig:(id)config {
+    if (![LCSharedUtils sceneProbeEnabled]) return;
+    id defaultExtensions = nil;
+    @try {
+        if ([specification respondsToSelector:@selector(defaultExtensions)]) {
+            defaultExtensions = [specification defaultExtensions];
+        }
+    } @catch (NSException *exception) {
+    }
+    // No config is the legacy path, where nothing was added;
+    // a config whose additionalExtensions cannot be read
+    // (the iOS 27 shape) is unavailable, not empty.
+    id additionalExtensions = config ? @[@"<unavailable>"] : nil;
+    @try {
+        additionalExtensions = [config valueForKey:@"additionalExtensions"];
+    } @catch (NSException *exception) {
+    }
+    // What the scene itself holds, where this iOS lets it be
+    // read at all: the specification's list is what was
+    // asked for, this is what stands.
+    id sceneExtensions = nil;
+    NSString *sceneExtensionsKey = @"extensions";
+    @try {
+        sceneExtensions = [self.presenter.scene valueForKey:sceneExtensionsKey];
+    } @catch (NSException *exception) {
+        sceneExtensionsKey = @"_extensions";
+        @try {
+            sceneExtensions = [self.presenter.scene valueForKey:sceneExtensionsKey];
+        } @catch (NSException *exception2) {
+            sceneExtensions = nil;
+            sceneExtensionsKey = @"<unavailable>";
+        }
+    }
+    Class deferringClass = PrivClass(_UISceneHostingEventDeferringExtension);
+    LCSceneProbeF(@"[LCSceneProbe] host extensions bundleId=%@ sceneID=%@ hosting=%@ "
+                  @"specification=%@ default=[%@] additional=[%@] scene(%@)=[%@] "
+                  @"deferringClass=%@ presenter=%@ hostingController=%@",
+                  self.bundleId, self.sceneID,
+                  self.usesHostingControllerAPI ? @"yes" : @"no",
+                  NSStringFromClass([specification class]),
+                  [self lc_sceneProbeNames:defaultExtensions],
+                  [self lc_sceneProbeNames:additionalExtensions],
+                  sceneExtensionsKey,
+                  [self lc_sceneProbeNames:sceneExtensions],
+                  deferringClass ? NSStringFromClass(deferringClass) : @"<none>",
+                  NSStringFromClass([self.presenter class]),
+                  NSStringFromClass([self.hostingController class]));
+}
+
+- (void)lc_probeSceneState:(NSString *)where
+                  settings:(id)settings
+                actionType:(NSInteger)actionType
+              onlyOnChange:(BOOL)onlyOnChange {
+    if (![LCSharedUtils sceneProbeEnabled]) return;
+    if (!settings) {
+        @try {
+            settings = [self.presenter.scene.settings mutableCopy];
+        } @catch (NSException *exception) {
+        }
+    }
+    NSString *presenterActive = @"<none>";
+    @try {
+        if ([self.presenter respondsToSelector:@selector(isActive)]) {
+            presenterActive = [self.presenter isActive] ? @"yes" : @"no";
+        } else if (self.presenter) {
+            presenterActive = @"<unavailable>";
+        }
+    } @catch (NSException *exception) {
+        presenterActive = @"<unavailable>";
+    }
+    NSString *foreground = @"<unavailable>";
+    @try {
+        if ([settings respondsToSelector:@selector(isForeground)]) {
+            foreground = [settings isForeground] ? @"yes" : @"no";
+        }
+    } @catch (NSException *exception) {
+    }
+    id deactivationReasons = nil;
+    @try {
+        deactivationReasons = [settings valueForKey:@"deactivationReasons"];
+    } @catch (NSException *exception) {
+    }
+    id occlusionReasons = nil;
+    @try {
+        occlusionReasons = [settings valueForKey:@"occlusionReasons"];
+    } @catch (NSException *exception) {
+    }
+    id ignoreOcclusionReasons = nil;
+    @try {
+        if ([settings respondsToSelector:@selector(ignoreOcclusionReasons)]) {
+            ignoreOcclusionReasons = [settings ignoreOcclusionReasons];
+        }
+    } @catch (NSException *exception) {
+    }
+    NSString *tuple = [NSString stringWithFormat:
+        @"presenterActive=%@ foreground=%@ deactivationReasons=%@ "
+        @"occlusionReasons=%@ ignoreOcclusionReasons=%@",
+        presenterActive, foreground,
+        deactivationReasons ?: @"<unavailable>",
+        occlusionReasons ?: @"<unavailable>",
+        ignoreOcclusionReasons ?: @"<unavailable>"];
+    if (onlyOnChange && [tuple isEqualToString:self.lcLastSceneProbeState]) {
+        return;
+    }
+    self.lcLastSceneProbeState = tuple;
+    LCSceneProbeF(@"[LCSceneProbe] host state where=%@ bundleId=%@ sceneID=%@ "
+                  @"hosting=%@ action=%ld %@",
+                  where, self.bundleId, self.sceneID,
+                  self.usesHostingControllerAPI ? @"yes" : @"no",
+                  (long)actionType, tuple);
+}
+
 - (void)setUpAppPresenter {
     if (self.pid <= 0 || !PrivClass(RBSProcessPredicate) || !PrivClass(FBProcessManager) || !PrivClass(RBSProcessHandle)) {
         [self lc_failPresenterSetup];
@@ -272,6 +427,7 @@
             [self lc_failPresenterSetup];
             return;
         }
+        [self lc_probeSceneExtensions:specification hostingConfig:config];
         [scene configureParameters:^(FBSMutableSceneParameters *parameters) {
             [parameters updateSettingsWithBlock:updateSceneSettings];
             [parameters updateClientSettingsWithBlock:updateSceneClientSettings];
@@ -346,7 +502,8 @@
             context.appearanceStyle = 2;
         }];
         [self.presenter activate];
-        
+        [self lc_probeSceneExtensions:specification hostingConfig:nil];
+
         self.contentView = [[UIView alloc] init];
         // The official opaque ground under the remote scene.
         self.contentView.backgroundColor = UIColor.systemBackgroundColor;
@@ -400,6 +557,8 @@
     }
     
     [self.view.window.windowScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
+    [self lc_probeSceneState:@"presenter-setup" settings:nil
+                  actionType:-1 onlyOnChange:NO];
 }
 
 /// Clips this controller's view and the scene's content
@@ -496,6 +655,8 @@
     if(!diff) return;
     
     UIMutableApplicationSceneSettings *baseSettings = [diff settingsByApplyingToMutableCopyOfSettings:settings];
+    [self lc_probeSceneState:@"settings-diff" settings:baseSettings
+                  actionType:(NSInteger)actionType onlyOnChange:YES];
     UIApplicationSceneTransitionContext *newContext = [context copy];
     newContext.actions = nil;
     [self.delegate appSceneVC:self didUpdateFromSettings:baseSettings transitionContext:newContext lifecycleActionType:actionType];
@@ -824,6 +985,8 @@
                 if (sceneVC.parentViewController == self) {
                     [sceneVC willMoveToParentViewController:nil];
                 }
+                [self lc_probeSceneState:@"hosting-invalidate-before" settings:nil
+                              actionType:-1 onlyOnChange:NO];
                 [self.hostingController invalidate];
                 [self.contentView removeFromSuperview];
                 if (sceneVC.parentViewController == self) {
@@ -832,7 +995,11 @@
                 self.hostingController = nil;
             }
         } else if(self.presenter){
+            [self lc_probeSceneState:@"presenter-deactivate-before" settings:nil
+                          actionType:-1 onlyOnChange:NO];
             [self.presenter deactivate];
+            [self lc_probeSceneState:@"presenter-deactivate-after" settings:nil
+                          actionType:-1 onlyOnChange:NO];
             [self.presenter invalidate];
         }
         self.presenter = nil;
@@ -846,6 +1013,9 @@
     LCNavLogF(@"[LCNav] background notification %@ bundleId=%@ hosting=%@",
               enabled ? @"on" : @"off", self.bundleId,
               self.usesHostingControllerAPI ? @"yes" : @"no");
+    [self lc_probeSceneState:enabled ? @"background-notification-on-before"
+                                     : @"background-notification-off-before"
+                    settings:nil actionType:-1 onlyOnChange:NO];
     if(self.usesHostingControllerAPI) {
         /// Issue with new API: FBSSceneObserver takes priority over to send UIApplicationWillResignActiveNotification regressed #942,
         /// so here we make it foreground (UIApplicationDidBecomeActiveNotification) again.
@@ -853,6 +1023,8 @@
             settings.foreground = YES;
             settings.deactivationReasons = 0;
         }];
+        [self lc_probeSceneState:@"background-notification-after" settings:nil
+                      actionType:-1 onlyOnChange:NO];
         return;
     }
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
@@ -865,6 +1037,8 @@
         [center removeObserver:self.extension name:UIApplicationDidEnterBackgroundNotification object:UIApp];
         [center removeObserver:self.extension name:UIApplicationWillResignActiveNotification object:UIApp];
     }
+    [self lc_probeSceneState:@"background-notification-after" settings:nil
+                  actionType:-1 onlyOnChange:NO];
 }
 
 - (void)viewDidMoveToWindow:(UIWindow *)newWindow shouldAppearOrDisappear:(BOOL)appear {

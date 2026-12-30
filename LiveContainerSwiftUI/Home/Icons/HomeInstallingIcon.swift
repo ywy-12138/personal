@@ -94,9 +94,9 @@ struct HomeInstallingIcon: View {
                     // A download or a queued install can be abandoned; signing
                     // already underway runs to its end.
                     guard download.isDownloading || isWaiting else { return }
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     askCancel = true
                 }
+                .sensoryFeedback(.impact(weight: .medium), trigger: askCancel) { _, asked in asked }
                 .confirmationDialog(
                     "nc.install.cancelTitle".loc,
                     isPresented: $askCancel,

@@ -547,9 +547,9 @@ struct HomeIconUpdateProgress: View {
         }
         .onLongPressGesture(minimumDuration: 0.5) {
             guard download.isDownloading || isWaiting else { return }
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             askCancel = true
         }
+        .sensoryFeedback(.impact(weight: .medium), trigger: askCancel) { _, asked in asked }
         .confirmationDialog(
             "nc.install.cancelTitle".loc,
             isPresented: $askCancel,

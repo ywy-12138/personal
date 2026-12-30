@@ -23,6 +23,14 @@ import SwiftUI
             }
         }
 
+        // The notification centre's delegate stands from here,
+        // before launching finishes, so a notification tap that
+        // cold-launches Ncontainer is heard and an arrival while
+        // it is in front banners (LCNotificationManager).
+        MainActor.assumeIsolated {
+            LCNotificationManager.shared.start()
+        }
+
         // A download left running when Ncontainer was last closed
         // stopped with that process -- the jobs are memory-only
         // and nothing restores them -- but its Live Activity is

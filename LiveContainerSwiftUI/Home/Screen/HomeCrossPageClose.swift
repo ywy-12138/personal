@@ -247,10 +247,15 @@ enum HomeCrossPageClose {
 /// is only ever excused where it plainly cannot be the clone —
 /// no subviews, no layer contents, near-black, near full-size.
 ///
-/// Bounded whole: one display link re-hides on every frame (a
-/// copy the cancelled dismissal adds or unhides mid-spring
-/// never reaches the glass, the link running before the frame
-/// renders), and it dies six frames after the cover really
+/// Bounded whole: a probe inside the cover reports it
+/// leaving the window (`didMoveToWindow`), and that event --
+/// checked a beat later, so a transient reparent cannot end
+/// it -- is what finishes the isolation; one display link
+/// stays only as the fallback re-hide (a copy the cancelled
+/// dismissal adds or unhides mid-spring never reaches the
+/// glass, the link running before the frame renders; a
+/// signature fast path keeps an unchanged frame to identity
+/// compares), and it dies six frames after the cover really
 /// leaves the window, at a hard two seconds whatever happens
 /// (the owners' settle polls take the cover down by ~1.5), or
 /// when a newer close supersedes it. No standing timer, no
@@ -286,6 +291,20 @@ final class HomeCrossPageCloneIsolation: NSObject {
     weak var picture: UIView?
     weak var container: UIView?
     var held: [(view: HeldView, wasHidden: Bool, isCoverBranch: Bool)] = []
+    /// The stage and window subview identities the last full
+    /// sweep left, so an unchanged frame skips the ancestor
+    /// walks and descendant checks whole.
+    var sweepSignature: [ObjectIdentifier] = []
+    /// Reports the cover leaving its window from inside it:
+    /// zero-size, hidden, touchless, removed at `finish`.
+    final class CoverProbe: UIView {
+        var onWindow: ((UIWindow?) -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onWindow?(window)
+        }
+    }
+    var coverProbe: CoverProbe?
     var link: CADisplayLink?
     var startedAt: CFTimeInterval = 0
     var coverGoneFrames = 0
@@ -301,6 +320,27 @@ final class HomeCrossPageCloneIsolation: NSObject {
 
     func begin() {
         startedAt = CACurrentMediaTime()
+        if let cover {
+            let probe = CoverProbe(frame: .zero)
+            probe.isHidden = true
+            probe.isUserInteractionEnabled = false
+            probe.onWindow = { [weak self] window in
+                guard window == nil, let self, !self.finished else { return }
+                // The event, a beat on: a cover reparented
+                // through no window for an instant is back by
+                // then and this does nothing; a cover really
+                // gone finishes here, six frames' grace the
+                // link's count gave it, without the link
+                // having to be the one that notices.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    guard let self, !self.finished,
+                          self.cover?.window == nil else { return }
+                    self.finish(reason: "cover-gone-event")
+                }
+            }
+            cover.addSubview(probe)
+            coverProbe = probe
+        }
         applyPass()
         LCNavLog("[LCNav] cross-page isolation: container=%@ hid=%d views=%@",
                  container.map { NSStringFromClass(type(of: $0)) } ?? "none",
@@ -339,6 +379,9 @@ final class HomeCrossPageCloneIsolation: NSObject {
         finished = true
         link?.invalidate()
         link = nil
+        coverProbe?.onWindow = nil
+        coverProbe?.removeFromSuperview()
+        coverProbe = nil
         var restored = 0
         for entry in held where !entry.isCoverBranch {
             guard let view = entry.view.view, view.superview is UIWindow else { continue }
@@ -381,6 +424,20 @@ final class HomeCrossPageCloneIsolation: NSObject {
         let shared = ancestors(of: cover).first { rootChain.contains(ObjectIdentifier($0)) }
         let stage = shared ?? window
         container = stage
+        // Unchanged stage and window, everything held still
+        // hidden: nothing arrived for a sweep to take, and
+        // the exempt walks would only re-prove it.
+        var signature = [ObjectIdentifier(stage)]
+        signature += stage.subviews.map(ObjectIdentifier.init)
+        if stage !== window {
+            signature.append(ObjectIdentifier(window))
+            signature += window.subviews.map(ObjectIdentifier.init)
+        }
+        if signature == sweepSignature, cover.isHidden,
+           held.allSatisfy({ $0.view.view?.isHidden != false }) {
+            return
+        }
+        sweepSignature = signature
         let exempt = HomeWallpaperLayer.coverHidingExemptViews
         func sweep(_ stage: UIView, sparing spared: UIView?) {
             for sub in stage.subviews {

@@ -125,6 +125,8 @@ final class NCSourceUpdateMonitor {
         if !updates.isEmpty {
             updates = []
         }
+        // The container icon's badge is this count; cleared with it.
+        LCNotificationManager.shared.syncBadgeCount()
     }
 
     /// The built-in add-on came back on: follow the installed
@@ -218,6 +220,12 @@ final class NCSourceUpdateMonitor {
                 (bundleID: $0.id, appName: $0.app.name, version: $0.latestVersion)
             })
         }
+        // The container icon's badge is this count, written on
+        // every recompute, not only on a change: a first check
+        // finding nothing must still clear a badge the last run
+        // left standing. A fingerprint-unchanged refresh returns
+        // above, its count already written when it last moved.
+        LCNotificationManager.shared.syncBadgeCount()
     }
 
     /// Everything ``refresh()`` reads, hashed: installed bundle ids with

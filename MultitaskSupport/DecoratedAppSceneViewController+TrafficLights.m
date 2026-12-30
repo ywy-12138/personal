@@ -501,7 +501,11 @@
     [self cancelLightsAutoDismiss];
     // The press a plain interaction would have answered with
     // its own haptic; a menu asked for from code gets none.
-    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    if (@available(iOS 17.0, *)) {
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight view:self.view] impactOccurred];
+    } else {
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    }
 
     // Sorted before the lift, from the resting frame, in the
     // window's points: a small window's capsule is only

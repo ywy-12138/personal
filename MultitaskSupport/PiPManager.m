@@ -71,13 +71,19 @@ static PiPManager* sharedInstance = nil;
     // No PiP on this device: create no controller, and do not
     // touch the audio session for a window that can never stand.
     if (![AVPictureInPictureController isPictureInPictureSupported]) return;
-    // PiP needs the playback audio session, and activating it stops other apps' audio,
-    // so it is set up when PiP first starts rather than when PiPManager.shared is first used
+    // PiP needs the playback audio session, set up when PiP
+    // first starts rather than when PiPManager.shared is
+    // first used. Mix with others: activating it must not
+    // stop music another app (or a guest) is playing -- the
+    // PiP window's own audio joins it instead of taking the
+    // session whole.
     if(!self.audioSessionActivated) {
         self.audioSessionActivated = YES;
         NSError* error = nil;
-        [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&error];
-        [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&error];
+        [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback
+                                         withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                                               error:&error];
+        [[AVAudioSession sharedInstance] setActive:YES error:&error];
     }
     if (self.pipController.isPictureInPictureActive && self.displayingVC == vc) {
         // Already the PiP window: asking again (the traffic-light

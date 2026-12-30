@@ -150,7 +150,11 @@
     LCSplitRatio = 1 - LCSplitRatio;
     [first relayoutSplitFrameAnimated:YES updateInsets:YES];
     [second relayoutSplitFrameAnimated:YES updateInsets:YES];
-    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    if (@available(iOS 17.0, *)) {
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight view:self.view] impactOccurred];
+    } else {
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    }
     if ([hostView isKindOfClass:VirtualWindowsHostView.class]) {
         [(VirtualWindowsHostView *)hostView refreshSplitDividerAnimated:YES];
     }

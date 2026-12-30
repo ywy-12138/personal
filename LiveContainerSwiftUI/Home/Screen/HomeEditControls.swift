@@ -29,6 +29,7 @@ struct HomeEditControls: View {
             .buttonStyle(.plain)
             .keyboardShortcut(SharedModel.isPhone ? nil : .defaultAction)
         }
+        .homeGlassContainer()
         .padding(.horizontal, metrics.editControlsInset)
         .frame(width: metrics.size.width)
         .position(x: metrics.size.width / 2, y: metrics.editControlsCenterY)

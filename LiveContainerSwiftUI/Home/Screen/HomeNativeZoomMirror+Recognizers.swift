@@ -400,12 +400,95 @@ extension HomeNativeZoomMirror {
         return depth
     }
 
+    // MARK: ZoomOptions 私有接入
+
+    /// SwiftUI 的 `.navigationTransition(.zoom)` 不公开它内部那份
+    /// `UIViewController.Transition.ZoomOptions`，所以
+    /// `interactiveDismissShouldBegin` / `alignmentRectProvider`
+    /// 无从直接设置。这里在系统捏合关闭已经接上驱动的那一刻
+    /// （`attempt` 成功、guest 的 settled 再补问一次），从这份
+    /// 呈现自己的对象出发私有反射找那份 options：被呈现
+    /// controller 链的 `preferredTransition` / `transitioningDelegate`、
+    /// 它的 presentation controller、以及刚接上的捏合 target。
+    /// 找不到、类型对不上、或系统改了内部结构，就什么都不动，
+    /// 现状原样——边缘驱动照旧喂系统捏合。
+    ///
+    /// 找到后两个回调都先问 SwiftUI 原本装的那个（有的话），
+    /// 没有才答系统默认：interactive 答 true、alignment 答 nil
+    /// （整页对齐）。也就是说这一步只把接入点接通并在诊断日志里
+    /// 留痕，不改变任何一次打开/关闭的答案；真要拦某次关闭或
+    /// 改对齐矩形，改下面两个闭包的答案即可，不必再找 options。
+    func wireZoomOptions(source: UIGestureRecognizer) {
+        guard #available(iOS 18.0, *) else { return }
+        wireZoomOptions18(source: source)
+    }
+
+    @available(iOS 18.0, *)
+    private func wireZoomOptions18(source: UIGestureRecognizer) {
+        var roots: [AnyObject] = []
+        var controller = presentedController
+        while let current = controller {
+            if let transition = current.preferredTransition {
+                roots.append(transition)
+            }
+            if let delegate = current.transitioningDelegate {
+                roots.append(delegate as AnyObject)
+            }
+            controller = current.parent
+        }
+        // 只读已经存在的 presentation controller：无条件读这个
+        // 属性会在没有时新建一个，那是改呈现，不是找 options。
+        if presentedController?.presentingViewController != nil,
+           let presentation = presentedController?.presentationController {
+            roots.append(presentation)
+            if let delegate = presentation.delegate {
+                roots.append(delegate as AnyObject)
+            }
+        }
+        for pair in SystemZoomDismissal.targets(of: source) {
+            roots.append(pair.target)
+        }
+        guard let options = SystemZoomDismissal.zoomOptions(in: roots) else {
+            LCNavLog("[LCNav] zoom options not found label=%@ roots=%@; leaving zoom as-is",
+                     diagnosticLabel,
+                     roots.map { NSStringFromClass(type(of: $0)) }
+                        .joined(separator: ","))
+            return
+        }
+        guard SystemZoomDismissal.claimZoomOptions(options) else { return }
+        let previousInteractive = options.interactiveDismissShouldBegin
+        options.interactiveDismissShouldBegin = { context in
+            let answer = previousInteractive?(context) ?? true
+            LCNavLog("[LCNav] zoom options interactiveDismissShouldBegin location=%.0f,%.0f answer=%@ chained=%@",
+                     context.location.x, context.location.y,
+                     answer ? "yes" : "no",
+                     previousInteractive != nil ? "yes" : "no")
+            return answer
+        }
+        let previousAlignment = options.alignmentRectProvider
+        options.alignmentRectProvider = { context in
+            let rect = previousAlignment?(context)
+            LCNavLog("[LCNav] zoom options alignmentRectProvider zoomed=%@ rect=%@ chained=%@",
+                     NSStringFromClass(type(of: context.zoomedViewController)),
+                     rect.map { NSStringFromCGRect($0) } ?? "nil",
+                     previousAlignment != nil ? "yes" : "no")
+            return rect
+        }
+        LCNavLog("[LCNav] zoom options wired label=%@ options=%@ chainedInteractive=%@ chainedAlignment=%@",
+                 diagnosticLabel,
+                 NSStringFromClass(type(of: options)),
+                 previousInteractive != nil ? "yes" : "no",
+                 previousAlignment != nil ? "yes" : "no")
+    }
+
 }
 
 /// 系统 zoom 关闭交互的适配层：私有 ivar 读取只许出现在这里。
-/// 外面只见两个入口——`locate` 找捏合关闭识别器（四级匹配原样，
+/// 外面只见三个入口——`locate` 找捏合关闭识别器（四级匹配原样，
 /// 收窄是功能变更），`targets(of:)` 读一个识别器的 target/action
-/// 供拷贝与匹配规则用。私有类名、ivar 名若随系统改名，改这一处。
+/// 供拷贝与匹配规则用，`zoomOptions(in:)` 从一份呈现自己的对象
+/// 里找 SwiftUI 没公开的那份 ZoomOptions。私有类名、ivar 名若随
+/// 系统改名，改这一处。
 @MainActor
 enum SystemZoomDismissal {
     struct TargetAction {
@@ -416,6 +499,106 @@ enum SystemZoomDismissal {
     /// 一个识别器的 target/action，读自私有 `_targets`。
     static func targets(of recognizer: UIGestureRecognizer) -> [TargetAction] {
         targetPairs(of: recognizer)
+    }
+
+    /// 已经接过回调的 options，弱持有、进程级：同一份 options
+    /// 被 settled 的补问或下一份呈现再找到时不许再包一层，
+    /// 否则链会一层层套自己的日志闭包。options 死了条目自清，
+    /// 新呈现的新 options 照常接。
+    private static let wiredZoomOptions =
+        NSHashTable<AnyObject>.weakObjects()
+
+    /// 这份 options 还没接过才答 true 并记下；接过答 false。
+    @available(iOS 18.0, *)
+    static func claimZoomOptions(
+        _ options: UIViewController.Transition.ZoomOptions) -> Bool {
+        guard !wiredZoomOptions.contains(options) else { return false }
+        wiredZoomOptions.add(options)
+        return true
+    }
+
+    /// 从这份呈现自己的对象出发，广度优先找它内部那份
+    /// ZoomOptions。只走对象型 ivar（类型编码 `@` 开头、block
+    /// 除外——把结构体/标量 ivar 当对象读是崩溃），深度与
+    /// 访问量都有界；view / controller / layer / 识别器不展开，
+    /// 免得顺着引用走到桌面或另一份呈现的 transition 上去
+    /// （controller 只交出它自己的 transition 与 delegate）。
+    /// 找不到答 nil，调用方什么都不动。
+    @available(iOS 18.0, *)
+    static func zoomOptions(
+        in roots: [AnyObject]) -> UIViewController.Transition.ZoomOptions? {
+        var queue: [(object: AnyObject, depth: Int)] = []
+        var seen: Set<ObjectIdentifier> = []
+        func enqueue(_ object: AnyObject, depth: Int) {
+            guard seen.count < 384,
+                  seen.insert(ObjectIdentifier(object)).inserted else { return }
+            queue.append((object, depth))
+        }
+        for root in roots { enqueue(root, depth: 0) }
+        var index = 0
+        while index < queue.count {
+            let (object, depth) = queue[index]
+            index += 1
+            if let options = object as? UIViewController.Transition.ZoomOptions {
+                return options
+            }
+            guard depth < 4 else { continue }
+            if let controller = object as? UIViewController {
+                if let transition = controller.preferredTransition {
+                    enqueue(transition, depth: depth + 1)
+                }
+                if let delegate = controller.transitioningDelegate {
+                    enqueue(delegate as AnyObject, depth: depth + 1)
+                }
+                continue
+            }
+            if object is UIView || object is CALayer
+                || object is UIGestureRecognizer
+                || object is NSString || object is NSNumber
+                || object is NSValue || object is NSDate
+                || object is NSData || object is UIColor
+                || object is UIFont || object is UIImage
+                || NSStringFromClass(type(of: object)).contains("Block") {
+                continue
+            }
+            if let array = object as? NSArray {
+                for element in array {
+                    if let element = element as? AnyObject {
+                        enqueue(element, depth: depth + 1)
+                    }
+                }
+                continue
+            }
+            if let set = object as? NSSet {
+                for element in set {
+                    if let element = element as? AnyObject {
+                        enqueue(element, depth: depth + 1)
+                    }
+                }
+                continue
+            }
+            var cls: AnyClass? = object_getClass(object)
+            while let current = cls,
+                  ObjectIdentifier(current) != ObjectIdentifier(NSObject.self) {
+                var count: UInt32 = 0
+                if let ivars = class_copyIvarList(current, &count) {
+                    for offset in 0..<Int(count) {
+                        let ivar = ivars[offset]
+                        guard let encoding = ivar_getTypeEncoding(ivar) else {
+                            continue
+                        }
+                        let type = String(cString: encoding)
+                        guard type.hasPrefix("@"), type != "@?",
+                              let value = object_getIvar(object, ivar)
+                                as? AnyObject else { continue }
+                        enqueue(value, depth: depth + 1)
+                    }
+                    free(ivars)
+                }
+                cls = class_getSuperclass(current)
+            }
+        }
+        return nil
     }
 
     /// 捏合关闭驱动：实际类名是私有的 `_UITransformGestureRecognizer`，

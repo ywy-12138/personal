@@ -36,11 +36,24 @@
 // Settings > Advanced: a round of opening and going home
 // must not pay for formatting dozens of lines nobody reads.
 + (BOOL)diagnosticLogEnabled;
+// Scene probe, its own switch (LCSceneProbeEnabled in the same
+// shared defaults, off unless set): lines about the guest
+// scene's extensions, the presenter's active state, the scene
+// settings' foreground/deactivation/occlusion state and the
+// resign/active signals reaching the guest, into the same
+// LCNav.log. Separate from the diagnostic log above so a probe
+// round need not turn on every gesture line, and turning the
+// gesture log on does not start probing. Read-only either way:
+// nothing the probe reads is written back.
++ (BOOL)sceneProbeEnabled;
 // One timestamped (millisecond), pid-stamped line appended
 // with a single O_APPEND write on a serial utility queue
 // (no synchronous NSLog), so host and guest lines never
 // interleave mid-line. The file truncates past a size cap.
 + (void)appendNavLogLine:(NSString *)line NS_SWIFT_NAME(appendNavLogLine(_:));
+// The scene probe's door to the same file, gated on
+// sceneProbeEnabled instead of diagnosticLogEnabled.
++ (void)appendSceneProbeLine:(NSString *)line NS_SWIFT_NAME(appendSceneProbeLine(_:));
 // Writes land on one serial queue; flush waits for the lines
 // already asked for, and clear truncates in that same order,
 // so a clear cannot be overtaken by a line queued before it.
@@ -53,4 +66,11 @@
 void LCNavLogFImpl(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 #define LCNavLogF(...) do { \
     if ([LCSharedUtils diagnosticLogEnabled]) LCNavLogFImpl(__VA_ARGS__); \
+} while (0)
+
+// The scene probe's NSLog-shaped entry, gated the same way:
+// off, none of its arguments is evaluated.
+void LCSceneProbeFImpl(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+#define LCSceneProbeF(...) do { \
+    if ([LCSharedUtils sceneProbeEnabled]) LCSceneProbeFImpl(__VA_ARGS__); \
 } while (0)

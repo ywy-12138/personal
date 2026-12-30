@@ -19,8 +19,8 @@ import UIKit
 /// strength sliders, the most-transparent, wallpaper-colour and
 /// eyedropper buttons, and Light/Dark/Automatic. Every choice saves as
 /// it is made and the icons behind the panel take it at once, as on iOS;
-/// swiping the panel away or tapping the Home Screen above it closes it,
-/// back in edit mode.
+/// the Home Screen above the panel stays tappable while it stands, and
+/// swiping the panel away closes it, back in edit mode.
 struct HomeCustomizeSheet: View {
     @AppStorage(HomeIconStyleChoice.storageKey, store: LCUtils.appGroupUserDefault) private var iconStyle = HomeIconStyleChoice.standard
     @AppStorage(HomeIconStyleMode.storageKey, store: LCUtils.appGroupUserDefault) private var iconStyleMode = HomeIconStyleMode.automatic
@@ -53,12 +53,20 @@ struct HomeCustomizeSheet: View {
         // style's options need, and grows or shrinks with the choice.
         .presentationDragIndicator(.hidden)
         .presentationDetents([.height(panelHeight)])
+        // The Home Screen behind stays live, as iOS's panel
+        // leaves it: icons take each choice as it is made and
+        // stay tappable above the panel.
+        .presentationBackgroundInteraction(.enabled)
+        // Sliders and buttons win over the sheet's own drag.
+        .presentationContentInteraction(.scrolls)
         .sheet(isPresented: $isPickingColour) {
             ColorPicker(selection: pickedColour, supportsOpacity: false) {
                 Text("nc.home.customize.iconStyle.tintPick".loc)
             }
             .padding(20)
             .presentationDetents([.medium])
+            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            .presentationContentInteraction(.scrolls)
         }
     }
 
@@ -284,6 +292,9 @@ struct HomeCustomizeSheet: View {
                     isPickingColour = true
                 }
             }
+            // The three round glass buttons fuse as one
+            // material where they stand near each other.
+            .homeGlassContainer(spacing: 24)
         }
     }
 

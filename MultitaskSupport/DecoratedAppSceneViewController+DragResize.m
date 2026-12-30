@@ -535,7 +535,11 @@
     CGRect frame = [self stashedFrameIntoLeftSide:left fromFrame:self.view.frame];
     CGPoint displacement = CGPointMake(frame.origin.x - self.view.frame.origin.x,
                                        frame.origin.y - self.view.frame.origin.y);
-    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    if (@available(iOS 17.0, *)) {
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight view:self.view] impactOccurred];
+    } else {
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    }
     [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:LCSpringVelocityForThrow(velocity, displacement) options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         self.view.frame = frame;
         self.stashTab.alpha = 1;

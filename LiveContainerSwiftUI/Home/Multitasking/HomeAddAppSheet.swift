@@ -54,6 +54,11 @@ struct HomeAddAppSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        // At medium the cards behind stay tappable; at large
+        // the sheet is the whole stage. Scrolling the grid
+        // wins over dragging the sheet.
+        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        .presentationContentInteraction(.scrolls)
         .preferredColorScheme(.dark)
     }
 }

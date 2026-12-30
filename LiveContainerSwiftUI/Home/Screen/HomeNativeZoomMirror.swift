@@ -311,6 +311,11 @@ final class HomeNativeZoomMirror {
         guard let window, !strips.isEmpty else { return }
         bindZoomEdgePans()
         attempt(in: window)
+        // 入场中接上捏合时 options 可能还没站好，settled 是
+        // 现成的补问信号；接过的 options 自己会跳过。
+        if let source = driver?.systemPinch {
+            wireZoomOptions(source: source)
+        }
         // No runloop re-ask behind this: the cover's one
         // landing scan asks again a beat on, and a finger
         // landing before that scans at its own touch-down.
@@ -1045,6 +1050,9 @@ final class HomeNativeZoomMirror {
         installedWindow = window
         isInstalledFlag = true
         attemptDeferredUntilTouchEnds = false
+        // 这份呈现的系统关闭交互已经站在窗口里，它内部那份
+        // ZoomOptions 此刻最可能找得到；接不上什么都不动。
+        wireZoomOptions(source: source)
         onDismissalAttached?()
         if strips.isEmpty { Self.active = self }
 

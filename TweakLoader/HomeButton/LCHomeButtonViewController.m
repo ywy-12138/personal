@@ -431,7 +431,11 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
     if (longPress.state == UIGestureRecognizerStateBegan) {
         LCSidebarLogF(@"[LCSidebar] button long-pressed, opening");
         self.suppressNextPress = YES;
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+        if (@available(iOS 17.0, *)) {
+            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium view:self.view] impactOccurred];
+        } else {
+            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+        }
         [self openSidebar];
     }
 }
@@ -522,7 +526,11 @@ static NSString * const LCSidebarHandleFractionKey = @"ZCSidebarHandleFraction";
         return;
     }
     [self dimSoon];
-    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    if (@available(iOS 17.0, *)) {
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight view:self.view] impactOccurred];
+    } else {
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    }
     if (self.pressHandler) {
         self.pressHandler();
     }

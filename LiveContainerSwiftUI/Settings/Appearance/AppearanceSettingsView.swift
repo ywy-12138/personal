@@ -61,6 +61,13 @@ struct AppearanceSettingsView: View {
     @AppStorage(HomeAppSwitcherViewController.cardStyleKey)
     private var cardStyle = "stacked"
 
+    /// What a multitask card shows: the still picture it has
+    /// always shown, or a live mirror of the app as it stands
+    /// now. Still until changed; a card that cannot be
+    /// mirrored falls back to its still.
+    @AppStorage(HomeAppSwitcherCard.pictureStyleKey)
+    private var cardPicture = "still"
+
     /// The system zoom's input while an edge swipe is down, where
     /// the switch below allows (see `HomeZoomAnimationSettings`).
     /// Off until turned on, and off is the defaults whole, so the
@@ -130,6 +137,18 @@ struct AppearanceSettingsView: View {
                 }
             } footer: {
                 Text("nc.settings.appearance.cardStyleFooter".loc)
+            }
+
+            Section {
+                Picker("nc.settings.appearance.cardPicture".loc,
+                       selection: $cardPicture) {
+                    Text("nc.settings.appearance.cardPictureStill".loc)
+                        .tag("still")
+                    Text("nc.settings.appearance.cardPictureLive".loc)
+                        .tag("live")
+                }
+            } footer: {
+                Text("nc.settings.appearance.cardPictureFooter".loc)
             }
 
             Section {

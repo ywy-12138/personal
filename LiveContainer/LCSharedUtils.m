@@ -17,6 +17,11 @@ extern NSBundle *lcMainBundle;
 NSString* FBSOpenApplicationOptionKeyActivateAsClassic = @"__ActivateAsClassic";
 NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 
+@interface LCSharedUtils ()
++ (NSUserDefaults *)lc_diagnosticDefaults;
++ (void)lc_appendLogLine:(NSString *)line;
+@end
+
 @implementation LCSharedUtils
 
 + (NSString*) teamIdentifier {
@@ -697,9 +702,10 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     return result;
 }
 
-+ (BOOL)diagnosticLogEnabled {
-    // Asked on every log call and every gesture frame: the
-    // defaults object stands cached, only the bool is read.
+// The shared defaults both diagnostic switches stand in,
+// cached whole: asked on every log call and every gesture
+// frame, only the bool is read each time.
++ (NSUserDefaults *)lc_diagnosticDefaults {
     static NSUserDefaults *defaults;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -708,7 +714,15 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
             ? [[NSUserDefaults alloc] initWithSuiteName:group]
             : NSUserDefaults.standardUserDefaults;
     });
-    return [defaults boolForKey:@"LCDiagnosticLogEnabled"];
+    return defaults;
+}
+
++ (BOOL)diagnosticLogEnabled {
+    return [[self lc_diagnosticDefaults] boolForKey:@"LCDiagnosticLogEnabled"];
+}
+
++ (BOOL)sceneProbeEnabled {
+    return [[self lc_diagnosticDefaults] boolForKey:@"LCSceneProbeEnabled"];
 }
 
 + (NSString *)navLogPath {
@@ -765,6 +779,19 @@ static const off_t LCNavLogMaxBytes = 2 * 1024 * 1024;
     // while the log is off. Callers that can also skip
     // formatting the line check diagnosticLogEnabled first.
     if(!line || ![self diagnosticLogEnabled]) return;
+    [self lc_appendLogLine:line];
+}
+
++ (void)appendSceneProbeLine:(NSString *)line {
+    // The probe's own gate, at its own door: a probe line
+    // lands only while LCSceneProbeEnabled stands, whether
+    // or not the gesture diagnostic log is on beside it.
+    if(!line || ![self sceneProbeEnabled]) return;
+    [self lc_appendLogLine:line];
+}
+
+// The one writer under both doors, gate already answered.
++ (void)lc_appendLogLine:(NSString *)line {
     // No NSLog: it was a synchronous console write per line
     // on the caller's thread, dozens of times a round. The
     // file is the log (Settings > Advanced reads it); the
@@ -831,4 +858,12 @@ void LCNavLogFImpl(NSString *format, ...) {
     NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
     [LCSharedUtils appendNavLogLine:line];
+}
+
+void LCSceneProbeFImpl(NSString *format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    [LCSharedUtils appendSceneProbeLine:line];
 }

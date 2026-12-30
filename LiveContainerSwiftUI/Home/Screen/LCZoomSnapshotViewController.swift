@@ -828,40 +828,72 @@ final class LCZoomSnapshotViewController: UIViewController {
         return true
     }
 
-    /// The cancelled dismissal settling under the cards, asked
-    /// every 80ms: its coordinator gone and nothing being
-    /// dismissed is the spring-back landed (or no system
-    /// interaction ever took the swipe, in which case there is
-    /// nothing to land). The deadline is the deadline either way —
-    /// a coordinator still claiming a transition after 0.9 seconds
-    /// is one that will never report, and the cards must not stand
-    /// shielded over a cover nobody can reach.
+    /// The cancelled dismissal settling under the cards: the
+    /// transition coordinator's completion is the spring-back
+    /// landed, said by the system itself (the built-in cover's
+    /// `armTeardown` shape); no coordinator and nothing being
+    /// dismissed is no system interaction ever took the swipe,
+    /// settled after one runloop recheck -- the cross-page
+    /// door arms this before its caller cancels the driver, so
+    /// a coordinator may only stand a breath later. One
+    /// bounded deadline fallback covers a coordinator that
+    /// never completes, so the cards must not stand shielded
+    /// over a cover nobody can reach. This controller held
+    /// whole until the teardown, a cycle the teardown breaks:
+    /// a guest dying under the cards takes its cover down by
+    /// another path, and a weak self gone with it would leave
+    /// the cards shielded for good.
     private func pollForSwitcherSettle(decorated: DecoratedAppSceneViewController, deadline: Date) {
         switcherDecorated = decorated
         switcherSettlePoll?.cancel()
-        var work: DispatchWorkItem?
-        // This controller held whole for the poll's life, a cycle
-        // the teardown breaks: a guest dying under the cards takes
-        // its cover down by another path, and a weak self gone with
-        // it would leave the cards shielded for good.
-        work = DispatchWorkItem {
-            guard self.switcherTeardownPending else { return }
-            let coordinator = self.coverAncestor.transitionCoordinator ?? self.transitionCoordinator
-            let settled = coordinator == nil
-                && !self.coverAncestor.isBeingDismissed && !self.isBeingDismissed
-            if settled || Date() >= deadline {
-                LCNavLog("[LCNav] guest hold settle: settled=%@ deadline=%@ coordinator=%@",
-                         settled ? "yes" : "no", Date() >= deadline ? "hit" : "no",
-                         coordinator != nil ? "standing" : "none")
-                self.tearDownUnderSwitcher(decorated: decorated)
-            } else {
-                self.pollForSwitcherSettle(decorated: decorated, deadline: deadline)
-            }
-            _ = work
+        func settle(_ why: String) {
+            guard self.switcherTeardownPending,
+                  self.switcherDecorated === decorated else { return }
+            LCNavLog("[LCNav] guest hold settle: %@", why)
+            self.tearDownUnderSwitcher(decorated: decorated)
         }
-        switcherSettlePoll = work
-        if let work {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+        var deadlineWork: DispatchWorkItem?
+        deadlineWork = DispatchWorkItem {
+            settle("deadline")
+            _ = deadlineWork
+        }
+        switcherSettlePoll = deadlineWork
+        if let deadlineWork {
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + max(deadline.timeIntervalSinceNow, 0),
+                execute: deadlineWork)
+        }
+        func register(_ coordinator: UIViewControllerTransitionCoordinator) -> Bool {
+            coordinator.animate(alongsideTransition: nil) { _ in
+                if self.coverAncestor.isBeingDismissed || self.isBeingDismissed {
+                    // A completion that was not the dismissal's
+                    // own: one recheck, then the deadline above
+                    // is the bound, as it always was.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        if !self.coverAncestor.isBeingDismissed,
+                           !self.isBeingDismissed {
+                            settle("coordinator-recheck")
+                        }
+                    }
+                } else {
+                    settle("coordinator")
+                }
+            }
+        }
+        if let coordinator = coverAncestor.transitionCoordinator
+            ?? transitionCoordinator, register(coordinator) {
+            return
+        }
+        DispatchQueue.main.async {
+            if let coordinator = self.coverAncestor.transitionCoordinator
+                ?? self.transitionCoordinator, register(coordinator) {
+                return
+            }
+            if !self.coverAncestor.isBeingDismissed, !self.isBeingDismissed {
+                settle("no-coordinator")
+            }
+            // Being dismissed with no coordinator to ask: the
+            // deadline fallback alone, bounded as before.
         }
     }
 
