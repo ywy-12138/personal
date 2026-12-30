@@ -128,25 +128,25 @@ struct HomePresentedScreenView: View {
                 // session identity alone: `cardSession` is
                 // `@State` and SwiftUI can keep the one session
                 // across presentations, so a previous
-                // presentation's settle poll landing after a
+                // presentation's teardown landing after a
                 // card tap already stood a fresh presentation
                 // of this same screen found the same session
                 // current, nil-ed the state here, and the cover
                 // modifier's change then dismissed that fresh
                 // screen whole -- card tapped, screen shown,
-                // desktop. The poll carries the generation its
+                // desktop. The teardown carries the generation its
                 // hold captured; a newer presentation advanced
                 // it (`advancePresentationGeneration`), and a
                 // generation that no longer stands is dropped
                 // whole, whoever's closure this now is.
                 guard let model, let session, session.isCurrent,
                       generation == session.presentationGeneration else {
-                    // Stale, so the state is not this poll's to
+                    // Stale, so the state is not this teardown's to
                     // nil -- a newer ask owns it, and nil-ing it
                     // here was the flash that closed that ask.
                     // One cover slot stands for every door, so
                     // there is no superseded hosting beside the
-                    // newer ask to take down: the poll simply
+                    // newer ask to take down: the teardown simply
                     // drops, and the cover the state names is
                     // the newer ask's own.
                     return
@@ -275,7 +275,7 @@ final class HomeBuiltInCardSession {
     private var kind = Kind.settings
     /// Takes this cover down unanimated, if it is still this
     /// screen standing. The view's, because the model is.
-    /// Handed the generation the poll's hold captured, so a
+    /// Handed the generation the teardown's hold captured, so a
     /// poll armed by a previous presentation of this screen
     /// is recognisably stale even where SwiftUI kept this
     /// very session (and this very closure's screen) across
@@ -308,6 +308,13 @@ final class HomeBuiltInCardSession {
     /// under them. Never cleared on the way through — this session
     /// dies with its screen — only when the switcher refuses.
     private var switcherPending = false
+    /// The teardown armed under the cards, by generation:
+    /// settled once by the transition coordinator's
+    /// completion (or the one bounded fallback), released
+    /// once by the cover's disappearance report (or the
+    /// same fallback). No poll stands between.
+    private var teardownGeneration: Int?
+    private var teardownSettled = false
     /// The last picture noted for this screen's card -- the
     /// settled capture, or the slow slide's. A cross-page
     /// close shrinks this standing picture; it captures
@@ -338,7 +345,7 @@ final class HomeBuiltInCardSession {
     /// The session now standing for each built-in id, weak:
     /// a fresh presentation's session replaces the previous
     /// one's here at its appearance, which is what makes a
-    /// late poll from the old session recognisably stale
+    /// late teardown from the old session recognisably stale
     /// (`closeCover` above).
     private static var currentByID: [String: WeakSession] = [:]
     private final class WeakSession {
@@ -359,12 +366,12 @@ final class HomeBuiltInCardSession {
     /// disappearance then answered the next waiter NO, all
     /// under a generation it had just minted. A hold
     /// captures the generation standing when it arms its
-    /// settle poll; the poll hands that capture to
+    /// teardown; the poll hands that capture to
     /// `closeCover`, which drops it where a newer ask has
     /// advanced the token since. Per id, so Settings' fresh
     /// presentation never invalidates Sources' poll, and
     /// monotonic, so no later presentation can ever re-stand
-    /// an old poll's token. Main thread whole, like every
+    /// an old teardown's token. Main thread whole, like every
     /// door that touches it.
     private static var generationByID: [String: Int] = [:]
     var presentationGeneration: Int { Self.generationByID[id] ?? 0 }
@@ -390,7 +397,7 @@ final class HomeBuiltInCardSession {
         Self.latestHoldGenerationByID[id] = generation
         return generation
     }
-    private func pollSuperseded(by generation: Int) -> Bool {
+    private func teardownSuperseded(by generation: Int) -> Bool {
         generation != presentationGeneration
             && (Self.latestHoldGenerationByID[id] ?? generation) > generation
     }
@@ -421,7 +428,7 @@ final class HomeBuiltInCardSession {
         // No teardown from an appearance report: appearing is
         // not proof a cancelled dismissal landed, and tearing
         // down here would arm the desktop shrink while the
-        // system still holds its geometry. The settle poll is
+        // system still holds its geometry. The teardown is
         // the only road under the cards; the reset below is
         // #97's, for a session kept across presentations.
         isGone = false
@@ -436,14 +443,18 @@ final class HomeBuiltInCardSession {
     }
 
     func screenDidDisappear() {
-        // Cards take touches only once the cover-gone poll
+        // Cards take touches only once the disappearance report
         // proves this cover out of its window (or its deadline
         // lands), never on this report alone.
         // The card stays noted — that is the point of it — and a
         // teardown under the cards keeps its own strong hold on
-        // this session through its polls, so nothing here takes
+        // this session through its teardown, so nothing here takes
         // the still-and-blur ground down early.
         isGone = true
+        // The cover is out of its window: the cards'
+        // shield comes off on this report, not on a poll
+        // asking after it.
+        releaseCardsIfTeardownArmed()
         // Only this presentation's own disappearance is said
         // through the switcher's door. A previous
         // presentation's report landing after a card ask --
@@ -667,7 +678,7 @@ final class HomeBuiltInCardSession {
     }
 
     func hold(driverScale: CGFloat, edge: LCEdgeSide?) -> Bool {
-        // Not `isSettled` besides: its bounded poll can run out
+        // Not `isSettled` besides: its bounded fallback can run out
         // (a coordinator that never clears, a controller named
         // late), and then every pause this screen ever offered
         // was refused and the release sprang back — Settings
@@ -719,12 +730,12 @@ final class HomeBuiltInCardSession {
         HomeAppSwitcher.quarantineCover(controller.viewIfLoaded)
         // The token this hold's poll may close under, captured
         // where the poll is armed: any fresh presentation of
-        // this screen from here advances it and this poll's
+        // this screen from here advances it and this teardown's
         // close is dropped, however long the poll outlives
         // the cards it was armed under.
         let generation = captureHoldGeneration()
         LCNavLog("[LCNav] built-in hold id=%@: cards up, cover quarantined; waiting for the spring-back generation=%d", id, generation)
-        pollForSettle(deadline: Date().addingTimeInterval(0.9), generation: generation)
+        armTeardown(generation: generation)
         return true
     }
 
@@ -732,7 +743,7 @@ final class HomeBuiltInCardSession {
     /// close in this cover's terms: the standing picture
     /// shrunk to the middle of the glass a third down and faded
     /// (`HomeCrossPageClose`), the cover hidden in the same
-    /// transaction and taken down by the pause's own settle poll
+    /// transaction and taken down by the pause's own teardown
     /// underneath. Nothing is captured for it. False, nothing
     /// touched, when the icon is here or nobody can swear it
     /// is not, or with no standing picture: the system close
@@ -752,74 +763,70 @@ final class HomeBuiltInCardSession {
         HomeCrossPageClose.animate(picture: picture, from: rect, in: window,
                                    hidingCover: controller.viewIfLoaded)
         LCNavLog("[LCNav] built-in cross-page close id=%@: standing picture shrinking to the middle, cover hidden", id)
-        pollForSettle(deadline: Date().addingTimeInterval(0.9),
-                      generation: captureHoldGeneration())
+        armTeardown(generation: captureHoldGeneration())
         return true
     }
 
-    /// The cancelled dismissal settling under the cards, the
-    /// guest's poll in this cover's terms: no coordinator and
-    /// nothing being dismissed is the spring-back landed, or no
-    /// system interaction ever took the swipe. The deadline is the
-    /// deadline either way — the shield must not stand over cards
-    /// nobody can reach. This session held whole for the poll's
-    /// life: its screen goes away under the cards, and a weak self
-    /// gone with it would leave the shield up for good.
-    private func pollForSettle(deadline: Date, generation: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            guard self.switcherPending else { return }
-            // A newer hold of a newer presentation owns the
-            // cards now: this poll drops whole, release and
-            // all, rather than ending the newer cover's
-            // quarantine on the old cover's clock. Stale by
-            // presentation alone, with no newer hold, it
-            // runs on below and only its close is dropped
-            // (`closeCover`), so the stage release this
-            // teardown owes is still paid.
-            guard !self.pollSuperseded(by: generation) else {
-                return
+    /// The cancelled dismissal settling under the cards:
+    /// the transition coordinator's completion is the
+    /// spring-back landed, said by the system itself; no
+    /// coordinator and nothing being dismissed is no
+    /// system interaction ever took the swipe, settled in
+    /// the next breath. One bounded fallback covers a
+    /// coordinator that never completes, so the shield
+    /// never stands over cards nobody can reach. This
+    /// session held whole until release: its screen goes
+    /// away under the cards, and a weak self gone with it
+    /// would leave the shield up for good.
+    private func armTeardown(generation: Int) {
+        teardownGeneration = generation
+        teardownSettled = false
+        if let coordinator = controller?.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { _ in
+                self.settleTeardown(generation: generation)
             }
-            let settled = self.controller == nil
-                || (self.controller?.transitionCoordinator == nil
-                    && self.controller?.isBeingDismissed != true)
-            if settled || Date() >= deadline {
-                LCNavLog("[LCNav] built-in hold settle id=%@ settled=%@ deadline=%@ generation=%d",
-                         self.id, settled ? "yes" : "no",
-                         Date() >= deadline ? "hit" : "no", generation)
-                HomeAppSwitcher.coverTeardownStarting()
-                self.closeCover?(generation)
-                self.pollForCoverGone(deadline: Date().addingTimeInterval(0.6),
-                                      generation: generation)
-            } else {
-                self.pollForSettle(deadline: deadline, generation: generation)
+        } else if controller?.isBeingDismissed != true {
+            DispatchQueue.main.async {
+                self.settleTeardown(generation: generation)
             }
+        }
+        // The one bounded fallback, for a coordinator
+        // that never completes or a dismissal with no
+        // coordinator to ask.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            self.settleTeardown(generation: generation)
         }
     }
 
-    /// The shield comes off only once the cover is really out of
-    /// its window — SwiftUI takes a turn over an unanimated
-    /// dismissal, and a card tapped inside that turn would present
-    /// into a presentation half gone — or at the deadline, when a
-    /// cover still standing is one nobody here can move and the
-    /// cards must answer anyway.
-    private func pollForCoverGone(deadline: Date, generation: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            // As the settle poll: a newer hold's poll owns
-            // the release, and this one must not end its
-            // quarantine early on a deadline the old cover
-            // set.
-            guard !self.pollSuperseded(by: generation) else {
-                return
-            }
-            let gone = self.controller?.viewIfLoaded?.window == nil
-            if gone || Date() >= deadline {
-                LCNavLog("[LCNav] built-in hold teardown id=%@ coverGone=%@; cards live",
-                         self.id, gone ? "yes" : "no")
-                HomeAppSwitcher.enableInteraction()
-            } else {
-                self.pollForCoverGone(deadline: deadline, generation: generation)
-            }
+    private func settleTeardown(generation: Int) {
+        guard switcherPending, teardownGeneration == generation,
+              !teardownSettled else { return }
+        // A newer hold owns the cards now: this teardown
+        // drops whole rather than ending the newer cover's
+        // quarantine on the old cover's clock.
+        guard !teardownSuperseded(by: generation) else { return }
+        teardownSettled = true
+        LCNavLog("[LCNav] built-in hold settle id=%@ generation=%d", id, generation)
+        HomeAppSwitcher.coverTeardownStarting()
+        closeCover?(generation)
+        // The shield comes off on the cover's
+        // disappearance report; this bound only answers
+        // a report that never lands.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            self.releaseCardsIfTeardownArmed()
         }
+        if controller?.viewIfLoaded?.window == nil {
+            releaseCardsIfTeardownArmed()
+        }
+    }
+
+    private func releaseCardsIfTeardownArmed() {
+        guard teardownSettled, let generation = teardownGeneration else { return }
+        guard !teardownSuperseded(by: generation) else { return }
+        teardownGeneration = nil
+        teardownSettled = false
+        LCNavLog("[LCNav] built-in hold teardown id=%@; cards live", id)
+        HomeAppSwitcher.enableInteraction()
     }
 
 }
