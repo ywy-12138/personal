@@ -10,22 +10,6 @@ import ObjectiveC
 extension HomeNativeZoomMirror {
     // MARK: 查找系统的关闭驱动
 
-    static func allRecognizers(in window: UIWindow) -> [UIGestureRecognizer] {
-        var roots: [UIView] = [window]
-        for scene in UIApplication.shared.connectedScenes {
-            guard let windowScene = scene as? UIWindowScene else { continue }
-            for candidate in windowScene.windows where !roots.contains(where: { $0 === candidate }) {
-                roots.append(candidate)
-            }
-        }
-        var result: [UIGestureRecognizer] = []
-        var seen: Set<ObjectIdentifier> = []
-        for root in roots {
-            collect(in: root, into: &result, seen: &seen)
-        }
-        return result
-    }
-
     static func collect(in view: UIView, into result: inout [UIGestureRecognizer],
                                 seen: inout Set<ObjectIdentifier>,
                                 isRoot: Bool = true) {

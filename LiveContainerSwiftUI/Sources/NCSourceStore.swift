@@ -89,10 +89,12 @@ final class NCSourceStore {
     /// Bumped whenever a source finishes loading, so a page can re-sort.
     private(set) var revision = 0
 
-    private static let addressesKey = "NCSourceAddresses"
+    // Nonisolated: pure key strings, read by the cached-catalogue
+    // decode that runs off the main actor (`loadStored`).
+    nonisolated private static let addressesKey = "NCSourceAddresses"
     /// Addresses switched off in Manage Sources.
-    private static let disabledKey = "NCSourceDisabledAddresses"
-    private static func cacheKey(_ address: String) -> String { "NCSourceCache-\(address)" }
+    nonisolated private static let disabledKey = "NCSourceDisabledAddresses"
+    nonisolated private static func cacheKey(_ address: String) -> String { "NCSourceCache-\(address)" }
 
     private var defaults: UserDefaults { LCUtils.appGroupUserDefault }
 
@@ -101,13 +103,13 @@ final class NCSourceStore {
     /// most, so six hours keeps the badge honest for the price of a
     /// handful of small JSON fetches — no timer, no background work, and
     /// nothing at all while every copy is fresh.
-    private static let staleAfter: TimeInterval = 6 * 60 * 60
+    nonisolated private static let staleAfter: TimeInterval = 6 * 60 * 60
     /// A failed automatic fetch (a dead address, no network) is not
     /// retried on every return to the foreground — Face ID and the app
     /// switcher raise that too — only after this long. In memory only:
     /// a fresh launch tries once again, and the manual refresh never
     /// waits for it.
-    private static let autoRetryAfter: TimeInterval = 30 * 60
+    nonisolated private static let autoRetryAfter: TimeInterval = 30 * 60
     private var autoAttemptedAt: [String: Date] = [:]
     /// Bumped whenever the catalogue is loaded or stood down, so a
     /// background decode of the cached copies that lands after a
@@ -228,10 +230,13 @@ final class NCSourceStore {
         loadGeneration += 1
         let generation = loadGeneration
         let defaults = self.defaults
+        // Cache keys computed here, on the main actor: the
+        // detached decode below touches no `Self` at all.
+        let cacheKeys = addresses.map { Self.cacheKey($0) }
         Task.detached(priority: .userInitiated) {
             var decoded: [String: AltStoreSource] = [:]
-            for address in addresses {
-                if let data = defaults.data(forKey: Self.cacheKey(address)),
+            for (address, cacheKey) in zip(addresses, cacheKeys) {
+                if let data = defaults.data(forKey: cacheKey),
                    let url = URL(string: address),
                    let source = try? AltStoreSourceLoader.decode(from: data, baseURL: url) {
                     decoded[address] = source

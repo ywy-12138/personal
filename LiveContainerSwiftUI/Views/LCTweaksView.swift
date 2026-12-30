@@ -472,9 +472,23 @@ struct LCTweakFolderView : View {
                 }
                 isTweakSigning = false
             }
+            // The automatic-signing switch answers here and
+            // only here (and at an add-on import): one pass
+            // over the whole Tweaks tree this import landed
+            // in, like pressing the root sign button after
+            // importing. No launch pass, no background
+            // scanning between imports.
+            let groupRoot = LCPath.lcGroupTweakPath.standardizedFileURL.path
+            let importRoot = self.baseUrl.standardizedFileURL.path.hasPrefix(groupRoot)
+                ? LCPath.lcGroupTweakPath : LCPath.tweakPath
+            try await LCUtils.autoSignAfterImportIfEnabled(root: importRoot) { p in
+                isTweakSigning = true
+            }
+            isTweakSigning = false
         } catch {
+            isTweakSigning = false
             errorInfo = error.localizedDescription
-            errorShow = true            
+            errorShow = true
             return
         }
     }

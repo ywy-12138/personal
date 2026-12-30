@@ -300,8 +300,9 @@ tab 注册（`registerTabBarItem:tag:tabBarText:tabBarSystemImage:`，
 `LCUIAppListDidChangeNotification` 原样可用。包形式、放置
 目录（`Tweaks/UIAddOns` 的 `.dylib`/`.framework`）、启停
 语义（`.disabled` 后缀 + 总开关、重启才真正加载/卸载）与
-官方一致；本容器多出的导入按钮、zip 导入、启动后后台
-自动签名（设置 > 高级，一个开关，关掉即纯官方签名行为）
+官方一致；本容器多出的导入按钮、zip 导入、导入时自动
+签名（设置 > 高级，一个开关，只在导入插件/模块时触发
+一次整树签名，启动和后台不扫描，关掉即纯官方签名行为）
 是宿主层便利，不改变插件的注册与加载形状。
 
 ## 真机验收清单

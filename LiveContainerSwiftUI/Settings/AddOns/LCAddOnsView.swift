@@ -279,6 +279,7 @@ struct LCAddOnsView: View {
             LCAddOnPages.postEnabledStateDidChange()
         }
         var firstError: String?
+        var anyImported = false
         for url in urls {
             // Unpacking, validating, patching, installing and
             // signing run off the main thread; only the answer
@@ -291,8 +292,25 @@ struct LCAddOnsView: View {
                     return error.localizedDescription
                 }
             }.value
+            if failure == nil {
+                anyImported = true
+            }
             if firstError == nil {
                 firstError = failure
+            }
+        }
+        // The automatic-signing switch answers here and only
+        // here (and at a module import): one pass over the
+        // whole Tweaks tree, like pressing the Tweaks page
+        // root sign button after importing. No launch pass,
+        // no background scanning between imports.
+        if anyImported {
+            do {
+                try await LCUtils.autoSignAfterImportIfEnabled(root: LCPath.tweakPath)
+            } catch {
+                if firstError == nil {
+                    firstError = error.localizedDescription
+                }
             }
         }
         if let firstError {

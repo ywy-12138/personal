@@ -487,7 +487,8 @@ enum HomeAppSwitcher {
 
     /// Maximized background guests kept at most (see
     /// `enforceGuestCap`): hidden maximized windows past this
-    /// are closed least-recently-used first, card and all.
+    /// are terminated least-recently-used first, their cards
+    /// kept above as tombstones.
     /// Inside the limit nothing is downgraded, warned or
     /// frozen as the spell lengthens, so a card opens onto
     /// the live app as it was left; past it the oldest goes
@@ -637,9 +638,12 @@ enum HomeAppSwitcher {
     /// `limit` hidden maximized windows stand, and past it
     /// the least recently used (`lastUsed`, so a guest used
     /// for an hour and just sent home is the newest, not
-    /// the first taken) are closed whole -- the red dot's
-    /// own close path, card removed with the guest, no
-    /// tombstone left standing for a process that is gone.
+    /// the first taken) are terminated -- the red dot's own
+    /// close path for the process, the card kept standing
+    /// as a `TerminatedGuest` tombstone showing its last
+    /// picture, the way iOS keeps a jetsammed app's card:
+    /// tapping it relaunches the app fresh, swiping it up
+    /// forgets the place.
     /// Inside the limit there is no ladder at all: no
     /// downgrade, no synthetic memory warning, no freeze,
     /// however long the spell, so a card tap opens onto a
@@ -679,10 +683,9 @@ enum HomeAppSwitcher {
     /// Nothing is taken while the cards stand: every card
     /// already holds a copy of its window's picture, so a
     /// guest killed under its own card would leave a
-    /// standing card tapping into a corpse. The ask is
-    /// remembered and re-asked at the switcher's teardown
-    /// (`dismiss`), where the card goes with the guest in
-    /// the same breath.
+    /// tombstone with no still and a standing card tapping
+    /// into a corpse. The ask is remembered and re-asked at
+    /// the switcher's teardown (`dismiss`).
     static func enforceGuestCap(limit: Int, justOpened: String? = nil) {
         guard !isShown else {
             capDeferredWhileCards = .some(justOpened)
@@ -747,19 +750,32 @@ enum HomeAppSwitcher {
                 } ?? app.appInfo?.relativeBundlePath.flatMap {
                     MultitaskManager.guestAllowsBackgroundAudio(relativeBundlePath: $0)
                 }
-            LCNavLog("[LCNav] guest cap terminated: uuid=%@ title=%@ reason=background-cap background=%d limit=%d cardRemoved=yes audioAllowed=%@ audioPlaying=no audioResumable=%@",
+            // The picture before the close, never after: the
+            // close hides the scene and takes the presenter
+            // down, and a capture asked then returns a stale
+            // still or none. Taken by the host from the
+            // window as it stands, it is the tombstone's --
+            // the card keeps showing the app's last interface
+            // (a privacy mask included, as captured), and the
+            // persisted still under it stands as its disk
+            // tier. No picture anywhere stands the plain card
+            // face with its header, never a centred icon.
+            let picture = decorated.lc_takeSwitcherPicture()
+            let icon = MultitaskDockManager.shared.cachedIconImage(
+                    forAppUUID: app.appUUID, appName: app.appName)
+                ?? app.appInfo?.cachedHomeScreenIconIsDarkIcon(LCAppearance.isDarkIcon)
+            noteTerminatedGuest(TerminatedGuest(
+                uuid: app.appUUID, title: app.appName, icon: icon,
+                picture: picture))
+            LCNavLog("[LCNav] guest cap terminated: uuid=%@ title=%@ reason=background-cap background=%d limit=%d cardKept=yes picture=%@ audioAllowed=%@ audioPlaying=no audioResumable=%@",
                      app.appUUID, app.appName, backgroundCount, limit,
+                     picture != nil ? "yes" : "no",
                      audioAllowed.map { $0.boolValue ? "yes" : "no" } ?? "unknown",
                      decorated.lc_guestAudioResumable() ? "yes" : "no")
-            // The card goes with the guest, in this breath:
-            // no tombstone noted, any standing record
-            // forgotten, the persisted still deleted, the
-            // cap's own stamp dropped. Then the red dot's
-            // own close: SIGTERM, SIGKILL behind it, the
-            // dock entry dropped by the exit report.
-            forgetTerminatedGuest(uuid: app.appUUID)
-            LCSwitcherStillStore.lc_deleteStill(forDataUUID: app.appUUID)
-            lastUsed[guestKey(app.appUUID)] = nil
+            // The red dot's own close for the process:
+            // SIGTERM, SIGKILL behind it, the dock entry
+            // dropped by the exit report. The card is the
+            // tombstone's now, not the window's.
             decorated.closeWindow()
             backgroundCount -= 1
         }

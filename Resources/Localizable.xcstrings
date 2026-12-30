@@ -30325,7 +30325,7 @@
       }
     },
     "nc.settings.advanced.autoSign": {
-      "comment": "Settings > Advanced: switch for signing everything in Tweaks automatically in the background after launch.",
+      "comment": "Settings > Advanced: switch for signing everything in Tweaks automatically after an import.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -30349,13 +30349,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "After Ncontainer launches, everything in Tweaks — add-ons and modules — is signed in the background, like pressing the sign button on the Tweaks page, so files added by hand work from the next launch. Imports and modules an app loads are signed either way, as in official LiveContainer."
+            "value": "When add-ons or modules are imported, everything in Tweaks is signed once, like pressing the sign button on the Tweaks page. Nothing is scanned at launch or in the background. Imports and modules an app loads are signed either way, as in official LiveContainer; add-ons take effect from the next launch."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ncontainer 启动后会在后台签名 Tweaks 里的全部插件和模块，就像在模块页面按一次签名按钮，手动放进去的文件下次启动即可用。导入时和 App 加载模块时的签名不受此开关影响，与官方 LiveContainer 一致。"
+            "value": "导入插件或模块时，会把 Tweaks 里的全部插件和模块签名一次，就像在模块页面按一次签名按钮。启动时和后台都不会扫描。导入时和 App 加载模块时的签名不受此开关影响，与官方 LiveContainer 一致；插件下次启动容器生效。"
           }
         }
       }

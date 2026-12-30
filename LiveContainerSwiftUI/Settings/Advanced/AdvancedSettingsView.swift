@@ -20,9 +20,9 @@ struct AdvancedSettingsView: View {
     @AppStorage("LCSelected32BitEmulator", store: LCUtils.appGroupUserDefault) private var selected32BitEmulator = ""
     @AppStorage("LCDontSignApp", store: LCUtils.appGroupUserDefault) private var dontSignApp = false
     // In Ncontainer's own (standard) defaults, on unless turned off:
-    // read once at launch by LCUtils.scheduleAutoSignOnLaunchIfEnabled.
+    // read at each import by LCUtils.autoSignAfterImportIfEnabled.
     // Not a guest's or the app group's to answer.
-    @AppStorage("NCAutoSignOnLaunch") private var autoSignOnLaunch = true
+    @AppStorage("NCAutoSignOnLaunch") private var autoSignAfterImport = true
     // In the app group, where apps in multitasking windows read them too.
     @AppStorage("LCSwitchAppWithoutAsking", store: LCUtils.appGroupUserDefault) private var silentSwitchApp = false
     @AppStorage("LCOpenWebPageWithoutAsking", store: LCUtils.appGroupUserDefault) private var silentOpenWebPage = false
@@ -96,7 +96,7 @@ struct AdvancedSettingsView: View {
             }
 
             Section {
-                Toggle("nc.settings.advanced.autoSign".loc, isOn: $autoSignOnLaunch)
+                Toggle("nc.settings.advanced.autoSign".loc, isOn: $autoSignAfterImport)
             } footer: {
                 Text("nc.settings.advanced.autoSignFooter".loc)
             }

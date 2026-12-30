@@ -136,40 +136,28 @@ extension LCUtils {
     }
 
     /// The one automatic-signing switch (Settings > Advanced,
-    /// Ncontainer's own defaults, on unless turned off). When on,
-    /// the first time the app becomes active after a cold start --
-    /// after the first frame, off the launch path -- the whole
-    /// Tweaks folder is signed in the background, UIAddOns included:
-    /// the Tweaks page root sign button, pressed once by itself,
-    /// except that files whose signature already passes are left
-    /// alone (the button force-re-signs everything; the end state
-    /// is the same, without rewriting every dylib each launch).
-    /// This prepares add-ons and modules dropped in by hand for
-    /// the next launch; it cannot help the launch already under
-    /// way, whose add-ons loaded before any of this ran. When off,
-    /// nothing here runs and signing is exactly official
-    /// LiveContainer's: on import, at a guest's launch for the
-    /// modules it loads, and by the sign button.
-    public static func scheduleAutoSignOnLaunchIfEnabled() {
+    /// Ncontainer's own defaults, on unless turned off). It is
+    /// answered only at an import: after add-ons or modules are
+    /// imported, the whole Tweaks tree rooted at `root` --
+    /// UIAddOns included -- is signed once, the Tweaks page
+    /// root sign button pressed by itself, except that files
+    /// whose signature already passes are left alone (the
+    /// button force-re-signs everything; the end state is the
+    /// same, without rewriting every dylib). Nothing scans in
+    /// the background and nothing runs at launch: between
+    /// imports this does no work at all. Files dropped in by
+    /// hand (Files app) are signed at the next import, or by
+    /// the sign button itself; either way an add-on takes
+    /// effect on the next container launch, as it always has.
+    /// When the switch is off this returns at once and signing
+    /// is exactly official LiveContainer's: the imported files
+    /// on import, the modules a guest loads at its launch, and
+    /// the sign button.
+    public static func autoSignAfterImportIfEnabled(root: URL, progressHandler: ((Progress) -> Void)? = nil) async throws {
         guard (UserDefaults.standard.object(forKey: "NCAutoSignOnLaunch") as? Bool) ?? true else {
             return
         }
-        var observer: NSObjectProtocol?
-        observer = NotificationCenter.default.addObserver(
-            forName: UIApplication.didBecomeActiveNotification,
-            object: nil, queue: .main
-        ) { _ in
-            if let observer {
-                NotificationCenter.default.removeObserver(observer)
-            }
-            Task.detached(priority: .utility) {
-                do {
-                    try await signTweaks(tweakFolderUrl: LCPath.tweakPath, force: false)
-                } catch {
-                    NSLog("[LC] automatic signing after launch failed: \(error.localizedDescription)")
-                }
-            }
-        }
+        try await signTweaks(tweakFolderUrl: root, force: false, progressHandler: progressHandler)
     }
 
     private static func authenticateUser(completion: @escaping (Bool, Error?) -> Void) {
