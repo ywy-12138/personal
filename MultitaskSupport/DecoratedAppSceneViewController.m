@@ -778,7 +778,9 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     [self lc_repinMaximizedWindowToHostIfNeeded];
-    if (self.lightsView
+    // A windowed rotation's alongside block owns the
+    // capsule's fade; the completion lands visibility.
+    if (!self.lcWindowedRotationInFlight && self.lightsView
         && [self lc_lightsSuppressedForLandscape]
             != self.lc_lightsLandscapeSuppressedApplied) {
         [self updateLightsVisibility];
@@ -846,9 +848,10 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// interface orientation each witness. A half-turn
 /// (landscape to landscape) transposes nothing and the
 /// alongside block writes the frame it already stands
-/// at. Small and
-/// snapped windows keep their own layout answers: their
-/// size is not the host's to turn.
+/// at. Small, stashed and snapped windows join the same
+/// coordinator by their own door below: their size is not
+/// the host's to turn, but where they land in the turned
+/// host is the turn's to animate.
 - (void)viewWillTransitionToSize:(CGSize)size
        withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
@@ -868,6 +871,22 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
               CGAffineTransformIsIdentity(self.view.transform) ? @"YES" : @"NO",
               coordinator ? @"YES" : @"NO",
               self.appSceneVC.bundleId);
+    // A windowed window joins the turn too (see
+    // lc_beginWindowedRotationWithCoordinator:): its frame
+    // used to be answered after the fact -- a settings diff
+    // animating it on its own 0.3s clock, layout writing
+    // the split halves, picker and divider instantly, the
+    // capsule flipping in a trait pass -- all beside the
+    // rotation instead of on it. A window mid frame
+    // transition or under the finger keeps that owner.
+    if (coordinator && !self.isMaximized && !self.isMinimizing
+        && !self.view.hidden && self.view.alpha >= 0.99
+        && !self.isDraggingFloatingWindow
+        && CGAffineTransformIsIdentity(self.view.transform)
+        && !CGRectIsEmpty(self.view.superview.bounds)) {
+        [self lc_beginWindowedRotationWithCoordinator:coordinator];
+        return;
+    }
     if (!coordinator || !self.isMaximized || self.isWindowFrameTransitioning
         || self.isMinimizing || self.isStashed || self.view.hidden
         || !CGAffineTransformIsIdentity(self.view.transform)) return;
@@ -1108,6 +1127,166 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
               self.appSceneVC.bundleId);
 }
 
+/// A windowed window's turned frame, read off the host as
+/// it stands when asked: a split half is its share of the
+/// host, a stashed window stays tucked into its side at
+/// its standing height, a floating window keeps its
+/// travel ratios. Asked inside the alongside block the
+/// host bounds already stand turned, so the answer is the
+/// landed frame; asked at the completion it is the same
+/// answer recomputed on the host as it landed (a cancelled
+/// turn lands back, and the answer lands with it).
+- (CGRect)lc_windowedRotationTargetFrameFromStandingFrame:(CGRect)standingFrame {
+    if (self.snapSlot != 0) {
+        return [self snapFrameForSlot:self.snapSlot];
+    }
+    if (self.isStashed) {
+        return [self stashedFrameIntoLeftSide:self.stashesLeft
+                                    fromFrame:standingFrame];
+    }
+    return [self lc_floatingFrameFromOriginalFrame];
+}
+
+/// A floating, stashed or split window joining the host's
+/// turn. Everything the turn moves is written in the one
+/// alongside block, where UIKit interpolates it with the
+/// rotation itself: the window's frame, the scene and
+/// content frames inside it, the split picker's frame,
+/// the divider (through the host's refresh, whose own
+/// layout door stands down while the flag stands) and
+/// the capsule's alpha. The standing place is captured
+/// before the host turns -- travel ratios for a floating
+/// window, the frame itself for a stashed one's height --
+/// so the alongside answer preserves where the window
+/// stood, not where some older sync remembered it. While
+/// the flag stands, layout, trait and settings-diff
+/// writers stand down (each door checks it); the
+/// completion settles whole, and a watchdog a breath past
+/// the turn settles it if the completion never arrives,
+/// exactly as the maximized door does.
+- (void)lc_beginWindowedRotationWithCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    if (self.snapSlot == 0 && !self.isStashed) {
+        self.originalFrame =
+            [self lc_originalFrameForFloatingFrame:self.view.frame];
+    }
+    // A capsule stood down by landscape comes back by
+    // fading in on the turn: unhidden at alpha 0 now, so
+    // the alongside write to 1 has somewhere to travel
+    // from. A half-turn that stays landscape writes 0
+    // back in the same block and the completion hides it
+    // whole again; nothing shows in between.
+    if (!self.isStashed && self.lightsView && self.lightsView.hidden
+        && self.lc_lightsLandscapeSuppressedApplied) {
+        self.lightsView.alpha = 0;
+        self.lightsView.hidden = NO;
+    }
+    self.lcWindowedRotationInFlight = YES;
+    NSUInteger generation = ++self.lcWindowedRotationGeneration;
+    if (self.snapSlot != 0
+        && [self.view.superview isKindOfClass:VirtualWindowsHostView.class]) {
+        [(VirtualWindowsHostView *)self.view.superview
+            setLcRotationTransitionInFlight:YES];
+    }
+    CGRect standingFrame = self.view.frame;
+    __weak typeof(self) weakSelf = self;
+    [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.isMaximized) return;
+        CGRect frame = [strongSelf
+            lc_windowedRotationTargetFrameFromStandingFrame:standingFrame];
+        strongSelf.view.frame = frame;
+        [strongSelf updateWindowCornerMask];
+        // The scene view is pinned to the window by
+        // constraints; laying out here, and writing the
+        // content frame to the same bounds the settings
+        // sync lands on, puts both presentations on the
+        // rotation's curve instead of snapping when a
+        // later layout pass answers.
+        [strongSelf.view layoutIfNeeded];
+        strongSelf.appSceneVC.view.frame = strongSelf.view.bounds;
+        UIView *contentView = strongSelf.appSceneVC.contentView;
+        if (contentView && !CGRectIsEmpty(strongSelf.view.bounds)) {
+            contentView.layer.anchorPoint = CGPointMake(0, 0);
+            contentView.layer.position = CGPointMake(0, 0);
+            contentView.frame = strongSelf.view.bounds;
+        }
+        if (strongSelf.splitPickerVC) {
+            strongSelf.splitPickerVC.view.frame =
+                [strongSelf snapFrameForSlot:strongSelf.splitPickerSlot];
+        }
+        if (strongSelf.snapSlot != 0) {
+            [strongSelf refreshSplitDivider];
+        }
+        [strongSelf lc_applyLightsWindowedRotationAlongside];
+        LCNavLogF(@"[LCNav] frame-sync windowed rotation alongside frame=%@ host=%@ slot=%ld stashed=%@ bundleId=%@",
+                  NSStringFromCGRect(frame),
+                  NSStringFromCGRect(strongSelf.view.superview.bounds),
+                  (long)strongSelf.snapSlot,
+                  strongSelf.isStashed ? @"YES" : @"NO",
+                  strongSelf.appSceneVC.bundleId);
+    } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf lc_settleWindowedRotationGeneration:generation
+                                              cancelled:context.isCancelled
+                                                 source:@"coordinator"];
+    }];
+    NSTimeInterval settleDelay = coordinator.transitionDuration + 0.4;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(settleDelay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf lc_settleWindowedRotationGeneration:generation
+                                              cancelled:NO
+                                                 source:@"watchdog"];
+    });
+}
+
+/// The landed windowed turn, settled once: flag down, the
+/// frame recomputed on the host as it landed, picker,
+/// divider and capsule landed whole, the guest told the
+/// landed size once. Idempotent by generation, as the
+/// maximized settle is.
+- (void)lc_settleWindowedRotationGeneration:(NSUInteger)generation
+                                  cancelled:(BOOL)cancelled
+                                     source:(NSString *)source {
+    if (generation != self.lcWindowedRotationGeneration
+        || !self.lcWindowedRotationInFlight) return;
+    self.lcWindowedRotationInFlight = NO;
+    if ([self.view.superview isKindOfClass:VirtualWindowsHostView.class]) {
+        [(VirtualWindowsHostView *)self.view.superview
+            setLcRotationTransitionInFlight:NO];
+    }
+    if (self.isMaximized) return;
+    CGRect frame = [self
+        lc_windowedRotationTargetFrameFromStandingFrame:self.view.frame];
+    if (!CGRectEqualToRect(self.view.frame, frame)) {
+        self.view.frame = frame;
+    }
+    [self updateWindowCornerMask];
+    if (self.splitPickerVC) {
+        CGRect pickerFrame = [self snapFrameForSlot:self.splitPickerSlot];
+        if (!CGRectEqualToRect(self.splitPickerVC.view.frame, pickerFrame)) {
+            self.splitPickerVC.view.frame = pickerFrame;
+        }
+    }
+    [self.view layoutIfNeeded];
+    if (self.snapSlot != 0) {
+        [self refreshSplitDivider];
+    }
+    [self updateLightsVisibility];
+    [self updateOriginalFrame];
+    self.appSceneVC.shouldSkipDebounceOnce = YES;
+    [self.appSceneVC updateFrameWithSettingsBlock:nil];
+    LCNavLogF(@"[LCNav] frame-sync windowed rotation completed cancelled=%@ source=%@ frame=%@ host=%@ bundleId=%@",
+              cancelled ? @"YES" : @"NO",
+              source,
+              NSStringFromCGRect(self.view.frame),
+              NSStringFromCGRect(self.view.superview.bounds),
+              self.appSceneVC.bundleId);
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [self lc_repinMaximizedWindowToHostIfNeeded];
@@ -1118,7 +1297,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // window off stage lays out on its return, and the state
     // transitions already re-apply visibility there, so no
     // orientation observer stands resident for this.
-    if (self.lightsView
+    if (!self.lcWindowedRotationInFlight && self.lightsView
         && [self lc_lightsSuppressedForLandscape]
             != self.lc_lightsLandscapeSuppressedApplied) {
         [self updateLightsVisibility];
@@ -1136,7 +1315,8 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // over. The flag stays until the frame is seen out of place
     // (layout also runs during setup, before the centring), and
     // every way out of the half clears it.
-    if (self.snapSlot != 0 && !self.isMaximized && !self.isMinimizing && !self.view.hidden
+    if (!self.lcWindowedRotationInFlight
+        && self.snapSlot != 0 && !self.isMaximized && !self.isMinimizing && !self.view.hidden
         && !CGRectIsEmpty(self.view.superview.bounds)
         && (self.isOpeningIntoSplitSlot || !self.view.layer.animationKeys.count)) {
         CGRect snapFrame = [self snapFrameForSlot:self.snapSlot];
@@ -1152,7 +1332,8 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // re-placing it per move is pure churn (and read as
     // stutter dragging toward a split). The drag's end
     // places it once.
-    if (self.lightsView && !self.isDraggingFloatingWindow
+    if (!self.lcWindowedRotationInFlight
+        && self.lightsView && !self.isDraggingFloatingWindow
         && !self.lightsView.layer.animationKeys.count
         && !self.view.layer.animationKeys.count) {
         [self layoutTrafficLightsAnimated:NO];
@@ -1161,13 +1342,14 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // landed frame's, and refreshing it on every layout pass of
     // a snap/restore animation scanned the host's subviews per
     // frame. The transition's own completion refreshes it.
-    if (self.snapSlot != 0 && !self.view.hidden && !self.isWindowFrameTransitioning) {
+    if (!self.lcWindowedRotationInFlight
+        && self.snapSlot != 0 && !self.view.hidden && !self.isWindowFrameTransitioning) {
         [self refreshSplitDivider];
     }
     [self lc_layoutZoomEdgeStrips];
     // Rotation needs no re-anchoring: SwiftUI's zoom source is the real
     // icon, wherever the desktop puts it now.
-    if (self.splitPickerVC) {
+    if (!self.lcWindowedRotationInFlight && self.splitPickerVC) {
         CGRect pickerFrame = [self snapFrameForSlot:self.splitPickerSlot];
         if (!CGRectEqualToRect(self.splitPickerVC.view.frame, pickerFrame)) {
             self.splitPickerVC.view.frame = pickerFrame;

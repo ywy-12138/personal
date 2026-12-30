@@ -240,6 +240,11 @@ static const CGFloat LCSplitDetentReach = 0.05;
     // at the same size leave it where it stands.
     if (CGRectEqualToRect(self.bounds, self.lastDividerLayoutBounds)) return;
     self.lastDividerLayoutBounds = self.bounds;
+    // Mid-rotation the split windows' alongside block
+    // refreshes the divider on the turn's curve; writing
+    // the turned frame here landed it instantly while
+    // the halves were still turning.
+    if (self.lcRotationTransitionInFlight) return;
     [self refreshSplitDivider];
 }
 

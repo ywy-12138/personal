@@ -220,6 +220,34 @@ class AppInfoProvider {
 }
 
 
+/// The dock's ear on the host's turn. The dock's hosting
+/// controller is no one's child -- its view stands in the
+/// key window by hand -- so UIKit never hands it the
+/// rotation coordinator, and the dock used to answer a
+/// device-orientation notification with a spring of its
+/// own, beside the turn. This probe is a child of the root
+/// controller with no visible view of its own; the turn
+/// reaches it as it reaches every child, and the manager
+/// writes the dock's landed frame in the coordinator's
+/// alongside block, on the rotation's own curve.
+@available(iOS 16.0, *)
+private final class DockRotationProbeViewController: UIViewController {
+    weak var manager: MultitaskDockManager?
+
+    override func loadView() {
+        let view = UIView(frame: .zero)
+        view.isHidden = true
+        view.isUserInteractionEnabled = false
+        self.view = view
+    }
+
+    override func viewWillTransition(to size: CGSize,
+                                     with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        manager?.dockHostWillTransition(to: size, with: coordinator)
+    }
+}
+
 // MARK: - MultitaskDockView Manager
 @available(iOS 16.0, *)
 @objc public class MultitaskDockManager: NSObject, ObservableObject {
@@ -391,6 +419,7 @@ class AppInfoProvider {
     /// scene delegates get lost. The presentation's own teardown calls
     /// this again once it is gone.
     @objc public func ensureWindowHostingViewOnStage() {
+        installRotationProbeIfNeeded()
         guard !isZoomPresented else {
             windowHostingView.isHidden = false
             windowHostingView.alpha = 1
@@ -435,6 +464,10 @@ class AppInfoProvider {
     }
 
     internal var hostingController: UIHostingController<AnyView>?
+    /// The rotation probe standing as the root controller's
+    /// child (see DockRotationProbeViewController), installed
+    /// when the dock shows and re-homed if the root changes.
+    private var rotationProbe: DockRotationProbeViewController?
     private var leftEdgeGesture: UIScreenEdgePanGestureRecognizer?
     private var rightEdgeGesture: UIScreenEdgePanGestureRecognizer?
     /// Status bar fix state: whether the host status bar override is
@@ -671,12 +704,6 @@ class AppInfoProvider {
             name: UserDefaults.didChangeNotification,
             object: LCUtils.appGroupUserDefault
         )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(deviceOrientationDidChange),
-            name: UIDevice.orientationDidChangeNotification,
-            object: nil
-        )
         // Host lifecycle for keep-awake, registered once: resigning
         // active hands the screen back to system auto-lock, becoming
         // active re-derives it from the windows still standing.
@@ -699,19 +726,53 @@ class AppInfoProvider {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
-        NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
         for app in apps {
             if let token = app.keepAwakeToken { notify_cancel(token) }
         }
         Self.keepScreenAwakeLifecycleRegistered = false
     }
 
-    @objc private func deviceOrientationDidChange() {
-        DispatchQueue.main.async {
-            if self.isVisible {
-                self.updateDockFrame()
-            }
+    /// Stands the rotation probe as the root controller's
+    /// child, once, re-homing it if the root changed under
+    /// it. Called where the dock shows and where the host
+    /// is re-asserted, so a turn always finds it standing
+    /// before the dock is on the glass.
+    private func installRotationProbeIfNeeded() {
+        guard let root = keyWindow?.rootViewController else { return }
+        if let probe = rotationProbe, probe.parent === root { return }
+        if let probe = rotationProbe {
+            probe.willMove(toParent: nil)
+            probe.view.removeFromSuperview()
+            probe.removeFromParent()
         }
+        let probe = DockRotationProbeViewController()
+        probe.manager = self
+        root.addChild(probe)
+        root.view.addSubview(probe.view)
+        probe.didMove(toParent: root)
+        rotationProbe = probe
+    }
+
+    /// The host turning, from the probe: the dock's landed
+    /// frame is written in the coordinator's alongside
+    /// block, interpolated with the rotation itself -- the
+    /// spring this replaces started after a device
+    /// notification, on its own clock, beside the turn.
+    /// The size the root is turning to names the landed
+    /// screen; the completion settles whole on the landed
+    /// bounds and safe area, which can still lag the size
+    /// inside the block.
+    fileprivate func dockHostWillTransition(to size: CGSize,
+                                            with coordinator: UIViewControllerTransitionCoordinator) {
+        guard isVisible else { return }
+        coordinator.animate(alongsideTransition: { _ in
+            self.updateDockFrame(animated: false,
+                                 screenBounds: CGRect(origin: .zero, size: size))
+        }, completion: { _ in
+            if self.isVisible {
+                self.updateDockFrame(animated: false)
+            }
+        })
     }
 
     @objc private func userDefaultsDidChange() {
@@ -757,8 +818,10 @@ class AppInfoProvider {
         }
     }
 
-    private func updateDockFrame(animated: Bool = true) {
-        guard let hostingController = hostingController, let screenBounds = keyWindow?.bounds else { return }
+    private func updateDockFrame(animated: Bool = true, screenBounds: CGRect? = nil) {
+        installRotationProbeIfNeeded()
+        guard let hostingController = hostingController,
+              let screenBounds = screenBounds ?? keyWindow?.bounds else { return }
 
         let currentDockWidth = self.isDockHidden ? self.dockEarFrameWidth : self.dockWidth
 
@@ -920,6 +983,7 @@ class AppInfoProvider {
 
         DispatchQueue.main.async {
             self.isVisible = true
+            self.installRotationProbeIfNeeded()
 
             let screenBounds = keyWindow.bounds
             let currentDockWidth = self.dockWidth

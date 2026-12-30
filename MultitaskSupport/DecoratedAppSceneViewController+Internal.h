@@ -479,6 +479,16 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// scene sync reads it) and resume the instant frame
 /// writers while its successor is still flying.
 @property(nonatomic) NSUInteger lcRotationTransitionGeneration;
+/// A windowed (floating, stashed or split) rotation stands:
+/// the coordinator's alongside block owns the frame, the
+/// picker, the divider and the capsule until its completion
+/// settles them, so layout, trait and settings-diff writers
+/// stand down instead of writing the turned values instantly
+/// or on a clock of their own. Separate from the maximized
+/// flag on appSceneVC, whose guest-sync gates are that
+/// window state's own.
+@property(nonatomic) BOOL lcWindowedRotationInFlight;
+@property(nonatomic) NSUInteger lcWindowedRotationGeneration;
 @property(nonatomic) CGPoint lastResizeLocation;
 
 // Split-screen snap: 0 = floating small window, 1 = first half
@@ -791,6 +801,13 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// predicate every lights door asks; updateLightsVisibility is
 /// the one place that applies it to the glass.
 - (BOOL)lc_lightsSuppressedForLandscape;
+/// The capsule's share of a windowed rotation, called inside
+/// the coordinator's alongside block: alpha to the turned
+/// host's standing (down in landscape, back in portrait),
+/// so the hide/show rides the turn instead of flipping in a
+/// layout pass. The completion's updateLightsVisibility
+/// lands hidden/interaction whole.
+- (void)lc_applyLightsWindowedRotationAlongside;
 - (void)dismissLights;
 - (void)scheduleLightsAutoDismissAfter:(NSTimeInterval)duration;
 - (void)cancelLightsAutoDismiss;
@@ -822,6 +839,13 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_settleRotationGeneration:(NSUInteger)generation
                           cancelled:(BOOL)cancelled
                              source:(NSString *)source;
+/// A windowed rotation joining its coordinator (see
+/// viewWillTransitionToSize): frame, picker, divider and
+/// capsule written alongside, settled once at completion.
+- (void)lc_beginWindowedRotationWithCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator;
+- (void)lc_settleWindowedRotationGeneration:(NSUInteger)generation
+                                  cancelled:(BOOL)cancelled
+                                     source:(NSString *)source;
 @end
 
 

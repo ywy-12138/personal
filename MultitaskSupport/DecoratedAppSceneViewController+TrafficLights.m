@@ -24,6 +24,35 @@
     return UIInterfaceOrientationIsLandscape(orientation);
 }
 
+/// Inside a windowed rotation's alongside block. The turned
+/// host's own bounds name the target class -- the standing
+/// interface orientation can still name the old one here --
+/// and alpha is the animatable share: hidden flips whole
+/// whenever it is written, so it waits for the completion's
+/// updateLightsVisibility. A capsule coming back was stood
+/// at alpha 0, unhidden, when the turn registered, so this
+/// write fades it in on the turn's curve; one going down
+/// fades out the same way, collapsed and not answering
+/// from the turn's first frame.
+- (void)lc_applyLightsWindowedRotationAlongside {
+    if (!self.lightsView || self.isStashed) return;
+    CGRect hostBounds = self.view.superview.bounds;
+    BOOL suppressed = hostBounds.size.width > hostBounds.size.height;
+    if (suppressed) {
+        [self cancelLightsAutoDismiss];
+        [self clearTrafficLightPressHighlights];
+        [self setLightsExpanded:NO animated:NO];
+        self.lightsView.hidden = NO;
+        self.lightsView.userInteractionEnabled = NO;
+        self.lightsView.alpha = 0;
+        return;
+    }
+    self.lightsView.hidden = NO;
+    self.lightsView.userInteractionEnabled = YES;
+    self.lightsView.alpha = 1;
+    [self layoutTrafficLightsAnimated:NO];
+}
+
 #pragma mark - Window menu
 
 // The long-press menu on the capsule, as Ncontainer's screenshot:

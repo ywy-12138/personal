@@ -11,6 +11,12 @@
 API_AVAILABLE(ios(16.0))
 @interface VirtualWindowsHostView: UIView
 @property(nonatomic) BOOL shouldForwardTapAction;
+/// A split window's rotation stands and its coordinator
+/// alongside block owns the divider's frame: layout passes
+/// of the turn must not write the turned divider frame
+/// instantly ahead of that block. The alongside refresh
+/// and the completion settle clear the way.
+@property(nonatomic) BOOL lcRotationTransitionInFlight;
 - (BOOL)handleStatusBarTapAction:(UIAction *)action;
 /// Shows, hides or repositions the split-screen divider (the white
 /// pill between two snapped windows) and the black backdrop

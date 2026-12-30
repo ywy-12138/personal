@@ -1134,6 +1134,16 @@
 }
 
 - (void)updateWindowedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
+    if (self.lcWindowedRotationInFlight) {
+        // The rotation coordinator's alongside block owns
+        // the frame, the picker and the capsule for the
+        // turn; a diff answering here used to animate the
+        // window to its turned place on its own 0.3s clock
+        // beside the rotation, or write a split half
+        // instantly ahead of it. The insets still answer.
+        [self applyWindowedInsetsToSettings:settings];
+        return;
+    }
     if (self.isWindowFrameTransitioning || self.isDraggingFloatingWindow) {
         // A restore / maximize / settle animation owns the
         // frame right now — or the finger does, through
@@ -1162,25 +1172,20 @@
     }
     [self applyWindowedInsetsToSettings:settings];
     if (self.isStashed) {
-        // A tucked-away window stays tucked into its side through rotation
-        // and settings syncs.
-        CGRect stashed = [self stashedFrameIntoLeftSide:self.stashesLeft fromFrame:self.view.frame];
-        [UIView animateWithDuration:0.3 animations:^{
-            self.view.frame = stashed;
-        }];
+        // A tucked-away window stays tucked into its side
+        // through settings syncs. Placed whole, as a split
+        // half is: a rotation's placement is the
+        // coordinator's alongside block, and any other
+        // sync has no clock of its own to travel on.
+        self.view.frame = [self stashedFrameIntoLeftSide:self.stashesLeft
+                                              fromFrame:self.view.frame];
         return;
     }
     // Back where it floated, by travel ratio, wholly on
     // screen — no out-of-bounds allowance: a window the
     // settings sync places is never placed off the edge.
-    CGRect frame = [self lc_floatingFrameFromOriginalFrame];
-    self.isWindowFrameTransitioning = YES;
-    [UIView animateWithDuration:0.3 animations:^{
-        self.view.frame = frame;
-    } completion:^(BOOL finished) {
-        self.isWindowFrameTransitioning = NO;
-        self.view.frame = [self lc_clampedFloatingFrame:frame];
-    }];
+    // Placed whole for the same reason as above.
+    self.view.frame = [self lc_floatingFrameFromOriginalFrame];
 }
 
 - (void)updateOriginalFrame {
