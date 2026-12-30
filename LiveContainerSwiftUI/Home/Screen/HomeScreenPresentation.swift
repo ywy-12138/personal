@@ -19,23 +19,13 @@ struct HomeScreenPresentation: ViewModifier {
     @ObservedObject private var guestCover = LCZoomCoverState.shared
 
     /// The one cover every built-in door raises: the icon's
-    /// tap and the switcher card alike (the #46/#97 road).
-    /// The card's entrance is its own growth, and the cover
+    /// tap and the switcher card alike (the #46/#97 road),
+    /// bound straight to the model's presented screen. The
+    /// card's entrance is its own growth, and the cover
     /// arrives unanimated under it; the zoom transition's
     /// source is the real desktop icon either way, so the
     /// way home is the system's dismissal whole -- no UIKit
     /// presenter, no stand-in tile standing in for the icon.
-    /// The binding only logs: a nil landing here after a card
-    /// tap is a whole road back to the desktop, and the log
-    /// must say it arrived and was taken.
-    private var coverScreen: Binding<HomePresentedScreen?> {
-        Binding(
-            get: { model.presentedScreen },
-            set: { newValue in
-                model.presentedScreen = newValue
-            })
-    }
-
     func body(content: Content) -> some View {
         Group {
         if #available(iOS 18.0, *) {
@@ -44,7 +34,7 @@ struct HomeScreenPresentation: ViewModifier {
             // that view in the window (HomeWallpaperLayer), so this zoom
             // moves only the icons and the dock, while the wallpaper
             // follows with its own slight zoom.
-            content.fullScreenCover(item: coverScreen, onDismiss: model.presentedScreenDidClose) { screen in
+            content.fullScreenCover(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
                 HomePresentedScreenView(screen: screen)
                     .navigationTransition(.zoom(sourceID: screen.id, in: zoomNamespace))
                     // Clear behind the screen so a trailing-edge swipe that
@@ -98,11 +88,11 @@ struct HomeScreenPresentation: ViewModifier {
                 }
             }
         } else if SharedModel.isPhone {
-            content.sheet(item: coverScreen, onDismiss: model.presentedScreenDidClose) { screen in
+            content.sheet(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
                 HomePresentedScreenView(screen: screen)
             }
         } else {
-            content.fullScreenCover(item: coverScreen, onDismiss: model.presentedScreenDidClose) { screen in
+            content.fullScreenCover(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
                 HomePresentedScreenView(screen: screen)
             }
         }

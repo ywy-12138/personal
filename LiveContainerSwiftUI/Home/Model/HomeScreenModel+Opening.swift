@@ -128,10 +128,9 @@ extension HomeScreenModel {
                 self.cancelLaunchZoom(id: zoom.id)
             })
             // The open returned, one way or the other: the
-            // zoom ground's work is done and its watchdog
-            // dies with it, instead of the ground standing
-            // over the desktop (or the guest) until a 30
-            // second clock nobody needed ran out.
+            // zoom ground's work is done, instead of the
+            // ground standing over the desktop (or the
+            // guest) past the launch it covered.
             finishLaunchZoom(id: zoom.id)
             if didOpen, let opened {
                 noteOpened(opened)
@@ -139,16 +138,10 @@ extension HomeScreenModel {
         }
     }
 
-    /// The launch zoom cleared whole -- ground down,
-    /// watchdog cancelled -- where its open returned.
-    /// Only this launch's zoom: a newer launch may already
-    /// stand its own.
+    /// The launch zoom cleared whole where its open
+    /// returned. Only this launch's zoom: a newer launch
+    /// may already stand its own.
     private func finishLaunchZoom(id: UUID) {
-        if launchZoomWatchdogID == id {
-            launchZoomWatchdog?.cancel()
-            launchZoomWatchdog = nil
-            launchZoomWatchdogID = nil
-        }
         if launchZoom?.id == id {
             launchZoom = nil
         }
@@ -156,24 +149,17 @@ extension HomeScreenModel {
 
     /// Plays the launch zoom and returns when it has filled the screen. The
     /// zoom view calls `launchZoomDidFinish()` at the end of its animation.
+    /// No clock stands behind it: the zoom runs beside signing,
+    /// a signing failure cancels it at once (`cancelLaunchZoom`),
+    /// and the open's own return clears it (`finishLaunchZoom`)
+    /// -- the ground standing is the launch still running, and
+    /// a timed teardown would only lie about that.
     private func playLaunchZoom(_ zoom: HomeLaunchZoom) async {
         await withCheckedContinuation { continuation in
             launchZoomContinuation?.resume()
             launchZoomContinuation = continuation
             launchZoomContinuationID = zoom.id
             launchZoom = zoom
-        }
-        // Ncontainer quits as the app opens. The zoom now runs
-        // beside signing, which can take longer than the old
-        // post-signing wait; only a launch that plainly never
-        // happened brings the Home Screen back on this clock.
-        // A signing failure cancels it at once instead.
-        launchZoomWatchdog?.cancel()
-        launchZoomWatchdogID = zoom.id
-        launchZoomWatchdog = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(30))
-            guard !Task.isCancelled else { return }
-            self?.finishLaunchZoom(id: zoom.id)
         }
     }
 
@@ -309,8 +295,7 @@ extension HomeScreenModel {
         // (`presentFromCard`).
         switch screen {
         case .settings, .sources, .addOn:
-            HomeBuiltInCardSession.advancePresentationGeneration(
-                id: screen.id, reason: "icon present asked")
+            HomeBuiltInCardSession.advancePresentationGeneration(id: screen.id)
         case .appSettings:
             break
         }
@@ -354,8 +339,7 @@ extension HomeScreenModel {
                      LCZoomCoverState.shared.cover != nil ? "yes" : "no")
             return false
         }
-        HomeBuiltInCardSession.advancePresentationGeneration(
-            id: screen.id, reason: "card present asked")
+        HomeBuiltInCardSession.advancePresentationGeneration(id: screen.id)
         let generation = HomeBuiltInCardSession.currentGeneration(id: screen.id)
         HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
         if unanimated {

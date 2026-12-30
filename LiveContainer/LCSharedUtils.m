@@ -758,7 +758,13 @@ static const off_t LCNavLogMaxBytes = 2 * 1024 * 1024;
 }
 
 + (void)appendNavLogLine:(NSString *)line {
-    if(!line) return;
+    // The gate stands here, at the one door every diagnostic
+    // line goes through, so no caller -- the guest hooks and
+    // TweakLoader included, which reach this by name and
+    // cannot use the LCNavLogF macro -- can write the file
+    // while the log is off. Callers that can also skip
+    // formatting the line check diagnosticLogEnabled first.
+    if(!line || ![self diagnosticLogEnabled]) return;
     // No NSLog: it was a synchronous console write per line
     // on the caller's thread, dozens of times a round. The
     // file is the log (Settings > Advanced reads it); the

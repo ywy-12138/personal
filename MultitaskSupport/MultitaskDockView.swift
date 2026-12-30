@@ -44,7 +44,22 @@ class AppInfoProvider {
     }
     
     public func findAppInfo(appName: String, dataUUID: String) -> LCAppInfo? {
+        // The table first, as `cachedIcon` already reads it:
+        // the shared-model search below walks every installed
+        // app (and then every one again by name), and this is
+        // asked per visible window on every keep-awake
+        // recompute -- a whole installed-apps scan, several
+        // times a round, for an answer that cannot change
+        // while the window stands. The table holds the app
+        // info itself, so a mode changed on it answers fresh;
+        // a memory warning clears the table whole
+        // (`purgeCaches`), which is also where a replaced
+        // model's stale info leaves.
+        if let cached = cacheQueue.sync(execute: { infoCacheByUUID[dataUUID] }) {
+            return cached
+        }
         if let appInfo = findAppInfoFromSharedModel(appName: appName, dataUUID: dataUUID) {
+            cacheQueue.async(flags: .barrier) { self.infoCacheByUUID[dataUUID] = appInfo }
             return appInfo
         }
         if let appInfo = findAppInfo(byUUID: dataUUID) {
@@ -53,6 +68,25 @@ class AppInfoProvider {
         return findAppInfo(byName: appName)
     }
     
+    /// The table alone, no search: for a fingerprint that
+    /// must stay cheaper than the scan it gates. Nil where
+    /// no ask has found this container yet; the scan that
+    /// follows finds and tables it, and the next
+    /// fingerprint reads its mode from here.
+    func cachedInfo(dataUUID: String) -> LCAppInfo? {
+        cacheQueue.sync { infoCacheByUUID[dataUUID] }
+    }
+
+    /// A window registering with its info in hand tables
+    /// that very instance, so the table-first read above
+    /// can never answer with a disk-built stand-in from
+    /// an ask that landed before the shared model stood.
+    func seedCache(_ appInfo: LCAppInfo, dataUUID: String) {
+        cacheQueue.async(flags: .barrier) {
+            self.infoCacheByUUID[dataUUID] = appInfo
+        }
+    }
+
     public func findAppInfo(byUUID dataUUID: String) -> LCAppInfo? {
         if let cachedInfo = cacheQueue.sync(execute: { infoCacheByUUID[dataUUID] }) {
             return cachedInfo
@@ -946,8 +980,16 @@ class AppInfoProvider {
             return false
         }
 
-        for window in windowScene.windows {
-            if let targetView = findMultitaskView(in: window, withUUID: uuid) {
+        // The registry is the lookup, whole: the old loop
+        // over the scene's windows re-asked it per window
+        // (it never read the window), so a refusal scanned
+        // the list once per window standing.
+        guard let window = windowScene.windows.first,
+              let targetView = findMultitaskView(in: window, withUUID: uuid)
+        else {
+            LCNavLog("[LCNav] bring refused uuid=%@: no window in the dock list", uuid)
+            return false
+        }
                 // The window may already be frontmost inside its host while
                 // the host itself has been buried under the desktop by a
                 // re-render; bring the host back above the desktop too.
@@ -1061,11 +1103,6 @@ class AppInfoProvider {
                 animateViewAppearance(targetView, from: sourceRect, in: window)
                 updateStatusBarFix()
                 return true
-            }
-        }
-
-        LCNavLog("[LCNav] bring refused uuid=%@: no window in the dock list", uuid)
-        return false
     }
 
     private func passURLSchemeToView(_ view: UIView) {
@@ -1181,6 +1218,9 @@ class AppInfoProvider {
             return
         }
         ensureKeepScreenAwakeObserver(appUUID: appUUID)
+        if let appInfo {
+            AppInfoProvider.shared.seedCache(appInfo, dataUUID: appUUID)
+        }
 
         let appName = appInfo?.displayName() ?? "Unknown App"
         let appModel = DockAppModel(appName: appName, appUUID: appUUID, appInfo: appInfo, view: view)
@@ -1409,16 +1449,35 @@ class AppInfoProvider {
 
     // MARK: - Front app & status bar fix
 
+    /// Every app view's place in its superview, read in one
+    /// pass per superview. The front-app, fingerprint and
+    /// occlusion reads each asked `firstIndex` per window --
+    /// the host's whole subview list re-walked per window,
+    /// per ask, several asks a round.
+    private func appViewZOrders() -> [ObjectIdentifier: Int] {
+        var orders: [ObjectIdentifier: Int] = [:]
+        var walked = Set<ObjectIdentifier>()
+        for app in apps {
+            guard let superview = app.view?.superview,
+                  walked.insert(ObjectIdentifier(superview)).inserted
+            else { continue }
+            for (index, subview) in superview.subviews.enumerated() {
+                orders[ObjectIdentifier(subview)] = index
+            }
+        }
+        return orders
+    }
+
     /// The app currently in front: among the dock's app windows, the
     /// visible one with the highest z-order in their shared host view.
     /// Nil when every window is minimized (i.e. the user is on the LC home
     /// screen, or all apps are in the background).
     private func frontAppIndex() -> Int? {
+        let orders = appViewZOrders()
         var best: (index: Int, zOrder: Int)?
         for (index, app) in apps.enumerated() {
             guard let view = app.view, !view.isHidden, view.alpha >= 0.1,
-                  let superview = view.superview,
-                  let zOrder = superview.subviews.firstIndex(of: view) else { continue }
+                  let zOrder = orders[ObjectIdentifier(view)] else { continue }
             if best == nil || zOrder > best!.zOrder {
                 best = (index, zOrder)
             }
@@ -1462,27 +1521,54 @@ class AppInfoProvider {
     }
 
     /// The keep-awake recompute behind a fingerprint of
-    /// everything it reads that a status-bar ask could
-    /// have changed: the windows standing, their
-    /// visibility and order, the cards, a presented
-    /// screen, the guest requests, the host's activity.
-    /// Unchanged, the standing answer is the answer, and
-    /// the whole scan -- observers ensured, controllers
-    /// resolved, occlusion walked, app infos looked up --
-    /// does not run again for the same round's second,
-    /// third and fourth ask. The doors that change an
-    /// input this fingerprint cannot see (a per-app mode,
-    /// a guest request, the host lifecycle, the cards)
-    /// call `updateKeepScreenAwake()` itself, which
-    /// always recomputes and re-seeds the fingerprint.
-    private func updateKeepScreenAwakeIfChanged() {
+    /// everything it reads: the windows standing, their
+    /// visibility, order, form and occlusion inputs, the
+    /// cards, a presented screen, the guest requests, the
+    /// per-app modes, the host's activity. Unchanged, the
+    /// standing answer is the answer, and the whole scan --
+    /// observers ensured, controllers resolved, occlusion
+    /// walked, app infos looked up -- does not run again
+    /// for the same round's second, third and fourth ask:
+    /// present, dismiss (twice), a minimize's status-bar
+    /// ask and a restore each asked it whole, in the
+    /// animation's own breath. Every door that changes an
+    /// input changes the fingerprint with it -- a mode
+    /// changed on the shared model, a guest request the
+    /// notify handler just recorded, the cards standing or
+    /// going -- so the public ask itself is gated, and
+    /// only the host-lifecycle door, whose word the
+    /// application state cannot yet say, recomputes past
+    /// the gate. A window with no observer token yet also
+    /// bypasses it, so a failed registration keeps its
+    /// retry on the next ask, as before.
+    private func keepScreenAwakeFingerprintNow() -> String {
+        let orders = appViewZOrders()
         var fingerprint = "\(HomeAppSwitcher.cardsStanding)|\(presentedScreenCount)|\(UIApplication.shared.applicationState.rawValue)"
         for app in apps {
             let view = app.view
-            let order = view?.superview?.subviews
-                .firstIndex(where: { $0 === view }) ?? -1
-            fingerprint += "|\(app.appUUID):\(view?.isHidden == true ? 1 : 0):\((view?.alpha ?? 0) >= 0.1 ? 1 : 0):\(view?.window != nil ? 1 : 0):\(order):\(guestKeepScreenAwakeRequests[app.appUUID] == true ? 1 : 0)"
+            let decorated = view?.lc_windowController()
+                as? DecoratedAppSceneViewController
+            let order = view.map { orders[ObjectIdentifier($0)] ?? -1 } ?? -1
+            let inPiP = decorated.map {
+                PiPManager.sharedIfCreated?.isPiP(withDecoratedVC: $0)
+            } == true
+            // The mode off the same info the recompute reads
+            // (the provider's table, then the window's own),
+            // so a setting changed in App Settings moves
+            // the fingerprint and the answer with it.
+            let mode = (AppInfoProvider.shared.cachedInfo(dataUUID: app.appUUID)
+                ?? app.appInfo)?.screenAwakeMode.rawValue ?? -1
+            fingerprint += "|\(app.appUUID):\(view?.isHidden == true ? 1 : 0):\((view?.alpha ?? 0) >= 0.1 ? 1 : 0):\(view?.window != nil ? 1 : 0):\(order):\(guestKeepScreenAwakeRequests[app.appUUID] == true ? 1 : 0):\(decorated?.isMaximized == true ? 1 : 0):\(decorated?.isZoomPresented == true ? 1 : 0):\(decorated?.lc_isDead == true ? 1 : 0):\(inPiP ? 1 : 0):\(mode)"
         }
+        return fingerprint
+    }
+
+    private func updateKeepScreenAwakeIfChanged() {
+        if apps.contains(where: { keepScreenAwakeTokens[$0.appUUID] == nil }) {
+            updateKeepScreenAwake(hostActive: nil)
+            return
+        }
+        let fingerprint = keepScreenAwakeFingerprintNow()
         guard fingerprint != keepScreenAwakeFingerprint else { return }
         keepScreenAwakeFingerprint = fingerprint
         updateKeepScreenAwake(hostActive: nil)
@@ -1519,10 +1605,11 @@ class AppInfoProvider {
             }
             return
         }
-        guard keepScreenAwakeTokens[appUUID] == nil else {
-            readGuestKeepScreenAwakeRequest(appUUID: appUUID)
-            return
-        }
+        // Standing token, standing request: the notify
+        // handler records every change and recomputes
+        // there, so re-reading the state on every ask --
+        // every window, every recompute -- bought nothing.
+        guard keepScreenAwakeTokens[appUUID] == nil else { return }
         var token: Int32 = Int32(NOTIFY_TOKEN_INVALID)
         let name = Self.guestKeepScreenAwakePrefix + appUUID
         let status = notify_register_dispatch(name, &token, .main) {
@@ -1587,24 +1674,28 @@ class AppInfoProvider {
         let decorated: DecoratedAppSceneViewController?
         let viewVisible: Bool
         let inPiP: Bool
+        /// Place in its superview, read once for the whole
+        /// recompute (`appViewZOrders`); -1 with no superview.
+        let zOrder: Int
 
         var visible: Bool { viewVisible || inPiP }
     }
 
     private func keepScreenAwakeWindow(
-        for app: DockAppModel
+        for app: DockAppModel, zOrders: [ObjectIdentifier: Int]
     ) -> KeepScreenAwakeWindow {
         guard let view = app.view else {
             return KeepScreenAwakeWindow(
                 app: app, decorated: nil,
-                viewVisible: false, inPiP: false)
+                viewVisible: false, inPiP: false, zOrder: -1)
         }
+        let zOrder = zOrders[ObjectIdentifier(view)] ?? -1
         let decorated = view.lc_windowController()
             as? DecoratedAppSceneViewController
         if let decorated, decorated.lc_isDead {
             return KeepScreenAwakeWindow(
                 app: app, decorated: decorated,
-                viewVisible: false, inPiP: false)
+                viewVisible: false, inPiP: false, zOrder: zOrder)
         }
         let viewVisible = !view.isHidden && view.alpha >= 0.1
             && view.window != nil
@@ -1613,7 +1704,7 @@ class AppInfoProvider {
         } == true
         return KeepScreenAwakeWindow(
             app: app, decorated: decorated,
-            viewVisible: viewVisible, inPiP: inPiP)
+            viewVisible: viewVisible, inPiP: inPiP, zOrder: zOrder)
     }
 
     /// Whether another window stands over this one in the same
@@ -1632,12 +1723,9 @@ class AppInfoProvider {
               let coveredView = covered.app.view,
               let superview = coveringView.superview,
               coveredView.superview === superview,
-              let coveringIndex = superview.subviews
-                  .firstIndex(where: { $0 === coveringView }),
-              let coveredIndex = superview.subviews
-                  .firstIndex(where: { $0 === coveredView })
+              covering.zOrder >= 0, covered.zOrder >= 0
         else { return false }
-        return coveringIndex > coveredIndex
+        return covering.zOrder > covered.zOrder
     }
 
     /// Whether this window is covered, so its ask must not hold
@@ -1702,7 +1790,14 @@ class AppInfoProvider {
     /// polling, no timer. The idle timer is written only when
     /// the answer changes.
     @objc public func updateKeepScreenAwake() {
-        updateKeepScreenAwake(hostActive: nil)
+        // Gated by the fingerprint above, which names
+        // every input the recompute reads; the lifecycle
+        // door alone recomputes past it.
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.updateKeepScreenAwake() }
+            return
+        }
+        updateKeepScreenAwakeIfChanged()
     }
 
     private func updateKeepScreenAwake(hostActive: Bool?) {
@@ -1731,7 +1826,10 @@ class AppInfoProvider {
             ?? (UIApplication.shared.applicationState == .active)
         var contributors: [String] = []
         if hostIsActive {
-            let windows = apps.map { keepScreenAwakeWindow(for: $0) }
+            let zOrders = appViewZOrders()
+            let windows = apps.map {
+                keepScreenAwakeWindow(for: $0, zOrders: zOrders)
+            }
             let cardsStanding = HomeAppSwitcher.cardsStanding
             for window in windows where window.visible {
                 // The cards cover the stage, not the system's
@@ -1770,10 +1868,6 @@ class AppInfoProvider {
         guard UIApplication.shared.isIdleTimerDisabled != target else {
             return
         }
-        // The answer changed under a forced recompute: the
-        // gated door's fingerprint no longer names the
-        // state this answer was derived from.
-        keepScreenAwakeFingerprint = nil
         UIApplication.shared.isIdleTimerDisabled = target
         LCNavLog("[LCNav] keep-awake: idleTimerDisabled=%@ contributors=%@",
                  target ? "yes" : "no",

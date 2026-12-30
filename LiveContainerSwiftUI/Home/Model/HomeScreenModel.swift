@@ -224,13 +224,6 @@ final class HomeScreenModel {
     /// Which zoom the standing continuation belongs to, so a
     /// stale cancel/finish cannot release a newer zoom's wait.
     @ObservationIgnored var launchZoomContinuationID: UUID?
-    /// The launch zoom's watchdog: cancelled the moment the
-    /// open it covers returns or is cancelled, so the zoom
-    /// ground never stands its full 30 seconds over a launch
-    /// already decided. Only an open that never returns
-    /// meets the clock.
-    @ObservationIgnored var launchZoomWatchdog: Task<Void, Never>?
-    @ObservationIgnored var launchZoomWatchdogID: UUID?
 
     /// The recent apps the iPad's dock keeps, as saved, including any that
     /// went into the dock since and don't show; `dockRecents` are those that do.
@@ -647,7 +640,13 @@ final class HomeScreenModel {
             lookup[key] = app
             keys.append(key)
         }
-        apps = lookup
+        // The same app objects under the same keys: no
+        // assignment, so nothing observing `apps` redraws
+        // for a publish that changed nothing on the desktop.
+        if apps.count != lookup.count
+            || lookup.contains(where: { apps[$0.key] !== $0.value }) {
+            apps = lookup
+        }
 
         // The Sources icon about to leave remembers where it
         // stood, so switching the built-in add-on back on puts it

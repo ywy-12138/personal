@@ -15,10 +15,16 @@
 /// LCGuestNavLog does). The write runs on a serial background
 /// queue, not on the launch thread between dlopens; the crash
 /// marker written synchronously before each dlopen is what
-/// names a crashing add-on. NSLog alone when the class is
-/// absent.
-static void LCAddOnLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
-static void LCAddOnLog(NSString *format, ...) {
+/// names a crashing add-on. Off unless the diagnostic log is
+/// on in Settings > Advanced, the host's rule: the macro asks
+/// before the line is even formatted, as LCGuestNavLog does.
+static BOOL LCAddOnDiagnosticLogEnabled(void) {
+    Class sharedUtils = NSClassFromString(@"LCSharedUtils");
+    return [sharedUtils respondsToSelector:@selector(diagnosticLogEnabled)]
+        && [sharedUtils diagnosticLogEnabled];
+}
+static void LCAddOnLogImpl(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+static void LCAddOnLogImpl(NSString *format, ...) {
     va_list args;
     va_start(args, format);
     NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
@@ -32,11 +38,12 @@ static void LCAddOnLog(NSString *format, ...) {
         Class sharedUtils = NSClassFromString(@"LCSharedUtils");
         if ([sharedUtils respondsToSelector:@selector(appendNavLogLine:)]) {
             [sharedUtils performSelector:@selector(appendNavLogLine:) withObject:line];
-        } else {
-            NSLog(@"%@", line);
         }
     });
 }
+#define LCAddOnLog(...) do { \
+    if (LCAddOnDiagnosticLogEnabled()) LCAddOnLogImpl(__VA_ARGS__); \
+} while (0)
 
 /// The host loading its UI add-ons (LCBootstrap sets
 /// LC_HOST_UIADDONS and LC_ADDON_LOAD_MARKER only for that

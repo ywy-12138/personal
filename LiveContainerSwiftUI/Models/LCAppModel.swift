@@ -520,7 +520,6 @@ public class LCAppModel: NSObject, ObservableObject {
                     // beside it and never gates the launch, so a
                     // fast signing check is not padded out to the
                     // animation's length.
-                    _ = launchFeedback
                     LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
                 }
             }

@@ -189,6 +189,12 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// stack's, so the stack's place for this card is untouched
     /// underneath and a failed open returns it there whole.
     var exitOffsetX: CGFloat = 0
+    /// The size the card's chrome was last laid out at:
+    /// a layout at the same size (a picture landing, a
+    /// window resizing under the stack) re-wrote every
+    /// frame and rebuilt the shadow path for numbers
+    /// that cannot have moved.
+    var laidOutSize: CGSize = .zero
 
     func applyCardTransform() {
         transform = CGAffineTransform(scaleX: stackScale, y: stackScale)
@@ -200,8 +206,8 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// as it shrinks off the full screen, where a title at that
     /// scale would stand huge over the picture.
     func setHeaderAlpha(_ alpha: CGFloat, icon: CGFloat) {
-        iconView.alpha = icon
-        nameLabel.alpha = alpha
+        if iconView.alpha != icon { iconView.alpha = icon }
+        if nameLabel.alpha != alpha { nameLabel.alpha = alpha }
     }
 
     /// The picture dimmed by the stack, the further behind
@@ -227,7 +233,9 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// bright edge rides over the dim, softened by it, so a
     /// back card keeps its rim without glowing through.
     func setBodyDim(_ dim: CGFloat) {
-        bodyDim = min(max(dim, 0), 0.6)
+        let clamped = min(max(dim, 0), 0.6)
+        guard clamped != bodyDim else { return }
+        bodyDim = clamped
         dimView.alpha = bodyDim
         edgeView.alpha = 1 - bodyDim * 0.6
     }
@@ -623,11 +631,19 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // Same size as the last layout: the chrome's
+        // frames, radii and shadow path stand as laid
+        // out; only a picture that landed since needs
+        // placing, below.
+        let sizeChanged = bounds.size != laidOutSize
+        if sizeChanged { laidOutSize = bounds.size }
         let icon = Self.headerHeight - 1
-        iconView.frame = CGRect(x: 21, y: (Self.headerHeight - icon) / 2, width: icon, height: icon)
-        nameLabel.frame = CGRect(x: iconView.frame.maxX + 9, y: 0,
-                                 width: max(bounds.width - iconView.frame.maxX - 11, 0),
-                                 height: Self.headerHeight)
+        if sizeChanged {
+            iconView.frame = CGRect(x: 21, y: (Self.headerHeight - icon) / 2, width: icon, height: icon)
+            nameLabel.frame = CGRect(x: iconView.frame.maxX + 9, y: 0,
+                                     width: max(bounds.width - iconView.frame.maxX - 11, 0),
+                                     height: Self.headerHeight)
+        }
         let picture = CGRect(x: 0, y: Self.headerHeight + Self.headerGap, width: bounds.width,
                              height: max(bounds.height - Self.headerHeight - Self.headerGap, 0))
         // iOS's card corners, concentric with the screen's:
@@ -640,17 +656,19 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // restated with them: a shadow of any other shape is a
         // rim standing out from the card, and a path left at an
         // old size is one that stops matching it.
-        shadowView.frame = picture
-        shadowView.layer.cornerRadius = radius
-        shadowView.layer.cornerCurve = .continuous
-        shadowView.layer.shadowPath = UIBezierPath(roundedRect: shadowView.bounds,
-                                                   cornerRadius: radius).cgPath
-        pictureView.frame = picture
-        pictureView.layer.cornerRadius = radius
-        pictureView.layer.cornerCurve = .continuous
-        dimView.frame = pictureView.bounds
-        edgeView.frame = pictureView.bounds
-        edgeView.layer.cornerRadius = radius
+        if sizeChanged {
+            shadowView.frame = picture
+            shadowView.layer.cornerRadius = radius
+            shadowView.layer.cornerCurve = .continuous
+            shadowView.layer.shadowPath = UIBezierPath(roundedRect: shadowView.bounds,
+                                                       cornerRadius: radius).cgPath
+            pictureView.frame = picture
+            pictureView.layer.cornerRadius = radius
+            pictureView.layer.cornerCurve = .continuous
+            dimView.frame = pictureView.bounds
+            edgeView.frame = pictureView.bounds
+            edgeView.layer.cornerRadius = radius
+        }
 
         // The picture whole inside the card, by transform alone: a
         // full-screen window's is the card's shape and fills it, a small

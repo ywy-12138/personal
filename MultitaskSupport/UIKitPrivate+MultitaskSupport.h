@@ -69,9 +69,7 @@ extern const UIApplication *UIApp;
 @property (assign,nonatomic) BOOL disableASLR;
 @property (assign,nonatomic) BOOL checkForLeaks;
 @property (assign,nonatomic) long long launchIntent;
-//@property (nonatomic,retain) id<FBProcessWatchdogProviding> watchdogProvider;
 @property (nonatomic,copy) NSString * overrideExecutablePath;
-//@property (nonatomic,retain) FBProcessExecutableSlice * overrideExecutableSlice;
 @property (nonatomic,copy) id completion;
 -(id)copyWithZone:(NSZone*)arg1 ;
 @end
@@ -210,10 +208,6 @@ extern const UIApplication *UIApp;
 - (void)_performActionsForUIScene:(UIScene *)scene withUpdatedFBSScene:(id)fbsScene settingsDiff:(FBSSceneSettingsDiff *)diff fromSettings:(id)settings transitionContext:(id)context lifecycleActionType:(uint32_t)actionType;
 @end
 
-API_AVAILABLE(ios(17.0))
-@interface _UIFluidSliderInteraction : NSObject
-@end
-
 @interface UIImage(internal)
 + (instancetype)_applicationIconImageForBundleIdentifier:(NSString *)bundleID format:(NSInteger)format scale:(CGFloat)scale;
 @end
@@ -245,7 +239,6 @@ API_AVAILABLE(ios(17.0))
 @end
 
 @interface _UIScenePresentationView : UIView
-//- (instancetype)initWithPresenter:(_UIScenePresenter *)presenter;
 @end
 
 @interface _UIScenePresenter : NSObject
@@ -308,7 +301,6 @@ API_AVAILABLE(ios(17.0))
 API_AVAILABLE(ios(17.0))
 @interface _UISceneHostingController : NSObject
 - (instancetype)initWithAdvancedConfiguration:(_UISceneHostingControllerAdvancedConfiguration *)config API_AVAILABLE(ios(17.4));
-//- (instancetype)initWithProcessIdentity:(RBSProcessIdentity *)identity sceneSpecification:(FBSSceneSpecification *)spec API_AVAILABLE(ios(17.0));
 - (_UISceneEventDeferringHostComponent *)_eventDeferringComponent API_AVAILABLE(ios(17.4));
 - (_UISceneHostingView *)sceneView API_AVAILABLE(ios(17.0));
 - (UIViewController *)sceneViewController; // API_AVAILABLE(ios(17.0))
@@ -320,8 +312,6 @@ API_AVAILABLE(ios(17.4)) // 17.0
 @interface _UISceneEventDeferringHostComponent : NSObject
 @property(nonatomic) NSInteger grantBehavior API_AVAILABLE(ios(27.0));
 @property(nonatomic) NSInteger selectionRequestBehavior API_AVAILABLE(ios(27.0));
-//@property(nonatomic) BOOL maintainHostFirstResponderWhenClientWantsKeyboard;
-//@property(nonatomic) BOOL requestEventDeferralForAllFirstResponderChanges;
 - (void)setFirstResponderTrackingSelectionPath:(UIViewController *)path API_AVAILABLE(ios(27.0));
 @end
 

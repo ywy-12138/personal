@@ -178,7 +178,24 @@ enum HomeAppSwitcher {
     /// pause has actually happened, never to claim a touch: an
     /// empty desktop answers the pause with two light taps of the
     /// Taptic Engine and stays the desktop.
-    static var hasRunningCards: Bool { !runningEntries().isEmpty }
+    /// Asked two or three times by the desktop edge
+    /// before `show()` builds the list itself: the full
+    /// entries build (dated, sorted) to answer "any?"
+    /// was paid on every slow slide and every release
+    /// that stood cards down. The same answer, early
+    /// out: a built-in or a tombstone is a card standing,
+    /// and a live window is one.
+    static var hasRunningCards: Bool {
+        if !builtIns.isEmpty || !terminatedGuests.isEmpty {
+            return true
+        }
+        return MultitaskDockManager.shared.apps.contains { app in
+            guard let decorated = app.view?.lc_windowController()
+                as? DecoratedAppSceneViewController
+            else { return false }
+            return !decorated.lc_isDead
+        }
+    }
 
     // MARK: Built-in cards (Settings, Sources)
 
@@ -341,7 +358,7 @@ enum HomeAppSwitcher {
     /// Waiters are not touched: the one registered for this
     /// open is waiting on exactly the appearance to come.
     static func beginBuiltInOpen(id: String) {
-        let stale = builtInOnScreen.remove(id) != nil
+        builtInOnScreen.remove(id)
     }
 
     /// A built-in's screen appeared: on the glass, and every

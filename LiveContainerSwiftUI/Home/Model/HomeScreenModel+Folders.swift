@@ -41,7 +41,7 @@ extension HomeScreenModel {
     func folderDidSettle() {
         if isFolderShown {
             isFolderSettled = true
-            }
+        }
     }
 
     /// Sends the open folder back into its icon. Its name, if being typed,

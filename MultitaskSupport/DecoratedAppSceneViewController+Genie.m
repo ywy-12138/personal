@@ -169,7 +169,13 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     self.view.transform = CGAffineTransformIdentity;
     self.view.alpha = 1;
     UIView *hostView = self.view.superview;
-    CGRect icon = hostView ? [self lc_minimizeTargetRectInHost:hostView] : CGRectNull;
+    // Reduce Motion fades in place whatever the icon
+    // says, so its rect and the cross-page question --
+    // a walk of the desktop's layout -- are not asked
+    // at all on that road.
+    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    CGRect icon = (hostView && !reduceMotion)
+        ? [self lc_minimizeTargetRectInHost:hostView] : CGRectNull;
     // A floating small window whose icon plainly stands on
     // another page: the remembered rect is an empty slot (or
     // somebody else's icon) on the page showing, so the genie
@@ -179,10 +185,10 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     // for everything else (full screen, a split half, the quick
     // bar on, the dock, a folder, this page, nobody able to
     // swear), and those keep the target above whole.
-    CGRect crossPageRect = hostView ? [self lc_crossPageGenieRectInHost:hostView] : CGRectNull;
+    CGRect crossPageRect = (hostView && !reduceMotion)
+        ? [self lc_crossPageGenieRectInHost:hostView] : CGRectNull;
     BOOL crossPage = !CGRectIsNull(crossPageRect);
     if (crossPage) icon = crossPageRect;
-    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
     // The quick bar off and a small or split window with its icon
     // showing: the macOS genie into that icon, below. The bar on
     // keeps nc's flyer into the bar exactly as it was, full screen
@@ -493,7 +499,13 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     if (self.isStashed) {
         [self unstashAnimated:NO];
     }
-    [self refreshSplitDivider];
+    // Only a split half leaving changes the pair the
+    // divider stands between; a floating window's
+    // minimize re-asked the host to scan for a pair
+    // that did not move.
+    if (self.snapSlot != 0) {
+        [self refreshSplitDivider];
+    }
     [[MultitaskDockManager shared] updateStatusBarFix];
 }
 
@@ -511,17 +523,23 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     [self.view.layer removeAllAnimations];
     self.view.transform = CGAffineTransformIdentity;
     UIView *hostView = self.view.superview;
-    CGRect icon = hostView ? [self lc_minimizeTargetRectInHost:hostView] : CGRectNull;
+    // Reduce Motion fades in place whatever the icon
+    // says, so its rect and the cross-page question --
+    // a walk of the desktop's layout -- are not asked
+    // at all on that road.
+    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    CGRect icon = (hostView && !reduceMotion)
+        ? [self lc_minimizeTargetRectInHost:hostView] : CGRectNull;
     // The minimize's cross-page landing, asked afresh: brought
     // back while its icon is still on another page (the cards, a
     // search), the window pours back out of that same empty rect
     // a third down, the trip in reverse with the same wider fade
     // now at its start. Tapped on its own page the answer is
     // plainly no, and it comes out of the real icon as always.
-    CGRect crossPageRect = hostView ? [self lc_crossPageGenieRectInHost:hostView] : CGRectNull;
+    CGRect crossPageRect = (hostView && !reduceMotion)
+        ? [self lc_crossPageGenieRectInHost:hostView] : CGRectNull;
     BOOL crossPage = !CGRectIsNull(crossPageRect);
     if (crossPage) icon = crossPageRect;
-    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
     UIViewAnimationOptions options = UIViewAnimationOptionAllowUserInteraction;
     if (CGRectIsNull(icon) || reduceMotion) {
         // With nowhere showing to come from, or with Reduce Motion on, it

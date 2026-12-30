@@ -1022,12 +1022,16 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // a file synchronously, and this line plus the began line
         // below were two file writes inside the swipe's first
         // frames -- the hitch at the start of every edge home.
-        let beganLog = String(format: "[LCNav] driver touchesBegan edge=%@ guest=%@ x=%.0f pinchTargets=%@ index=%@ hit=%@",
+        // Through `logAsync`, which asks the log switch
+        // before formatting or dispatching: with the log
+        // off (the standing state) this line and the
+        // began line below still paid a format and a
+        // dispatch on every edge swipe's first frames.
+        logAsync("[LCNav] driver touchesBegan edge=%@ guest=%@ x=%.0f pinchTargets=%@ index=%@ hit=%@",
               startEdge == .left ? "left" : "right", claimsOnlyStrips ? "yes" : "no",
               point.x, pinchTargetsInstalled ? "installed" : "MISSING",
               startOverSectionIndex ? "yes" : "no",
               touch.view.map { NSStringFromClass(type(of: $0)) } ?? "none")
-        DispatchQueue.main.async { LCNavLog("%@", beganLog) }
         trackedTouch = touch
         pendingTouch = nil
         pendingEdge = nil
@@ -1483,11 +1487,10 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             if holdEnabled {
                 HomeAppSwitcher.prewarmWindow()
             }
-            let driveLog = String(format: "[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f gen=%d",
+            logAsync("[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f gen=%d",
                   edge == .left ? "left" : "right",
                   pinchTargetsInstalled ? "installed" : "MISSING",
                   state.rawValue, currentScale, touchGeneration)
-            DispatchQueue.main.async { LCNavLog("%@", driveLog) }
             // A new swipe invalidates the last one's held
             // geometry at its first frame, in the owner too: the
             // rect noted under a previous pause stood until some

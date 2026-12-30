@@ -1289,18 +1289,19 @@ final class LCZoomSnapshotViewController: UIViewController {
         if let window = view.window, !(interactionUnsettled && gestureBeganDuringEntrance) {
             installMirror(in: window, from: "viewDidAppear")
         }
+        // The settled report is the finish's alone
+        // (`notePresentationSettled`, reached through
+        // `reportPresented` above or the coordinator's
+        // completion): asking here too ran the same bind
+        // and pinch scan a second time in the landing
+        // breath. A reappearance after a sheet still gets
+        // its scan from the install above.
         reportPresented()
         if interactionUnsettled, gestureBeganDuringEntrance {
             // No scans and no strips-only switch mid-gesture; the
             // settled report runs when the gesture settles.
             settledReportPending = true
-            return
         }
-        // Settled, entrance or spring-back alike: the edges are live,
-        // the pan cache is settled on a scan of the finished
-        // presentation, and the pinch scan asks now rather than on a
-        // timer that could land mid-swipe.
-        mirror.presentationSettled(in: view.window)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1358,13 +1359,13 @@ final class LCZoomSnapshotViewController: UIViewController {
                 self.setNeedsStatusBarAppearanceUpdate()
             }
         }
-        // Install first, for the same reason viewDidAppear does: this
-        // report exists for the cover whose appearance never landed,
-        // which is exactly the one whose mirror may never have been
-        // installed in a window at all.
-        if let window = viewIfLoaded?.window {
-            installMirror(in: window, from: "notePresentationSettled")
-        }
+        // No install ask here: every finish door stands
+        // over a cover already in a window, whose mirror
+        // installed at `didMoveToWindow` (and asked again
+        // at `viewDidAppear` where that landed) -- a third
+        // ask in this breath only re-ran the same scan.
+        // The settled bind/attempt below is this report's
+        // own work, once.
         mirror.presentationSettled(in: viewIfLoaded?.window)
     }
 

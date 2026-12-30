@@ -5,8 +5,8 @@
 /// after any real entrance, a presentation still standing
 /// means a report went missing whole (the cover's own
 /// signals -- appearance and coordinator completion -- are
-/// the finish's ordinary doors, with a live swap's half-second
-/// insurance in front of this).
+/// the finish's ordinary doors; no shorter insurance timer
+/// stands in front of this one).
 static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 
 static const void *LCPictureWipeBlockedKey = &LCPictureWipeBlockedKey;
@@ -1918,8 +1918,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     // other entrance: the adoption already landed when the
     // cover reached a window, and the finish -- picture sinking,
     // settled report -- still waits for the cover's own word.
-    // The half-second insurance below only answers a report
-    // that went missing.
+    // A report that went missing whole is the one watchdog's
+    // to answer, below.
     LCNavLogF(@"[LCNav] zoom open animated=%@ liveSwap=%@", animated ? @"yes" : @"no", liveSwap ? @"yes" : @"no");
     if (!liveSwap) {
         [self lc_hideSiblingsForZoom];
@@ -1946,22 +1946,6 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         // standing (or its absence) is the settled report.
         [self lc_reportOpenStandingOrFailed:@"zoom cover refused, shown plain"];
         return;
-    }
-    if (liveSwap) {
-        // The live window is adopted into the cover already, so its finish must
-        // not wait on a three-second timeout if only the appearance
-        // report went missing: half a second on, a cover in the window
-        // still presenting is finished here. lc_finishZoomPresentation
-        // is once-only, so a real report landing first makes this a
-        // no-op, and a cover not in the window is the timeout's below.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            typeof(self) strongSelf = weakSelf;
-            LCZoomSnapshotViewController *presented = weakVC;
-            if (!strongSelf || !presented || strongSelf.zoomSnapshotVC != presented || !strongSelf.zoomPresenting) return;
-            if (!presented.view.window) return;
-            LCNavLogF(@"[LCNav] live swap finish insurance fired");
-            [strongSelf lc_finishZoomPresentation:presented];
-        });
     }
     // A presentation whose completion never lands must not wedge this
     // window: `zoomPresenting` stuck on refuses every later open, which
@@ -2010,7 +1994,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         return;
     }
     if (self.zoomSnapshotVC && self.zoomSnapshotVC != vc) {
-        // A stale cover's report (an insurance/watchdog/onPresented
+        // A stale cover's report (a watchdog/onPresented
         // of a presentation already superseded): the cover standing
         // now is still presenting, and clearing `zoomPresenting`
         // here would make its own finish an early return above --
@@ -2053,7 +2037,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     // host turn re-issued -- the cleanup on the way home undid
     // the last one, and no fresh diff names the ask again.
     [self lc_reapplyGuestOrientationIfNeeded];
-    [self lc_layoutZoomEdgeStrips];
+    // No strip layout here: `lc_restoreLiveParts` above
+    // already laid them out at this size.
     [self lc_applyLeftEdgeStripVisibility];
     // The entrance is over by whichever report landed here, so the edge
     // driver comes off its transition gate even when viewDidAppear was
@@ -2085,7 +2070,12 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     // prewarmed is the system's own first dismissal anchor — a
     // synthetic pinch would start a real dismissal — so that much
     // stays the system's. Guarded whole: a gesture, a dismissal or
-    // another cover meanwhile and this does nothing.
+    // another cover meanwhile and this does nothing. A deferred
+    // card gate already armed its own beat at the same delay
+    // (`lc_reportCardGateSettledForCover`), which prewarms and
+    // then reports as it stands: one timer owns that scan, not
+    // two racing to the same 0.12.
+    if (self.lc_openSettledDeferredForDismissal) return;
     __weak typeof(self) weakSelf = self;
     __weak LCZoomSnapshotViewController *weakVC = vc;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -2095,15 +2085,6 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
             || strongSelf.zoomPresenting) return;
         if (!strongSelf.zoomInteractionInFlight && !strongSelf.view.hidden) {
             [cover prewarmInteraction];
-        }
-        // The prewarm is the final scan a deferred card
-        // gate waits on: still unattached here, its
-        // settled report goes out as it stands, so the
-        // still and touch-live handoff never stick.
-        if (strongSelf.lc_openSettledDeferredForDismissal) {
-            LCNavLogF(@"[LCNav] card-gate settled reported at prewarm final scan, dismissal unattached");
-            [strongSelf lc_reportOpenStandingOrFailed:
-                @"zoom presentation finished, dismissal unattached at prewarm"];
         }
     });
 }

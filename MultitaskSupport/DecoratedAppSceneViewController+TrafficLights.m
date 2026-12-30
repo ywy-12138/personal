@@ -1238,8 +1238,17 @@
 /// split divider above both halves.
 - (void)raiseWindowForTouch {
     if (self.view.hidden || !self.view.superview) return;
+    // Already frontmost and no split pair to keep the
+    // divider over: every guest touch re-raised and
+    // re-scanned for a z-order that already stood.
+    if (self.view.superview.subviews.lastObject == self.view
+        && self.snapSlot == 0) {
+        return;
+    }
     [self.view.superview bringSubviewToFront:self.view];
-    [self refreshSplitDivider];
+    if (self.snapSlot != 0) {
+        [self refreshSplitDivider];
+    }
 }
 
 /// Asks the host view to show, hide or reposition the divider

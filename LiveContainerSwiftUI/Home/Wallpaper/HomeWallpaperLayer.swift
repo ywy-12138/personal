@@ -151,7 +151,7 @@ final class HomeWallpaperLayer {
     /// model already stood at the full material, so the
     /// first frame in the window was the whole blur, however
     /// little of the 0.40s the hand had let run. The bounded
-    /// placement follow (60/140/300ms) could do the same
+    /// placement follow (60/200/500ms) could do the same
     /// mid-fade whenever the system moved the root, and with
     /// the zoom setting ON the same move recreated the
     /// backdrop of a blur already standing, which is a flash
@@ -394,7 +394,9 @@ final class HomeWallpaperLayer {
                 host.insertSubview(desktopBlurView, aboveSubview: root)
                 moved = true
             }
-            desktopBlurView.frame = host.bounds
+            if desktopBlurView.frame != host.bounds {
+                desktopBlurView.frame = host.bounds
+            }
         } else if desktopBlurView.window !== window {
             window.insertSubview(desktopBlurView, aboveSubview: container)
             desktopBlurView.frame = window.bounds
@@ -433,6 +435,7 @@ final class HomeWallpaperLayer {
     private func followDesktopBlurPlacement() {
         desktopBlurPlacement?.cancel()
         desktopBlurPlacement = Task { @MainActor in
+            // Cumulative sleeps: placements at 60/200/500ms.
             for delay in [60, 140, 300] {
                 try? await Task.sleep(for: .milliseconds(delay))
                 guard !Task.isCancelled, desktopBlurWanted || desktopBlurWarmed else { return }
@@ -817,8 +820,10 @@ final class HomeWallpaperLayer {
         }
     }
 
-    /// A guest cover stands settled full-screen over the
-    /// desktop: the over-root blur's effect goes nil so no
+    /// A cover stands settled full-screen over the desktop
+    /// -- a maximized guest's, or a kept built-in/plugin
+    /// screen's at its settling: the over-root blur's effect
+    /// goes nil so no
     /// backdrop pass stands under a screen nobody can see
     /// through. Wanted and the held fraction are remembered
     /// whole; the edge swipe's first move (`warmDesktopBlur`
@@ -1426,7 +1431,13 @@ final class HomeWallpaperLayer {
     /// on the system transition's own progress. The setting off,
     /// rest is the only value this ever sets.
     func setScreenZoom(progress: CGFloat) {
-        screenZoom = Self.wallpaperZoomEnabled ? min(max(progress, 0), 1) : 0
+        let target = Self.wallpaperZoomEnabled ? min(max(progress, 0), 1) : 0
+        // Already travelling to (or standing at) this value:
+        // the transition's own animation is left whole, never
+        // removed and snapped by a seeding call that agrees
+        // with it.
+        guard target != screenZoom else { return }
+        screenZoom = target
         screenZoomGeneration += 1
         screenZoomCoordinator = nil
         container.layer.removeAnimation(forKey: "transform")
@@ -1453,6 +1464,8 @@ final class HomeWallpaperLayer {
         imageView.image = nil
         folderBlurAnimator?.stopAnimation(true)
         folderBlurAnimator = nil
+        folderBlurView = nil
+        folderBlurDimView = nil
         folderBlurShown = false
         folderBlurTravel = nil
         folderBlurFraction = 0
@@ -1462,6 +1475,7 @@ final class HomeWallpaperLayer {
         screenZoom = 0
         screenZoomGeneration += 1
         screenZoomCoordinator = nil
+        screenZoomCover = nil
         container.transform = .identity
         flipHost.transform = .identity
     }
@@ -1557,7 +1571,9 @@ struct HomeWallpaperLayerHost: UIViewRepresentable {
             }
             // The window's own view is transparent where the Home Screen
             // shows, so what's under it is seen.
-            window.rootViewController?.view.backgroundColor = .clear
+            if window.rootViewController?.view.backgroundColor != .clear {
+                window.rootViewController?.view.backgroundColor = .clear
+            }
             HomeWallpaperLayer.shared.show(on: window, image: image)
             HomeWallpaperLayer.shared.setDimmed(dimmed, animated: true)
             isUp(HomeWallpaperLayer.shared.isUp(in: window))

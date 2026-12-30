@@ -371,7 +371,7 @@ final class HomeBuiltInCardSession {
     static func currentGeneration(id: String) -> Int {
         generationByID[id] ?? 0
     }
-    static func advancePresentationGeneration(id: String, reason: String) {
+    static func advancePresentationGeneration(id: String) {
         let generation = (generationByID[id] ?? 0) + 1
         generationByID[id] = generation
     }

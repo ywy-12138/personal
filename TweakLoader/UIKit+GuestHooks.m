@@ -61,15 +61,25 @@ static void LCPostWindowTouched(void) {
 
 /// [LCNav] lines into the host's Documents/LCNav.log (this process holds a
 /// bookmark for that one file), through LCSharedUtils looked up by name:
-/// TweakLoader links none of it. NSLog alone when the class is absent.
-static void LCGuestNavLog(NSString *line) {
+/// TweakLoader links none of it. Off unless the user turned the
+/// diagnostic log on in Settings > Advanced, the host's rule: the
+/// macro asks before the line is even formatted, and
+/// appendNavLogLine: itself refuses while off, so no guest line
+/// reaches the file -- or NSLog -- by default.
+static BOOL LCGuestDiagnosticLogEnabled(void) {
+    Class sharedUtils = NSClassFromString(@"LCSharedUtils");
+    return [sharedUtils respondsToSelector:@selector(diagnosticLogEnabled)]
+        && [sharedUtils diagnosticLogEnabled];
+}
+static void LCGuestNavLogImpl(NSString *line) {
     Class sharedUtils = NSClassFromString(@"LCSharedUtils");
     if([sharedUtils respondsToSelector:@selector(appendNavLogLine:)]) {
         [sharedUtils appendNavLogLine:line];
-    } else {
-        NSLog(@"%@", line);
     }
 }
+#define LCGuestNavLog(...) do { \
+    if (LCGuestDiagnosticLogEnabled()) LCGuestNavLogImpl(__VA_ARGS__); \
+} while (0)
 
 static const char *LCGuestNavStateName(void) {
     static char name[256];
@@ -2315,7 +2325,6 @@ static void UIKitGuestHooksInit() {
                 break;
         }
         if(!NSUserDefaults.isLiveProcess && LCOrientationLock != UIInterfaceOrientationUnknown) {
-//            swizzle(UIApplication.class, @selector(_handleDelegateCallbacksWithOptions:isSuspended:restoreState:), @selector(hook__handleDelegateCallbacksWithOptions:isSuspended:restoreState:));
             LCInstallFBSSceneParametersOrientationHook();
             swizzle(UIViewController.class, @selector(__supportedInterfaceOrientations), @selector(hook___supportedInterfaceOrientations));
             swizzle(UIViewController.class, @selector(shouldAutorotateToInterfaceOrientation:), @selector(hook_shouldAutorotateToInterfaceOrientation:));
@@ -3119,10 +3128,6 @@ static void LCInstallFBSSceneParametersOrientationHook(void) {
 - (void)hook_makeKeyWindow {
     [self updateWindowScene];
     [self hook_makeKeyWindow];
-}
-- (void)hook_resignKeyWindow {
-    [self updateWindowScene];
-    [self hook_resignKeyWindow];
 }
 - (void)hook_setHidden:(BOOL)hidden {
     [self updateWindowScene];

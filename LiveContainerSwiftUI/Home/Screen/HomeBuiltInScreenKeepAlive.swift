@@ -437,7 +437,11 @@ enum HomeBuiltInScreenKeepAlive {
     }
 
     static func noteArrival(id: String, in container: UIViewController) {
-        guard let kept = controllers[id] else { return }
+        // Log only (and the first-push log's floor): with the
+        // diagnostic log off, no navigation walk and no
+        // at-rest walk runs on an ordinary open.
+        guard LCSharedUtils.diagnosticLogEnabled(),
+              let kept = controllers[id] else { return }
         arrivedAt[id] = Date()
         let nav = navigationController(of: kept)
         LCNavLog("[LCNav] keepalive settled id=%@ at=+%.2fs navDepth=%d navInWindow=%@ coordinator=%@ atRest=%@ animations=%@ size=%.0fx%.0f",
@@ -457,7 +461,8 @@ enum HomeBuiltInScreenKeepAlive {
     /// says whether the main thread was busy building the page
     /// through the animation instead.
     static func noteFirstPush(id: String) {
-        guard !firstPushLogged.contains(id) else { return }
+        guard LCSharedUtils.diagnosticLogEnabled(),
+              !firstPushLogged.contains(id) else { return }
         firstPushLogged.insert(id)
         let written = Date()
         let sinceArrival = arrivedAt[id].map { written.timeIntervalSince($0) } ?? -1
@@ -752,6 +757,12 @@ enum HomeBuiltInScreenKeepAlive {
     static func finishScrollRestore(id: String) {
         guard let owed = pendingScrollRestore[id], !owed.isEmpty else { return }
         applyScrollRestore(id: id)
+        guard LCSharedUtils.diagnosticLogEnabled() else {
+            if pendingScrollRestore[id]?.isEmpty == true {
+                pendingScrollRestore[id] = nil
+            }
+            return
+        }
         for page in scrollPages(id: id) where owed.contains(page.key) {
             let scroll = scrollView(id: id, index: page.index)
             LCNavLog("[LCNav] keepalive scroll settled id=%@ page=%@ kept=%.0f standing=%.0f content=%.0f stillOwed=%@",
@@ -1066,7 +1077,8 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         guard arrivalGeneration == generation,
               viewIfLoaded?.window != nil else { return }
         let waited = Date().timeIntervalSince(waitStartedAt)
-        if !HomeBuiltInScreenKeepAlive.coverAtRest(id: id), waited < 0.25 {
+        let atRest = HomeBuiltInScreenKeepAlive.coverAtRest(id: id)
+        if !atRest, waited < 0.25 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { [weak self] in
                 self?.finishSettling(generation: generation,
                                      waitStartedAt: waitStartedAt)
@@ -1080,7 +1092,7 @@ private final class HomeBuiltInContainerViewController: UIViewController {
                  id,
                  HomeBuiltInScreenKeepAlive.secondsSinceArrivalStart(id: id) * 1000,
                  waited * 1000,
-                 HomeBuiltInScreenKeepAlive.coverAtRest(id: id) ? "yes" : "NO",
+                 atRest ? "yes" : "NO",
                  waited >= 0.25 ? " CAP" : "")
         view.layoutIfNeeded()
         // The scroll's last answer, before the unfreeze below
@@ -1089,6 +1101,18 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         HomeBuiltInScreenKeepAlive.noteArrival(id: id, in: self)
         if id == "settings" { SettingsNavigationStore.shared.unfreeze() }
         if id == "sources" { SourcesNavigationStore.shared.unfreeze() }
+        // The cover stands settled and opaque over the
+        // desktop, as a maximized guest's does: the desktop
+        // blur's effect sleeps instead of sampling a backdrop
+        // nobody can see for the whole spell in Settings,
+        // Sources or a plugin page. Every way back rebuilds
+        // it in its first breath -- the edge swipe's warm,
+        // the cards' pin/scrub, a code close's fade down --
+        // the same doors the guest's sleep already answers.
+        // A folder standing behind it is untouched: its own
+        // material stays live inside the root, as the guest
+        // path leaves it.
+        HomeWallpaperLayer.sleepDesktopBlurForCover()
     }
 
     override func viewWillDisappear(_ animated: Bool) {

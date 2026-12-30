@@ -366,6 +366,10 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// Stood off the left edge under a desktop drag, not yet the
     /// switcher: no blur, no touches, the desktop unmoved.
     var isPeeking = false
+    /// The last travel the peek was drawn at, so a
+    /// repeated changed event at the same place does
+    /// not redraw every card and re-scrub the blur.
+    var lastPeekTravel: CGFloat?
     /// The brief, light share of the system's dimming this
     /// window holds over the blur (never over the cards) while
     /// a cover is torn down under them, or nil. See
@@ -1184,7 +1188,17 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 releaseStageWaitersPastDeadline()
             }
         }
-        guard coverTeardownStarted else { noteDesktopShrink(); return }
+        // The still already standing is the shrink's
+        // ground, read whole when it stood; re-measuring
+        // the presentation tree every frame for a rect
+        // the armed shrink never consults while the still
+        // stands was per-frame work for nothing. Only a
+        // still that failed to stand leaves the live rect
+        // as the fallback, and only then is it re-read.
+        guard coverTeardownStarted else {
+            if desktopStill == nil { noteDesktopShrink() }
+            return
+        }
         // Guard only, never the repair: the shrink was armed
         // before the teardown; this puts it back in the same
         // frame if UIKit reset the root, and dies a few
@@ -1407,6 +1421,10 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// here to the centre; let go any other way and it retreats.
     func updatePeek(travel: CGFloat) {
         guard isPeeking, !entranceBegun else { return }
+        if let lastPeekTravel, abs(travel - lastPeekTravel) < 0.01 {
+            return
+        }
+        lastPeekTravel = travel
         // Continuous from the finger's first points: travel
         // maps to how far the stack has slid in from the
         // left, how large the cards stand (a little over stack
@@ -1765,8 +1783,10 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// already nowhere. Only the centred card's title shows,
     /// cross-fading through nothing halfway between two cards, as
     /// iOS keeps one name over the stack.
-    func applyStack(to card: HomeAppSwitcherCard, index: Int) {
-        let offset = stackOffset(index: index, drag: drag) + anchorShift
+    func applyStack(to card: HomeAppSwitcherCard, index: Int,
+                    anchor: CGFloat? = nil) {
+        let offset = stackOffset(index: index, drag: drag)
+            + (anchor ?? anchorShift)
         let limit = view.bounds.width + (metrics?.pictureSize.width ?? 0)
         card.stackOffsetX = min(max(offset, -limit), limit)
         card.stackScale = Self.stackScale(
@@ -1790,8 +1810,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     }
 
     func layoutStack() {
+        // One anchor for the whole stack: it reads the
+        // margin and the drag, the same for every card,
+        // and a pan frame re-asked it per card.
+        let anchor = anchorShift
         for (index, card) in cards.enumerated() {
-            applyStack(to: card, index: index)
+            applyStack(to: card, index: index, anchor: anchor)
         }
     }
 
@@ -1832,11 +1856,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             layoutStack()
             return
         }
+        let anchor = anchorShift
         for (index, card) in cards.enumerated() {
             // Settled first, so the entrance starts from known
             // numbers and its animation can simply put the card
             // back where the stack has it.
-            applyStack(to: card, index: index)
+            applyStack(to: card, index: index, anchor: anchor)
             card.alpha = 1
             if index == 0, let sourceRect, sourceRect.width > 8, card.bounds.width > 8 {
                 // The picture, not the card, is what stood on the
@@ -1902,6 +1927,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         HomeWallpaperLayer.pinDesktopBlurForSwitcher(
             duration: UIAccessibility.isReduceMotionEnabled ? 0.18 : 0.42)
         if UIAccessibility.isReduceMotionEnabled { return }
+        let anchor = anchorShift
         for (index, card) in cards.enumerated() {
             // Damping 1.0, one segment: from where the hand held
             // it straight to its card, monotone, no overshoot to
@@ -1930,7 +1956,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                            delay: Double(min(max(index - 1, 0), 6)) * 0.03,
                            usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
                            options: [.allowUserInteraction, .beginFromCurrentState]) {
-                self.applyStack(to: card, index: index)
+                self.applyStack(to: card, index: index, anchor: anchor)
             }
         }
     }
@@ -2246,9 +2272,18 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 // Bounds whole, centre and scale from the rect:
                 // at p nought this is the measured glass exactly,
                 // whatever transform or frame produced it.
-                view.bounds = layer.bounds
+                // Same bounds written every tick dirtied
+                // the layout the next tick then forced;
+                // write them only where they differ.
+                if view.bounds != layer.bounds {
+                    view.bounds = layer.bounds
+                }
                 let mid = CGPoint(x: rect.midX, y: rect.midY)
-                view.center = view.superview?.convert(mid, from: window) ?? mid
+                if let superview = view.superview, superview !== window {
+                    view.center = superview.convert(mid, from: window)
+                } else {
+                    view.center = mid
+                }
                 view.transform = CGAffineTransform(
                     scaleX: rect.width / layer.bounds.width,
                     y: rect.height / layer.bounds.height)

@@ -1011,7 +1011,6 @@
         // would otherwise slide in from the top of the screen.
         [UIView performWithoutAnimation:^{
             changes();
-            [self.view layoutIfNeeded];
         }];
     }
     [self updateLightsVisibility];

@@ -287,7 +287,7 @@ static const NSTimeInterval LCControlsFirstOpenDuration = 6.0;
 // (UIApplication sendEvent: posting
 // "com.kdt.ncontainer.windowTouched.<dataUUID>"), and the
 // controls collapse for it without the touch being touched.
-static const char *LCWindowTouchedNotificationPrefix = "com.kdt.ncontainer.windowTouched.";
+static const char *LCWindowTouchedNotificationPrefix = LC_WINDOW_TOUCHED_NOTIFICATION_PREFIX;
 // How far in from each screen edge a full-screen window's sensor strip
 // reaches: enough for a finger starting at the edge, narrow enough that the
 // guest keeps its own edge controls. The left strip only claims a touch when
