@@ -341,10 +341,10 @@ static void showDlerrAlert(NSString *error) {
 
  __attribute__((constructor))
 static void TweakLoaderConstructor(void) {
-    // The tweaks root, as official LiveContainer passes it: global tweaks
-    // live in its "global" folder and an app's selected folder beside it.
-    // Ncontainer also keeps global tweaks as files in the root itself, so
-    // both places are loaded below.
+    // The tweaks root, as official LiveContainer passes it: global
+    // tweaks live in its "global" folder and an app's selected
+    // folder beside it. Files in the root itself are not loaded,
+    // as official does not load them.
     const char *tweakFolderC = getenv("LC_TWEAKS_FOLDER_ROOT");
     if (!tweakFolderC) {
         NSLog(@"LC_TWEAKS_FOLDER_ROOT is not set, skip loading tweaks");
@@ -376,12 +376,8 @@ static void TweakLoaderConstructor(void) {
     // load, not the global tweaks meant for guest apps.
     BOOL addOnsOnly = [NSUserDefaults.guestAppInfo[@"LCAddOnsOnly"] boolValue];
 
-    // Root and global listings only matter where global tweaks
-    // load; add-ons-only mode skipped two scans whose answer
-    // nothing used.
-    NSArray<NSURL *> *rootTweaks = addOnsOnly ? @[]
-        : [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:tweakFolderRoot]
-        includingPropertiesForKeys:@[NSURLIsDirectoryKey] options:0 error:nil];
+    // The global listing only matters where global tweaks load;
+    // add-ons-only mode skips a scan whose answer nothing uses.
     NSString *globalTweakFolder = [tweakFolderRoot stringByAppendingPathComponent:@"global"];
     NSArray<NSURL *> *globalTweaks = addOnsOnly ? @[]
         : [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:globalTweakFolder]
@@ -403,18 +399,7 @@ static void TweakLoaderConstructor(void) {
         lcReadAddOnCrashMarker();
     }
 
-    BOOL hasRootTweak = NO;
-    for (NSURL *fileURL in rootTweaks) {
-        NSString *name = fileURL.lastPathComponent;
-        if ([name isEqualToString:@"TweakLoader.dylib"] || [name hasSuffix:@".disabled"]) {
-            continue;
-        }
-        if ([name hasSuffix:@".dylib"] || [name hasSuffix:@".framework"]) {
-            hasRootTweak = YES;
-            break;
-        }
-    }
-    if(!addOnsOnly && !hasRootTweak && [globalTweaks count] == 0 && tweakFolderName.length == 0) {
+    if(!addOnsOnly && [globalTweaks count] == 0 && tweakFolderName.length == 0) {
         // nothing to load
         return;
     }
@@ -439,25 +424,16 @@ static void TweakLoaderConstructor(void) {
         }
     }
 
-    // Load global tweaks: the files in the tweaks root itself, then the
-    // official "global" folder, recursively like a selected folder.
+    // Load global tweaks, as official LiveContainer does: the
+    // top level of the "global" folder only, never below it and
+    // never the tweaks root itself.
     if (!addOnsOnly) {
     NSLog(@"Loading tweaks from the global folder");
 
-    for (NSURL *fileURL in rootTweaks) {
+    for (NSURL *fileURL in globalTweaks) {
         NSString *name = fileURL.lastPathComponent;
-        if ([name isEqualToString:@"TweakLoader.dylib"]) {
-            // skip loading myself
-            continue;
-        }
         if ([name hasSuffix:@".disabled"]) {
             NSLog(@"Skipping disabled global tweak %@", name);
-            continue;
-        }
-        NSNumber *isDirectory = nil;
-        [fileURL getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil];
-        if (isDirectory.boolValue && ![name hasSuffix:@".framework"]) {
-            // a selected folder, or "global" itself, handled below
             continue;
         }
         NSString *error = loadTweakAtURL(fileURL, NO);
@@ -465,7 +441,6 @@ static void TweakLoaderConstructor(void) {
             [errors addObject:error];
         }
     }
-    loadTweaksRecursively([NSURL fileURLWithPath:globalTweakFolder], errors, NO);
     }
 
     // Load selected tweak folder, recursively. "global" is already loaded

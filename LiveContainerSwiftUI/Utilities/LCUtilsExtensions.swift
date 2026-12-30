@@ -23,89 +23,63 @@ extension LCUtils {
         )
     }
 
-    /// Signs the tweaks TweakLoader will load from `tweakFolderUrl`: a
-    /// single imported dylib or framework, or a folder. Folders are
-    /// walked recursively, matching how the loader loads a selected or
-    /// global folder, unless `recursive` is false, which signs only the
-    /// tweaks sitting in the folder itself (the global tweaks kept as
-    /// files in the tweaks root, without signing every selected folder
-    /// beside them). Disabled tweaks are left alone; they are signed
-    /// when they are enabled again and an app launches.
-    public static func signTweaks(tweakFolderUrl: URL, force : Bool = false, recursive: Bool = true, progressHandler : ((Progress) -> Void)? = nil) async throws {
+    /// Official LiveContainer's signTweaks, unchanged: the top
+    /// level of one folder -- its dylibs and its frameworks'
+    /// executables -- or a single file. Nothing below the top
+    /// level is looked at. `force` re-signs everything there;
+    /// without it, files whose signature already passes are
+    /// left alone.
+    public static func signTweaks(tweakFolderUrl: URL, force : Bool = false, progressHandler : ((Progress) -> Void)? = nil) async throws {
         guard LCSharedUtils.certificatePassword() != nil else {
             return
         }
         let fm = FileManager.default
-        // Nothing to sign in a folder that isn't there: a disabled one, renamed
-        // to .disabled and signed again once it's back, or one renamed or
-        // deleted in Tweaks, which mustn't keep the apps set to it from opening.
-        guard fm.fileExists(atPath: tweakFolderUrl.path) else {
-            return
+        var isFolder :ObjCBool = false
+        // a disabled folder is renamed to .disabled; skip it, it gets signed again once re-enabled
+        if !fm.fileExists(atPath: tweakFolderUrl.path, isDirectory: &isFolder) {
+            let disabledUrl = tweakFolderUrl.deletingLastPathComponent().appendingPathComponent(tweakFolderUrl.lastPathComponent + ".disabled")
+            if fm.fileExists(atPath: disabledUrl.path, isDirectory: &isFolder) {
+                return
+            }
+        }
+
+        // check if re-sign is needed
+        // if signature is invalid, we need to re-sign. dylib and framework's main binary are supported
+        let fileURLs : [URL]
+        if isFolder.boolValue {
+            fileURLs = try fm.contentsOfDirectory(at: tweakFolderUrl, includingPropertiesForKeys: nil)
+        } else {
+            fileURLs = [tweakFolderUrl]
         }
 
         var filesToSign: [URL] = []
-        var seen: Set<String> = []
-        func collect(_ fileURL: URL) {
-            let path = fileURL.standardizedFileURL.path
-            guard !seen.contains(path) else {
-                return
-            }
-            seen.insert(path)
-            if !force, checkCodeSignature((fileURL.path as NSString).utf8String) {
-                return
-            }
-            filesToSign.append(fileURL)
-        }
-        func consider(_ fileURL: URL) {
-            let name = fileURL.lastPathComponent
-            if name.hasSuffix(".disabled") || name == "TweakLoader.dylib" {
-                return
-            }
-            var isFolder :ObjCBool = false
-            guard fm.fileExists(atPath: fileURL.path, isDirectory: &isFolder) else {
-                return
-            }
-            if isFolder.boolValue {
-                if name.hasSuffix(".framework"),
-                   let frameworkBundle = Bundle(url: fileURL),
-                   let executableURL = frameworkBundle.executableURL {
-                    collect(executableURL)
-                }
-            } else if name.hasSuffix(".dylib") {
-                // A symlink's target is signed where it lives, not here;
-                // the TweakLoader link in the tweaks root is one.
-                let attributes = try? fm.attributesOfItem(atPath: fileURL.path)
-                if (attributes?[.type] as? FileAttributeType) == .typeRegular {
-                    collect(fileURL)
-                }
-            }
-        }
 
-        var isFolder :ObjCBool = false
-        fm.fileExists(atPath: tweakFolderUrl.path, isDirectory: &isFolder)
-        if !isFolder.boolValue || tweakFolderUrl.lastPathComponent.hasSuffix(".framework") {
-            consider(tweakFolderUrl)
-            // A framework module can bundle dylibs of its own.
-            if isFolder.boolValue, recursive,
-               let enumerator = fm.enumerator(at: tweakFolderUrl, includingPropertiesForKeys: nil) {
-                for case let fileURL as URL in enumerator {
-                    consider(fileURL)
+        for fileURL in fileURLs {
+            var fileURL = fileURL
+            let attributes = try fm.attributesOfItem(atPath: fileURL.path)
+            let fileType = attributes[.type] as? FileAttributeType
+            if(fileType != FileAttributeType.typeDirectory && fileType != FileAttributeType.typeRegular) {
+                continue
+            }
+            let name = fileURL.lastPathComponent
+            let baseName = name.hasSuffix(".disabled") ? String(name.dropLast(".disabled".count)) : name
+            if(fileType == FileAttributeType.typeDirectory) {
+                if(!baseName.hasSuffix(".framework")) {
+                    continue
                 }
-            }
-        } else if recursive {
-            if let enumerator = fm.enumerator(at: tweakFolderUrl, includingPropertiesForKeys: nil) {
-                for case let fileURL as URL in enumerator {
-                    if fileURL.lastPathComponent.hasSuffix(".disabled") {
-                        enumerator.skipDescendants()
-                        continue
-                    }
-                    consider(fileURL)
+                guard let frameworkBundle = Bundle(url: fileURL), let executableURL = frameworkBundle.executableURL else {
+                    continue
                 }
+                fileURL = executableURL
+            } else if (fileType == FileAttributeType.typeRegular && !baseName.hasSuffix(".dylib")) {
+                continue
             }
-        } else {
-            for fileURL in try fm.contentsOfDirectory(at: tweakFolderUrl, includingPropertiesForKeys: nil) {
-                consider(fileURL)
+
+            if !force, checkCodeSignature((fileURL.path as NSString).utf8String) {
+                continue;
             }
+
+            filesToSign.append(fileURL)
         }
 
         if filesToSign.isEmpty {
@@ -135,29 +109,52 @@ extension LCUtils {
         })
     }
 
-    /// The one automatic-signing switch (Settings > Advanced,
-    /// Ncontainer's own defaults, on unless turned off). It is
-    /// answered only at an import: after add-ons or modules are
-    /// imported, the whole Tweaks tree rooted at `root` --
-    /// UIAddOns included -- is signed once, the Tweaks page
-    /// root sign button pressed by itself, except that files
-    /// whose signature already passes are left alone (the
-    /// button force-re-signs everything; the end state is the
-    /// same, without rewriting every dylib). Nothing scans in
-    /// the background and nothing runs at launch: between
-    /// imports this does no work at all. Files dropped in by
-    /// hand (Files app) are signed at the next import, or by
-    /// the sign button itself; either way an add-on takes
-    /// effect on the next container launch, as it always has.
-    /// When the switch is off this returns at once and signing
-    /// is exactly official LiveContainer's: the imported files
-    /// on import, the modules a guest loads at its launch, and
-    /// the sign button.
+    /// The one signing addition over official LiveContainer
+    /// (Settings > Advanced, on unless turned off): after
+    /// add-ons or modules are imported successfully, sign once
+    /// everything under the Tweaks tree the import landed in
+    /// that does not already pass -- UIAddOns included, which
+    /// no official signing path reaches on import. Each folder
+    /// is signed by the official top-level signTweaks above;
+    /// the walk over folders is this addition, and it runs at
+    /// an import only. Nothing scans at launch or in the
+    /// background, and with the switch off signing is exactly
+    /// official: the imported files on a module import, the
+    /// selected folder and the Tweaks root top level at a
+    /// guest's launch, and the sign button in whichever folder
+    /// it is pressed. An add-on takes effect on the next
+    /// container launch either way.
     public static func autoSignAfterImportIfEnabled(root: URL, progressHandler: ((Progress) -> Void)? = nil) async throws {
         guard (UserDefaults.standard.object(forKey: "NCAutoSignOnLaunch") as? Bool) ?? true else {
             return
         }
-        try await signTweaks(tweakFolderUrl: root, force: false, progressHandler: progressHandler)
+        let fm = FileManager.default
+        var folders: [URL] = [root]
+        if let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
+            for case let url as URL in enumerator {
+                if url.lastPathComponent.hasSuffix(".disabled") {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if values?.isDirectory == true, values?.isSymbolicLink != true {
+                    folders.append(url)
+                }
+            }
+        }
+        var firstError: Error?
+        for folder in folders {
+            do {
+                try await signTweaks(tweakFolderUrl: folder, force: false, progressHandler: progressHandler)
+            } catch {
+                if firstError == nil {
+                    firstError = error
+                }
+            }
+        }
+        if let firstError {
+            throw firstError
+        }
     }
 
     private static func authenticateUser(completion: @escaping (Bool, Error?) -> Void) {

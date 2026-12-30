@@ -89,14 +89,7 @@ final class HomeScreenModel {
     /// icon before `openFolderID` clears, and while an icon dragged out of it
     /// is still being moved, when the folder's view stays, hidden, holding
     /// the drag.
-    var isFolderShown = false {
-        didSet {
-            // The wallpaper layer stands the live desktop blur
-            // down while the folder's own blurred backdrop is up,
-            // so a zoom out of the folder blurs the desktop once.
-            HomeWallpaperLayer.shared.folderBackdropStanding = isFolderShown
-        }
-    }
+    var isFolderShown = false
     /// Whether the open folder has finished zooming out of its icon, when its
     /// panel's own icons, which can be tapped and dragged, take over from
     /// the ones that zoom.

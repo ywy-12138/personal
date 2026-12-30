@@ -69,15 +69,16 @@ struct HomeSpringboard: View {
                 }
                 .opacity(1 - model.searchPresence)
             }
-            // An open folder shows the Home Screen blurred behind it. That
-            // blurred backdrop lives under this view, in the window with the
-            // wallpaper (HomeWallpaperLayer), so it follows the wallpaper's
-            // slight zoom when a screen opens from inside the folder instead
-            // of scaling with the Home Screen. The Home Screen itself steps
-            // out of the way while the folder is open.
-            // The desktop itself stays put (no opacity animation, which
-            // flattened the whole layer and flashed); the open folder covers
-            // it with its own blurred picture, which fades in and out.
+            // An open folder shows the Home Screen blurred behind it.
+            // That blur stands in this view, over the desktop and
+            // under the folder's panel (HomeFolderBackdrop), so it
+            // shrinks with the Home Screen when a screen zooms out
+            // of an icon in the folder, overscanned past every edge
+            // so the one material still covers the whole screen.
+            // The desktop itself stays put (no opacity animation,
+            // which flattened the whole layer and flashed); the open
+            // folder covers it with that live blur, whose fraction
+            // travels in and out with the folder zoom.
             .accessibilityHidden(model.isFolderShown)
 
             HomeFolderView(metrics: metrics, zoomNamespace: zoomNamespace)

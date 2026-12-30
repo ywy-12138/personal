@@ -97,6 +97,10 @@
 }
 
 + (void)launchMultitaskGuestApp:(NSString *)displayName sourceRect:(CGRect)sourceRect completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler {
+    [self launchMultitaskGuestApp:displayName sourceRect:sourceRect spawnGate:nil completionHandler:completionHandler];
+}
+
++ (void)launchMultitaskGuestApp:(NSString *)displayName sourceRect:(CGRect)sourceRect spawnGate:(LCGuestSpawnGate *)spawnGate completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler {
     // Taken before anything can fail: left behind, Ncontainer's next start
     // would turn into the app, without asking for Face ID for a locked one.
     NSUserDefaults *lcUserDefaults = NSUserDefaults.standardUserDefaults;
@@ -115,7 +119,7 @@
     dispatch_async(dispatch_get_main_queue(), ^{
         if (@available(iOS 16.1, *)) {
             if(UIApplication.sharedApplication.supportsMultipleScenes && [NSUserDefaults.lcSharedDefaults integerForKey:@"LCMultitaskMode"] == 1) {
-                [MultitaskWindowManager openAppWindowWithDisplayName:displayName dataUUID:dataUUID bundleId:bundleId pidCallback:completionHandler];
+                [MultitaskWindowManager openAppWindowWithDisplayName:displayName dataUUID:dataUUID bundleId:bundleId spawnGate:spawnGate pidCallback:completionHandler];
                 MultitaskDockManager *dock = [MultitaskDockManager shared];
                 [dock addRunningApp:displayName appUUID:dataUUID view:nil];
                 return;
@@ -125,7 +129,7 @@
         // The Home Screen's window: on iPad another scene, such as an app's own
         // window, can be connected too.
         UIViewController *rootVC = MainWindow.window.rootViewController;
-        DecoratedAppSceneViewController *launcherView = [[DecoratedAppSceneViewController alloc] initWindowName:displayName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC];
+        DecoratedAppSceneViewController *launcherView = [[DecoratedAppSceneViewController alloc] initWindowName:displayName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC spawnGate:spawnGate];
         [launcherView.view lc_registerWindowController:launcherView];
         // Wire PID callback
         launcherView.pidAvailableHandler = completionHandler;

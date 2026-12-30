@@ -130,23 +130,6 @@ static inline bool lc_guest_background_audio_allowed(uint64_t state) {
 /// nothing.
 #define LC_GUEST_KEEP_SCREEN_AWAKE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestKeepScreenAwake."
 
-/// The Darwin notification whose *state* a LiveProcess guest keeps up to
-/// date with whether it has covered itself with a privacy mask on
-/// resigning -- a new full-screen blur or opaque cover standing over
-/// its window after the resign, against the baseline taken before
-/// it -- followed by the folder name of its container, the pattern
-/// above. State 1 while that mask stands over a background hold,
-/// state 0 otherwise (the clear, and the reset at hooks install, so
-/// a 1 a previous run left standing never blurs a fresh run). The
-/// guest only detects and says so: picturing the card is the host's
-/// alone, and on this word the host recaptures the masked scene
-/// over the clear pre-resign still it took at the edge -- or, where
-/// that recapture cannot stand, replaces its stills with a blurred
-/// one -- so no card ever shows the interface the mask was stood
-/// to cover. The post is the prompt word; the standing state is
-/// what a card raised later reads.
-#define LC_GUEST_PRIVACY_MASKED_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestPrivacyMasked."
-
 const char **_CFGetProgname(void) __attribute__((weak_import));
 const char **_CFGetProcessPath(void) __attribute__((weak_import));
 int _NSGetExecutablePath(char* buf, uint32_t* bufsize);

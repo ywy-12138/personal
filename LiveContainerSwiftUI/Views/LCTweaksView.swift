@@ -24,36 +24,6 @@ struct LCTweakItem : Hashable {
     static let disabledSuffix = ".disabled"
 }
 
-/// Leading/trailing seal for a signable Tweaks row, ported from LC #46:
-/// green when the dylib/framework executable has a usable signature, red
-/// otherwise. Folders and data files show nothing.
-struct NCTweakSignatureMark: View {
-    let fileURL: URL
-    let isFramework: Bool
-
-    private var signed: Bool {
-        let executableURL: URL
-        if isFramework, let bundle = Bundle(url: fileURL), let executable = bundle.executableURL {
-            executableURL = executable
-        } else {
-            executableURL = fileURL
-        }
-        return checkCodeSignature((executableURL.path as NSString).utf8String)
-    }
-
-    var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: signed ? "checkmark.seal.fill" : "xmark.seal.fill")
-                .font(.system(size: 15))
-            Text(signed ? "lc.tweakView.signed".loc : "lc.tweakView.unsigned".loc)
-                .font(.caption2.weight(.semibold))
-                .fixedSize()
-        }
-        .foregroundStyle(signed ? Color.green : Color.red)
-        .accessibilityLabel(signed ? "lc.tweakView.signed".loc : "lc.tweakView.unsigned".loc)
-    }
-}
-
 struct LCTweakFolderView : View {
     @State var baseUrl : URL
     @State private var tweakItems : [LCTweakItem] = []
@@ -92,10 +62,6 @@ struct LCTweakFolderView : View {
             Section {
                 ForEach(tweakItems, id:\.self) { tweakItem in
                     HStack(spacing: 8) {
-                        if tweakItem.isTweak || tweakItem.isFramework {
-                            NCTweakSignatureMark(fileURL: tweakItem.fileUrl,
-                                                 isFramework: tweakItem.isFramework)
-                        }
                         Group {
                             if tweakItem.isFolder && !tweakItem.isFramework {
                                 // hidden link so the row navigates without the toggle triggering it
@@ -463,23 +429,21 @@ struct LCTweakFolderView : View {
                 let isTweak = toPath.lastPathComponent.hasSuffix(".dylib")
                 self.tweakItems.append(LCTweakItem(fileUrl: toPath, isFolder: false, isFramework: isFramework, isTweak: isTweak, isEnabled: true))
 
-                // Sign it now, as official LiveContainer does: a tweak
-                // loaded into Ncontainer itself, or a global tweak for
-                // an app with no folder selected, is not signed again
-                // before it loads.
+                // Sign it now, force, as official LiveContainer
+                // does on a module import.
                 try await LCUtils.signTweaks(tweakFolderUrl: toPath, force: true) { p in
                     isTweakSigning = true
                 }
                 isTweakSigning = false
             }
-            // The automatic-signing switch answers here and
-            // only here (and at an add-on import): one pass
-            // over the whole Tweaks tree this import landed
-            // in, like pressing the root sign button after
-            // importing. No launch pass, no background
-            // scanning between imports.
+            // The one automatic-signing addition answers here
+            // and at an add-on import only: one pass over the
+            // Tweaks tree this import landed in, signing only
+            // what does not already pass. No launch pass, no
+            // background scanning between imports.
             let groupRoot = LCPath.lcGroupTweakPath.standardizedFileURL.path
-            let importRoot = self.baseUrl.standardizedFileURL.path.hasPrefix(groupRoot)
+            let basePath = self.baseUrl.standardizedFileURL.path
+            let importRoot = basePath == groupRoot || basePath.hasPrefix(groupRoot + "/")
                 ? LCPath.lcGroupTweakPath : LCPath.tweakPath
             try await LCUtils.autoSignAfterImportIfEnabled(root: importRoot) { p in
                 isTweakSigning = true

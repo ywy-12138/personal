@@ -557,6 +557,16 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// the cover names it so a disk still arriving late may replace
 /// the launch picture, and never a real still.
 @property(nonatomic) BOOL lc_lastCoverPictureWasLaunchScreen;
+/// An entrance is asking for its picture and a launch-picture
+/// render must not stand in front of the animation's first
+/// frame: a cache hit answers at once, a miss renders on the
+/// next runloop -- the zoom already growing on the black
+/// ground -- and `lc_launchPictureLateBlock` is handed the
+/// picture to stand where the entrance still wants it. Set
+/// by the entrance door around its capture, cleared behind
+/// it; every other door renders where it stands.
+@property(nonatomic) BOOL lc_deferLaunchPictureRender;
+@property(nonatomic, copy) void (^lc_launchPictureLateBlock)(UIView *picture);
 /// A disk still load for the cover is already on the store's
 /// queue, and which shed generation it queued under: a memory
 /// warning that sheds the pictures meanwhile retires the load's
@@ -632,36 +642,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_layoutZoomEdgeStrips;
 - (BOOL)lc_guestLeftEdgeShouldGoHome;
 - (UIView * _Nullable)lc_captureZoomSnapshot;
-/// The live scene's real-picture gate with the sampled
-/// statistics handed back for the capture log line, so a
-/// refused or stored capture can be read against the exact
-/// frame the gate judged. The plain
-/// `lc_liveSceneHasRealPicture` is the same read for the
-/// per-frame hide gate, which logs nothing.
-- (BOOL)lc_liveSceneGateHasRealPicture:(NSString * _Nullable * _Nullable)statsOut;
-/// The card's still, captured before the guest is told it is
-/// being taken away (see the implementation): the one order
-/// that pictures the app as the hand left it.
-- (void)lc_captureSwitcherStillBeforeBackgroundHold;
-/// Stores a fresh switcher clone of the scene, verified
-/// against its own bitmap before it may replace the standing
-/// clone or reach the disk. `door` names the capture point
-/// for the log line (`preHold` before the hold, `clone`
-/// beside a zoom capture); `gateStats` is the gate sample
-/// that let the capture be attempted.
-- (BOOL)lc_storeSwitcherCloneFromScene:(UIView *)scene
-                                  door:(NSString *)door
-                             gateStats:(NSString * _Nullable)gateStats;
-/// Whether the guest already stands background-held (plain
-/// held or held-inactive on its standing signal, or the
-/// scene's background hold taken), for picture capture: a
-/// frame pictured after that word may be the guest's resign
-/// mask, so it may refresh the cover picture only where it
-/// verifies real, and never the clone or the disk still the
-/// pre-hold capture already took. Maximized only, as the
-/// hold itself is; a small window's minimize capture is
-/// never held and stores its clone whole.
-- (BOOL)lc_guestIsBackgroundHeldForPictureCapture;
 /// The cover picture when no fresh capture can be taken: the
 /// last zoom still, then a copy of the switcher clone, then the
 /// disk still (loaded off the main queue and installed on
@@ -688,14 +668,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_clearSceneHoldForReopen;
 - (void)lc_pauseGuestForZoomInteraction;
 - (void)lc_resumeGuestAfterZoomInteraction;
-/// The privacy-mask listener stood before a held word goes
-/// out, and the masked flag the signal's clear takes down
-/// (see the implementation).
-- (void)lc_ensureGuestPrivacyMaskListener;
-- (void)lc_setGuestPrivacyMasked:(BOOL)masked;
-- (void)lc_guestPrivacyMaskWord:(BOOL)masked;
-- (void)lc_recaptureSwitcherStillForPrivacyMask;
-- (UIImage *)lc_blurredPrivacyImage:(UIImage *)image;
 - (uint64_t)lc_guestAudioPlayingState;
 - (void)lc_signalGuestBackgroundHeld:(BOOL)held;
 - (void)lc_parkSceneVC;

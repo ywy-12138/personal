@@ -47,13 +47,12 @@
 //  switcher clone, copied for the card
 //  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
 //  the copy is the card's own, the clone stays with the
-//  window for the next raise). The still persisted on disk
-//  (`LCSwitcherStillStore`) is asked for either way and
-//  cross-faded in where it is newer than memory's picture
-//  -- memory's can be a black decoder frame, a masked
-//  recapture on disk the frame that must stand -- or
-//  where memory has shed its clone altogether; the icon
-//  alone stands only where no still exists anywhere.
+//  window for the next raise). Where memory has no picture
+//  -- shed, or never captured -- the still persisted on disk
+//  (`LCSwitcherStillStore`) is loaded behind the plain
+//  ground and cross-faded in when it lands; a standing
+//  memory picture is never displaced by a file, and no
+//  icon stands in the card's middle where no still exists.
 //
 //  The entrance, said plainly: from inside an app the front card
 //  shrinks from the geometry the cover reported at the pause

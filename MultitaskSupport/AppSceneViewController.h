@@ -33,6 +33,29 @@ static inline CGRect LCFrameTransposedForOrientation(CGRect frame,
 }
 #endif
 
+extern NSString *const LCGuestSpawnGateErrorDomain;
+typedef NS_ENUM(NSInteger, LCGuestSpawnGateError) {
+    /// The window went away before the guest spawned: not a
+    /// failure to report to the user.
+    LCGuestSpawnGateErrorCancelled = 1,
+};
+
+/// Holds a cold guest's spawn -- and only the spawn -- until
+/// the launch layer releases it. The window and its zoom
+/// entrance stand at once on the tap; signing runs beside
+/// that animation, and the guest process starts when the
+/// gate releases, never before the files it loads are
+/// signed. Released with an error, the guest never spawns
+/// and the error is the launch's own. Cancelled (the window
+/// closed while signing), the guest never spawns and the
+/// cancelled error above says so. First answer wins; every
+/// later one is a no-op.
+API_AVAILABLE(ios(16.0))
+@interface LCGuestSpawnGate : NSObject
+- (void)releaseWithError:(NSError * _Nullable)error;
+- (void)cancel;
+@end
+
 API_AVAILABLE(ios(16.0))
 @protocol AppSceneViewControllerDelegate <NSObject>
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc;
@@ -94,6 +117,11 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) _UIScenePresenter *presenter;
 @property(nonatomic) _UISceneHostingController *hostingController API_AVAILABLE(ios(17.0));
 - (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID delegate:(id<AppSceneViewControllerDelegate>)delegate;
+/// Same, with the guest's spawn held on `spawnGate` (nil
+/// spawns at once, as above): the scene controller and its
+/// window stand immediately, `beginExtensionRequest` waits
+/// for the gate off the main thread.
+- (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID delegate:(id<AppSceneViewControllerDelegate>)delegate spawnGate:(LCGuestSpawnGate * _Nullable)spawnGate;
 - (void)setBackgroundNotificationEnabled:(bool)enabled;
 /// The guest scene told, in so many words, that it is in the
 /// foreground and deactivated for no reason. Moving a live window

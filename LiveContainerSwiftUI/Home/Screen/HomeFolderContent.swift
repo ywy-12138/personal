@@ -45,28 +45,24 @@ struct HomeFolderContent: View {
         let pageItems = Array(folder.items.dropFirst(page * HomeFolder.iconsPerPage).prefix(HomeFolder.iconsPerPage))
 
         ZStack(alignment: .topLeading) {
-            // The blurred picture of the desktop taken as the folder opened
-            // covers the desktop here, above it, so the desktop never has to
-            // fade or switch layers and nothing flashes as the folder closes.
-            // The picture is overscanned past every edge (see
-            // `HomeDesign.folderBackdropOverscan`) and stands centred on
-            // the desktop it was taken from, so when the system zoom
-            // shrinks this view as a screen opens out of an icon in the
-            // folder, the blur still covers the whole screen instead of
-            // leaving the sharp wallpaper showing at the edges.
-            if let backdrop = HomeWallpaperLayer.shared.folderBackdropImage {
-                let overscan = HomeDesign.folderBackdropOverscan
-                Image(uiImage: backdrop)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: metrics.size.width + overscan * 2,
-                           height: metrics.size.height + overscan * 2)
-                    .offset(x: -overscan, y: -overscan)
-                    .overlay(Color.black.opacity(HomeDesign.folderDim))
-                    .opacity(isShown ? 1 : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+            // The desktop blurred live, in this view, above the
+            // icons and under the panel: one material, overscanned
+            // past every edge (see `HomeDesign.folderBackdropOverscan`),
+            // so when the system zoom shrinks this view as a screen
+            // opens out of an icon in the folder, the blur shrinks
+            // with the desktop and still covers the whole screen --
+            // the shrunken desktop and the wallpaper round it under
+            // the one material, no seam, no second layer, and the
+            // wallpaper itself never scaled to fill the gap. Its
+            // fraction travels with the folder zoom, walked by
+            // HomeWallpaperLayer beside the desktop blur's.
+            let overscan = HomeDesign.folderBackdropOverscan
+            HomeFolderBackdrop(shown: isShown)
+                .frame(width: metrics.size.width + overscan * 2,
+                       height: metrics.size.height + overscan * 2)
+                .offset(x: -overscan, y: -overscan)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             // Clear area that takes a tap to close.
             Color.clear
                 .contentShape(.rect)

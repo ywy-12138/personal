@@ -60,13 +60,12 @@
 //  switcher clone, copied for the card
 //  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
 //  the copy is the card's own, the clone stays with the
-//  window for the next raise). The still persisted on disk
-//  (`LCSwitcherStillStore`) is asked for either way and
-//  cross-faded in where it is newer than memory's picture
-//  -- memory's can be a black decoder frame, a masked
-//  recapture on disk the frame that must stand -- or
-//  where memory has shed its clone altogether; the icon
-//  alone stands only where no still exists anywhere.
+//  window for the next raise). Where memory has no picture
+//  -- shed, or never captured -- the still persisted on disk
+//  (`LCSwitcherStillStore`) is loaded behind the plain
+//  ground and cross-faded in when it lands; a standing
+//  memory picture is never displaced by a file, and no
+//  icon stands in the card's middle where no still exists.
 //
 //  The entrance, said plainly: from inside an app the front card
 //  shrinks from the geometry the cover reported at the pause
@@ -118,28 +117,6 @@ import UIKit
 /// touch at all (its scene takes them in another process).
 /// Nothing resident: two fields, set for the length of one
 /// handoff and cleared as the window goes down.
-
-/// A display link that says each frame to a closure, for the
-/// one handoff gate that reads content per frame (the grown
-/// card's dissolve waiting for a guest's real picture,
-/// `handOffGrownCard`). Made for that handoff, invalidated with
-/// it; nothing resident, and no frame count or deadline in it --
-/// the closure alone decides, off the content it reads.
-private final class HomeCardFrameLink: NSObject {
-    var onFrame: (() -> Void)?
-    private var link: CADisplayLink?
-    func start() {
-        let link = CADisplayLink(target: self, selector: #selector(tick))
-        link.add(to: .main, forMode: .common)
-        self.link = link
-    }
-    func stop() {
-        link?.invalidate()
-        link = nil
-        onFrame = nil
-    }
-    @objc private func tick() { onFrame?() }
-}
 
 /// A passive touch witness on the main window for one
 /// handoff: the grown card's still, transferred into the
@@ -375,13 +352,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// transfer must not drop the first one's retain
     /// while its still stands in the main window.
     private static var handoffRetain: [ObjectIdentifier: HomeAppSwitcherViewController] = [:]
-    /// The handoff's own views and gate, named here so
+    /// The handoff's own views, named here so
     /// every terminal path -- dissolve, failure, and
     /// `tearDown` alike -- can take them down whole
     /// instead of only the path that made them.
     var handoffOverlay: UIView?
     var handoffGrowthShadow: UIView?
-    fileprivate var handoffContentGate: HomeCardFrameLink?
     var handoffDissolveStarted = false
     /// The dismiss that takes this switcher down at the
     /// transfer itself: its `tearDown` is mid-handoff,
@@ -2319,13 +2295,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     }
 
     /// The handoff's own remains, taken down whole:
-    /// content gate stopped, touch observer off its
-    /// window, overlay and growth shadow out of
-    /// whichever hierarchy they stand in, retain let
-    /// go. Idempotent; every terminal path runs it.
+    /// touch observer off its window, overlay and
+    /// growth shadow out of whichever hierarchy they
+    /// stand in, retain let go. Idempotent; every
+    /// terminal path runs it.
     func cleanupHandoff() {
-        handoffContentGate?.stop()
-        handoffContentGate = nil
         if let observer = handoffTouchObserver {
             observer.view?.removeGestureRecognizer(observer)
             observer.onTouch = nil
@@ -2817,7 +2791,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         openingGrowthDoneWork = nil
         handoffOverlay = nil
         handoffGrowthShadow = nil
-        handoffContentGate = nil
         handoffDissolveStarted = false
         handoffTransferredToMainWindow = false
         let tappedAt = Date()
@@ -3056,12 +3029,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         handoffGrowthShadow = growthShadow
         handoffDissolveStarted = false
         var dissolveStarted = false
-        // The content gate's link, where the untouched dissolve
-        // is held on the guest's picture itself (below); nil
-        // wherever no gate stood. Stopped by the dissolve, by a
-        // first touch, and by a failure -- the three endings.
-        var contentGate: HomeCardFrameLink?
-        var contentGateFrames = 0
         // The settled signal, once: registered before
         // `openReal` below (a report can land inside it),
         // cancelled when it fires, so no stale waiter
@@ -3107,35 +3074,18 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // app under the still, and a frozen ghost cross-faded
         // over scrolling content for the whole 0.22 reads as
         // the app lagging the finger it is in fact following.
-        // The ceiling, said plainly: no host signal reports a
-        // remote video layer's first real frame. The guest is a
-        // remote scene (presenter/hosting presentation view);
-        // the private headers expose activation and that view,
-        // no delegate and no contents-ready callback, and the
-        // decoder's layer is in the guest process. A settings
-        // diff's completion says the guest applied foreground,
-        // not that its decoder has presented. So the untouched
-        // dissolve waits on the one content read the host has --
-        // the render server's snapshot of the live scene, read
-        // in three states -- and only where that read proves a
-        // blank frame: transparent, uniform black or empty
-        // uniform white under a still that had a picture. No
-        // contents at all is unsampled, proves nothing, and
-        // dissolves directly. Sampled-blank, the still stands,
-        // sampled frame by frame, until the snapshot has a
-        // picture in it again or the mount deadline lands;
-        // that change is the first-frame signal, read off the
-        // content, with no fixed grace.
-        // A hand that touches first dissolves at once as
-        // before and can be shown the empty frame -- its own
-        // ask for the live app now. The residual, honestly: a
-        // guest whose content legitimately went flat black or
-        // white while away is indistinguishable from one
-        // still coming, so its still stands until the picture
-        // changes, the hand touches, or the mount deadline
-        // dissolves it over the live app as it stands.
-        // Weak self whole: the observer, the gate and
-        // the growth work all hold this closure, and a
+        // No content check stands between the landing and
+        // this dissolve: official LiveContainer and
+        // ZContainer hand straight to the guest's own frame,
+        // and sampling the scene here held the still for up
+        // to the old gate's ceiling whenever the guest's
+        // first screen stood plain or could not be sampled.
+        // The still covers the mount and the growth; once
+        // both have landed the guest, blank stretch and
+        // all, is the honest screen, exactly as a first
+        // touch always found it.
+        // Weak self whole: the observer and the growth
+        // work hold this closure, and a
         // strong capture made each of them a retain
         // cycle standing until the dissolve happened.
         var dissolveStill: (String, TimeInterval) -> Void = { _, _ in }
@@ -3145,9 +3095,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             guard !dissolveStarted, self.isOpeningCard else { return }
             dissolveStarted = true
             self.handoffDissolveStarted = true
-            contentGate?.stop()
-            contentGate = nil
-            self.handoffContentGate = nil
             self.openingGrowthDoneWork = nil
             if let observer = self.handoffTouchObserver {
                 observer.view?.removeGestureRecognizer(observer)
@@ -3198,110 +3145,16 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 self?.isOpeningCard = false
             }
         }
-        // The untouched dissolve, gated on content only
-        // where a blank frame is proven, and on nothing
-        // else. The live scene reads in three states, off
-        // one sampled snapshot (the window's
-        // `lc_liveSceneContentState`): sampled-real, a
-        // picture with variation in it, dissolves in this
-        // breath; sampled-blank, a frame pictured and
-        // uniform black, empty white or transparent -- the
-        // decoder's stretch, proven -- stands the gate,
-        // re-read sampled until the guest's picture is
-        // back; unsampled, no usable picture could be taken
-        // at all (contents that are no plain CGImage, a
-        // scene the server will not picture), proves
-        // nothing about the frame on the glass and dissolves
-        // directly, settled and growth having landed. The
-        // old boolean folded unsampled into blank, so a
-        // guest the host simply cannot sample held its
-        // still -- blurred ground and all -- to the gate's
-        // ceiling on every open, the blurred second
-        // entering from a card. Built-ins render in this
-        // process; their appearance is a real first frame
-        // and no read is asked. Each read is a server
-        // snapshot, so the gate's frames are logged: if
-        // this ever runs long on device, the log says how
-        // long the guest actually took, in frames.
-        //
-        // The ceiling is an absolute deadline from the
-        // mount (`began`, where the live app was asked
-        // for), not a span from whenever the gate happened
-        // to start: the decoder's black stretch runs from
-        // the window showing, and a gate re-arming its own
-        // 0.9s at the landing held the still that much
-        // past a stretch already over. Past the deadline
-        // the still has done all it can and the live app,
-        // blank or not, is the honest screen -- asked at
-        // the gate's start too, so a slow mount that lands
-        // past it dissolves rather than gating afresh.
-        let contentGateDeadline = began.addingTimeInterval(0.9)
-        func liveSceneContentState(_ decorated: DecoratedAppSceneViewController) -> Int {
-            // 0 unsampled, 1 sampled-blank, 2 sampled-real.
-            decorated.lc_liveSceneContentState().intValue
-        }
+        // The untouched dissolve: settled and landed is
+        // the whole condition. No sampling of the guest's
+        // picture, no deadline -- the still did its work
+        // covering the mount and the growth, and the live
+        // app under it is the screen now.
         var requestDissolve: (String, TimeInterval) -> Void = { _, _ in }
         requestDissolve = { [weak self] reason, duration in
             guard let self else { return }
-            guard !dissolveStarted, self.isOpeningCard, contentGate == nil else { return }
-            guard card.builtInID == nil, let decorated = card.decorated else {
-                dissolveStill(reason, duration)
-                return
-            }
-            let state = liveSceneContentState(decorated)
-            guard state == 1 else {
-                LCNavLog("[LCNav] card-handoff: live scene %@ under the still %.2fs after tap; dissolving without the gate",
-                         state == 2 ? "sampled-real" : "unsampled",
-                         Date().timeIntervalSince(tappedAt))
-                dissolveStill(reason, duration)
-                return
-            }
-            guard Date() < contentGateDeadline else {
-                LCNavLog("[LCNav] card-handoff: sampled-blank past the mount deadline %.2fs after tap; dissolving over the live app as it stands",
-                         Date().timeIntervalSince(tappedAt))
-                dissolveStill(reason + ", gate deadline", duration)
-                return
-            }
-            LCNavLog("[LCNav] card-handoff: live scene sampled-blank under the still %.2fs after tap; still stands on content, bounded by the mount deadline",
-                     Date().timeIntervalSince(tappedAt))
-            let gate = HomeCardFrameLink()
-            contentGate = gate
-            self.handoffContentGate = gate
-            gate.onFrame = { [weak self] in
-                guard let self, self.isOpeningCard, !dissolveStarted else {
-                    gate.stop()
-                    if contentGate === gate { contentGate = nil }
-                    if self?.handoffContentGate === gate {
-                        self?.handoffContentGate = nil
-                    }
-                    return
-                }
-                contentGateFrames += 1
-                // The absolute deadline, and a sampled read:
-                // a gate standing for ever over a guest whose
-                // picture legitimately stayed black (or whose
-                // resume never landed) was a frozen card over
-                // a live app, and it paid a full server
-                // snapshot every display frame for the wait,
-                // slowing the very presentation it watched.
-                // Between, one read in four frames is the
-                // same signal at a quarter of the cost. Only
-                // sampled-real ends the gate early: a frame
-                // gone unsampled mid-gate, after blank was
-                // proven, is a snapshot that failed, not a
-                // picture that came back.
-                if Date() >= contentGateDeadline {
-                    LCNavLog("[LCNav] card-handoff: content gate deadline after %d frames; dissolving over the live app as it stands",
-                             contentGateFrames)
-                    dissolveStill(reason + ", gate deadline", duration)
-                } else if contentGateFrames % 4 == 0,
-                          liveSceneContentState(decorated) == 2 {
-                    LCNavLog("[LCNav] card-handoff: guest picture back after %d gated frames, dissolving",
-                             contentGateFrames)
-                    dissolveStill(reason + ", picture back", duration)
-                }
-            }
-            gate.start()
+            guard !dissolveStarted, self.isOpeningCard else { return }
+            dissolveStill(reason, duration)
         }
         // The real app proven up, said by its own settled
         // signal (`registerSettled`, standing YES with the
@@ -3314,30 +3167,13 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             LCNavLog("[LCNav] card-handoff: settled standing %.2fs after tap, reason=%@",
                      Date().timeIntervalSince(tappedAt), reason)
             let elapsed = Date().timeIntervalSince(began)
-            // In a window is NOT rendered. Frame-proven
-            // 2026-12-20 (the recording abe78f2 was
-            // built from, re-read): the handoff frame
-            // itself cut to a guest whose UI stood but
-            // whose video layer was BLACK, for three
-            // recorded frames, then the picture came
-            // back -- the decoder re-presenting after
-            // the foreground diff, the black stretch
-            // measured ~0.25s from the window showing.
-            // No host callback reports that first real
-            // frame, and the fixed grace that used to
-            // cover it (0.38s guest, 0.12s built-in past
-            // the landing) is gone with the deadlines.
-            // What covers the stretch now is the content
-            // itself: the still stands until BOTH signals
-            // have landed (this settled report and the
-            // growth's own 0.46 landing, the mount having
-            // started at the tap), and the untouched
-            // dissolve then reads the live scene's server
-            // snapshot -- a proven blank frame under a pictured
-            // still holds the still frame by frame until the
-            // guest's picture is back in the snapshot
-            // (`requestDissolve`), bounded by the mount
-            // deadline; an unsampled scene dissolves at once.
+            // The still stands until BOTH signals have
+            // landed (this settled report and the growth's
+            // own 0.46 landing, the mount having started at
+            // the tap), and then dissolves over the live app
+            // as it stands -- no sampling of its picture
+            // and no grace clock, as official LiveContainer
+            // and ZContainer hand straight to the guest.
             //
             // Touches from this frame, growth running or
             // not: the live app proven standing under
@@ -3513,10 +3349,8 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             outcomeHandled = true
             cancelSettled?()
             cancelSettled = nil
-            contentGate?.stop()
-            contentGate = nil
             (self.view.window as? HomeAppSwitcherWindow)?.onLiveAppTouch = nil
-            // Gate, observer, overlay, shadow and retain
+            // Observer, overlay, shadow and retain
             // whole, as every terminal path owes them.
             self.cleanupHandoff()
             LCNavLog("[LCNav] switcher card growth: open failed %.2fs after tap, reason=%@, cards restored",

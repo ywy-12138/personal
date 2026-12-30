@@ -5,7 +5,6 @@
 
 import SwiftUI
 import UIKit
-import CoreImage
 
 /// The Home Screen's wallpaper and its backdrop effects, in a view of their
 /// own at the bottom of the window, under everything the app draws.
@@ -15,8 +14,11 @@ import CoreImage
 /// the wallpaper and its Dark Mode dimming here means neither is scaled by
 /// the icon zoom: they get their own slight zoom with the transition
 /// instead, all together, as the wallpaper does on iOS. An open folder's
-/// blurred backdrop is only prepared here; the folder draws it in the
-/// Home Screen's view, over the desktop icons it blurs.
+/// blurred backdrop is coordinated here too, but drawn by the folder in
+/// the Home Screen's view, between the desktop icons and the folder's
+/// panel: that is the one place a single live material can blur the
+/// desktop and still shrink with the root when a screen zooms out of an
+/// icon inside the folder.
 @MainActor
 final class HomeWallpaperLayer {
     static let shared = HomeWallpaperLayer()
@@ -26,28 +28,56 @@ final class HomeWallpaperLayer {
     private let flipHost = UIView()
     private let imageView = UIImageView()
     private let dimmingView = UIView()
-    /// The blurred desktop picture an open folder draws over the icons,
-    /// prepared by `prepareFolderBackdrop`. Held as a picture, not a
-    /// view: nothing in this layer stands it on screen.
-    private(set) var folderBackdropImage: UIImage?
-    /// Whether an open folder's blurred backdrop picture stands
-    /// over the desktop now, as the model reports it. While it
-    /// stands, the desktop behind a zoom is already blurred --
-    /// by that picture, inside the root the zoom shrinks -- and
-    /// raising the live layer over it blurs the shrunken root a
-    /// second time, leaving a plainly blurrier block inside the
-    /// singly blurred edges the overscan band covers. The zoom
-    /// doors therefore ask and get nothing while a folder
-    /// stands; the cards' pinned ground still raises, as their
-    /// window stands over the folder whole.
-    var folderBackdropStanding = false
+    /// The open folder's own live blur, standing inside the root
+    /// between the desktop and the folder's panel (see
+    /// `HomeFolderBackdrop`). It is the same material at the same
+    /// held fraction as the desktop blur below, overscanned past
+    /// every edge of the root, so when the system's zoom shrinks
+    /// the root as a screen opens out of an icon in the folder,
+    /// this one layer shrinks with the desktop it blurs and its
+    /// overscan still covers the whole screen: the shrunken
+    /// desktop and the wallpaper showing round it are blurred by
+    /// the one material, at the one radius, with no rectangle
+    /// where a second blur or a picture's edge begins. The
+    /// wallpaper itself is never scaled to fill that gap; the
+    /// material simply stands over it too. Weak: the folder's
+    /// view owns it, this layer only walks its fraction.
+    private weak var folderBlurView: UIVisualEffectView?
+    /// The folder's dimming share, inside the folder blur's
+    /// content view so it travels with that blur's fraction and
+    /// leaves with it when the cards' ground takes over.
+    private weak var folderBlurDimView: UIView?
+    /// Whether the folder stands open over the desktop, as its
+    /// backdrop view reports it. While it stands, the desktop
+    /// behind a zoom is already blurred -- by the folder's layer,
+    /// inside the root the zoom shrinks -- so a zoom door asking
+    /// for the desktop blur is already answered and the layer
+    /// over the root stays down: raising it would blur the
+    /// shrunken desktop a second time while the wallpaper round
+    /// it, outside the root, was blurred only once. The cards'
+    /// pinned ground is the one surface that stands over the
+    /// folder whole, panel included, so pinning (and the peek
+    /// scrub on its way there) raises the over-root layer and
+    /// walks the folder's fraction down by exactly the share
+    /// the over-root layer gains: over the desktop the two
+    /// fractions always sum to the held share, so its blur
+    /// never deepens or lightens, and only the panel -- sharp
+    /// until then -- takes the blur on. Coming back, the same
+    /// sum walks the folder's share back up as the over-root
+    /// layer leaves. One blur over the desktop at every
+    /// instant, in whichever of the two places the surface
+    /// above it needs it to stand.
+    private var folderBlurShown = false
+    private var folderBlurFraction: CGFloat = 0
+    private var folderBlurAnimator: UIViewPropertyAnimator?
+    private var folderBlurTravel: (from: CGFloat, to: CGFloat,
+                                   began: CFTimeInterval, duration: TimeInterval)?
     private weak var window: UIWindow?
     private var image: UIImage?
     private var isDimmed = false
     /// 0 is at rest, 1 is the slight enlargement while a screen is open over
     /// the Home Screen.
     private var screenZoom: CGFloat = 0
-    private let blurContext = CIContext()
     /// The one live blur over the desktop, shared by every
     /// surface that stands over it: a zoom cover opening or going
     /// home (where the setting allows), an edge pause the instant
@@ -137,8 +167,8 @@ final class HomeWallpaperLayer {
     private static let desktopBlurHeldFraction: CGFloat = 0.78
     private var desktopBlurFraction: CGFloat = 0
     private var desktopBlurAnimator: UIViewPropertyAnimator?
-    private var desktopBlurLink: CADisplayLink?
-    private var desktopBlurLinkTarget: DesktopBlurLinkTarget?
+    private var blurLink: CADisplayLink?
+    private var blurLinkTarget: DesktopBlurLinkTarget?
     /// A travel in flight, walked by the bounded link
     /// below; nil standing still. The fraction variable is
     /// the truth the whole way, so a reparent rebuild, a
@@ -146,7 +176,7 @@ final class HomeWallpaperLayer {
     /// has to be read back off a running animator.
     private var desktopBlurTravel: (from: CGFloat, to: CGFloat,
                                     began: CFTimeInterval, duration: TimeInterval)?
-    private var desktopBlurLastTick: CFTimeInterval?
+    private var blurLastTick: CFTimeInterval?
     var desktopBlurIsShown: Bool { desktopBlurWanted }
 
     /// Settings > Appearance: the desktop blurred while a screen
@@ -287,143 +317,6 @@ final class HomeWallpaperLayer {
         UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.dimmingView.alpha = alpha
         }
-    }
-
-    /// Takes a picture of the Home Screen as the folder opens, blurs it for
-    /// the folder's backdrop, which the folder draws over the desktop icons
-    /// while it is open. The picture is overscanned by
-    /// `HomeDesign.folderBackdropOverscan` on every side: it stands in the
-    /// Home Screen's own view, and the system zoom shrinks that view a
-    /// little as a screen opens out of an icon inside the folder, so a
-    /// picture exactly one screen big would leave the sharp wallpaper
-    /// showing at all four edges.
-    ///
-    /// The overscan band is the desktop itself mirrored across each
-    /// screen edge, not wallpaper carried outward. The band the
-    /// wallpaper alone filled seamed twice over once the shrink
-    /// brought it onto the glass: its wallpaper was aspect-filled
-    /// over the whole canvas, a different scale and centre from
-    /// the wallpaper inside the desktop snapshot, so the two
-    /// mappings stepped at the screen's rectangle; and the icons
-    /// -- dock, labels, status bar -- simply ended at that
-    /// rectangle, a content boundary drawn round the shrunken
-    /// block however soft the blur. Mirrored, the desktop's own
-    /// pixels continue across every edge (value-continuous there,
-    /// which is all a blurred backdrop asks), and the one
-    /// gaussian over the whole canvas blurs centre and band at
-    /// the same radius in the same pass, so no rectangle stands
-    /// anywhere. The backdrop stays in the Home Screen's view:
-    /// moving it out of the root the zoom scales would put it
-    /// over the folder panel that lives in that root, or split
-    /// the folder's own UI across the zoom boundary, for a band
-    /// the mirror already covers. The wallpaper itself never
-    /// scales; this is a picture of the desktop, extended.
-    /// The blur is lighter than the old double material + blur,
-    /// like iOS 27's open folder.
-    func prepareFolderBackdrop(excluding excluded: CGRect? = nil) {
-        guard let window, window.bounds.width > 0, window.bounds.height > 0 else { return }
-        let bounds = window.bounds
-        let overscan = HomeDesign.folderBackdropOverscan
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        format.opaque = true
-        let wallpaper = imageView.image
-        // The desktop alone first, exactly one screen, aligned
-        // 1:1 with the icons it will cover. Everything past its
-        // edges is this picture mirrored, below.
-        let desktop = UIGraphicsImageRenderer(bounds: bounds, format: format)
-            .image { _ in
-                window.drawHierarchy(in: bounds, afterScreenUpdates: false)
-                // 打开文件夹时桌面上的那个文件夹图标/名字不应该出现在模糊背景里，
-                // 否则大文件夹、2x1、1x2 的模糊快照里还会看到一个桌面文件夹。
-                if let excluded, let wallpaper,
-                   let cg = UIGraphicsGetCurrentContext() {
-                    let clipped = excluded.intersection(bounds)
-                    if !clipped.isNull, !clipped.isEmpty,
-                       wallpaper.size.width > 0, wallpaper.size.height > 0 {
-                        cg.saveGState()
-                        cg.clip(to: clipped)
-                        // The wallpaper as the layer itself stands
-                        // it -- aspect-filled over the screen, not
-                        // over any larger canvas -- so the patch
-                        // meets the snapshot's own wallpaper with
-                        // no step at its edges.
-                        let scale = max(bounds.width / wallpaper.size.width,
-                                        bounds.height / wallpaper.size.height)
-                        let drawSize = CGSize(width: wallpaper.size.width * scale,
-                                              height: wallpaper.size.height * scale)
-                        let origin = CGPoint(x: (bounds.width - drawSize.width) / 2,
-                                             y: (bounds.height - drawSize.height) / 2)
-                        wallpaper.draw(in: CGRect(origin: origin, size: drawSize))
-                        if isDimmed {
-                            UIColor.black.withAlphaComponent(HomeDesign.wallpaperDimming).setFill()
-                            cg.fill(clipped)
-                        }
-                        cg.restoreGState()
-                    }
-                }
-            }
-        guard let picture = desktop.cgImage else { return }
-        // Mirror-extend in Core Image, where the desktop's extent
-        // is (0, 0, W, H) with y up from the screen's bottom edge:
-        // each band is the desktop reflected across that edge,
-        // cropped to the band, the corners reflected across both.
-        // Composited, they cover the overscanned canvas exactly,
-        // centre unmoved; the blur then runs over the whole
-        // canvas at once, across the seams the mirror made
-        // continuous, at one radius everywhere.
-        let width = bounds.width
-        let height = bounds.height
-        let canvas = CGRect(x: -overscan, y: -overscan,
-                            width: width + overscan * 2,
-                            height: height + overscan * 2)
-        let input = CIImage(cgImage: picture)
-        func mirrored(reflectX: Bool, reflectY: Bool,
-                      into band: CGRect) -> CIImage {
-            // Reflection across x = 0 / x = W (and y likewise):
-            // x' = -x at the near edge, x' = 2W - x at the far.
-            let transform = CGAffineTransform(
-                a: reflectX ? -1 : 1, b: 0,
-                c: 0, d: reflectY ? -1 : 1,
-                tx: reflectX && band.minX >= width ? 2 * width : 0,
-                ty: reflectY && band.minY >= height ? 2 * height : 0)
-            return input.transformed(by: transform).cropped(to: band)
-        }
-        let bands: [(reflectX: Bool, reflectY: Bool, band: CGRect)] = [
-            (true, false, CGRect(x: -overscan, y: 0,
-                                 width: overscan, height: height)),
-            (true, false, CGRect(x: width, y: 0,
-                                 width: overscan, height: height)),
-            (false, true, CGRect(x: 0, y: -overscan,
-                                 width: width, height: overscan)),
-            (false, true, CGRect(x: 0, y: height,
-                                 width: width, height: overscan)),
-            (true, true, CGRect(x: -overscan, y: -overscan,
-                                width: overscan, height: overscan)),
-            (true, true, CGRect(x: width, y: -overscan,
-                                width: overscan, height: overscan)),
-            (true, true, CGRect(x: -overscan, y: height,
-                                width: overscan, height: overscan)),
-            (true, true, CGRect(x: width, y: height,
-                                width: overscan, height: overscan)),
-        ]
-        var composed = input
-        for (reflectX, reflectY, band) in bands {
-            composed = mirrored(reflectX: reflectX, reflectY: reflectY,
-                                into: band)
-                .composited(over: composed)
-        }
-        // Shifted to a zero origin for the render: the picture
-        // the folder draws is the canvas whole, centre offset
-        // by the overscan on every side, as its frame expects.
-        let shifted = composed.transformed(
-            by: CGAffineTransform(translationX: overscan, y: overscan))
-        let renderRect = CGRect(origin: .zero, size: canvas.size)
-        let blurred = shifted.clampedToExtent()
-            .applyingGaussianBlur(sigma: HomeDesign.folderBackdropBlurRadius)
-            .cropped(to: renderRect)
-        guard let output = blurContext.createCGImage(blurred, from: renderRect) else { return }
-        folderBackdropImage = UIImage(cgImage: output)
     }
 
     // MARK: The blurred desktop, one live layer for zoom, pause and cards
@@ -739,6 +632,120 @@ final class HomeWallpaperLayer {
         return (still, wrapper, wallpaperStill)
     }
 
+    // MARK: The open folder's blur, inside the root
+
+    /// The folder's backdrop view standing in the root, handed
+    /// over as it is made so this layer can walk its fraction
+    /// beside the desktop blur's. A view replacing another (the
+    /// folder's content rebuilt under it) takes the standing
+    /// fraction over whole, so the swap changes no pixel.
+    func registerFolderBlur(_ view: UIVisualEffectView, dim: UIView) {
+        if folderBlurView !== view {
+            folderBlurAnimator?.stopAnimation(true)
+            folderBlurAnimator = nil
+        }
+        folderBlurView = view
+        folderBlurDimView = dim
+        applyFolderBlurFraction()
+    }
+
+    /// The folder's view gone: its blur and any travel of its
+    /// own go with it, and nothing here remembers a folder
+    /// standing that no longer does.
+    func unregisterFolderBlur(_ view: UIVisualEffectView) {
+        guard folderBlurView === view else { return }
+        folderBlurAnimator?.stopAnimation(true)
+        folderBlurAnimator = nil
+        folderBlurView = nil
+        folderBlurDimView = nil
+        folderBlurShown = false
+        folderBlurTravel = nil
+        folderBlurFraction = 0
+        stopBlurLinkIfIdle()
+    }
+
+    /// The folder opening or closing, as its backdrop reports
+    /// it: the blur travels in or out on the folder zoom's own
+    /// clock (0.42s, `HomeDesign.folderZoom`), from whatever
+    /// share stands -- a folder reopened mid-close takes its
+    /// blur back up from there, never from nothing. Where the
+    /// over-root layer already stands (the cards over a folder
+    /// that opens behind them), the folder's share is whatever
+    /// that layer has not taken, by the sum at `folderBlurShown`.
+    func setFolderBlur(shown: Bool) {
+        guard shown != folderBlurShown else { return }
+        folderBlurShown = shown
+        if shown, desktopBlurFraction > 0 || desktopBlurPinned {
+            syncFolderBlurWithDesktopBlur()
+        } else {
+            travelFolderBlur(to: shown ? Self.desktopBlurHeldFraction : 0,
+                             duration: 0.42)
+        }
+    }
+
+    /// The folder's share walked to `target`, the same way the
+    /// desktop blur's is: the fraction is the truth, a paused
+    /// animator only shows it, the shared bounded link walks
+    /// it, and an interrupted travel is taken over where it
+    /// stands.
+    private func travelFolderBlur(to target: CGFloat, duration: TimeInterval) {
+        let distance = abs(target - folderBlurFraction)
+        guard distance > 0.001 else {
+            folderBlurTravel = nil
+            folderBlurFraction = target
+            applyFolderBlurFraction()
+            stopBlurLinkIfIdle()
+            return
+        }
+        let scaled = max(duration * Double(distance / Self.desktopBlurHeldFraction), 0.08)
+        folderBlurTravel = (folderBlurFraction, target, CACurrentMediaTime(), scaled)
+        blurLastTick = nil
+        applyFolderBlurFraction()
+        ensureBlurLink()
+    }
+
+    /// The folder's share set to whatever the over-root layer
+    /// has not taken, so the two always sum to the held share
+    /// over the desktop (see `folderBlurShown`). Called on
+    /// every change of the over-root fraction while a folder
+    /// stands: its travel's ticks, the peek scrub, the cards'
+    /// exit and its clearing. No travel of the folder's own
+    /// runs beside it.
+    private func syncFolderBlurWithDesktopBlur() {
+        guard folderBlurShown else { return }
+        folderBlurTravel = nil
+        folderBlurFraction = min(max(Self.desktopBlurHeldFraction - desktopBlurFraction, 0),
+                                 Self.desktopBlurHeldFraction)
+        applyFolderBlurFraction()
+    }
+
+    /// `folderBlurFraction` shown on the folder's view: the
+    /// same paused-animator material as the desktop blur's, at
+    /// the folder's share, and the dimming share in step with
+    /// it. Nothing at a fraction of nothing -- effect nil, dim
+    /// clear, no backdrop pass standing over the desktop.
+    private func applyFolderBlurFraction() {
+        guard let view = folderBlurView else { return }
+        folderBlurDimView?.alpha = HomeDesign.folderDim
+            * min(folderBlurFraction / Self.desktopBlurHeldFraction, 1)
+        guard folderBlurFraction > 0 else {
+            folderBlurAnimator?.stopAnimation(true)
+            folderBlurAnimator = nil
+            view.effect = nil
+            return
+        }
+        if folderBlurAnimator == nil {
+            view.effect = nil
+            let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [weak view] in
+                view?.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+            }
+            animator.pausesOnCompletion = true
+            animator.pauseAnimation()
+            folderBlurAnimator = animator
+        }
+        folderBlurAnimator?.fractionComplete = folderBlurFraction
+    }
+
     /// The paused animator that shows `desktopBlurFraction`,
     /// built fresh from a clear effect every time: the one
     /// public way to hold a material short of whole, and to
@@ -788,95 +795,143 @@ final class HomeWallpaperLayer {
         let distance = abs(target - desktopBlurFraction)
         guard distance > 0.001 else {
             desktopBlurTravel = nil
-            stopDesktopBlurLink()
             if target == 0 {
                 clearDesktopBlur()
             } else {
                 desktopBlurFraction = target
                 if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
                 desktopBlurAnimator?.fractionComplete = target
+                syncFolderBlurWithDesktopBlur()
             }
+            stopBlurLinkIfIdle()
             return
         }
         let scaled = max(duration * Double(distance / Self.desktopBlurHeldFraction), 0.08)
         desktopBlurTravel = (desktopBlurFraction, target, CACurrentMediaTime(), scaled)
-        desktopBlurLastTick = nil
+        blurLastTick = nil
         if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
         LCNavLog("[LCNav] blur-travel: %.3f to %.3f over %.2fs",
                  desktopBlurFraction, target, scaled)
-        guard desktopBlurLink == nil else { return }
+        ensureBlurLink()
+    }
+
+    /// The one bounded link both blur travels walk on -- the
+    /// desktop blur's and the folder's, which never need two
+    /// clocks: where they move together the folder's share is
+    /// set from the desktop's on the same tick, and where only
+    /// one moves the other simply has no travel standing.
+    private func ensureBlurLink() {
+        guard blurLink == nil else { return }
         let linkTarget = DesktopBlurLinkTarget()
-        linkTarget.tick = { [weak self] in MainActor.assumeIsolated { self?.desktopBlurTick() } }
+        linkTarget.tick = { [weak self] in MainActor.assumeIsolated { self?.blurTick() } }
         let link = CADisplayLink(target: linkTarget, selector: #selector(DesktopBlurLinkTarget.fire))
         link.add(to: .main, forMode: .common)
-        desktopBlurLinkTarget = linkTarget
-        desktopBlurLink = link
+        blurLinkTarget = linkTarget
+        blurLink = link
     }
 
-    private func stopDesktopBlurLink() {
-        desktopBlurLink?.invalidate()
-        desktopBlurLink = nil
-        desktopBlurLinkTarget = nil
+    /// The link dies the frame no travel stands on it, and
+    /// only then: clearing the desktop blur must not strand a
+    /// folder blur still travelling out under it.
+    private func stopBlurLinkIfIdle() {
+        guard desktopBlurTravel == nil, folderBlurTravel == nil else { return }
+        blurLink?.invalidate()
+        blurLink = nil
+        blurLinkTarget = nil
     }
 
-    /// One frame of the travel. At the end the link dies; a
-    /// blur travelled to nothing leaves the hierarchy whole
-    /// (animator stopped, effect nil), and one travelled to
-    /// the held share stands paused there until it is asked
-    /// down -- no resident link, no timer, no polling.
-    private func desktopBlurTick() {
-        guard var travel = desktopBlurTravel else { stopDesktopBlurLink(); return }
+    /// One frame of either travel. At the end of both the
+    /// link dies; a desktop blur travelled to nothing leaves
+    /// the hierarchy whole (animator stopped, effect nil), and
+    /// one travelled to the held share stands paused there
+    /// until it is asked down -- no resident link, no timer,
+    /// no polling.
+    private func blurTick() {
         // A main-thread stall is never repaid in one frame:
         // the release captures the screen and builds the
         // cards on this thread while the clock runs (#68
         // frames: one recorded frame repeated whole, then
         // the dock's gradient halved at once, 2.02 to 1.04
         // -- the blur snapping soft on the release). Any
-        // gap past 25ms moves the travel's start forward by
-        // the excess, so the ramp resumes from the fraction
-        // last shown and ends that much later. The fraction
+        // gap past 25ms moves each travel's start forward by
+        // the excess, so the ramps resume from the fractions
+        // last shown and end that much later. The fractions
         // alone; no geometry, no card, no new link.
         let now = CACurrentMediaTime()
-        if let last = desktopBlurLastTick, now - last > 0.025 {
-            travel.began += (now - last) - 0.025
-            desktopBlurTravel = travel
+        if let last = blurLastTick, now - last > 0.025 {
+            let excess = (now - last) - 0.025
+            if var travel = desktopBlurTravel {
+                travel.began += excess
+                desktopBlurTravel = travel
+            }
+            if var travel = folderBlurTravel {
+                travel.began += excess
+                folderBlurTravel = travel
+            }
         }
-        desktopBlurLastTick = now
-        let raw = min(max((now - travel.began) / travel.duration, 0), 1)
+        blurLastTick = now
         // Ease in and out, the search pull's own feel: slow
         // off the sharp desktop, slow onto the ground, so
         // neither end has an edge to catch the eye.
-        let eased = raw < 0.5 ? 2 * raw * raw : 1 - pow(-2 * raw + 2, 2) / 2
-        desktopBlurFraction = travel.from + (travel.to - travel.from) * CGFloat(eased)
-        desktopBlurAnimator?.fractionComplete = desktopBlurFraction
-        guard raw >= 1 else { return }
-        desktopBlurTravel = nil
-        stopDesktopBlurLink()
-        desktopBlurFraction = travel.to
-        if travel.to == 0 {
-            clearDesktopBlur()
-        } else {
-            desktopBlurAnimator?.fractionComplete = travel.to
+        func easedFraction(from: CGFloat, to: CGFloat,
+                           began: CFTimeInterval, duration: TimeInterval)
+            -> (fraction: CGFloat, done: Bool) {
+            let raw = min(max((now - began) / duration, 0), 1)
+            let eased = raw < 0.5 ? 2 * raw * raw : 1 - pow(-2 * raw + 2, 2) / 2
+            return (from + (to - from) * CGFloat(eased), raw >= 1)
         }
-        LCNavLog("[LCNav] blur-travel done: fraction=%.3f wanted=%@",
-                 desktopBlurFraction, desktopBlurWanted ? "yes" : "no")
+        if let travel = desktopBlurTravel {
+            let step = easedFraction(from: travel.from, to: travel.to,
+                                     began: travel.began, duration: travel.duration)
+            desktopBlurFraction = step.fraction
+            desktopBlurAnimator?.fractionComplete = desktopBlurFraction
+            // The folder's share follows on this same tick, so
+            // the desktop under both places never carries more
+            // or less than the held share between frames.
+            syncFolderBlurWithDesktopBlur()
+            if step.done {
+                desktopBlurTravel = nil
+                desktopBlurFraction = travel.to
+                if travel.to == 0 {
+                    clearDesktopBlur()
+                } else {
+                    desktopBlurAnimator?.fractionComplete = travel.to
+                    syncFolderBlurWithDesktopBlur()
+                }
+                LCNavLog("[LCNav] blur-travel done: fraction=%.3f wanted=%@",
+                         desktopBlurFraction, desktopBlurWanted ? "yes" : "no")
+            }
+        }
+        if let travel = folderBlurTravel {
+            let step = easedFraction(from: travel.from, to: travel.to,
+                                     began: travel.began, duration: travel.duration)
+            folderBlurFraction = step.fraction
+            if step.done {
+                folderBlurTravel = nil
+                folderBlurFraction = travel.to
+            }
+            applyFolderBlurFraction()
+        }
+        stopBlurLinkIfIdle()
     }
 
-    /// No blur at all: link dead, animator stopped and let
-    /// go, effect nil, view out. The only exit, so no paused
+    /// No over-root blur at all: animator stopped and let go,
+    /// effect nil, view out. The only exit, so no paused
     /// animator or backdrop pass outlives the ground it was
-    /// for.
+    /// for. A folder standing behind it takes its whole share
+    /// back in the same breath, by the sum at `folderBlurShown`.
     private func clearDesktopBlur() {
         desktopBlurTravel = nil
         desktopBlurPlacement?.cancel()
         desktopBlurPlacement = nil
-        stopDesktopBlurLink()
         desktopBlurAnimator?.stopAnimation(true)
         desktopBlurAnimator = nil
         desktopBlurFraction = 0
         desktopBlurForeignHost = nil
         desktopBlurView.effect = nil
         desktopBlurView.removeFromSuperview()
+        syncFolderBlurWithDesktopBlur()
+        stopBlurLinkIfIdle()
     }
 
     /// The peek scrub's share of the one blur layer: the
@@ -885,29 +940,33 @@ final class HomeWallpaperLayer {
     /// material; the commit pins this same layer and fades
     /// the remainder, a cancel asks it down as before.
     func scrubDesktopBlur(progress: CGFloat) {
-        // As in `setDesktopBlur`: over a standing folder
-        // backdrop the peek's ground is that picture's blur
-        // alone, until the cards pin and raise their own.
-        guard !folderBackdropStanding || desktopBlurPinned else { return }
+        // The peek stands over the folder whole, panel
+        // included, so unlike a zoom door it raises this layer
+        // over a standing folder too; the folder's share
+        // follows the scrub down by the same amount, and a
+        // cancel asks this layer down and walks it back up.
         let clamped = min(max(progress, 0), 1)
         if !desktopBlurWanted { desktopBlurGeneration += 1 }
         desktopBlurWanted = true
         desktopBlurTravel = nil
-        stopDesktopBlurLink()
+        stopBlurLinkIfIdle()
         placeDesktopBlur()
         guard desktopBlurView.superview != nil else { return }
         desktopBlurFraction = clamped * Self.desktopBlurHeldFraction
         if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
         desktopBlurAnimator?.fractionComplete = desktopBlurFraction
+        syncFolderBlurWithDesktopBlur()
+        stopBlurLinkIfIdle()
     }
 
     func setDesktopBlur(_ shown: Bool, duration: TimeInterval = 0.32,
                         followPlacement: Bool = true) {
-        if shown, folderBackdropStanding, !desktopBlurPinned {
-            // One blur at a time: the folder's backdrop picture
-            // already blurs the desktop the zoom is shrinking,
-            // and the live layer over it would blur that block
-            // twice against the overscan band's once. The cards
+        if shown, folderBlurShown, !desktopBlurPinned {
+            // Already answered: the folder's own layer blurs
+            // the desktop the zoom is shrinking, inside the
+            // root, overscan and all. Raising this layer over
+            // it would blur that shrunken block a second time
+            // against the wallpaper round it once. The cards
             // pin first and still raise, their ground standing
             // over the folder whole.
             return
@@ -936,9 +995,10 @@ final class HomeWallpaperLayer {
             }
             if duration <= 0 {
                 desktopBlurTravel = nil
-                stopDesktopBlurLink()
                 desktopBlurFraction = Self.desktopBlurHeldFraction
                 rebuildDesktopBlurAnimator()
+                syncFolderBlurWithDesktopBlur()
+                stopBlurLinkIfIdle()
                 return
             }
             // From the fraction standing (nothing, from the
@@ -1020,7 +1080,7 @@ final class HomeWallpaperLayer {
         desktopBlurPlacement?.cancel()
         desktopBlurPlacement = nil
         desktopBlurTravel = nil
-        stopDesktopBlurLink()
+        stopBlurLinkIfIdle()
         return desktopBlurView.superview != nil ? desktopBlurFraction : 0
     }
 
@@ -1031,15 +1091,20 @@ final class HomeWallpaperLayer {
         desktopBlurFraction = fraction
         if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
         desktopBlurAnimator?.fractionComplete = fraction
+        // Back to a standing folder, its share returns on the
+        // exit's own progress: the desktop stays at the held
+        // share the whole way home, only the panel sharpens.
+        syncFolderBlurWithDesktopBlur()
     }
 
     /// Nothing behind the desktop: the same layer flashed once
     /// with the two taps and gone — no window of its own, no
-    /// second material. A blur already standing is left whole,
+    /// second material. A blur already standing, the folder's
+    /// included, is left whole,
     /// and one raised for real in between is never taken down
     /// by the flash's own clock.
     func flashDesktopBlur() {
-        guard !desktopBlurWanted, !folderBackdropStanding else { return }
+        guard !desktopBlurWanted, !folderBlurShown else { return }
         setDesktopBlur(true, duration: 0.14)
         let generation = desktopBlurGeneration
         Task { @MainActor in
@@ -1208,13 +1273,74 @@ final class HomeWallpaperLayer {
         container.removeFromSuperview()
         container.alpha = 0
         imageView.image = nil
-        folderBackdropImage = nil
+        folderBlurAnimator?.stopAnimation(true)
+        folderBlurAnimator = nil
+        folderBlurShown = false
+        folderBlurTravel = nil
+        folderBlurFraction = 0
         dimmingView.alpha = 0
         window = nil
         image = nil
         screenZoom = 0
         container.transform = .identity
         flipHost.transform = .identity
+    }
+}
+
+/// An open folder's blurred backdrop: one live material inside
+/// the Home Screen's own view, over the desktop icons and under
+/// the folder's panel, overscanned past every edge by the
+/// folder (see `HomeFolderContent`). Inside the root is the
+/// whole point: the system's zoom shrinks the root as a screen
+/// opens out of an icon in the folder, and this layer shrinks
+/// with the desktop it blurs, its overscan still covering the
+/// screen, so the shrunken desktop and the wallpaper round it
+/// are one uniform blur with no seam and no second layer. The
+/// wallpaper under it is not scaled to meet it; the material
+/// stands over both. Dark in either appearance, the same
+/// material at the same held fraction as the desktop blur over
+/// the root, so the two places can trade shares under the
+/// cards without the desktop's blur ever changing (see
+/// `folderBlurShown` in the layer). The view itself is made
+/// here and owned by the folder; the layer walks its fraction.
+struct HomeFolderBackdrop: UIViewRepresentable {
+    /// Whether the folder stands open over the desktop.
+    let shown: Bool
+
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let view = UIVisualEffectView(effect: nil)
+        view.overrideUserInterfaceStyle = .dark
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        let dim = UIView()
+        dim.backgroundColor = .black
+        dim.alpha = 0
+        dim.isUserInteractionEnabled = false
+        dim.translatesAutoresizingMaskIntoConstraints = false
+        view.contentView.addSubview(dim)
+        NSLayoutConstraint.activate([
+            dim.leadingAnchor.constraint(equalTo: view.contentView.leadingAnchor),
+            dim.trailingAnchor.constraint(equalTo: view.contentView.trailingAnchor),
+            dim.topAnchor.constraint(equalTo: view.contentView.topAnchor),
+            dim.bottomAnchor.constraint(equalTo: view.contentView.bottomAnchor),
+        ])
+        MainActor.assumeIsolated {
+            HomeWallpaperLayer.shared.registerFolderBlur(view, dim: dim)
+        }
+        return view
+    }
+
+    func updateUIView(_ view: UIVisualEffectView, context: Context) {
+        let shown = shown
+        MainActor.assumeIsolated {
+            HomeWallpaperLayer.shared.setFolderBlur(shown: shown)
+        }
+    }
+
+    static func dismantleUIView(_ view: UIVisualEffectView, coordinator: ()) {
+        MainActor.assumeIsolated {
+            HomeWallpaperLayer.shared.unregisterFolderBlur(view)
+        }
     }
 }
 

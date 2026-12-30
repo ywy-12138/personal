@@ -371,6 +371,10 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     return window.zoomSnapshotVC ? window : nil;
 }
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
+    return [self initWindowName:windowName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC spawnGate:nil];
+}
+
+- (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC spawnGate:(LCGuestSpawnGate *)spawnGate {
     self = [super initWithNibName:nil bundle:nil];
     self.view = [[LCWindowView alloc] initWithFrame:self.view.frame];
     [self.view lc_registerWindowController:self];
@@ -412,7 +416,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         _isOpeningIntoSplitSlot = YES;
     }
     [self listenForGuestTouches];
-    _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
+    _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self spawnGate:spawnGate];
     self.title = windowName;
     [self setupDecoratedView];
 

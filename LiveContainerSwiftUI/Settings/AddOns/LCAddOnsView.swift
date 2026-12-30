@@ -34,12 +34,14 @@
 //  settings page filling the rest, or the settings page alone
 //  full-screen where it registered no page, as official
 //  presents it. Importing takes a dylib, a framework or a zip
-//  holding them: every candidate is validated and its rpath
-//  patched where it stands, then it moves into UIAddOns over
-//  any add-on of the same name (the old one kept aside until
-//  the new one is signed, and put back where anything fails)
-//  and is signed now, because an add-on loaded into Ncontainer
-//  itself is not signed again before it loads.
+//  holding them: every candidate is validated where it
+//  stands, then it moves into UIAddOns over any add-on of
+//  the same name (the old one kept aside until the new one
+//  stands, and put back where anything fails). Nothing is
+//  patched and nothing is force-signed on import, as
+//  official LiveContainer has no add-on import at all; the
+//  one automatic-signing addition signs what does not pass
+//  after a successful import, unless its switch is off.
 //
 
 import SwiftUI
@@ -211,8 +213,7 @@ struct LCAddOnsView: View {
         pageOwnerIDs = Set(LCUITweakHelper.addOnPages().map(\.ownerIdentifier))
     }
 
-    /// One add-on: its signature mark and name as the tweaks page
-    /// rows have them, a chevron into its detail page where it
+    /// One add-on: its name, a chevron into its detail page where it
     /// has one to show -- a settings page of its own, a whole
     /// page registered under its name, or both -- and its switch.
     /// The link is hidden behind the name, as a tweak folder's
@@ -222,8 +223,6 @@ struct LCAddOnsView: View {
         let hasDetail = pageOwnerIDs.contains(addOn.identifier)
             || LCUITweakHelper.settingsPage(forAddOn: addOn.identifier) != nil
         return HStack(spacing: 8) {
-            NCTweakSignatureMark(fileURL: addOn.fileURL,
-                                 isFramework: addOn.name.hasSuffix(".framework"))
             Group {
                 if hasDetail {
                     ZStack {
@@ -267,8 +266,7 @@ struct LCAddOnsView: View {
     /// Imports each picked file (see the file header), one
     /// failing file neither stopping the rest nor hiding: the
     /// first error is the one shown. The list reloads whatever
-    /// landed, signed or not — an unsigned add-on still shows,
-    /// with its red mark, rather than vanishing.
+    /// landed, signed or not.
     @MainActor
     private func importAddOns(_ urls: [URL]) async {
         guard !urls.isEmpty, !isImporting else { return }
@@ -281,9 +279,8 @@ struct LCAddOnsView: View {
         var firstError: String?
         var anyImported = false
         for url in urls {
-            // Unpacking, validating, patching, installing and
-            // signing run off the main thread; only the answer
-            // comes back here.
+            // Unpacking, validating and installing run off the
+            // main thread; only the answer comes back here.
             let failure = await Task.detached(priority: .userInitiated) { () -> String? in
                 do {
                     try await LCAddOnImporter.importPicked(url)
@@ -299,11 +296,14 @@ struct LCAddOnsView: View {
                 firstError = failure
             }
         }
-        // The automatic-signing switch answers here and only
-        // here (and at a module import): one pass over the
-        // whole Tweaks tree, like pressing the Tweaks page
-        // root sign button after importing. No launch pass,
-        // no background scanning between imports.
+        // The one automatic-signing addition answers here
+        // and at a module import only: one pass over the
+        // Tweaks tree, signing only what does not already
+        // pass -- this import included, since nothing above
+        // patches or signs it. No launch pass, no background
+        // scanning between imports. With the switch off the
+        // add-on stands unsigned until the sign button in
+        // Tweaks > UIAddOns, as a hand-dropped one would.
         if anyImported {
             do {
                 try await LCUtils.autoSignAfterImportIfEnabled(root: LCPath.tweakPath)
@@ -465,20 +465,18 @@ struct LCAddOnSettingsPage: UIViewControllerRepresentable {
 /// Importing a picked add-on, whole and off the main thread: a
 /// dylib or framework as picked, or every add-on a zip holds.
 /// Nothing under UIAddOns is touched until every candidate has
-/// been validated and patched where it stands -- the staging
-/// folder a zip unpacks into, or the copy the picker handed
-/// over -- so a refused package leaves the installed set
-/// exactly as it was, and a failure while installing or
-/// signing puts the replaced add-ons back.
+/// been validated where it stands -- the staging folder a zip
+/// unpacks into, or the copy the picker handed over -- so a
+/// refused package leaves the installed set exactly as it
+/// was, and a failure while installing puts the replaced
+/// add-ons back. No rpath patch, no force sign: official
+/// LiveContainer does neither to an add-on.
 private enum LCAddOnImporter {
-    /// One add-on ready to install: its name in UIAddOns, where
-    /// it stands now, and the Mach-O files whose rpath is
-    /// patched -- the dylib itself, or a framework's main
-    /// binary and the dylibs embedded in it.
+    /// One add-on ready to install: its name in UIAddOns and
+    /// where it stands now.
     private struct Candidate {
         let name: String
         let sourceURL: URL
-        let machOURLs: [URL]
     }
 
     static func importPicked(_ url: URL) async throws {
@@ -519,10 +517,7 @@ private enum LCAddOnImporter {
         }
 
         let candidates = try candidateURLs.map(validate)
-        for candidate in candidates {
-            try patchRPaths(of: candidate)
-        }
-        try await install(candidates, staging: staging)
+        try install(candidates, staging: staging)
     }
 
     // MARK: What a zip holds
@@ -594,8 +589,8 @@ private enum LCAddOnImporter {
     /// a dylib that is a regular Mach-O file, or a framework
     /// whose Info.plist parses, names its executable by one
     /// plain file name, and holds that executable as a regular
-    /// Mach-O file, with every embedded dylib a Mach-O too.
-    /// A symbolic link is none of these, wherever it points.
+    /// Mach-O file. A symbolic link is none of these, wherever
+    /// it points.
     private static func validate(_ url: URL) throws -> Candidate {
         let name = url.lastPathComponent
         if name.hasSuffix(".dylib") {
@@ -603,7 +598,7 @@ private enum LCAddOnImporter {
                 throw "nc.addOns.invalidMachO %@".localizeWithFormat(name)
             }
             try checkMachO(url, name: name)
-            return Candidate(name: name, sourceURL: url, machOURLs: [url])
+            return Candidate(name: name, sourceURL: url)
         }
         guard name.hasSuffix(".framework") else {
             throw "nc.addOns.importUnsupported".loc
@@ -622,20 +617,7 @@ private enum LCAddOnImporter {
             throw "nc.addOns.invalidFramework %@".localizeWithFormat(name)
         }
         try checkMachO(executableURL, name: name)
-        var machOURLs = [executableURL]
-        // The dylibs embedded in the framework take the rpath
-        // too, as the main binary does. Symbolic links among
-        // them are left alone: patching through one could
-        // write wherever it points.
-        if let enumerator = FileManager.default.enumerator(
-            at: url, includingPropertiesForKeys: [.fileResourceTypeKey], options: []) {
-            for case let file as URL in enumerator
-            where file.lastPathComponent.hasSuffix(".dylib") && isRegularFile(file) {
-                try checkMachO(file, name: name)
-                machOURLs.append(file)
-            }
-        }
-        return Candidate(name: name, sourceURL: url, machOURLs: machOURLs)
+        return Candidate(name: name, sourceURL: url)
     }
 
     /// Whether a name is one plain file name, as a framework's
@@ -647,8 +629,8 @@ private enum LCAddOnImporter {
             && !name.contains("/") && !name.contains("\0")
     }
 
-    /// Whether a file opens as a Mach-O this host can load and
-    /// patch: a thin 64-bit image or a fat one, by the magic
+    /// Whether a file opens as a Mach-O this host can load:
+    /// a thin 64-bit image or a fat one, by the magic
     /// LCParseMachO reads. Anything else -- a text file named
     /// .dylib, a 32-bit image, a fat64 -- is refused here
     /// rather than failing obscurely at the next launch.
@@ -665,52 +647,16 @@ private enum LCAddOnImporter {
         }
     }
 
-    // MARK: Patching and installing
-
-    /// The rpath patch, checked: every arm64 slice of every
-    /// Mach-O the candidate holds -- a framework's main binary
-    /// included, which the old import never reached, patching
-    /// the bundle folder instead -- and a slice with no header
-    /// room refuses the candidate whole rather than standing
-    /// half-patched. Slices for other architectures are left
-    /// as they are; a candidate with no arm64 slice at all
-    /// would never load here, and is refused too.
-    private static func patchRPaths(of candidate: Candidate) throws {
-        for machO in candidate.machOURLs {
-            var patchedArm64 = false
-            var failed = false
-            let error = LCParseMachO((machO.path as NSString).utf8String, false) { path, header, _, _, size in
-                // CPU_TYPE_ARM64; the header and its load
-                // commands must lie inside the slice before
-                // they are walked.
-                guard let header, header.pointee.cputype == 0x0100_000C else { return }
-                guard UInt64(header.pointee.sizeofcmds) + 32 <= size else {
-                    failed = true
-                    return
-                }
-                if LCPatchAddRPath(path, header) {
-                    patchedArm64 = true
-                } else {
-                    failed = true
-                }
-            }
-            if let error {
-                throw "nc.addOns.patchFailed %@".localizeWithFormat("\(candidate.name): \(error)")
-            }
-            guard patchedArm64, !failed else {
-                throw "nc.addOns.patchFailed %@".localizeWithFormat(candidate.name)
-            }
-        }
-    }
+    // MARK: Installing
 
     /// Moves every candidate into UIAddOns, over any add-on of
     /// the same name -- enabled or `.disabled`, so the list
-    /// never holds both spellings of one name -- and signs
-    /// each now. What stood there is kept in staging until
-    /// every candidate stands signed; where anything fails,
-    /// the new files come back out and the old ones return,
-    /// so a failed update is not a lost add-on.
-    private static func install(_ candidates: [Candidate], staging: URL) async throws {
+    /// never holds both spellings of one name. What stood
+    /// there is kept in staging until every candidate stands;
+    /// where anything fails, the new files come back out and
+    /// the old ones return, so a failed update is not a lost
+    /// add-on. Signing is not done here.
+    private static func install(_ candidates: [Candidate], staging: URL) throws {
         let fm = FileManager.default
         let root = LCAddOn.folderURL
         try fm.createDirectory(at: LCPath.tweakPath, withIntermediateDirectories: true)
@@ -734,14 +680,6 @@ private enum LCAddOnImporter {
                 let destination = root.appendingPathComponent(candidate.name)
                 installed.append((destination: destination, saved: saved))
                 try fm.moveItem(at: candidate.sourceURL, to: destination)
-            }
-            // Signed on import, as the tweaks page signs its
-            // imports: an add-on is not signed again before it
-            // loads into Ncontainer.
-            for candidate in candidates {
-                try await LCUtils.signTweaks(
-                    tweakFolderUrl: root.appendingPathComponent(candidate.name),
-                    force: true)
             }
         } catch {
             for (destination, saved) in installed.reversed() {

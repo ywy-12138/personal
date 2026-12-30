@@ -85,18 +85,37 @@
 - (void)appSceneVC:(AppSceneViewController*)vc didInitializeWithError:(NSError *)error {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (error) {
+            // The guest never stood: this window is leaving,
+            // whole -- cover down, dock entry out, open
+            // settled NO, all through the exit report the
+            // cleanup earns -- and the launch waiting on the
+            // pid is told the error itself, once. Signing's
+            // error, the spawn's, or the gate's cancelled
+            // where the hand closed the window first: the
+            // launch layer reports it, so no alert stands
+            // here over a cover that is going down. Only a
+            // launch nobody waits on alerts, as before.
+            _isAppTerminationRequested = true;
+            void (^handler)(NSNumber *, NSError *) = self.pidAvailableHandler;
+            self.pidAvailableHandler = nil;
             [vc appTerminationCleanUp];
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"lc.common.error".loc message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.ok".loc style:UIAlertActionStyleCancel handler:nil]];
-            [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.copy".loc style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
-                UIPasteboard.generalPasteboard.string = error.localizedDescription;
-            }]];
-            [self presentViewController:alert animated:YES completion:nil];
+            if (handler) {
+                handler(nil, error);
+            } else if (![error.domain isEqualToString:LCGuestSpawnGateErrorDomain]) {
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"lc.common.error".loc message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.ok".loc style:UIAlertActionStyleCancel handler:nil]];
+                [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.copy".loc style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+                    UIPasteboard.generalPasteboard.string = error.localizedDescription;
+                }]];
+                [self presentViewController:alert animated:YES completion:nil];
+            }
         } else {
             self.pid = vc.pid;
             [self updateOriginalFrame];
             if (self.pidAvailableHandler) {
-                self.pidAvailableHandler(@(self.pid), nil);
+                void (^handler)(NSNumber *, NSError *) = self.pidAvailableHandler;
+                self.pidAvailableHandler = nil;
+                handler(@(self.pid), nil);
             }
         }
     });

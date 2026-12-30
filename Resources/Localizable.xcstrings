@@ -30198,24 +30198,6 @@
         }
       }
     },
-    "nc.addOns.patchFailed %@": {
-      "comment": "Settings > Add-Ons: an add-on could not be patched for loading; %@ is its name, sometimes with the reason.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not patch %@ for loading. Nothing was imported."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法为 %@ 打加载所需的补丁。未导入任何内容。"
-          }
-        }
-      }
-    },
     "nc.addOns.zipExtractFailed": {
       "comment": "Settings > Add-Ons: a picked zip could not be unpacked.",
       "extractionState": "manual",
@@ -30349,13 +30331,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When add-ons or modules are imported, everything in Tweaks is signed once, like pressing the sign button on the Tweaks page. Nothing is scanned at launch or in the background. Imports and modules an app loads are signed either way, as in official LiveContainer; add-ons take effect from the next launch."
+            "value": "When add-ons or modules are imported, everything in Tweaks that does not already pass is signed once. Nothing is scanned at launch or in the background. Module imports and the modules an app loads are signed either way, as in official LiveContainer; add-ons take effect from the next launch."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导入插件或模块时，会把 Tweaks 里的全部插件和模块签名一次，就像在模块页面按一次签名按钮。启动时和后台都不会扫描。导入时和 App 加载模块时的签名不受此开关影响，与官方 LiveContainer 一致；插件下次启动容器生效。"
+            "value": "导入插件或模块时，会把 Tweaks 里签名无效的全部插件和模块签名一次。启动时和后台都不会扫描。模块导入时和 App 加载模块时的签名不受此开关影响，与官方 LiveContainer 一致；插件下次启动容器生效。"
           }
         }
       }
@@ -33163,52 +33145,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "文件里的是 %2$@，而不是 %1$@。"
-          }
-        }
-      }
-    },
-    "lc.tweakView.signed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Signed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已签名"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已簽名"
-          }
-        }
-      }
-    },
-    "lc.tweakView.unsigned": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unsigned"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未签名"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未簽名"
           }
         }
       }

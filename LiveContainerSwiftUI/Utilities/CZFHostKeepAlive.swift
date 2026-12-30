@@ -29,7 +29,6 @@
 // 文件），以及游客模块的 base64 部署（syncGuestModule）。
 
 import AVFoundation
-import CryptoKit
 import Darwin
 import UIKit
 
@@ -522,18 +521,28 @@ final class CZFHostKeepAlive {
         }
     }
 
-    /// 游客侧模块的文件名与已签内容摘要键。
+    /// 游客侧模块的文件名。
     private static let moduleFileName = "CZFKeepAlive.dylib"
-    private static let signedDigestKey = "CZFKeepAliveSignedDigest"
 
-    /// 游客会加载全局模块的两个 Tweaks 目录。
-    private static var tweakFolders: [URL] {
+    /// 游客加载全局模块的两个 global 目录（官方加载范围：
+    /// 只加载 global 顶层，Tweaks 根目录里的文件不加载）。
+    private static var globalFolders: [URL] {
+        [LCPath.tweakPath.appendingPathComponent("global", isDirectory: true),
+         LCPath.lcGroupTweakPath.appendingPathComponent("global", isDirectory: true)]
+    }
+
+    /// 旧版把模块放在 Tweaks 根目录，靠本 fork 扩大的根目录
+    /// 加载；加载范围退回官方后根目录副本不再加载，部署与
+    /// 移除时顺手清掉。
+    private static var legacyRootFolders: [URL] {
         [LCPath.tweakPath, LCPath.lcGroupTweakPath]
     }
 
-    /// 启动时尽早执行：先把 Tweaks 目录里“没有有效签名”的旧模块清掉
-    /// （上一版会先落盘再异步签名，签名完成前游客启动注入就会报
-    /// missing code signature），再在开关开启时异步补一份签好名的。
+    /// 启动时只做必要的部署检查，不验签、不扫描：开关关着
+    /// 就撤下模块；开着且 global 里已有模块（或用户把它改名
+    /// .disabled 停用）就什么都不做；缺了才异步补一份先签
+    /// 后放的。模块损坏或证书更换后不会自动修复，关开一次
+    /// 保活开关即重新部署。
     static func launchMaintenance() {
         let enabled = UserDefaults.standard.object(forKey: "LCKeepAliveEnabled") as? Bool ?? true
         guard enabled else {
@@ -541,18 +550,18 @@ final class CZFHostKeepAlive {
             return
         }
         let fm = FileManager.default
-        var needsDeploy = false
-        for folder in tweakFolders {
-            let dest = folder.appendingPathComponent(moduleFileName)
-            guard fm.fileExists(atPath: dest.path) else {
-                needsDeploy = true
-                continue
+        // 旧版根目录副本不再加载，见到就清掉。
+        for folder in legacyRootFolders {
+            let legacy = folder.appendingPathComponent(moduleFileName)
+            if fm.fileExists(atPath: legacy.path) {
+                try? fm.removeItem(at: legacy)
             }
-            if isModuleSigned(dest) {
-                CZFKeepAliveLog.event("LC", "launch-check", ["folder": folder.lastPathComponent, "signed": "true"])
-            } else {
-                try? fm.removeItem(at: dest)
-                CZFKeepAliveLog.event("LC", "launch-check", ["folder": folder.lastPathComponent, "signed": "false-removed"])
+        }
+        var needsDeploy = false
+        for folder in globalFolders {
+            let dest = folder.appendingPathComponent(moduleFileName)
+            let disabled = folder.appendingPathComponent(moduleFileName + ".disabled")
+            if !fm.fileExists(atPath: dest.path), !fm.fileExists(atPath: disabled.path) {
                 needsDeploy = true
             }
         }
@@ -561,7 +570,8 @@ final class CZFHostKeepAlive {
         }
     }
 
-    /// 设置开关切换时的入口：开 -> 先签后放；关 -> 立即移除。
+    /// 设置开关切换时的入口：开 -> 先签后放（重新部署一份）；
+    /// 关 -> 立即移除。
     static func syncGuestModule(enabled: Bool) {
         if enabled {
             Task { await deploySignedGuestModule() }
@@ -570,30 +580,26 @@ final class CZFHostKeepAlive {
         }
     }
 
-    /// 从所有 Tweaks 目录移除游客模块。
+    /// 从 global 与旧根目录位置移除游客模块；没有就不动、
+    /// 不写日志。
     static func removeGuestModules(reason: String) {
         let fm = FileManager.default
-        for folder in tweakFolders {
+        for folder in globalFolders + legacyRootFolders {
             let dest = folder.appendingPathComponent(moduleFileName)
-            let existed = fm.fileExists(atPath: dest.path)
+            guard fm.fileExists(atPath: dest.path) else { continue }
             try? fm.removeItem(at: dest)
             CZFKeepAliveLog.event("LC", "deploy-remove", [
-                "folder": folder.lastPathComponent,
-                "existed": "\(existed)",
+                "folder": folder.path,
                 "reason": reason
             ])
         }
     }
 
-    private static func isModuleSigned(_ url: URL) -> Bool {
-        checkCodeSignature((url.path as NSString).utf8String)
-    }
-
-    /// 解码模块 -> 在只含它的临时目录里签名 -> 验签通过后原子拷入活动
-    /// Tweaks 目录。任何一步不满足，活动目录里都不会出现未签名的
-    /// CZFKeepAlive.dylib，游客启动也就不会因注入它而失败。
+    /// 解码模块 -> 在只含它的临时目录里签名 -> 原子拷入
+    /// global。只在模块缺失或开关打开时跑，启动常态不跑；
+    /// 不验签，签名失败由 signTweaks 抛错，活动目录里不
+    /// 出现未签完的副本（先拷临时名再换位）。
     private static func deploySignedGuestModule() async {
-        let defaults = UserDefaults.standard
         let fm = FileManager.default
 
         // 没有可用于签 Tweaks 的证书密码时，signTweaks 会直接跳过，
@@ -610,18 +616,6 @@ final class CZFHostKeepAlive {
             CZFKeepAliveLog.event("LC", "deploy-failed", ["reason": "resource-missing-or-undecodable"])
             return
         }
-        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-
-        // 两个目录里都已是同一二进制的有效签名副本，且摘要记录一致：
-        // 常态启动不重复签名、不挪动文件。
-        let allInPlace = tweakFolders.allSatisfy { folder in
-            let dest = folder.appendingPathComponent(moduleFileName)
-            return fm.fileExists(atPath: dest.path) && isModuleSigned(dest)
-        }
-        if allInPlace, defaults.string(forKey: signedDigestKey) == digest {
-            CZFKeepAliveLog.event("LC", "deploy-skip", ["reason": "already-signed"])
-            return
-        }
 
         let staging = fm.temporaryDirectory
             .appendingPathComponent("CZFKeepAliveSigning-\(UUID().uuidString)", isDirectory: true)
@@ -632,48 +626,30 @@ final class CZFHostKeepAlive {
             let staged = staging.appendingPathComponent(moduleFileName)
             try data.write(to: staged, options: [.atomic])
 
-            // 串行签名：签名机器不是并发安全的。
             try await LCUtils.signTweaks(tweakFolderUrl: staging, force: true)
 
-            guard isModuleSigned(staged) else {
-                CZFKeepAliveLog.event("LC", "sign-tweaks", [
-                    "done": "false",
-                    "error": "signature-invalid-after-sign"
-                ])
-                return
-            }
-
-            for folder in tweakFolders {
+            for folder in globalFolders {
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true)
                 let dest = folder.appendingPathComponent(moduleFileName)
                 let tmp = folder.appendingPathComponent(".\(moduleFileName).tmp-\(UUID().uuidString)")
                 try? fm.removeItem(at: tmp)
                 do {
                     try fm.copyItem(at: staged, to: tmp)
-                    // 换位前再验一次拷贝，绝不让坏文件进活动目录。
-                    guard isModuleSigned(tmp) else {
-                        try? fm.removeItem(at: tmp)
-                        CZFKeepAliveLog.event("LC", "deploy-abort", [
-                            "folder": folder.lastPathComponent,
-                            "reason": "copy-unsigned"
-                        ])
-                        continue
-                    }
                     try? fm.removeItem(at: dest)
                     try fm.moveItem(at: tmp, to: dest)
-                    CZFKeepAliveLog.event("LC", "deployed", [
-                        "folder": folder.lastPathComponent,
-                        "signed": "true"
-                    ])
+                    CZFKeepAliveLog.event("LC", "deployed", ["folder": folder.path])
                 } catch {
                     try? fm.removeItem(at: tmp)
                     CZFKeepAliveLog.event("LC", "deploy-failed", [
-                        "folder": folder.lastPathComponent,
+                        "folder": folder.path,
                         "error": error.localizedDescription
                     ])
                 }
             }
-            defaults.set(digest, forKey: signedDigestKey)
+            // 根目录旧副本不再加载，清掉免得列表里留一份死的。
+            for folder in legacyRootFolders {
+                try? fm.removeItem(at: folder.appendingPathComponent(moduleFileName))
+            }
         } catch {
             CZFKeepAliveLog.event("LC", "deploy-failed", ["error": error.localizedDescription])
         }

@@ -7,7 +7,6 @@
 #include <mach/mach.h>
 #include <mach-o/dyld.h>
 #include <mach-o/dyld_images.h>
-#include <objc/message.h>
 #include <objc/runtime.h>
 
 #include <dlfcn.h>
@@ -444,8 +443,8 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         tweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];
     }
     setenv("LC_TWEAKS_FOLDER_ROOT", tweakFolder.UTF8String, 1);
-    // The official global folder, beside the selected folders. Global
-    // tweaks kept as files in the root itself keep loading too.
+    // The official global folder, beside the selected folders;
+    // TweakLoader loads its top level and the selected folder.
     [fm createDirectoryAtPath:[tweakFolder stringByAppendingPathComponent:@"global"]
   withIntermediateDirectories:YES attributes:nil error:nil];
 
@@ -1007,9 +1006,9 @@ int LiveContainerMain(int argc, char *argv[]) {
                 loadTweakLoader = YES;
                 hostAddOns = YES;
                 // No signing here, as official LiveContainer: an
-                // add-on is signed when imported (or by the Tweaks
-                // page's sign button, or the after-launch automatic
-                // signing for the next launch), never on the way in.
+                // add-on is signed after import by the automatic
+                // signing (unless switched off), or by the sign
+                // button in Tweaks > UIAddOns, never on the way in.
             }
         } else {
             LCNavLogF(@"[LCAddOn] bootstrap add-ons not loaded: master switch is off");

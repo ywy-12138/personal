@@ -34,15 +34,6 @@ API_AVAILABLE(ios(16.0))
 /// stage it is a
 /// fresh capture of the guest scene.
 - (nullable UIView *)lc_takeSwitcherPicture;
-/// When the newest real picture this window keeps in memory
-/// (the switcher clone, the cached zoom picture) was captured,
-/// in seconds since 1970 so it compares directly with the disk
-/// still's file modification time; 0 where no real picture
-/// stands. A tier whose bitmap is not a real picture -- uniform
-/// black/white, transparent, unverifiable -- does not count:
-/// a black frame in memory must never outrank an older good
-/// still on disk merely for being newer.
-- (NSTimeInterval)lc_memoryPictureCaptureTime;
 /// This window's container folder, where one stands under
 /// the probed roots, for the switcher card's disk-still
 /// ask: the card names this folder instead of probing by
@@ -79,13 +70,6 @@ API_AVAILABLE(ios(16.0))
 /// for the background cap, which takes such a guest only
 /// after every silent one past the limit.
 - (BOOL)lc_guestAudioResumable;
-/// Whether the guest has covered itself with a privacy mask
-/// for the standing hold, for the switcher card's blur: the
-/// host recaptures or blurs its stills on the guest's word,
-/// and the card blurs over whatever picture it already holds
-/// while this stands, so the clear pre-resign interface is
-/// never what a card shows.
-- (BOOL)lc_guestPrivacyMasked;
 /// Told once how an open settled: standing YES where the live
 /// window stands on the glass (a zoom presentation finished, a
 /// plain restore landed, a cover already up), NO where the open
@@ -108,37 +92,10 @@ API_AVAILABLE(ios(16.0))
 /// paths that end by simply showing the window plain, where
 /// standing is a fact to read, not a promise to make.
 - (void)lc_reportOpenStandingOrFailed:(NSString * _Nonnull)reason;
-/// Whether the live guest scene, pictured by the render server
-/// this instant, is uniform black -- the decoder's black stretch
-/// after a foreground diff, read off the content itself. There
-/// is no host signal for a remote scene's first real frame: the
-/// presenter/hosting headers this target builds against expose
-/// activation and the presentation view, no delegate, no
-/// contents-ready callback, and the decoder's layer lives in the
-/// guest process, so the server snapshot is the one content read
-/// the host has. NO where no usable picture can be taken (a
-/// hidden scene snapshots blank, which proves nothing) and NO
-/// for a scene with any real picture in it, however dark: only
-/// a frame that is black across the whole sampled grid answers
-/// YES. The grown card's handoff holds its still on this alone,
-/// and only where the still itself was not black.
-- (BOOL)lc_liveSceneIsUniformBlack;
-/// Whether the live guest scene already shows a real picture:
-/// pictured content with variation in it, not no contents, a
-/// transparent frame, the decoder's uniform black or the empty
-/// uniform white before the first frame. The same sampled read
-/// as `lc_liveSceneIsUniformBlack`; NO where no usable picture
-/// can be taken. The card handoff's still dissolve and the zoom
-/// cover's picture hide both wait on this, bounded.
+/// Whether the live guest scene already shows a real
+/// picture, for the capture doors' blank refusal only:
+/// opening never samples the guest.
 - (BOOL)lc_liveSceneHasRealPicture;
-/// Three-state content read off one sampled snapshot:
-/// 0 unsampled (no usable picture), 1 sampled-blank
-/// (uniform black/white/transparent), 2 sampled-real.
-- (NSNumber *)lc_liveSceneContentState;
-/// Adopts a card-installed disk still into the clone and
-/// zoom tiers, arbitrated by capture time.
-- (void)lc_adoptCardDiskStill:(UIImage *)image
-                  capturedAt:(NSNumber *)capturedAt;
 /// Opens a full-screen window through the system's zoom transition, growing
 /// out of `rect`: a snapshot of the window is presented by iOS itself, and the
 /// live window is shown the moment that entrance finishes.
@@ -169,6 +126,10 @@ API_AVAILABLE(ios(16.0))
 /// 1 first half (top in portrait, left in landscape), 2 second half.
 @property(nonatomic, readonly) NSInteger snapSlot;
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC;
+/// Same, with the guest's spawn held on `spawnGate`: the
+/// window and its zoom entrance stand at once, the guest
+/// process starts when the gate releases.
+- (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC spawnGate:(LCGuestSpawnGate * _Nullable)spawnGate;
 - (void)closeWindow;
 - (void)maximizeWindow;
 /// A background window about to be reopened takes the launch
@@ -301,25 +262,19 @@ typedef NS_ENUM(NSInteger, LCSwitcherStillContainerState) {
               containerState:(LCSwitcherStillContainerState)containerState
        expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier;
 /// The still kept for `dataUUID`, decoded off the main queue,
-/// or nil where none stands, the file will not decode, or
-/// what it decodes to is not a real picture (a black frame
-/// kept by an older capture is a miss, not a still).
+/// or nil where none stands or the file will not decode.
+/// Whatever picture was kept stands as kept: the black-frame
+/// refusal is at persist time alone, never at display.
 /// `completion` is called exactly once, on the main queue.
 + (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
 + (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID
                  containerFolderPath:(NSString * _Nullable)containerFolderPath
                           completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
-/// The same, with the file's modification time handed back
-/// beside the image (nil where no image stands), so a caller
-/// holding a picture in memory can tell whether the disk
-/// still -- a masked recapture persisted past the clear
-/// tiers, say -- is the fresher of the two. The two shorter doors above
-/// keep their shape and answer through this one.
 + (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID
                  containerFolderPath:(NSString * _Nullable)containerFolderPath
                       containerState:(LCSwitcherStillContainerState)containerState
                expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier
-                          completion:(void (^ _Nonnull)(UIImage * _Nullable image, NSDate * _Nullable mtime))completion;
+                          completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
 /// Takes the still away, from every root it might stand in,
 /// and invalidates any persist still queued for the uuid, so
 /// a write already on its way cannot resurrect the file

@@ -413,30 +413,6 @@ public class LCAppModel: NSObject, ObservableObject {
                 isAppRunning = false
             }}
         }
-        try await signApp(force: false)
-
-        // The app is opening: its new / updated dot goes for good
-        // (HomeIconDots). Here, in the one launch funnel every
-        // entry takes — desktop, dock, folder, search, small
-        // window, split, launch links, schemes — after signing
-        // has succeeded (a launch that fails to sign keeps its
-        // dot) and before the branches below, because the classic
-        // one quits this process into the guest and nothing after
-        // it is promised a run.
-        await MainActor.run {
-            HomeIconDotStore.shared.clearMark(for: self)
-        }
-
-        if let bundleIdOverride {
-            UserDefaults.standard.set(bundleIdOverride, forKey: "selected")
-        } else {
-            UserDefaults.standard.set(self.appInfo.relativeBundlePath, forKey: "selected")
-        }
-        if let urlStr {
-            UserDefaults.standard.setValue(urlStr, forKey: "launchAppUrlScheme")
-        }
-        UserDefaults.standard.set(uiSelectedContainer?.folderName, forKey: "selectedContainer")
-        
         var jitNeeded = appInfo.isJITNeeded || appInfo.is32bit
         if let forceJIT {
             jitNeeded = forceJIT
@@ -444,46 +420,131 @@ public class LCAppModel: NSObject, ObservableObject {
 #if targetEnvironment(simulator)
         jitNeeded = false
 #endif
-        if jitNeeded {
-            if multitask, #available(iOS 17.4, *) {
-                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                    LCUtils.launchMultitaskGuestApp(appInfo.displayName(), sourceRect: sourceRect ?? .zero) { pidNumber, error in
+        // A multitasking launch's window and zoom entrance
+        // stand at once on the tap, as ZContainer's black
+        // zoom and official LiveContainer's direct first
+        // frame do: signing runs beside the animation and
+        // only the guest's spawn waits for it, held on the
+        // gate. The classic launch still signs first --
+        // this process turns into the guest, so there is no
+        // window to stand meanwhile -- and so does a JIT
+        // launch with no multitasking window to stand.
+        let multitaskLaunch: Bool = {
+            guard multitask else { return false }
+            if jitNeeded {
+                if #available(iOS 17.4, *) { return true }
+                return false
+            }
+            if #available(iOS 16.0, *) { return true }
+            return false
+        }()
+        if multitaskLaunch {
+            if let bundleIdOverride {
+                UserDefaults.standard.set(bundleIdOverride, forKey: "selected")
+            } else {
+                UserDefaults.standard.set(self.appInfo.relativeBundlePath, forKey: "selected")
+            }
+            if let urlStr {
+                UserDefaults.standard.setValue(urlStr, forKey: "launchAppUrlScheme")
+            }
+            UserDefaults.standard.set(uiSelectedContainer?.folderName, forKey: "selectedContainer")
+
+            let spawnGate = LCGuestSpawnGate()
+            // Signing beside the entrance animation; its
+            // answer releases the spawn, its error is the
+            // launch's error and the guest never spawns.
+            // The new / updated dot goes once signing has
+            // succeeded, as it did when signing came first
+            // (a launch that fails to sign keeps its dot).
+            let signTask = Task<Void, Error> {
+                do {
+                    try await self.signApp(force: false)
+                } catch {
+                    spawnGate.release(withError: error as NSError)
+                    throw error
+                }
+                await MainActor.run {
+                    HomeIconDotStore.shared.clearMark(for: self)
+                }
+                spawnGate.release(withError: nil)
+            }
+            do {
+                let pid = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int, Error>) in
+                    LCUtils.launchMultitaskGuestApp(appInfo.displayName(), sourceRect: sourceRect ?? .zero, spawnGate: spawnGate) { pidNumber, error in
                         if let error {
+                            spawnGate.cancel()
                             continuation.resume(throwing: error)
                             return
                         }
                         guard let pidNumber = pidNumber else {
+                            spawnGate.cancel()
                             continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
                             return
                         }
-                        Task {
-                            if let scriptData = self.jitLaunchScriptJs, !scriptData.isEmpty {
-                                await self.delegate?.jitLaunch(withPID: pidNumber.intValue, withScript: scriptData, appName: self.appInfo.displayName())
-                            } else {
-                                await self.delegate?.jitLaunch(withPID: pidNumber.intValue, withScript: nil, appName: self.appInfo.displayName())
-                            }
-                            continuation.resume()
-                        }
+                        continuation.resume(returning: pidNumber.intValue)
                     }
                 }
+                try await signTask.value
+                if jitNeeded {
+                    if let scriptData = self.jitLaunchScriptJs, !scriptData.isEmpty {
+                        await self.delegate?.jitLaunch(withPID: pid, withScript: scriptData, appName: self.appInfo.displayName())
+                    } else {
+                        await self.delegate?.jitLaunch(withPID: pid, withScript: nil, appName: self.appInfo.displayName())
+                    }
+                }
+            } catch {
+                let failure = error as NSError
+                if failure.domain == LCGuestSpawnGateErrorDomain,
+                   failure.code == LCGuestSpawnGateError.cancelled.rawValue {
+                    // The hand closed the window while signing
+                    // ran beside its entrance: the guest never
+                    // spawned, and that is the user's answer,
+                    // not an error to report.
+                    _ = try? await signTask.value
+                    return
+                }
+                throw error
+            }
+        } else {
+            try await signApp(force: false)
+
+            // The app is opening: its new / updated dot goes for good
+            // (HomeIconDots). Here, in the one launch funnel every
+            // entry takes — desktop, dock, folder, search, small
+            // window, split, launch links, schemes — after signing
+            // has succeeded (a launch that fails to sign keeps its
+            // dot) and before the branches below, because the classic
+            // one quits this process into the guest and nothing after
+            // it is promised a run.
+            await MainActor.run {
+                HomeIconDotStore.shared.clearMark(for: self)
+            }
+
+            if let bundleIdOverride {
+                UserDefaults.standard.set(bundleIdOverride, forKey: "selected")
             } else {
-                // Non-multitask JIT flow remains unchanged
+                UserDefaults.standard.set(self.appInfo.relativeBundlePath, forKey: "selected")
+            }
+            if let urlStr {
+                UserDefaults.standard.setValue(urlStr, forKey: "launchAppUrlScheme")
+            }
+            UserDefaults.standard.set(uiSelectedContainer?.folderName, forKey: "selectedContainer")
+
+            if jitNeeded {
                 if let scriptData = jitLaunchScriptJs, !scriptData.isEmpty {
                     await delegate?.jitLaunch(withScript: scriptData, appName: self.appInfo.displayName(), classicMode: classicMode)
                 } else {
                     await delegate?.jitLaunch(appName: self.appInfo.displayName(), classicMode: classicMode)
                 }
+            } else {
+                if #available(iOS 26.0, *), FileManager.default.fileExists(atPath: "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE") {
+                    let fileContents = "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE".data(using: .utf8)
+                    let fileURL = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("preloadLibraries.txt")
+                    try fileContents?.write(to: fileURL)
+                }
+                await willLaunch?()
+                LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
             }
-        } else if multitask, #available(iOS 16.0, *) {
-            try await LCUtils.launchMultitaskGuestApp(appInfo.displayName(), sourceRect: sourceRect ?? .zero)
-        } else {
-            if #available(iOS 26.0, *), FileManager.default.fileExists(atPath: "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE") {
-                let fileContents = "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE".data(using: .utf8)
-                let fileURL = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("preloadLibraries.txt")
-                try fileContents?.write(to: fileURL)
-            }
-            await willLaunch?()
-            LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
         }
         
         await MainActor.run {
@@ -560,24 +621,22 @@ public class LCAppModel: NSObject, ObservableObject {
             }
         }
         
-        // Sign the tweaks this app will load, as official
-        // LiveContainer does at every launch, in the tweaks root it
-        // loads them from: its selected folder if it has one, and the
-        // global tweaks either way. An app with no folder selected
-        // still loads the global ones, so they are signed regardless.
-        // UIAddOns are not signed here: they load into Ncontainer
-        // itself, and are signed when imported, by the Tweaks page's
-        // sign button, or by the after-launch automatic signing
-        // (Settings > Advanced) for the next launch.
-        let tweakRoot = appInfo.isShared ? LCPath.lcGroupTweakPath : LCPath.tweakPath
-        if let tweakFolder = appInfo.tweakFolder, !tweakFolder.isEmpty, tweakFolder != "global" {
-            try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent(tweakFolder), force: force, progressHandler: observeSigning)
+        // sign its tweak, as official LiveContainer does: no
+        // folder selected, no tweak signing at launch at all
+        guard let tweakFolder = appInfo.tweakFolder else {
+            return
         }
 
-        // sign global tweaks: the official "global" folder, and the
-        // ones kept as files in the tweaks root itself
-        try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent("global"), force: force, progressHandler: observeSigning)
-        try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot, force: force, recursive: false, progressHandler: observeSigning)
+        let tweakFolderUrl : URL
+        if(appInfo.isShared) {
+            tweakFolderUrl = LCPath.lcGroupTweakPath.appendingPathComponent(tweakFolder)
+        } else {
+            tweakFolderUrl = LCPath.tweakPath.appendingPathComponent(tweakFolder)
+        }
+        try await LCUtils.signTweaks(tweakFolderUrl: tweakFolderUrl, force: force, progressHandler: observeSigning)
+
+        // sign global tweak
+        try await LCUtils.signTweaks(tweakFolderUrl: LCPath.tweakPath, force: force, progressHandler: observeSigning)
     }
 
     @MainActor

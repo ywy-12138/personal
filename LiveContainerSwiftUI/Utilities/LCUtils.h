@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "LCMachOUtils.h"
 #import "utils.h"
+@class LCGuestSpawnGate; // MultitaskSupport/AppSceneViewController.h
 @import UIKit;
 
 /// How this copy was installed, shown as the installation method in the
@@ -37,6 +38,14 @@ uint32_t dyld_get_sdk_version(const struct mach_header* mh);
 /// Same, with the frame of the icon the user tapped (window coordinates). A
 /// full-screen multitask window zooms open out of it and shrinks back into it.
 + (void)launchMultitaskGuestApp:(NSString *)displayName sourceRect:(CGRect)sourceRect completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler API_AVAILABLE(ios(16.0));
+/// Same, with the guest's spawn held on `spawnGate`: the
+/// window and its zoom entrance stand at once on the tap,
+/// signing runs beside the animation, and the guest
+/// process starts when the gate releases. The completion
+/// answers once, with the pid or with the error the spawn
+/// ended on (signing's, the spawn's, or the gate's
+/// cancelled where the window closed first).
++ (void)launchMultitaskGuestApp:(NSString *)displayName sourceRect:(CGRect)sourceRect spawnGate:(LCGuestSpawnGate * _Nullable)spawnGate completionHandler:(void (^)(NSNumber *pid, NSError *error))completionHandler API_AVAILABLE(ios(16.0));
 
 
 + (NSProgress *)signAppBundleWithURL:(NSURL *)path completionHandler:(void (^)(BOOL success, NSError *error))completionHandler;

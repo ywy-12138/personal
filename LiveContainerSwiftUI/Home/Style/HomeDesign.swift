@@ -142,24 +142,22 @@ enum HomeDesign {
 
     /// How much black goes over a photo wallpaper when it's dimmed, about
     /// what iOS's dark mode dims wallpapers by.
-    /// How much of the search's blur an open folder leaves behind it: iOS
-    /// softens the Home Screen less for a folder than it does for search.
-        static let wallpaperDimming = 0.22
+    static let wallpaperDimming = 0.22
     /// How much larger the wallpaper grows while a screen is open over the
     /// Home Screen, with the icon zoom.
     static let wallpaperScreenZoom = 0.04
-    /// The blur of the Home Screen behind an open folder, in points.
-    static let folderBackdropBlurRadius = 9.0
-    /// How far the folder's blurred backdrop picture extends past each
-    /// screen edge. The picture stands in the Home Screen's own view,
-    /// which the system zoom shrinks a little as a screen opens out of
-    /// an icon inside the folder; a picture exactly one screen big
-    /// shrinks with it and leaves the sharp wallpaper showing at all
-    /// four edges. The overscan is the same idea as the wallpaper's
-    /// own: content past the edges, centre still aligned 1:1 with the
-    /// desktop, so the shrink is covered. 72 points covers a shrink
-    /// to about 0.83 of full height on the tallest phones, well past
-    /// the zoom's own slight scale.
+    /// How far the open folder's live blur extends past each screen
+    /// edge. The material stands in the Home Screen's own view, over
+    /// the desktop and under the folder's panel, and the system zoom
+    /// shrinks that view a little as a screen opens out of an icon
+    /// inside the folder; a material exactly one screen big would
+    /// shrink with it and leave the sharp wallpaper showing at all
+    /// four edges. Overscanned, the one material still covers the
+    /// whole screen at the shrink, blurring the shrunken desktop and
+    /// the wallpaper round it at the one radius -- the wallpaper
+    /// itself is never scaled to fill the gap. 72 points covers a
+    /// shrink to about 0.85 of full height on the tallest phones,
+    /// well past the zoom's own slight scale.
     static let folderBackdropOverscan = 72.0
 
     // MARK: Search pill and page dots

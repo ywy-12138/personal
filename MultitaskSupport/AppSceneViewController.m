@@ -56,13 +56,71 @@
 @property(nonatomic) NSExtension* extension;
 @property(nonatomic) bool isAppTerminationCleanUpCalled;
 @property(nonatomic) BOOL lcPresenterSetupFailed;
+@property(nonatomic) LCGuestSpawnGate *lcSpawnGate;
+@property(nonatomic) NSExtensionItem *lcSpawnItem;
+- (void)lc_beginGuestSpawn;
+@end
+
+NSString *const LCGuestSpawnGateErrorDomain = @"LCGuestSpawnGate";
+
+@interface LCGuestSpawnGate ()
+/// Blocks the calling (background) thread until the gate
+/// is released or cancelled; nil where the guest may spawn.
+- (NSError * _Nullable)lc_waitForRelease;
+@end
+
+@implementation LCGuestSpawnGate {
+    dispatch_semaphore_t _semaphore;
+    NSLock *_lock;
+    NSError *_error;
+    BOOL _answered;
+}
+- (instancetype)init {
+    self = [super init];
+    _semaphore = dispatch_semaphore_create(0);
+    _lock = [NSLock new];
+    return self;
+}
+- (void)lc_answerWithError:(NSError *)error {
+    [_lock lock];
+    if (_answered) {
+        [_lock unlock];
+        return;
+    }
+    _answered = YES;
+    _error = error;
+    [_lock unlock];
+    dispatch_semaphore_signal(_semaphore);
+}
+- (void)releaseWithError:(NSError *)error {
+    [self lc_answerWithError:error];
+}
+- (void)cancel {
+    [self lc_answerWithError:
+        [NSError errorWithDomain:LCGuestSpawnGateErrorDomain
+                            code:LCGuestSpawnGateErrorCancelled
+                        userInfo:@{NSLocalizedDescriptionKey:
+                                   @"The window closed before the app started"}]];
+}
+- (NSError *)lc_waitForRelease {
+    dispatch_semaphore_wait(_semaphore, DISPATCH_TIME_FOREVER);
+    [_lock lock];
+    NSError *error = _error;
+    [_lock unlock];
+    return error;
+}
 @end
 
 @implementation AppSceneViewController
 
 
 - (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID delegate:(id<AppSceneViewControllerDelegate>)delegate {
+    return [self initWithBundleId:bundleId dataUUID:dataUUID delegate:delegate spawnGate:nil];
+}
+
+- (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID delegate:(id<AppSceneViewControllerDelegate>)delegate spawnGate:(LCGuestSpawnGate *)spawnGate {
     self = [super initWithNibName:nil bundle:nil];
+    self.lcSpawnGate = spawnGate;
     self.delegate = delegate;
     self.dataUUID = dataUUID;
     self.bundleId = bundleId;
@@ -138,7 +196,36 @@
         }
     }
     item.userInfo = userInfo;
-    
+    self.lcSpawnItem = item;
+
+    if (spawnGate) {
+        // The window stands and zooms now; the guest spawns
+        // when the gate releases (signing, beside the
+        // animation), and never where it answers an error or
+        // the window went away first. The wait is a
+        // background thread's, never the main thread's.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSError *error = [spawnGate lc_waitForRelease];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (error) {
+                    [self.delegate appSceneVC:self didInitializeWithError:error];
+                } else {
+                    [self lc_beginGuestSpawn];
+                }
+            });
+        });
+    } else {
+        [self lc_beginGuestSpawn];
+    }
+
+    return self;
+}
+
+/// The spawn itself, the one `beginExtensionRequest` every
+/// cold guest takes, gated or not.
+- (void)lc_beginGuestSpawn {
+    NSExtensionItem *item = self.lcSpawnItem;
+    self.lcSpawnItem = nil;
     __weak typeof(self) weakSelf = self;
     [_extension setRequestCancellationBlock:^(NSUUID *uuid, NSError *error) {
         [weakSelf appTerminationCleanUp];
@@ -152,17 +239,15 @@
             [MultitaskManager registerMultitaskContainerWithContainer:self.dataUUID];
             self.identifier = identifier;
             self.pid = [self.extension pidForRequestIdentifier:self.identifier];
-            [delegate appSceneVC:self didInitializeWithError:nil];
+            [self.delegate appSceneVC:self didInitializeWithError:nil];
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self setUpAppPresenter];
             });
         } else {
             NSError* error = [NSError errorWithDomain:@"LiveProcess" code:2 userInfo:@{NSLocalizedDescriptionKey: @"Failed to start app. Child process has unexpectedly crashed"}];
-            [delegate appSceneVC:self didInitializeWithError:error];
+            [self.delegate appSceneVC:self didInitializeWithError:error];
         }
     }];
-    
-    return self;
 }
 
 - (void)lc_failPresenterSetup {
@@ -451,6 +536,9 @@
 }
 
 - (void)terminate {
+    // A guest still held on its spawn gate never spawns
+    // into a window that is going away.
+    [self.lcSpawnGate cancel];
     LCNavLogF(@"[LCNav] terminate requested bundleId=%@ running=%@",
               self.bundleId, self.isAppRunning ? @"yes" : @"no");
     if(self.isAppRunning) {
@@ -777,6 +865,7 @@
 }
 
 - (void)appTerminationCleanUp {
+    [self.lcSpawnGate cancel];
     if(_isAppTerminationCleanUpCalled) {
         return;
     }

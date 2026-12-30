@@ -378,21 +378,13 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// clears this and lays out once at the landed size.
     private var rotationInFlight = false
     private var rotationGeneration = 0
-    /// Which deferred snapshot-hide stands (see
-    /// `hideSnapshotAfterLiveRestore`): showing the
-    /// picture again, by any door, retires it.
-    private var snapshotHideGeneration = 0
-    /// The display link counting compositor frames before the
-    /// still hides under a restored live window (see
-    /// `hideSnapshotAfterLiveRestore`), and the generation,
-    /// frame count and start it is counting for. Bounded by
-    /// the gate's ceiling and cancelled wherever the picture
-    /// is shown again, so nothing resident stands past the
-    /// landing.
-    private var snapshotHideLink: CADisplayLink?
-    private var snapshotHideLinkGeneration = 0
-    private var snapshotHideFramesElapsed = 0
-    private var snapshotHideStartedAt: TimeInterval = 0
+    /// The entrance picture stands as ground under the live
+    /// window (see `hideSnapshotAfterLiveRestore`): the live
+    /// scene covers it whenever its frame arrives, and no
+    /// door may swap another picture over the live guest in
+    /// its place. Cleared wherever a picture is installed
+    /// to be looked at (an entrance, a dismissal shrink).
+    @objc private(set) var snapshotIsGroundUnderLive = false
     /// The standing picture is the guest's own launch screen,
     /// not a still of it: a disk still arriving late may take
     /// its place, where a real still is never replaced under
@@ -465,21 +457,11 @@ final class LCZoomSnapshotViewController: UIViewController {
     @objc var leftEdgeShouldClaim: (() -> Bool)?
     /// The SwiftUI cover's entrance finished: show the live window.
     @objc var onPresented: (() -> Void)?
-    /// Whether the live guest scene has a real picture in it
-    /// this instant, read off the render server's snapshot by
-    /// the window (`lc_liveSceneHasRealPicture`): the still or
-    /// launch picture hides over the restored live window
-    /// only once this answers yes, bounded by the gate's
-    /// ceiling. Nil keeps the old fixed-frame hide.
-    @objc var liveSceneHasRealPicture: (() -> Bool)?
-    // No snapshot-did-hide report: the ground under the
-    // live window stands as the picture left it for the
-    // cover's whole life -- clear where a picture stood,
-    // the container's black where none did -- so the still
-    // leaving the render tree changes nothing anybody can
-    // see and nobody needs telling. The opaque-ground flip
-    // that report drove was a second visible step a few
-    // frames after every landing.
+    // No picture-hide report and no content read: the
+    // entrance picture simply stays as ground under the
+    // live window (see `hideSnapshotAfterLiveRestore`), so
+    // nothing about its leaving is a visible step anybody
+    // needs telling about.
 
     @objc convenience init(withSnapshotView snapshotView: UIView?) {
         self.init(withSnapshotView: snapshotView, isLaunchScreen: false,
@@ -676,13 +658,16 @@ final class LCZoomSnapshotViewController: UIViewController {
             LCNavLog("[LCNav] guest hold refused: no window under the cover")
             return false
         }
-        // Captured at this commit, from the live scene that stood
-        // visible under the finger the whole swipe. No entrance
-        // picture fallback: that copy was never sampled, and a
-        // black cover frame injected as the card picture is the
-        // pure-black card on device. No picture stands plain
-        // until the disk still arrives.
+        // Captured at this commit, from the live scene that
+        // stood visible under the finger the whole swipe --
+        // after the resign word, so the frame the app left
+        // standing, its own blur cover included, is the
+        // card's. The entrance picture copied is only the
+        // fallback for a capture that came back empty, so a
+        // card never stands picture-less where a picture was
+        // on the glass.
         let picture = decorated.lc_takeSwitcherPicture()
+            ?? snapshot?.snapshotView(afterScreenUpdates: false)
         let cardPicture = (picture?.bounds.width ?? 0) >= 8 && (picture?.bounds.height ?? 0) >= 8
             ? picture : nil
         // This instant whole, cover mid-swipe and desktop around
@@ -787,9 +772,11 @@ final class LCZoomSnapshotViewController: UIViewController {
               let decorated = children.compactMap({ $0 as? DecoratedAppSceneViewController }).first
                 ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow(),
               // Captured at this commit from the live scene, as
-              // the cards' front picture is; no unsampled
-              // entrance-picture copy (see the cards' door).
-              let picture = decorated.lc_takeSwitcherPicture(),
+              // the cards' front picture is; the entrance
+              // picture copied only if that capture came back
+              // empty (see the cards' door).
+              let picture = decorated.lc_takeSwitcherPicture()
+                ?? snapshot?.snapshotView(afterScreenUpdates: false),
               picture.bounds.width >= 8, picture.bounds.height >= 8
         else { return false }
         interactionCommittedToClose = true
@@ -1003,19 +990,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         for child in children where child.view.frame != view.bounds {
             child.view.frame = view.bounds
         }
-        // While the hide gate counts, the picture stands
-        // over the live window (see `install`): an adoption
-        // landing after the gate started re-fronts the live
-        // view, and the guest's black first frame would
-        // cover the still again for the rest of the gate.
-        // Re-asserted here, only while the gate stands --
-        // at rest the picture is hidden and order is
-        // nobody's business.
-        if !entranceWasLiveSwap, snapshotHideLink != nil, let snapshot,
-           !snapshot.isHidden,
-           snapshot.superview === view, view.subviews.last !== snapshot {
-            view.bringSubviewToFront(snapshot)
-        }
     }
 
     /// The picture's geometry normalised and stood whole
@@ -1055,18 +1029,20 @@ final class LCZoomSnapshotViewController: UIViewController {
         picture.isUserInteractionEnabled = false
         picture.isHidden = false
         standSnapshot(picture)
-        // Order by entrance. Reopen/cold: over the live
-        // window -- under it, the hide gate's whole count
-        // was pictured by the guest's opaque black first
-        // frame, the reopen black screen on device. Live
-        // swap: under it -- the entrance itself installs
-        // no picture (the live window shows through the
-        // transparent cover), so a picture standing here
-        // is a later door's (a code dismissal's capture),
-        // and it waits under the live window until that
-        // door hides the window for its shrink. Either
-        // way the picture takes no touches and hidden at
-        // rest it is out of the render tree.
+        // Order by entrance. Reopen/cold: over where the
+        // live window will land -- the picture is the
+        // screen the zoom grows, and the adoption puts the
+        // live window over it at the landing, where it
+        // stays as ground (`hideSnapshotAfterLiveRestore`).
+        // Live swap: under it -- the entrance itself
+        // installs no picture (the live window shows
+        // through the transparent cover), so a picture
+        // standing here is a later door's (a code
+        // dismissal's capture), and it waits under the
+        // live window until that door hides the window
+        // for its shrink. Either way the picture takes
+        // no touches.
+        snapshotIsGroundUnderLive = false
         if entranceWasLiveSwap {
             view.insertSubview(picture, at: 0)
         } else {
@@ -1087,24 +1063,25 @@ final class LCZoomSnapshotViewController: UIViewController {
     }
 
     @objc func updateSnapshot(_ picture: UIView?, isLaunchScreen: Bool) {
-        snapshotHideGeneration += 1
-        cancelSnapshotHide()
         guard let picture else {
+            let wasGroundUnderLive = snapshotIsGroundUnderLive
             snapshot?.removeFromSuperview()
             snapshot = nil
             snapshotIsLaunchScreen = false
+            snapshotIsGroundUnderLive = false
             // Black is the entrance/dismissal container
             // ground where no picture stands -- except
-            // while a live swap's entrance still stands:
-            // the live window is showing through this
-            // cover, and blackening the ground under it
-            // (a wipe landing in those runloops, say) is
-            // the black frame the transparent cover exists
-            // to not show. Once presented, the live window
-            // stands inside the cover and a pictureless
-            // dismissal takes the black ground as before.
+            // where the live window is the screen: a live
+            // swap's entrance still standing, or a picture
+            // that stood as ground under the live guest
+            // (a wipe at rest, say). Blackening the ground
+            // under it is the black frame the transparent
+            // cover exists to not show; a pictureless
+            // dismissal capture takes the black ground as
+            // before, its picture having stood to be seen.
             if isViewLoaded {
-                view.backgroundColor = entranceWasLiveSwap && !didPresent
+                view.backgroundColor = wasGroundUnderLive
+                    || (entranceWasLiveSwap && !didPresent)
                     ? .clear : .black
             }
             return
@@ -1127,16 +1104,15 @@ final class LCZoomSnapshotViewController: UIViewController {
         if let window = viewIfLoaded?.window { mirror.prewarm(in: window) }
     }
 
-    /// The picture leaves the render tree instead of standing
-    /// full-screen over a running guest past its gate.
+    /// The picture out of the render tree, or back in it.
     /// Hidden at an edge swipe's intent -- before the system
-    /// scales anything, so the live scene is the picture
-    /// under the finger -- and after an entrance landing's
-    /// gate; `updateSnapshot` shows it again for an entrance
-    /// or a code dismissal.
+    /// scales anything, so the live scene alone is the
+    /// picture under the finger, with no stale ground
+    /// showing through its transparent regions -- and after
+    /// a plain edge tap at rest, for the same reason.
+    /// `updateSnapshot` shows a picture again for an
+    /// entrance or a code dismissal.
     @objc func setSnapshotHidden(_ hidden: Bool) {
-        if !hidden { snapshotHideGeneration += 1 }
-        cancelSnapshotHide()
         if hidden {
             snapshot?.isHidden = true
         } else if let snapshot, isViewLoaded {
@@ -1144,118 +1120,37 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
     }
 
-    private func cancelSnapshotHide() {
-        snapshotHideLink?.invalidate()
-        snapshotHideLink = nil
-        snapshotHideFramesElapsed = 0
-        snapshotHideStartedAt = 0
-    }
-
-    /// The live window is back under the picture (an entrance
-    /// landing; a spring-back finds it already hidden): the
-    /// picture leaves the render tree only once the live
-    /// scene has a real picture in it, never in the same
-    /// transaction and never on a fixed clock alone.
-    /// Showing the remote scene and hiding the still
-    /// under it in one breath left a frame where the
-    /// scene's layer had not composited yet and nothing
-    /// stood under it at all;
-    /// the fixed eight frames that followed were the same
-    /// guess with a number on it -- a guest resuming from
-    /// its pause, or cold-starting under its launch
-    /// picture, does not promise a first real frame inside
-    /// eight frames at either refresh rate, and the still
-    /// hiding first was the flash. So eight frames
-    /// is now only the floor (the compositor presenting
-    /// over the picture at all), and past it the window's
-    /// content read answers: no contents, transparent,
-    /// uniform black and uniform white are all "not yet",
-    /// sampled one frame in four as the card handoff's
-    /// gate samples, until the guest's picture is real or
-    /// the same 0.9s ceiling lands -- a guest whose first
-    /// screen legitimately stands plain white or black is
-    /// indistinguishable from one still coming, and past
-    /// the ceiling the live app as it stands is the honest
-    /// screen. The picture stands OVER the live window
-    /// meanwhile -- under it, the guest's opaque black
-    /// first frame after a reopen covered the still for
-    /// the gate's whole count, the reopen black screen --
-    /// taking no touches, so the strips and the scene
-    /// answer through it. Showing the picture again (an
-    /// update, or an unhide) retires the pending hide by
-    /// generation and cancels the link. An armed or
-    /// unsettled gesture hides it at once instead of
-    /// cancelling the gate over it: the system scales the
-    /// live scene under the finger, and a still left
-    /// standing over it would freeze that picture whole.
+    /// The live window stands again (an entrance landing; a
+    /// spring-back finds the picture already hidden): the
+    /// entrance picture -- the still, or the guest's own
+    /// launch screen -- becomes ground under the live
+    /// window and stays there. Nothing waits on the guest
+    /// and nothing samples it: official LiveContainer shows
+    /// the guest's first frame directly with no picture over
+    /// it at all, and ZContainer's black zoom hands straight
+    /// to the guest the same way, so here the picture is
+    /// only what the zoom grew and what stands under the
+    /// live scene until its frame covers it -- whenever
+    /// that frame arrives, it is the screen, with no floor,
+    /// no sampling and no ceiling between the landing and
+    /// the guest. A guest whose first frame is black or
+    /// white shows exactly that, as it does on iOS once its
+    /// launch screen leaves; a frame not yet composited
+    /// shows the picture instead of a clear or black flash.
+    /// The picture leaves at the next door that has a
+    /// reason: an edge swipe's intent hides it, a dismissal
+    /// capture replaces it, the cover going down takes it
+    /// with it. A live swap with no picture standing is a
+    /// no-op whole: the live scene never left the glass.
     @objc func hideSnapshotAfterLiveRestore() {
-        // A live swap with no picture standing is a no-op
-        // whole: the live scene never left the glass, there
-        // is no still to retire, and counting frames while
-        // sampling the guest for a real picture (the gate
-        // below) only spent remote reads on the landing
-        // breath. A picture installed later on this cover
-        // (a code dismissal's capture) still takes the gate
-        // as any other cover's does.
-        if entranceWasLiveSwap, snapshot == nil { return }
-        snapshotHideGeneration += 1
-        cancelSnapshotHide()
-        guard let snapshot, !snapshot.isHidden else { return }
-        // Over the live window for the gate's whole count,
-        // wherever the adoption left the order -- except a
-        // live swap, whose still stands under by design.
-        if !entranceWasLiveSwap, isViewLoaded,
-           snapshot.superview === view {
-            view.bringSubviewToFront(snapshot)
-        }
-        snapshotHideLinkGeneration = snapshotHideGeneration
-        snapshotHideStartedAt = CACurrentMediaTime()
-        let link = CADisplayLink(target: self,
-                                 selector: #selector(snapshotHideTick(_:)))
-        link.add(to: .main, forMode: .common)
-        snapshotHideLink = link
-    }
-
-    @objc private func snapshotHideTick(_ link: CADisplayLink) {
-        guard snapshotHideLinkGeneration == snapshotHideGeneration else {
-            cancelSnapshotHide()
-            return
-        }
-        snapshotHideFramesElapsed += 1
-        let frames = snapshotHideFramesElapsed
-        guard frames >= 8 else { return }
-        guard !interactionArmed, !interactionUnsettled else {
-            // A gesture owns the cover now: the still hides
-            // in this breath, never left standing over the
-            // live scene the system is scaling. (Intent
-            // ordinarily hid it already; this is the gate
-            // that was still counting when the finger came.)
-            cancelSnapshotHide()
-            snapshot?.isHidden = true
-            LCNavLog("[LCNav] cover picture hidden at gesture arm frames=%d", frames)
-            return
-        }
-        let elapsed = CACurrentMediaTime() - snapshotHideStartedAt
-        // No content read wired: the old fixed-frame hide.
-        guard let liveSceneHasRealPicture else {
-            cancelSnapshotHide()
-            snapshot?.isHidden = true
-            LCEdgeFlashLog.log("snapshot hidden over live window")
-            return
-        }
-        if frames % 4 == 0, liveSceneHasRealPicture() {
-            cancelSnapshotHide()
-            snapshot?.isHidden = true
-            LCNavLog("[LCNav] cover picture hidden on guest content frames=%d elapsed=%.2fs launch=%@",
-                     frames, elapsed, snapshotIsLaunchScreen ? "yes" : "no")
-            LCEdgeFlashLog.log("snapshot hidden over live window")
-        } else if elapsed >= 0.9 {
-            cancelSnapshotHide()
-            snapshot?.isHidden = true
-            LCNavLog("[LCNav] cover picture hidden at content-gate ceiling frames=%d elapsed=%.2fs launch=%@",
-                     frames, elapsed, snapshotIsLaunchScreen ? "yes" : "no")
-            LCEdgeFlashLog.log("snapshot hidden over live window")
-        }
+        guard let snapshot, !snapshot.isHidden, isViewLoaded,
+              snapshot.superview === view else { return }
+        // Under the live window, wherever the adoption or a
+        // late install left the order: over it, the picture
+        // would stand between the hand and the guest until
+        // some door hid it, which is the wait this removes.
+        view.insertSubview(snapshot, at: 0)
+        snapshotIsGroundUnderLive = true
     }
 
     /// The strips' tint off while the system scales this cover, back on
@@ -1410,12 +1305,6 @@ final class LCZoomSnapshotViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        // Off the glass, the pending picture hide has nothing
-        // left to hide under: retire it whole, or the display
-        // link's target keeps this cover alive counting frames
-        // for a landing that already left.
-        snapshotHideGeneration += 1
-        cancelSnapshotHide()
         // The card gate's dismissal, reported here by
         // identity: gone means being dismissed or no
         // presenter left -- a cover merely covered by
@@ -1667,7 +1556,6 @@ final class LCZoomSnapshotViewController: UIViewController {
     func dismissZoom(animated: Bool, completion: (() -> Void)?) {
         LCNavLog("[LCNav] cover dismissal start animated=%@ id=%@",
                  animated ? "yes" : "no", zoomSourceID ?? "nil")
-        cancelSnapshotHide()
         guard !isDismissing else {
             completion?()
             return
@@ -1703,7 +1591,6 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// The SwiftUI cover is fully gone, whichever way it went. Exactly one
     /// report runs: a code dismissal's completion, or the user's hand.
     func coverDidDismiss() {
-        cancelSnapshotHide()
         dismissalReported = true
         interactionUnsettled = false
         interactionArmed = false
