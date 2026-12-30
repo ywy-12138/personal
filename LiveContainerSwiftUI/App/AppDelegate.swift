@@ -54,11 +54,6 @@ import SwiftUI
         // redeploy a signed one only when signing material exists.
         CZFHostKeepAlive.launchMaintenance()
 
-        // Automatic signing (Settings > Advanced, on unless turned
-        // off): armed here, run after the app first becomes active,
-        // in the background -- never on the launch path.
-        LCUtils.scheduleAutoSignOnLaunchIfEnabled()
-
         // The first frame's ground. The launch screen follows iOS (white in
         // Light, black in Dark), but a window's own background starts unset,
         // which composites black, and the Home Screen's root view is made
