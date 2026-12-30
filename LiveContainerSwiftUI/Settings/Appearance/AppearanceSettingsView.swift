@@ -46,6 +46,11 @@ struct AppearanceSettingsView: View {
     /// key (`LCSplitPreviewStyle`) when a drag starts.
     @AppStorage("LCSplitPreviewStyle") private var splitPreviewStyle = "ultraThin"
 
+    /// Multitask card style: the overlapping stack, or tiled
+    /// cards in a system scroll view. Stack until changed.
+    @AppStorage(HomeAppSwitcherViewController.cardStyleKey)
+    private var cardStyle = "stacked"
+
     /// The system zoom's input while an edge swipe is down, where
     /// the switch below allows (see `HomeZoomAnimationSettings`).
     /// Off until turned on, and off is the defaults whole, so the
@@ -85,6 +90,18 @@ struct AppearanceSettingsView: View {
                 Toggle("nc.settings.appearance.wallpaperZoom".loc, isOn: $wallpaperZoom)
             } footer: {
                 Text("nc.settings.appearance.wallpaperZoomFooter".loc)
+            }
+
+            Section {
+                Picker("nc.settings.appearance.cardStyle".loc,
+                       selection: $cardStyle) {
+                    Text("nc.settings.appearance.cardStyleStacked".loc)
+                        .tag("stacked")
+                    Text("nc.settings.appearance.cardStyleTiled".loc)
+                        .tag("tiled")
+                }
+            } footer: {
+                Text("nc.settings.appearance.cardStyleFooter".loc)
             }
 
             Section {

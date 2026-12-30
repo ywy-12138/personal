@@ -279,6 +279,14 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// goes first.
     var departing: [HomeAppSwitcherCard] = []
     let stackView = HomeAppSwitcherStackView()
+    /// Card style from Settings > Appearance: the overlapping
+    /// stack it has always stood, or tiled cards in a system
+    /// scroll view, equal spacing, to compare smoothness.
+    /// Read once when the cards are raised; changing it takes
+    /// effect the next time they open.
+    static let cardStyleKey = "LCCardStyle"
+    let tiled = UserDefaults.standard.string(forKey: cardStyleKey) == "tiled"
+    let tileScrollView = UIScrollView()
     let stackPan = UIPanGestureRecognizer()
     let groundTap = UITapGestureRecognizer()
     /// Where the front app's picture stood at the pause, in window
@@ -1504,6 +1512,10 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// added would have its layout animated in; a card
     /// already faced answers with one flag read.
     func materializeNearCards() {
+        if tiled {
+            for card in cards { card.materializeFace() }
+            return
+        }
         let centre = drag / Self.dragPerCard
         for (index, card) in cards.enumerated()
         where index == 0 || abs(CGFloat(index) - centre) <= 2 {
@@ -1519,7 +1531,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// nothing falls through to the app underneath. Never
     /// while a cover merely stands under the cards.
     func updateStackInteraction() {
-        if isViewLoaded { stackView.isUserInteractionEnabled = !(isOpeningCard || handCommitted) }
+        if isViewLoaded { stackView.isUserInteractionEnabled = !(isOpeningCard || handCommitted); tileScrollView.isUserInteractionEnabled = !(isOpeningCard || handCommitted) }
     }
 
     /// Work that touches the stage, now where no cover stands,
@@ -1617,6 +1629,14 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // hit test (see HomeAppSwitcherStackView).
         stackView.cardsProvider = { [weak self] in self?.cards ?? [] }
         view.addSubview(stackView)
+        if tiled {
+            tileScrollView.frame = view.bounds
+            tileScrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            tileScrollView.showsHorizontalScrollIndicator = false
+            tileScrollView.decelerationRate = .fast
+            tileScrollView.alwaysBounceHorizontal = true
+            view.addSubview(tileScrollView)
+        }
 
         // A tap on the ground goes home. On the stack view, which is
         // the whole ground, and only for touches that land on it
@@ -1624,16 +1644,19 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         groundTap.addTarget(self, action: #selector(groundTapped))
         groundTap.delegate = self
         stackView.addGestureRecognizer(groundTap)
+        if tiled { tileScrollView.addGestureRecognizer(groundTap) }
 
         // Sideways is the stack's, wherever the finger lands, ground
         // or card; mostly vertical on a card is that card's swipe
         // up. Each pan's own should-begin gate says which, so
         // whichever UIKit asks first, the wrong one fails and the
         // right one begins.
-        stackPan.addTarget(self, action: #selector(stackPanned(_:)))
-        stackPan.delegate = self
-        stackPan.maximumNumberOfTouches = 1
-        stackView.addGestureRecognizer(stackPan)
+        if !tiled {
+            stackPan.addTarget(self, action: #selector(stackPanned(_:)))
+            stackPan.delegate = self
+            stackPan.maximumNumberOfTouches = 1
+            stackView.addGestureRecognizer(stackPan)
+        }
 
         // Oldest in first, so the newest stands on top of the stack
         // and each card covers the one behind it but for its
@@ -1642,7 +1665,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         for card in backToFront {
             card.onTap = { [weak self] card in self?.open(card) }
             card.onSwipeAway = { [weak self] card in self?.swipeAway(card) }
-            stackView.addSubview(card)
+            if tiled { tileScrollView.addSubview(card) } else { stackView.addSubview(card) }
         }
         // Whole at once, never faded up: from an edge pause the
         // frozen picture has to cover the spring-back from the
@@ -1810,6 +1833,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     }
 
     func layoutStack() {
+        if tiled { return }
         // One anchor for the whole stack: it reads the
         // margin and the drag, the same for every card,
         // and a pan frame re-asked it per card.
@@ -1852,6 +1876,17 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     }
 
     func standAtEntranceStart() {
+        if tiled {
+            for card in cards {
+                card.alpha = 1
+                card.stackOffsetX = 0
+                card.stackScale = 1
+                card.setHeaderAlpha(1, icon: 1)
+                card.setBodyDim(0)
+                card.applyCardTransform()
+            }
+            return
+        }
         if UIAccessibility.isReduceMotionEnabled {
             layoutStack()
             return
@@ -1926,7 +1961,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // and a live blur samples that share too.
         HomeWallpaperLayer.pinDesktopBlurForSwitcher(
             duration: UIAccessibility.isReduceMotionEnabled ? 0.18 : 0.42)
-        if UIAccessibility.isReduceMotionEnabled { return }
+        if tiled || UIAccessibility.isReduceMotionEnabled { return }
         let anchor = anchorShift
         for (index, card) in cards.enumerated() {
             // Damping 1.0, one segment: from where the hand held
@@ -2253,6 +2288,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         }
         stackView.transform = mix(exitStackFrom,
                                   CGAffineTransform(translationX: exitStackToX, y: 0))
+        if tiled { tileScrollView.transform = stackView.transform }
         // Any layout the tap (or the last tick) provoked runs
         // first, so the geometry written next is the last
         // word this frame: a window re-framing its root view
@@ -2478,6 +2514,30 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// the new size in the same breath.
     func positionCards() {
         guard let metrics else { return }
+        if tiled {
+            let spacing: CGFloat = 16
+            let width = metrics.pictureSize.width
+            let inset = max((view.bounds.width - width) / 2, 16)
+            for (index, card) in cards.enumerated() {
+                card.frame = CGRect(x: inset + CGFloat(index) * (width + spacing),
+                                    y: metrics.top, width: width,
+                                    height: metrics.cardHeight)
+                card.stackOffsetX = 0
+                card.stackScale = 1
+                card.setHeaderAlpha(1, icon: 1)
+                card.setBodyDim(0)
+                card.applyCardTransform()
+            }
+            tileScrollView.contentSize = CGSize(
+                width: inset * 2 + CGFloat(cards.count) * width
+                    + CGFloat(max(cards.count - 1, 0)) * spacing,
+                height: view.bounds.height)
+            let centred = min(max(Int((drag / Self.dragPerCard).rounded()), 0),
+                              max(cards.count - 1, 0))
+            tileScrollView.contentOffset = CGPoint(
+                x: CGFloat(centred) * (width + spacing), y: 0)
+            return
+        }
         let frame = CGRect(x: settledLeftMargin,
                            y: metrics.top, width: metrics.pictureSize.width,
                            height: metrics.cardHeight)
@@ -2491,7 +2551,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // The ground tap alone is choosy: only a touch on the stack
         // view itself, never one a card stands under. The pan takes
         // a finger anywhere and lets its direction decide.
-        gestureRecognizer === groundTap ? touch.view === stackView : true
+        gestureRecognizer === groundTap ? (touch.view === stackView || touch.view === tileScrollView) : true
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -3550,7 +3610,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             } else {
                 card.alpha = 0
             }
-            self.layoutStack()
+            if self.tiled { self.positionCards() } else { self.layoutStack() }
         } completion: { [weak self] _ in
             guard let self, let gone = self.departing.firstIndex(where: { $0 === card }) else { return }
             self.departing.remove(at: gone)

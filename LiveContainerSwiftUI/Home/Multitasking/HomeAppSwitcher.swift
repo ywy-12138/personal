@@ -958,7 +958,10 @@ enum HomeAppSwitcher {
     /// and lets go armed. The desktop itself never moves.
     @discardableResult
     static func showPeek() -> Bool {
-        !UIAccessibility.isReduceMotionEnabled && showDesktop(peek: true)
+        // Tiled cards have no peek entrance; the desktop edge
+        // then opens them whole on release, as Reduce Motion does.
+        UserDefaults.standard.string(forKey: HomeAppSwitcherViewController.cardStyleKey) != "tiled"
+            && !UIAccessibility.isReduceMotionEnabled && showDesktop(peek: true)
     }
 
     static func updatePeek(travel: CGFloat) { controller?.updatePeek(travel: travel) }
