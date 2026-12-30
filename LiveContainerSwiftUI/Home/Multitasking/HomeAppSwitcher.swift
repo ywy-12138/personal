@@ -783,9 +783,9 @@ enum HomeAppSwitcher {
     /// there are two, and their screens are kept alive on
     /// purpose. The persisted stills stand too, whole:
     /// they are the tier under this one, and a purged
-    /// guest's next card loads its still off disk behind
-    /// the standing icon, so the shed is invisible where
-    /// a file exists and the icon alone where none does;
+    /// guest's next card loads its still off disk, so the
+    /// shed is invisible where a file exists and the plain
+    /// dark ground where none does;
     /// its next capture clones afresh either way.
     static func handleMemoryWarning() {
         var seen = Set<String>()

@@ -327,13 +327,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// The card's thin bright rim, iOS's glass edge on the
     /// picture's own corners.
     let edgeView = UIView()
-    /// What stands in the picture's place when the window was never
-    /// pictured: the app's icon, large, in the middle of the card.
-    let standingIcon = UIImageView()
     /// The card's own still, however it arrived -- handed in,
     /// taken from the window, a built-in's noted image, or
-    /// the persisted still loaded off disk behind the
-    /// standing icon. Owned whole and dropped whole
+    /// the persisted still loaded off disk. Owned whole
+    /// and dropped whole
     /// (`dropPicture`); nothing is ever given back, so no
     /// geometry is kept to restore.
     var picture: UIView?
@@ -345,8 +342,11 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     private var stillLoadGeneration = 0
     /// Where the standing picture came from, for the one
     /// log line that names it: injected, fresh/clone, disk,
-    /// or icon where no picture stands at all.
-    private var pictureSource = "icon"
+    /// or none where no picture stands at all -- the card
+    /// face is its plain dark ground then, never the app
+    /// icon large in the middle (the header carries the
+    /// icon, as iOS's cards do).
+    private var pictureSource = "none"
     /// When the standing picture was captured, epoch
     /// seconds, or 0 where nobody said (a terminated
     /// guest's lent still, a built-in's noted image). The
@@ -456,19 +456,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         edgeView.layer.cornerCurve = .continuous
         edgeView.isUserInteractionEnabled = false
 
-        standingIcon.image = icon
-        standingIcon.backgroundColor = icon == nil ? UIColor.white.withAlphaComponent(0.22) : .clear
-        standingIcon.contentMode = .scaleAspectFill
-        standingIcon.layer.cornerCurve = .continuous
-        standingIcon.clipsToBounds = true
-
         for subview in [shadowView, pictureView, iconView, nameLabel] {
             subview.isUserInteractionEnabled = false
             addSubview(subview)
         }
-        standingIcon.isUserInteractionEnabled = false
-        pictureView.addSubview(standingIcon)
-
         // Handed in first: the front window's scene is hidden under
         // its cover and its cached picture stands in that cover's
         // hierarchy, so asking the window would get nothing (or a
@@ -479,7 +470,7 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // was noted with, at that image's own size, so the
         // layout below stands it whole inside the card by
         // transform like any guest's; no picture noted leaves
-        // the standing icon.
+        // the card's plain dark ground.
         var picture: UIView? = entry.injectedPicture
         if picture != nil { pictureSource = "injected" }
         switch entry.kind {
@@ -511,7 +502,7 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         if let picture {
             // A terminated guest's lent still or a built-in's
             // noted image: memory's picture, like a clone.
-            if pictureSource == "icon" { pictureSource = "fresh/clone" }
+            if pictureSource == "none" { pictureSource = "fresh/clone" }
             // Whole and showing, whatever trip left it as it stands: the
             // genie's picture lands in its icon at no opacity under a
             // perspective transform, the zoom's under its cover's size.
@@ -540,7 +531,6 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             picture.isUserInteractionEnabled = false
             pictureView.addSubview(picture)
             self.picture = picture
-            standingIcon.isHidden = true
         }
 
         // Over the picture whole, dim under edge, whichever
@@ -726,11 +716,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
                  image.size.width, image.size.height)
         if UIAccessibility.isReduceMotionEnabled {
             replaced?.removeFromSuperview()
-            standingIcon.isHidden = true
             return
         }
-        // A short cross-fade, the old picture or the icon
-        // out as the still comes in: a back card popping
+        // A short cross-fade, the old picture out as the
+        // still comes in: a back card popping
         // whole under its dim is the one new visual disk
         // backing adds, and this is all of it. The replaced
         // picture leaves only as the fade lands; dropped
@@ -738,13 +727,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         imageView.alpha = 0
         UIView.animate(withDuration: 0.15) {
             imageView.alpha = 1
-            self.standingIcon.alpha = 0
         } completion: { _ in
             if let replaced, replaced !== self.picture {
                 replaced.removeFromSuperview()
             }
-            self.standingIcon.isHidden = true
-            self.standingIcon.alpha = 1
         }
     }
 
@@ -772,7 +758,7 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             picture.removeFromSuperview()
         }
         picture = nil
-        pictureSource = "icon"
+        pictureSource = "none"
     }
 
     override func layoutSubviews() {
@@ -805,11 +791,6 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         dimView.frame = pictureView.bounds
         edgeView.frame = pictureView.bounds
         edgeView.layer.cornerRadius = radius
-
-        let standing = min(picture.width * 0.26, 96)
-        standingIcon.frame = CGRect(x: (picture.width - standing) / 2, y: (picture.height - standing) / 2,
-                                    width: standing, height: standing)
-        standingIcon.layer.cornerRadius = standing * 0.225
 
         // The picture whole inside the card, by transform alone: a
         // full-screen window's is the card's shape and fills it, a small

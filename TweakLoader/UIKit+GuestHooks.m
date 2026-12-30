@@ -2774,10 +2774,33 @@ static BOOL LCGuestCaptureSwitcherStill(BOOL inactive, BOOL forced,
     UIView *snapshot = [window snapshotViewAfterScreenUpdates:NO];
     if (!snapshot) return fail(@"no-snapshot");
     id contents = snapshot.layer.contents;
+    UIImage *hierarchyImage = nil;
     if (!contents
             || CFGetTypeID((__bridge CFTypeRef)contents)
                 != CGImageGetTypeID()) {
-        return fail(@"contents-not-cgimage");
+        // Contents that are not a plain CGImage (a remote or
+        // video-backed window) used to fail whole, and the
+        // host gate failed the same windows the same way, so
+        // those guests could never picture a card. Draw the
+        // hierarchy instead and let the sampling below judge
+        // it: a black video rectangle in a real interface
+        // still has to pass the same real-picture gate.
+        UIGraphicsImageRendererFormat *format =
+            [UIGraphicsImageRendererFormat preferredFormat];
+        format.scale = targetScale;
+        format.opaque = YES;
+        UIGraphicsImageRenderer *renderer =
+            [[UIGraphicsImageRenderer alloc] initWithSize:bounds
+                                                   format:format];
+        hierarchyImage = [renderer imageWithActions:
+            ^(UIGraphicsImageRendererContext *rendererContext) {
+                [window drawViewHierarchyInRect:window.bounds
+                              afterScreenUpdates:NO];
+            }];
+        if (!hierarchyImage.CGImage) {
+            return fail(@"contents-not-cgimage");
+        }
+        contents = (__bridge id)hierarchyImage.CGImage;
     }
     CGImageRef image = (__bridge CGImageRef)contents;
     const size_t grid = 16;
@@ -2871,7 +2894,27 @@ static BOOL LCGuestCaptureSwitcherStill(BOOL inactive, BOOL forced,
     @synchronized (LCGuestPauseLock()) {
         generation = ++LCGuestStillGeneration;
     }
+    // The host parks this guest right after the held word;
+    // without an assertion the encode/write/notify below can
+    // be frozen by suspension and land only at reopen, a
+    // raise too late for the card. The assertion is the
+    // system's own mechanism for exactly this tail of work.
+    __block UIBackgroundTaskIdentifier stillTask =
+        [UIApplication.sharedApplication
+            beginBackgroundTaskWithName:@"LCSwitcherStill"
+                      expirationHandler:^{
+                          [UIApplication.sharedApplication
+                              endBackgroundTask:stillTask];
+                          stillTask = UIBackgroundTaskInvalid;
+                      }];
     dispatch_async(LCGuestStillQueue(), ^{
+        void (^finishTask)(void) = ^{
+            if (stillTask != UIBackgroundTaskInvalid) {
+                [UIApplication.sharedApplication
+                    endBackgroundTask:stillTask];
+                stillTask = UIBackgroundTaskInvalid;
+            }
+        };
         BOOL (^superseded)(void) = ^BOOL {
             @synchronized (LCGuestPauseLock()) {
                 return LCGuestStillGeneration != generation;
@@ -2879,6 +2922,7 @@ static BOOL LCGuestCaptureSwitcherStill(BOOL inactive, BOOL forced,
         };
         if (superseded()) {
             LCGuestNavLog(@"[LCNav] guest still write superseded");
+            finishTask();
             return;
         }
         NSTimeInterval queueStart =
@@ -2918,6 +2962,7 @@ static BOOL LCGuestCaptureSwitcherStill(BOOL inactive, BOOL forced,
                                     userInfo:nil];
         } else if (superseded()) {
             LCGuestNavLog(@"[LCNav] guest still write superseded");
+            finishTask();
             return;
         } else {
             // Atomic, so a card never reads half a still, and
@@ -2957,6 +3002,7 @@ static BOOL LCGuestCaptureSwitcherStill(BOOL inactive, BOOL forced,
         // log line, so the host's load answers after this line
         // in the shared log rather than before it.
         if (wrote) notify_post(LCGuestStillWrittenName());
+        finishTask();
     });
     return YES;
 }

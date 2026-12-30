@@ -26,11 +26,12 @@ API_AVAILABLE(ios(16.0))
 /// not been assigned yet is not dead.
 @property(nonatomic, readonly) BOOL lc_isDead;
 /// A still picture of this window for the app switcher's card, or nil
-/// when there is none to show (the card draws the app's icon instead).
+/// when there is none to show (the card stands its plain ground).
 /// The caller owns what comes back and never gives it back, but it is
 /// a copy: the standing clone (or cached zoom/genie picture) stays
 /// with the window, so a later card raise pictures the guest again
-/// instead of falling to the disk tier or the icon. On stage it is a
+/// instead of falling to the disk tier or the plain ground. On
+/// stage it is a
 /// fresh capture of the guest scene.
 - (nullable UIView *)lc_takeSwitcherPicture;
 /// When the newest real picture this window keeps in memory
@@ -51,7 +52,7 @@ API_AVAILABLE(ios(16.0))
 /// Drops the still pictures this window keeps cached for the
 /// switcher and the zoom (the switcher clone, the cached zoom
 /// picture, the genie picture), for a memory warning: the next
-/// card for this window falls back to its icon, and the next
+/// card for this window stands plain or loads disk, and the next
 /// capture clones afresh. Refused -- nothing dropped, NO -- while
 /// the zoom cover is up or the window stands visible, so nothing
 /// on the glass blanks. YES only where a cached picture really

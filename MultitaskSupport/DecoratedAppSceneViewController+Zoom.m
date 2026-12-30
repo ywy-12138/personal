@@ -770,7 +770,7 @@ static UIImage *LCSwitcherStillFlattenedImage(UIImage *image) {
                 ? [UIImage imageWithData:jpeg] : nil;
             if (!decoded || decoded.size.width < 1 || decoded.size.height < 1) {
                 // A file that will not decode is a miss, never a
-                // crash and never a blank card: the icon stands,
+                // crash and never a blank card: the plain ground stands,
                 // and the next capture overwrites the file whole.
                 LCNavLogF(@"[LCNav] switcher still load corrupt uuid=%@ bytes=%lu mtimeAgeSec=%.1f",
                           uuid, (unsigned long)jpeg.length,
@@ -1458,7 +1458,7 @@ static UIView *lc_downscaledSwitcherPicture(UIView *clone) {
 /// is paid only where wrapping failed, but a capture that
 /// really pictured the scene must always reach the disk tier --
 /// the old answer, no image and no file, left the second card
-/// raise with the icon alone. The render reads the bounds
+/// raise with the plain ground alone. The render reads the bounds
 /// whole, transform aside, at the clone's own @2x cap; the
 /// standing picture's alpha/hidden are lent back exactly as
 /// found, in the same turn, so nothing on the glass moves.
@@ -2307,7 +2307,7 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// captured after read whatever the resign left behind: a
 /// privacy mask, a paused UI, a video's black frame, which
 /// the blank refusal then quite rightly rejected, and the
-/// card stood with the icon alone (or a still from an earlier
+/// card stood plain (or a still from an earlier
 /// trip). iOS takes its switcher snapshot as the app leaves,
 /// before the app can cover itself; this is that instant for
 /// the edge finger and for a code dismissal alike. Only the
@@ -2342,13 +2342,15 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
             .hasRealPicture) {
         return;
     }
+    // The gate is a reading, not a veto: it samples an
+    // earlier frame than the clone stores, and windows
+    // whose contents are no plain CGImage read blank at
+    // the gate however real the clone's own bitmap is.
+    // The store verifies the actual bitmap it would keep;
+    // that verdict alone decides, the gate stats ride the
+    // log line either way.
     NSString *gateStats = nil;
-    if (![self lc_liveSceneGateHasRealPicture:&gateStats]) {
-        LCNavLogF(@"[LCNav] capture door=preHold uuid=%@ gateStats=%@ storedStats=(none) action=%@ reason=gate-blank",
-                  self.dataUUID, gateStats,
-                  self.lc_switcherPictureView ? @"keptOld" : @"refused");
-        return;
-    }
+    [self lc_liveSceneGateHasRealPicture:&gateStats];
     if ([self lc_storeSwitcherCloneFromScene:scene
                                         door:@"preHold"
                                    gateStats:gateStats]) {
@@ -2437,16 +2439,16 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// the trip into the icon. The standing pictures stay where
 /// they stand: the old consuming take left the second card
 /// raise to the disk tier alone, and where no file had landed
-/// the card fell to the icon for a guest whose picture was
+/// the card stood plain for a guest whose picture was
 /// in memory all along. A copy shares the bitmap where the
 /// picture carries one, so keeping the original costs the
 /// view, not a second full-screen image. Nil is a perfectly
 /// good answer -- a window never pictured, in picture in
-/// picture since launch, say -- and the card shows the icon.
+/// picture since launch, say -- and the card stands plain.
 - (UIView *)lc_takeSwitcherPicture {
     if ([self lc_pictureWipeBlocked]) {
         // The wiped state pictures nothing for a card, fresh
-        // or cached; the icon stands until relaunch.
+        // or cached; the card stands plain until relaunch.
         return nil;
     }
     UIView *scene = self.appSceneVC.view;
@@ -3701,7 +3703,8 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 
     LCZoomSnapshotViewController *vc = [[LCZoomSnapshotViewController alloc]
         initWithSnapshotView:snapshot
-              isLaunchScreen:self.lc_lastCoverPictureWasLaunchScreen];
+              isLaunchScreen:self.lc_lastCoverPictureWasLaunchScreen
+                    liveSwap:liveSwap];
     __weak typeof(self) weakSelf = self;
     vc.liveSceneHasRealPicture = ^BOOL { return [weakSelf lc_liveSceneHasRealPicture]; };
     vc.leftEdgeShouldClaim = ^BOOL { return [weakSelf lc_guestLeftEdgeShouldGoHome]; };

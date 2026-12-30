@@ -1828,10 +1828,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // raise, so past the wander it goes home at
                 // any speed; a switcher that refuses the
                 // cards falls through to that same close, so
-                // a refusal costs the hand nothing. A pause
-                // taken back but not plainly opening at the
-                // lift stays a spring-back: the cards were
-                // already declined by that hand.
+                // a refusal costs the hand nothing.
                 let switcherDoor = holdEnabled
                 let openingAtRelease = !pauseCarriedHome
                     && decisionVelocity(currentVelocity) >= 0.35
@@ -1842,7 +1839,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 if !goesHome, travel >= 12, !openingAtRelease {
                     if fastAtRelease || !switcherDoor {
                         goesHome = true
-                    } else if !pauseTakenBackThisTouch {
+                    } else {
                         armedScale = currentScale
                         armedEdge = edge
                         armedRect = heldRect()
@@ -1897,6 +1894,23 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                         landingGeometryInFlight = true
                         onCommitted?()
                         currentVelocity = min(currentVelocity, -2.5)
+                        // The tell whole: the system reads the
+                        // transform recognizer's translation
+                        // velocity beside the pinch velocity,
+                        // and forcing only the pinch left a
+                        // medium hand's real translation speed
+                        // standing for the system to project a
+                        // cancel from -- slow went to the cards
+                        // around it, fastest passed on its own
+                        // numbers, medium sprang back. Force
+                        // the same closing speed in points:
+                        // currentVelocity = -(speed/width)*shrink
+                        // at -2.5 is speed 2.5*width/shrink.
+                        let forcedSpeed = 2.5 * width
+                            / max(zoomTuning.shrinkPerWidth, 0.01)
+                        currentTranslationVelocity.x = outward
+                            * max(outward * currentTranslationVelocity.x,
+                                  forcedSpeed)
                         logAsync("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f tv=(%.0f,%.0f) decision=close-now",
                                  diagnosticLabel, edge == .left ? "left" : "right",
                                  travel, currentScale, currentVelocity,
