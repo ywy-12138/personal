@@ -18,7 +18,7 @@ static LCUIHostSurface hostSurface;
 
 @implementation LCUIAddOnPage
 
-- (UIViewController *)buildPage {
+- (UIViewController *)pageViewController {
     return self.builder ? self.builder() : nil;
 }
 

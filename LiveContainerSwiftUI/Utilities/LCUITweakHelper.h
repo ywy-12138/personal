@@ -74,7 +74,7 @@ typedef UIViewController * _Nonnull (^LCUISettingsPageBuilder)(void);
 /// nothing: the host stands its plain named screen then,
 /// rather than letting one AddOn's empty answer take the
 /// desktop down with it. The host's to call.
-- (nullable UIViewController *)buildPage;
+- (nullable UIViewController *)pageViewController;
 @end
 
 /// Which of the host's own screens stands over the Home Screen

@@ -37,7 +37,7 @@ private struct HomeAddOnPageRepresentable: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UIViewController {
         guard let page = LCAddOnPages.page(id: pageID),
-              let built = page.buildPage() else {
+              let built = page.pageViewController() else {
             LCNavLog("[LCNav] add-on page %@ opened with no builder standing", pageID)
             return HomeAddOnMissingPageViewController(
                 title: LCAddOnPages.title(id: pageID))
