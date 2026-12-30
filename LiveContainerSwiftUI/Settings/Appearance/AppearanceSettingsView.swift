@@ -28,6 +28,12 @@ struct AppearanceSettingsView: View {
     /// switcher's ground is blurred either way.
     @AppStorage(HomeWallpaperLayer.zoomBlurKey) private var zoomBackdropBlur = true
 
+    /// How that blur arrives: the material's own fraction walked
+    /// gradually, as it always stood, or the whole material faded
+    /// in and out by the system. Gradual until changed.
+    @AppStorage(HomeWallpaperLayer.desktopBlurStyleKey)
+    private var desktopBlurStyle = "gradual"
+
     /// The wallpaper growing slightly as a screen zooms out of its
     /// icon and settling back on the way home. On until turned
     /// off; off, the wallpaper does not move at all.
@@ -56,6 +62,14 @@ struct AppearanceSettingsView: View {
 
             Section {
                 Toggle("nc.settings.appearance.zoomBlur".loc, isOn: $zoomBackdropBlur)
+                Picker("nc.settings.appearance.zoomBlurStyle".loc,
+                       selection: $desktopBlurStyle) {
+                    Text("nc.settings.appearance.zoomBlurGradual".loc)
+                        .tag("gradual")
+                    Text("nc.settings.appearance.zoomBlurSystemFade".loc)
+                        .tag("systemFade")
+                }
+                .disabled(!zoomBackdropBlur)
             } footer: {
                 Text("nc.settings.appearance.zoomBlurFooter".loc)
             }

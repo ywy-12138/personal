@@ -30565,13 +30565,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turn it off and the desktop stays sharp as apps open and as you go home, with no blur work running. The app switcher's background is still blurred either way."
+            "value": "Turn it off and the desktop stays sharp as apps open and as you go home, with no blur work running. Gradual Blur deepens the blur itself frame by frame; System Fade fades the whole system material in and out, which may feel smoother. The app switcher's background is still blurred either way."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关了打开和回桌面都不模糊，桌面一直清晰，也不用跑模糊。多任务卡片的背景还是模糊的，不受这个开关影响。"
+            "value": "关了打开和回桌面都不模糊，桌面一直清晰，也不用跑模糊。渐变模糊是模糊本身逐帧变深；系统淡入淡出是整层系统材质淡入淡出，可能更流畅。多任务卡片的背景还是模糊的，不受这个开关影响。"
           }
         }
       }
@@ -33760,6 +33760,78 @@
           "stringUnit": {
             "state": "translated",
             "value": "这些是事件发生时通知，需要当时 Ncontainer 在运行。"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.zoomBlurStyle": {
+      "comment": "Settings > Appearance: picker for how the desktop blur arrives when opening apps and going home.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blur Style"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模糊方式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模糊方式"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.zoomBlurGradual": {
+      "comment": "Settings > Appearance: desktop blur style that gradually deepens the blur itself.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gradual Blur"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "渐变模糊"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "漸變模糊"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.zoomBlurSystemFade": {
+      "comment": "Settings > Appearance: desktop blur style that fades the whole system material in and out.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Fade"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统淡入淡出"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統淡入淡出"
           }
         }
       }
