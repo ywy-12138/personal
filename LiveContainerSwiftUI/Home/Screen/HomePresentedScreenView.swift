@@ -101,7 +101,7 @@ struct HomePresentedScreenView: View {
             // so the wallpaper enlarges and settles back on the
             // system zoom's own progress, kept and plain screens
             // alike.
-            HomeCoverTransitionProbe()
+            HomeCoverTransitionProbe(screenID: screen.id)
                 .frame(width: 0, height: 0)
         }
         .onAppear {

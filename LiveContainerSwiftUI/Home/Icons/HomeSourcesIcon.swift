@@ -27,14 +27,6 @@ struct HomeSourcesIcon: View {
     @State private var updateMonitor = NCSourceUpdateMonitor.sharedIfCreated
 
     private var badgeCount: Int { updateMonitor?.badgeCount ?? 0 }
-    @Environment(HomeScreenModel.self) private var model
-
-    /// Whether the Sources screen is open: its badge shrinks and fades along
-    /// with the icon's zoom instead of sitting outside the matched source.
-    private var isSourcesOpen: Bool {
-        if case .sources = model.presentedScreen { return true }
-        return false
-    }
 
     var body: some View {
         VStack(spacing: HomeDesign.labelSpacing) {
@@ -51,17 +43,19 @@ struct HomeSourcesIcon: View {
                 // its own overlay instead.
                 .overlay(alignment: .topTrailing) {
                     if badgeCount > 0 {
-                        HomeSourcesCountBadge(count: badgeCount,
-                                              iconSize: metrics.iconSize)
-                            .scaleEffect(isSourcesOpen ? 0.25 : 1, anchor: .topTrailing)
-                            .opacity(isSourcesOpen ? 0 : 1)
+                        // A UIKit badge registered by screen id, so the
+                        // cover transition drives its alpha and scale
+                        // in its alongside block -- the finger's own
+                        // progress, reversed whole on a spring-back --
+                        // instead of a spring of our own beside the zoom.
+                        HomeIconBadgeView(text: badgeCount > 99 ? "99+" : "\(badgeCount)",
+                                          iconSize: metrics.iconSize,
+                                          screenID: HomeItem.sources.id)
                             .transition(.scale(scale: 0.45).combined(with: .opacity))
                     }
                 }
                 .animation(.spring(response: 0.36, dampingFraction: 0.7),
                            value: badgeCount)
-                .animation(.spring(response: 0.32, dampingFraction: 0.82),
-                           value: isSourcesOpen)
                 .task {
                     // Adopt the monitor without creating it ahead of
                     // the root view's deferral: where it already
@@ -172,4 +166,154 @@ struct HomeSourcesArtwork: View {
 
     private static let lightImage = UIImage(named: "SystemAppStore27Light") ?? UIImage()
     private static let darkImage = UIImage(named: "SystemAppStore27Dark") ?? UIImage()
+}
+
+/// The red badge as a UIKit view, registered by the screen id
+/// its icon zooms into, so the cover transition can write its
+/// alpha and transform inside the coordinator's alongside
+/// block: the badge shrinks and fades on the zoom's own
+/// duration, curve and finger progress, and a spring-back
+/// reverses it whole, where a SwiftUI spring beside the zoom
+/// travelled on its own clock and never followed the finger.
+/// Sources and AddOn pages share the one badge.
+struct HomeIconBadgeView: UIViewRepresentable {
+    let text: String
+    let iconSize: Double
+    let screenID: String
+
+    func makeUIView(context: Context) -> HomeIconBadgeUIKitView {
+        let view = HomeIconBadgeUIKitView()
+        view.configure(text: text, iconSize: iconSize)
+        HomeIconBadgeRegistry.register(view, screenID: screenID)
+        return view
+    }
+
+    func updateUIView(_ view: HomeIconBadgeUIKitView, context: Context) {
+        view.configure(text: text, iconSize: iconSize)
+    }
+
+    static func dismantleUIView(_ view: HomeIconBadgeUIKitView, coordinator: ()) {
+        MainActor.assumeIsolated { HomeIconBadgeRegistry.unregister(view) }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: HomeIconBadgeUIKitView,
+                      context: Context) -> CGSize? {
+        uiView.badgeSize
+    }
+}
+
+final class HomeIconBadgeUIKitView: UIView {
+    private let label = UILabel()
+    private(set) var badgeSize: CGSize = .zero
+    private var iconSize: Double = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = UIColor(red: 1.0, green: 0.23, blue: 0.19, alpha: 1)
+        layer.borderColor = UIColor.white.withAlphaComponent(0.16).cgColor
+        layer.borderWidth = 0.5
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.18
+        layer.shadowRadius = 1.2
+        layer.shadowOffset = CGSize(width: 0, height: 0.6)
+        label.textColor = .white
+        label.textAlignment = .center
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.7
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(text: String, iconSize: Double) {
+        self.iconSize = iconSize
+        let diameter = HomeSourcesCountBadge.diameter(iconSize: iconSize)
+        label.text = text
+        label.font = .systemFont(ofSize: diameter * 0.60, weight: .bold)
+        let textWidth = (text as NSString).size(withAttributes: [.font: label.font!]).width
+        badgeSize = CGSize(width: max(diameter, textWidth + diameter * 0.44),
+                           height: diameter)
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Anchor at the top-trailing corner the badge hangs
+        // from, offset out of the icon as the SwiftUI badge
+        // stood, so the alongside scale shrinks it into that
+        // corner instead of toward its own centre.
+        let outset = HomeSourcesCountBadge.outset(iconSize: iconSize)
+        layer.anchorPoint = CGPoint(x: 1, y: 0)
+        layer.position = CGPoint(x: bounds.width + outset, y: -outset)
+        layer.cornerRadius = bounds.height / 2
+        label.frame = bounds
+    }
+}
+
+/// Every standing icon badge by the screen id its icon zooms
+/// into -- the page icon and the dock icon alike -- so one
+/// cover transition drives them all in its alongside block.
+@MainActor
+enum HomeIconBadgeRegistry {
+    private final class WeakView {
+        weak var view: HomeIconBadgeUIKitView?
+        init(_ view: HomeIconBadgeUIKitView) { self.view = view }
+    }
+
+    private static var views: [String: [WeakView]] = [:]
+    private static var screenIDs: [ObjectIdentifier: String] = [:]
+    /// The coordinator already driving a screen's badges, so a
+    /// spring-back's reappearance on that same coordinator does
+    /// not register a second alongside animation against the
+    /// reversal the system is already flying.
+    private static var drivingCoordinator: [String: AnyObject] = [:]
+
+    static func register(_ view: HomeIconBadgeUIKitView, screenID: String) {
+        views[screenID, default: []].append(WeakView(view))
+        screenIDs[ObjectIdentifier(view)] = screenID
+    }
+
+    static func unregister(_ view: HomeIconBadgeUIKitView) {
+        guard let screenID = screenIDs.removeValue(forKey: ObjectIdentifier(view)) else { return }
+        views[screenID]?.removeAll { $0.view === view || $0.view == nil }
+    }
+
+    /// A cover opening or going home: its icon's badges shrink
+    /// and fade, or stand back up, on the transition itself.
+    static func drive(screenID: String, opening: Bool,
+                      coordinator: UIViewControllerTransitionCoordinator?) {
+        let badges = (views[screenID] ?? []).compactMap(\.view)
+        guard !badges.isEmpty else { return }
+        if let coordinator, let driving = drivingCoordinator[screenID],
+           driving === coordinator as AnyObject {
+            return
+        }
+        let apply = {
+            for badge in badges {
+                badge.alpha = opening ? 0 : 1
+                badge.transform = opening
+                    ? CGAffineTransform(scaleX: 0.25, y: 0.25) : .identity
+            }
+        }
+        guard let coordinator, coordinator.isAnimated else {
+            drivingCoordinator[screenID] = nil
+            apply()
+            return
+        }
+        drivingCoordinator[screenID] = coordinator as AnyObject
+        let registered = coordinator.animate(alongsideTransition: { _ in
+            apply()
+        }) { context in
+            MainActor.assumeIsolated { drivingCoordinator[screenID] = nil }
+            guard context.isCancelled else { return }
+            // The system reversed the alongside animation with
+            // the transition; the badges already stand where
+            // they started.
+        }
+        if !registered {
+            drivingCoordinator[screenID] = nil
+            apply()
+        }
+    }
 }

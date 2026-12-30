@@ -111,8 +111,11 @@ extension HomeScreenModel {
     /// dock, so the dock's recent apps change behind it, as they change
     /// behind an app opening on iPadOS.
     func noteOpenedBehindScreen(_ item: HomeItem) {
-        Task { [weak self] in
-            try? await Task.sleep(for: HomeDesign.padDockRecentsBehindScreen)
+        // On the cover transition's completion, not a sleep:
+        // the recents change once the screen stands over the
+        // dock, and a quick open-and-home inside the old
+        // 500ms no longer changes them on the visible desktop.
+        HomeWallpaperLayer.notePendingCoverCompletion { [weak self] in
             self?.noteOpened(item)
         }
     }

@@ -53,43 +53,20 @@ struct HomeAddOnIcon: View {
                 // and would cut the badge at the corner.
                 .overlay(alignment: .topTrailing) {
                     if let badgeText {
-                        HomeAddOnBadge(text: badgeText,
-                                       iconSize: metrics.iconSize)
+                        // The same UIKit badge Sources carries,
+                        // registered by this page's screen id so
+                        // the zoom drives it alongside, instead
+                        // of standing whole on the shrinking
+                        // desktop while its icon zooms away.
+                        HomeIconBadgeView(text: badgeText,
+                                          iconSize: metrics.iconSize,
+                                          screenID: HomeItem.addOn(pageID).id)
                     }
                 }
             if showsLabel {
                 HomeIconLabel(title: LCAddOnPages.title(id: pageID))
             }
         }
-    }
-}
-
-/// The red badge a tab-mapped page's icon carries for the
-/// AddOn's tab badge text, sized and placed as the Sources
-/// count badge is; the text is the AddOn's own, so it is
-/// drawn whole rather than counted down to a number.
-struct HomeAddOnBadge: View {
-    let text: String
-    let iconSize: Double
-
-    private var diameter: Double {
-        HomeSourcesCountBadge.diameter(iconSize: iconSize)
-    }
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: diameter * 0.60, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .padding(.horizontal, diameter * 0.22)
-            .frame(minWidth: diameter, minHeight: diameter)
-            .background(Color(red: 1.0, green: 0.23, blue: 0.19), in: Capsule(style: .continuous))
-            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.5))
-            .shadow(color: Color.black.opacity(0.18), radius: 1.2, y: 0.6)
-            .offset(x: HomeSourcesCountBadge.outset(iconSize: iconSize),
-                    y: -HomeSourcesCountBadge.outset(iconSize: iconSize))
-            .accessibilityLabel(text)
     }
 }
 

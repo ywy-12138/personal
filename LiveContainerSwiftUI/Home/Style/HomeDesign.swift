@@ -132,7 +132,6 @@ enum HomeDesign {
     static let padDockRecentHiddenScale = 0.01
     /// How long after Settings starts opening it covers the dock, where it
     /// goes among the recent apps then, as an app does behind itself.
-    static let padDockRecentsBehindScreen = Duration.milliseconds(500)
     /// The line between the person's icons and the recent apps in the iPad's
     /// dock: white at 42%, in Light and Dark alike, as
     /// SBHFloatingDockSeparatorView draws it.

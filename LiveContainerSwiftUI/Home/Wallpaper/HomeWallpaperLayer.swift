@@ -470,12 +470,46 @@ final class HomeWallpaperLayer {
     /// container, so the blur travels with the scaling
     /// desktop instead of arriving over it at completion.
     func noteCoverTransition(_ coordinator: UIViewControllerTransitionCoordinator?,
-                             cover: AnyObject? = nil) {
+                             cover: AnyObject? = nil,
+                             screenID: String? = nil) {
         if let cover { screenZoomCover = cover }
         placeDesktopBlur()
         followDesktopBlurPlacement()
         driveDesktopBlurFade(opening: true, coordinator: coordinator)
         driveScreenZoom(opening: true, coordinator: coordinator)
+        if let screenID {
+            HomeIconBadgeRegistry.drive(screenID: screenID, opening: true,
+                                        coordinator: coordinator)
+        }
+        flushPendingCoverCompletion(coordinator)
+    }
+
+    /// Work waiting for this cover to finish opening -- the
+    /// iPad dock's recent apps changing behind the screen, as
+    /// they change behind an app opening on iPadOS. It rides
+    /// the transition's completion instead of a sleep: a quick
+    /// open and swipe home inside the old 500ms changed the
+    /// recents on the visible desktop, mid-gesture.
+    private var pendingCoverCompletion: (() -> Void)?
+
+    func notePendingCoverCompletion(_ work: @escaping () -> Void) {
+        pendingCoverCompletion = work
+    }
+
+    private func flushPendingCoverCompletion(
+        _ coordinator: UIViewControllerTransitionCoordinator?
+    ) {
+        guard let work = pendingCoverCompletion else { return }
+        pendingCoverCompletion = nil
+        guard let coordinator, coordinator.isAnimated else {
+            work()
+            return
+        }
+        let registered = coordinator.animate(alongsideTransition: nil) { context in
+            guard !context.isCancelled else { return }
+            MainActor.assumeIsolated { work() }
+        }
+        if !registered { work() }
     }
 
     /// A cover leaving (its viewWillDisappear, only where it is really
@@ -486,12 +520,17 @@ final class HomeWallpaperLayer {
     /// mid-shrink would reparent the effect view round the returning
     /// picture and resample the backdrop for a frame.
     func noteCoverDismissal(_ coordinator: UIViewControllerTransitionCoordinator?,
-                            cover: AnyObject? = nil) {
+                            cover: AnyObject? = nil,
+                            screenID: String? = nil) {
         if let cover, let current = screenZoomCover, current !== cover {
             return
         }
         driveDesktopBlurFade(opening: false, coordinator: coordinator)
         driveScreenZoom(opening: false, coordinator: coordinator)
+        if let screenID {
+            HomeIconBadgeRegistry.drive(screenID: screenID, opening: false,
+                                        coordinator: coordinator)
+        }
     }
 
     /// The wallpaper's slight enlargement, driven by the cover
@@ -1523,16 +1562,26 @@ final class HomeWallpaperLayer {
 
     nonisolated static func noteCoverTransition(
         _ coordinator: UIViewControllerTransitionCoordinator?,
-        cover: AnyObject? = nil
+        cover: AnyObject? = nil,
+        screenID: String? = nil
     ) {
-        MainActor.assumeIsolated { shared.noteCoverTransition(coordinator, cover: cover) }
+        MainActor.assumeIsolated {
+            shared.noteCoverTransition(coordinator, cover: cover, screenID: screenID)
+        }
     }
 
     nonisolated static func noteCoverDismissal(
         _ coordinator: UIViewControllerTransitionCoordinator?,
-        cover: AnyObject? = nil
+        cover: AnyObject? = nil,
+        screenID: String? = nil
     ) {
-        MainActor.assumeIsolated { shared.noteCoverDismissal(coordinator, cover: cover) }
+        MainActor.assumeIsolated {
+            shared.noteCoverDismissal(coordinator, cover: cover, screenID: screenID)
+        }
+    }
+
+    nonisolated static func notePendingCoverCompletion(_ work: @escaping @MainActor () -> Void) {
+        MainActor.assumeIsolated { shared.notePendingCoverCompletion(work) }
     }
 
     nonisolated static func takeDesktopBlurForExit() -> CGFloat {
@@ -1735,13 +1784,23 @@ struct HomeWallpaperLayerHost: UIViewRepresentable {
 /// spring-back's reappearance on the dismissal's own coordinator is
 /// the system's reversal, answered by the layer's dedupe.
 struct HomeCoverTransitionProbe: UIViewControllerRepresentable {
+    /// The screen this cover is, so its icon's badge rides
+    /// the same transition alongside.
+    var screenID: String? = nil
+
     func makeUIViewController(context: Context) -> ProbeViewController {
-        ProbeViewController()
+        let controller = ProbeViewController()
+        controller.screenID = screenID
+        return controller
     }
 
-    func updateUIViewController(_ controller: ProbeViewController, context: Context) {}
+    func updateUIViewController(_ controller: ProbeViewController, context: Context) {
+        controller.screenID = screenID
+    }
 
     final class ProbeViewController: UIViewController {
+        var screenID: String?
+
         override func loadView() {
             let view = UIView()
             view.backgroundColor = .clear
@@ -1752,13 +1811,13 @@ struct HomeCoverTransitionProbe: UIViewControllerRepresentable {
 
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
-            HomeWallpaperLayer.noteCoverTransition(coverCoordinator, cover: self)
+            HomeWallpaperLayer.noteCoverTransition(coverCoordinator, cover: self, screenID: screenID)
         }
 
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
             guard coverIsBeingDismissed else { return }
-            HomeWallpaperLayer.noteCoverDismissal(coverCoordinator, cover: self)
+            HomeWallpaperLayer.noteCoverDismissal(coverCoordinator, cover: self, screenID: screenID)
         }
 
         private var coverCoordinator: UIViewControllerTransitionCoordinator? {
