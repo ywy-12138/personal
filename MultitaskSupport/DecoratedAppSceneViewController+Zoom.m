@@ -285,20 +285,33 @@ static NSArray<NSString *> *LCSwitcherStillContainerRoots(void) {
     return roots;
 }
 
-/// The app identifier a folder's own container identity
-/// names, or nil where the folder is no container this
-/// store may answer for: not a real directory, a symlink,
-/// no `LCContainerInfo.plist`, that file not a regular
-/// non-symlink file, or no appIdentifier in it. `lstat`
-/// throughout, so a symlink is read as itself, never as
-/// the thing it points at.
-static NSString *LCSwitcherStillFolderAppIdentifier(NSString *folder) {
-    if (!folder.length) return nil;
+/// A real directory where it stands, never a symlink to
+/// one: `lstat`, so a link is read as itself. This -- a
+/// folder named for the container under a root only the
+/// host writes containers into -- is the folder's identity
+/// for the still. `LCContainerInfo.plist` is not: containers
+/// imported, migrated or made before that file was written
+/// have none, and the guest writes its still into $HOME
+/// whether the plist stands or not, so requiring it here
+/// refused the read of a file that was sitting whole on
+/// disk -- the black card with every capture succeeding.
+static BOOL LCSwitcherStillFolderIsRealDirectory(NSString *folder) {
+    if (!folder.length) return NO;
     struct stat folderStat;
-    if (lstat(folder.fileSystemRepresentation, &folderStat) != 0
-        || !S_ISDIR(folderStat.st_mode)) {
-        return nil;
-    }
+    return lstat(folder.fileSystemRepresentation, &folderStat) == 0
+        && S_ISDIR(folderStat.st_mode);
+}
+
+/// The app identifier a folder's `LCContainerInfo.plist`
+/// names, or nil where none stands. A preference signal
+/// only, for telling duplicate folders apart below: never
+/// a gate. Its appIdentifier is the guest's original bundle
+/// id, which need not equal the running bundle's identifier
+/// (a guest told to use the host's bundle id has its
+/// Info.plist rewritten), so a mismatch proves nothing
+/// about whose folder this is.
+static NSString *LCSwitcherStillFolderAppIdentifier(NSString *folder) {
+    if (!LCSwitcherStillFolderIsRealDirectory(folder)) return nil;
     NSString *infoPath =
         [folder stringByAppendingPathComponent:@"LCContainerInfo.plist"];
     struct stat infoStat;
@@ -313,36 +326,93 @@ static NSString *LCSwitcherStillFolderAppIdentifier(NSString *folder) {
         ? appIdentifier : nil;
 }
 
+static BOOL LCSwitcherStillStatIsPlausible(NSString *path,
+                                           NSTimeInterval *mtimeOut);
+
+/// Which of several same-named folders is this container's:
+/// the one whose plist names the expected app, else the one
+/// holding the newest plausible still -- the guest writes
+/// into its real $HOME, so a still landing fresh is the
+/// owner announcing itself, and a stale duplicate left by a
+/// move between roots holds an older file or none -- else
+/// the first in probe order. Duplicates used to answer nil
+/// whole, which lost the still to a folder nobody reads.
+static NSString *LCSwitcherStillChooseFolder(
+        NSArray<NSString *> *candidates,
+        NSString *expectedAppIdentifier) {
+    if (candidates.count <= 1) return candidates.firstObject;
+    if (expectedAppIdentifier.length) {
+        for (NSString *folder in candidates) {
+            if ([LCSwitcherStillFolderAppIdentifier(folder)
+                    isEqualToString:expectedAppIdentifier]) {
+                return folder;
+            }
+        }
+    }
+    NSString *newest = nil;
+    NSTimeInterval newestMtime = 0;
+    for (NSString *folder in candidates) {
+        NSTimeInterval mtime = 0;
+        NSString *path = [folder
+            stringByAppendingPathComponent:LCSwitcherStillFileName];
+        if (LCSwitcherStillStatIsPlausible(path, &mtime)
+            && mtime > newestMtime) {
+            newest = folder;
+            newestMtime = mtime;
+        }
+    }
+    return newest ?: candidates.firstObject;
+}
+
+/// Every probed folder standing for `uuid`, in probe order.
+static NSArray<NSString *> *LCSwitcherStillCandidateFolders(NSString *uuid) {
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+    for (NSString *root in LCSwitcherStillContainerRoots()) {
+        NSString *folder = [root stringByAppendingPathComponent:uuid];
+        if (LCSwitcherStillFolderIsRealDirectory(folder)) {
+            [candidates addObject:folder];
+        }
+    }
+    return candidates;
+}
+
 /// A folder the caller named as this container's own,
-/// verified where it stands: last component the uuid, a
-/// real container identity inside it, and that identity
-/// naming the expected app where one was given.
+/// verified where it stands: last component the uuid and a
+/// real directory. The plist beside it is read for the log
+/// alone -- a caller that knows its window's folder is not
+/// overruled by a missing plist or an original-bundle-id
+/// mismatch (see LCSwitcherStillFolderAppIdentifier).
 static NSString *LCSwitcherStillVerifiedFolder(NSString *uuid,
                                                NSString *folder,
                                                NSString *expectedAppIdentifier) {
-    if (!folder.length || ![folder.lastPathComponent isEqualToString:uuid]) {
+    if (!folder.length) return nil;
+    if (![folder.lastPathComponent isEqualToString:uuid]
+        || !LCSwitcherStillFolderIsRealDirectory(folder)) {
+        LCNavLogF(@"[LCNav] switcher still folder refused uuid=%@ namedLast=%@ reason=%@",
+                  uuid, folder.lastPathComponent ?: @"(none)",
+                  ![folder.lastPathComponent isEqualToString:uuid]
+                      ? @"name-not-uuid" : @"not-a-directory");
         return nil;
     }
     NSString *appIdentifier = LCSwitcherStillFolderAppIdentifier(folder);
     if (!appIdentifier
         || (expectedAppIdentifier.length
             && ![appIdentifier isEqualToString:expectedAppIdentifier])) {
-        return nil;
+        LCNavLogF(@"[LCNav] switcher still folder accepted uuid=%@ plistApp=%@ expectedApp=%@",
+                  uuid, appIdentifier ?: @"(none)",
+                  expectedAppIdentifier ?: @"(none)");
     }
     return folder;
 }
 
 /// The folder to read or write, by what the caller knows
 /// (see LCSwitcherStillContainerState): a known owning
-/// folder verified whole; external-unknown and not-found
-/// answer nil with no probed fallback, so a bookmark
-/// container's still is never kept in, or read from, a
-/// same-named folder under a probed root. The legacy
-/// uuid-only doors probe, but only a folder carrying its
-/// container identity counts, the identity must name the
-/// expected app where one was given, and exactly one such
-/// folder may stand -- two claiming the uuid is ambiguity,
-/// not a first hit.
+/// folder verified where it stands; external-unknown and
+/// not-found answer nil with no probed fallback, so a
+/// bookmark container's still is never kept in, or read
+/// from, a same-named folder under a probed root. The
+/// legacy uuid-only doors probe the roots and choose among
+/// the folders standing there (LCSwitcherStillChooseFolder).
 static NSString *LCSwitcherStillFolderFor(NSString *uuid,
                                          NSString *namedFolder,
                                          LCSwitcherStillContainerState state,
@@ -353,6 +423,8 @@ static NSString *LCSwitcherStillFolderFor(NSString *uuid,
                                                  expectedAppIdentifier);
         case LCSwitcherStillContainerStateExternalUnknown:
         case LCSwitcherStillContainerStateNotFound:
+            LCNavLogF(@"[LCNav] switcher still folder none uuid=%@ state=%ld reason=external-or-not-found",
+                      uuid, (long)state);
             return nil;
         case LCSwitcherStillContainerStateLegacyProbe:
             break;
@@ -361,20 +433,24 @@ static NSString *LCSwitcherStillFolderFor(NSString *uuid,
         return LCSwitcherStillVerifiedFolder(uuid, namedFolder,
                                              expectedAppIdentifier);
     }
-    NSString *found = nil;
-    for (NSString *root in LCSwitcherStillContainerRoots()) {
-        NSString *folder = [root stringByAppendingPathComponent:uuid];
-        NSString *appIdentifier =
-            LCSwitcherStillFolderAppIdentifier(folder);
-        if (!appIdentifier
-            || (expectedAppIdentifier.length
-                && ![appIdentifier isEqualToString:expectedAppIdentifier])) {
-            continue;
-        }
-        if (found) return nil;
-        found = folder;
+    NSArray<NSString *> *candidates =
+        LCSwitcherStillCandidateFolders(uuid);
+    NSString *chosen = LCSwitcherStillChooseFolder(candidates,
+                                                   expectedAppIdentifier);
+    if (!chosen) {
+        LCNavLogF(@"[LCNav] switcher still folder none uuid=%@ state=legacy-probe candidates=0 roots=%lu",
+                  uuid,
+                  (unsigned long)LCSwitcherStillContainerRoots().count);
+        return nil;
     }
-    return found;
+    if (candidates.count > 1
+        || !LCSwitcherStillFolderAppIdentifier(chosen)) {
+        LCNavLogF(@"[LCNav] switcher still folder chosen uuid=%@ candidates=%lu chosenIndex=%lu plistApp=%@",
+                  uuid, (unsigned long)candidates.count,
+                  (unsigned long)[candidates indexOfObject:chosen],
+                  LCSwitcherStillFolderAppIdentifier(chosen) ?: @"(none)");
+    }
+    return chosen;
 }
 
 /// Readback validation, in order, before any decode: the
@@ -1231,7 +1307,7 @@ extern int proc_pid_rusage(int pid, int flavor, void *buffer);
     UIView *picture = [[UIView alloc] initWithFrame:windowRect];
     picture.userInteractionEnabled = NO;
     UIView *body = [[UIView alloc] initWithFrame:picture.bounds];
-    body.backgroundColor = self.view.backgroundColor ?: UIColor.systemBackgroundColor;
+    body.backgroundColor = self.view.backgroundColor;
     body.layer.cornerRadius = self.view.layer.cornerRadius;
     body.clipsToBounds = YES;
     CGFloat iconSide = MIN(icon.size.width, icon.size.height);
@@ -1574,6 +1650,7 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     window.lc_launchScreenPictureView = nil;
     window.lc_launchScreenPictureSize = CGSizeZero;
     window.lc_launchScreenPictureStyle = UIUserInterfaceStyleUnspecified;
+    window.lc_launchScreenPictureAbsent = NO;
 }
 
 /// The guest's bundle, found by the same door the guest itself
@@ -1594,18 +1671,25 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// The guest's own launch screen, as iOS shows it while the
 /// guest's first frame is coming: the `UILaunchScreen`
 /// dictionary's colour and image, else its launch storyboard
-/// rendered once, else a legacy launch image, else the
-/// declared launch colour, else the system background. Nothing
-/// host-invented stands here -- no icon, no added launch
-/// screen of ours. A guest whose storyboard will not render in
-/// the host (a custom class, a missing resource) falls back by
-/// the same chain instead of taking the host down with it:
-/// every guest-supplied name and value is type-checked, and
-/// the storyboard is instantiated under @try. Rendered once
-/// per size and appearance and kept on the window only until
-/// a real still stands in its place (a fresh capture, the
-/// disk tier) or the cached pictures are shed.
-- (UIView *)lc_launchScreenPicture {
+/// rendered once, else a legacy launch image. Only what the
+/// guest itself declared stands here -- no icon, no added
+/// launch screen of ours, and no white or system-background
+/// picture synthesised where the guest declared none: a
+/// guest with no launch picture of its own answers nil, and
+/// the cover stands transparent over the live window or the
+/// desktop until a real frame or still exists, as iOS leaves
+/// an app with no launch screen pictureless. A guest whose
+/// storyboard will not render in the host (a custom class, a
+/// missing resource) falls back by the same chain instead of
+/// taking the host down with it: every guest-supplied name
+/// and value is type-checked, and the storyboard is
+/// instantiated under @try. Looked up once per size and
+/// appearance -- the absence cached beside the picture, so a
+/// storyboard that will not render is not retried on every
+/// capture -- and kept on the window only until a real still
+/// stands in its place (a fresh capture, the disk tier) or
+/// the cached pictures are shed.
+- (UIView * _Nullable)lc_launchScreenPicture {
     CGSize size = self.appSceneVC.view.bounds.size;
     if (size.width < 8 || size.height < 8) size = self.view.bounds.size;
     if (size.width < 8 || size.height < 8) size = self.view.window.bounds.size;
@@ -1615,10 +1699,12 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
         trait = UITraitCollection.currentTraitCollection;
     }
     NSInteger style = trait.userInterfaceStyle;
-    if (lc_pictureIsUsable(self.lc_launchScreenPictureView)
-        && CGSizeEqualToSize(self.lc_launchScreenPictureSize, size)
+    if (CGSizeEqualToSize(self.lc_launchScreenPictureSize, size)
         && self.lc_launchScreenPictureStyle == style) {
-        return self.lc_launchScreenPictureView;
+        if (lc_pictureIsUsable(self.lc_launchScreenPictureView)) {
+            return self.lc_launchScreenPictureView;
+        }
+        if (self.lc_launchScreenPictureAbsent) return nil;
     }
 
     NSBundle *bundle = [self lc_guestBundle];
@@ -1658,7 +1744,7 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
         }
         if (image) {
             UIView *ground = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
-            ground.backgroundColor = declaredColor ?: UIColor.systemBackgroundColor;
+            ground.backgroundColor = declaredColor ?: UIColor.clearColor;
             ground.clipsToBounds = YES;
             UIImageView *imageView = [[UIImageView alloc] initWithImage:image];
             imageView.contentMode = UIViewContentModeCenter;
@@ -1757,7 +1843,7 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
                         imageView.image = rendered;
                         imageView.contentMode = UIViewContentModeScaleToFill;
                         imageView.backgroundColor =
-                            declaredColor ?: UIColor.systemBackgroundColor;
+                            declaredColor ?: UIColor.clearColor;
                         picture = imageView;
                         source = @"launch storyboard";
                     }
@@ -1816,51 +1902,69 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
                 imageView.contentMode = UIViewContentModeScaleToFill;
                 imageView.clipsToBounds = YES;
                 imageView.backgroundColor =
-                    declaredColor ?: UIColor.systemBackgroundColor;
+                    declaredColor ?: UIColor.clearColor;
                 picture = imageView;
                 source = @"launch image";
             }
         }
     }
 
+    self.lc_launchScreenPictureSize = size;
+    self.lc_launchScreenPictureStyle = style;
     if (!picture) {
-        picture = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
-        picture.backgroundColor = declaredColor ?: UIColor.systemBackgroundColor;
-        source = declaredColor ? @"declared launch colour" : @"system background";
+        // No launch picture of the guest's own: none stands.
+        // The absence is cached at this size and appearance
+        // (see the header) so the lookup -- a storyboard
+        // render that refused, above all -- is not retried
+        // on every capture that comes back empty.
+        self.lc_launchScreenPictureView = nil;
+        self.lc_launchScreenPictureAbsent = YES;
+        LCNavLogF(@"[LCNav] cover launch picture uuid=%@ source=none bundle=%@",
+                  self.dataUUID, bundle ? @"found" : @"missing");
+        return nil;
     }
     picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
         | UIViewAutoresizingFlexibleHeight;
     picture.userInteractionEnabled = NO;
     self.lc_launchScreenPictureView = picture;
-    self.lc_launchScreenPictureSize = size;
-    self.lc_launchScreenPictureStyle = style;
+    self.lc_launchScreenPictureAbsent = NO;
     LCNavLogF(@"[LCNav] cover launch picture uuid=%@ source=%@ bundle=%@",
               self.dataUUID, source, bundle ? @"found" : @"missing");
     return picture;
 }
 
 /// This window's owning container folder, as a tri-state
-/// (see LCSwitcherStillContainerState): known only where
-/// exactly one probed folder carries this container's
-/// identity -- folder name the uuid, `LCContainerInfo.plist`
-/// naming this window's app. Several such folders, or none
-/// under a running window, is external-unknown: a bookmark
-/// container stands under none of these roots, the launch
-/// layer owns that path and does not hand it to this
-/// window, and the still is then not kept at all rather
-/// than kept in, or read from, a stranger's folder. A dead
-/// window with no folder standing is not-found. The bundle
-/// lookup names the expected app identifier only; it is
-/// private-first and proves nothing about which copy
-/// launched, so it never answers the folder itself.
+/// (see LCSwitcherStillContainerState): known wherever a
+/// folder named for the container stands under a probed
+/// root, chosen among duplicates by plist app match, then
+/// by newest still (LCSwitcherStillChooseFolder). The plist
+/// and the bundle identifier are preference signals, never
+/// gates: a container with no `LCContainerInfo.plist`, or
+/// one naming the guest's original bundle id while the
+/// running bundle carries the host's, is still this
+/// window's container, and refusing it lost every still
+/// the guest wrote into it. None standing under a running
+/// window is external-unknown: a bookmark container stands
+/// under none of these roots, the launch layer owns that
+/// path and does not hand it to this window, and the still
+/// is then not kept at all rather than kept in, or read
+/// from, a stranger's folder. A dead window with no folder
+/// standing is not-found.
 - (LCSwitcherStillContainerState)lc_switcherStillContainerState:
         (NSString **)folderOut
         expectedAppIdentifier:(NSString **)expectedOut {
     if (folderOut) *folderOut = nil;
     if (expectedOut) *expectedOut = nil;
+    if (!self.dataUUID.length) {
+        LCNavLogF(@"[LCNav] switcher still container none uuid=(none) reason=no-data-uuid dead=%@",
+                  self.lc_isDead ? @"yes" : @"no");
+        return self.lc_isDead
+            ? LCSwitcherStillContainerStateNotFound
+            : LCSwitcherStillContainerStateExternalUnknown;
+    }
     NSString *relative = self.appSceneVC.bundleId;
     NSString *bundleIdentifier = nil;
-    if (self.dataUUID.length && relative.length
+    if (relative.length
         && ![relative containsString:@"/"]
         && ![relative isEqualToString:@"."]
         && ![relative isEqualToString:@".."]) {
@@ -1869,30 +1973,46 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
                                                    isSharedAppOut:&isSharedApp];
         bundleIdentifier = bundle.bundleIdentifier;
     }
-    if (expectedOut) *expectedOut = bundleIdentifier;
-    if (!self.dataUUID.length || !bundleIdentifier.length) {
+    NSArray<NSString *> *candidates =
+        LCSwitcherStillCandidateFolders(self.dataUUID);
+    NSString *found = LCSwitcherStillChooseFolder(candidates,
+                                                  bundleIdentifier);
+    if (!found) {
+        LCNavLogF(@"[LCNav] switcher still container none uuid=%@ candidates=0 bundleId=%@ dead=%@",
+                  self.dataUUID, bundleIdentifier ?: @"(none)",
+                  self.lc_isDead ? @"yes" : @"no");
         return self.lc_isDead
             ? LCSwitcherStillContainerStateNotFound
             : LCSwitcherStillContainerStateExternalUnknown;
     }
-    NSString *found = nil;
-    for (NSString *root in LCSwitcherStillContainerRoots()) {
-        NSString *folder = [root stringByAppendingPathComponent:self.dataUUID];
-        NSString *appIdentifier =
-            LCSwitcherStillFolderAppIdentifier(folder);
-        if (![appIdentifier isEqualToString:bundleIdentifier]) continue;
-        if (found) {
-            return LCSwitcherStillContainerStateExternalUnknown;
-        }
-        found = folder;
+    NSString *plistApp = LCSwitcherStillFolderAppIdentifier(found);
+    if (candidates.count > 1 || !plistApp
+        || (bundleIdentifier.length
+            && ![plistApp isEqualToString:bundleIdentifier])) {
+        LCNavLogF(@"[LCNav] switcher still container known uuid=%@ candidates=%lu chosenIndex=%lu plistApp=%@ bundleId=%@",
+                  self.dataUUID, (unsigned long)candidates.count,
+                  (unsigned long)[candidates indexOfObject:found],
+                  plistApp ?: @"(none)",
+                  bundleIdentifier ?: @"(none)");
     }
-    if (found) {
-        if (folderOut) *folderOut = found;
-        return LCSwitcherStillContainerStateKnown;
-    }
-    return self.lc_isDead
-        ? LCSwitcherStillContainerStateNotFound
-        : LCSwitcherStillContainerStateExternalUnknown;
+    if (folderOut) *folderOut = found;
+    if (expectedOut) *expectedOut = plistApp ?: bundleIdentifier;
+    return LCSwitcherStillContainerStateKnown;
+}
+
+/// The owning container folder alone, for the switcher
+/// card: a running guest's card asks the disk tier for
+/// this folder by name instead of probing by uuid, so the
+/// card and this window can never resolve the container
+/// to different roots. Nil where no probed folder stands
+/// (a bookmark container); the card then probes by uuid,
+/// which answers the same nil there.
+- (NSString *)lc_switcherStillContainerFolderPath {
+    NSString *folder = nil;
+    LCSwitcherStillContainerState state =
+        [self lc_switcherStillContainerState:&folder
+                       expectedAppIdentifier:NULL];
+    return state == LCSwitcherStillContainerStateKnown ? folder : nil;
 }
 
 /// Whether a data wipe has retired this window's pictures:
@@ -2024,7 +2144,14 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
         lc_dropLaunchScreenPicture(strongSelf);
         LCZoomSnapshotViewController *cover = strongSelf.zoomSnapshotVC;
         BOOL swapped = NO;
-        if (cover && !cover.isSnapshotHidden) {
+        // No picture on the cover reads as hidden, and at
+        // rest that is the live guest showing -- but
+        // mid-entrance it is a guest with no still and no
+        // launch picture of its own, standing transparent,
+        // and this still is the picture that entrance
+        // should grow.
+        if (cover && (!cover.isSnapshotHidden
+                      || strongSelf.zoomPresenting)) {
             // The swap is no longer launch-picture-only. The
             // install above already proved this still fresher
             // than every real memory picture, and the cover's
@@ -2034,8 +2161,10 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
             // is what the cover should show, where the old
             // launch-only swap left a black lastZoom standing
             // on the glass with the good still cached behind
-            // it. A hidden snapshot is the live guest showing:
-            // cached above, never swapped under it.
+            // it -- or no picture at all, where the guest
+            // declared no launch screen. A hidden snapshot
+            // at rest is the live guest showing: cached
+            // above, never swapped under it.
             BOOL wasLaunchScreen = cover.snapshotIsLaunchScreen;
             strongSelf.lc_lastCoverPictureWasLaunchScreen = NO;
             [cover updateSnapshot:picture isLaunchScreen:NO];
@@ -2074,15 +2203,18 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// load is asked for on every path, real picture or not,
 /// because the guest's own still on disk may be fresher than
 /// the memory picture being handed out; the load installs
-/// only where its modification time proves that. Never the
-/// bare system background where the guest declared a launch
-/// picture of its own.
-- (UIView *)lc_cachedCoverPicture {
+/// only where its modification time proves that. Where no
+/// tier answers and the guest declared no launch picture of
+/// its own, nil: the cover stands transparent and no
+/// synthesised ground takes the picture's place.
+- (UIView * _Nullable)lc_cachedCoverPicture {
     if ([self lc_pictureWipeBlocked]) {
         // Wiped: no cached tier answers, disk included --
-        // the guest's own launch picture stands, as cold.
-        self.lc_lastCoverPictureWasLaunchScreen = YES;
-        return [self lc_launchScreenPicture];
+        // the guest's own launch picture stands, as cold,
+        // and where it has none, no picture stands.
+        UIView *launch = [self lc_launchScreenPicture];
+        self.lc_lastCoverPictureWasLaunchScreen = launch != nil;
+        return launch;
     }
     LCPictureSample lastZoomSample =
         lc_samplePictureView(self.lastZoomSnapshotView);
@@ -2116,8 +2248,9 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
                   lc_pictureSampleDescription(cloneSample));
     }
     [self lc_loadDiskStillForCoverIfNeeded];
-    self.lc_lastCoverPictureWasLaunchScreen = YES;
-    return [self lc_launchScreenPicture];
+    UIView *launch = [self lc_launchScreenPicture];
+    self.lc_lastCoverPictureWasLaunchScreen = launch != nil;
+    return launch;
 }
 
 /// A picture of the guest scene as it is this instant, and the window's one
@@ -2128,8 +2261,9 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// gesture gets cancelled. A hidden or empty scene keeps the last picture
 /// rather than replacing it with a blank -- and where no last
 /// picture stands (cold, cap-terminated, shed, consumed), the
-/// fallback chain in `lc_cachedCoverPicture` answers instead
-/// of the bare cover background. The snapshot actually taken
+/// fallback chain in `lc_cachedCoverPicture` answers -- nil
+/// where no tier and no launch picture of the guest's own
+/// stands, never a synthesised ground. The snapshot actually taken
 /// is verified against its own bitmap before it may replace
 /// the standing picture: the gate pictured a different frame
 /// a breath earlier, and a frame that turned black or masked
@@ -2138,7 +2272,7 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// frame may refresh this cover picture alone -- the clone
 /// and disk still were captured before the hold, and a
 /// post-hold frame, mask and all, must never overwrite them.
-- (UIView *)lc_captureZoomSnapshot {
+- (UIView * _Nullable)lc_captureZoomSnapshot {
     UIView *scene = self.appSceneVC.view;
     if (!scene || self.view.hidden || scene.hidden
         || scene.bounds.size.width < 8 || scene.bounds.size.height < 8) {
@@ -2327,11 +2461,19 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// picture is captured at its own minimize, and nothing here
 /// may pause or picture one by mistake.
 - (void)lc_captureSwitcherStillBeforeBackgroundHold {
-    if (!self.isMaximized || [self lc_pictureWipeBlocked]) return;
+    if (!self.isMaximized || [self lc_pictureWipeBlocked]) {
+        LCNavLogF(@"[LCNav] capture door=preHold uuid=%@ action=refused reason=%@",
+                  self.dataUUID,
+                  self.isMaximized ? @"wipe-blocked" : @"not-maximized");
+        return;
+    }
     UIView *scene = self.appSceneVC.view;
     if (!scene || self.view.hidden || scene.hidden
         || scene.bounds.size.width < 8
         || scene.bounds.size.height < 8) {
+        LCNavLogF(@"[LCNav] capture door=preHold uuid=%@ action=refused reason=no-scene sceneHidden=%@ shellHidden=%@",
+                  self.dataUUID, scene.hidden ? @"yes" : @"no",
+                  self.view.hidden ? @"yes" : @"no");
         return;
     }
     static const void *stillCaptureKey = &stillCaptureKey;
@@ -2340,6 +2482,8 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     if (last && now - last.doubleValue < 2.0
         && lc_samplePictureView(self.lc_switcherPictureView)
             .hasRealPicture) {
+        LCNavLogF(@"[LCNav] capture door=preHold uuid=%@ action=keptOld reason=throttled ageSec=%.2f",
+                  self.dataUUID, now - last.doubleValue);
         return;
     }
     // The gate is a reading, not a veto: it samples an
@@ -2588,8 +2732,9 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// shed above refuses. All three pictures go -- clone,
 /// zoom picture, genie, flying or not -- the cover's
 /// standing picture is replaced whole (the guest's own
-/// launch picture where it shows, a blank where it stands
-/// hidden under the live window, so no later door can
+/// launch picture where it shows and the guest has one, no
+/// picture at all where it stands hidden under the live
+/// window or the guest declared none, so no later door can
 /// reinstall the wiped frame), a disk-still load standing
 /// loses its right to install, and the window is blocked
 /// from caching or persisting the wiped state again.
@@ -2608,14 +2753,10 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     self.lc_geniePicture = nil;
     if (cover) {
         UIView *replacement = coverPictureHidden
-            ? [[UIView alloc] initWithFrame:CGRectZero]
-            : [self lc_launchScreenPicture];
-        if (coverPictureHidden) {
-            replacement.backgroundColor = UIColor.clearColor;
-        }
-        [cover updateSnapshot:replacement isLaunchScreen:YES];
-        if (coverPictureHidden) replacement.hidden = YES;
-        self.lc_lastCoverPictureWasLaunchScreen = YES;
+            ? nil : [self lc_launchScreenPicture];
+        [cover updateSnapshot:replacement
+               isLaunchScreen:replacement != nil];
+        self.lc_lastCoverPictureWasLaunchScreen = replacement != nil;
     }
     lc_dropLaunchScreenPicture(self);
     LCNavLogF(@"[LCNav] wiped cached pictures uuid=%@ cover=%@ visible=%@",
@@ -3089,8 +3230,8 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     // The live scene is what shows now; the entrance picture under
     // it leaves the render tree a few frames later, not in this
     // same transaction: showing the remote scene and hiding the
-    // still under it in one breath left a frame of bare system
-    // background while the scene's layer composited. The still
+    // still under it in one breath left a frame with nothing
+    // standing while the scene's layer composited. The still
     // stands under the live window until then. An edge swipe no
     // longer swaps the still in at all (lc_beginZoomInteraction),
     // so on a spring-back this hide finds it already hidden and
@@ -3100,33 +3241,21 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     // system scaled the cover). Every return passes here — spring-back,
     // entrance, cleanup — and a nil controller simply has no strips.
     [self.zoomSnapshotVC setEdgeSensorTintVisible:YES];
-    // The ground under the scene, clear for the cover's
-    // whole life, opaque only off it (a trip home, no
-    // cover). The cover's own view already stands on the
-    // system background, so an opaque ground here bought
-    // nothing the cover was not already showing -- and
-    // flipping clear-to-opaque when the still hid a few
-    // frames after the landing was a second visible step
-    // wherever the guest is transparent, on top of the
-    // restore itself. One ground, no flip: a remote
-    // scene not yet composited shows the still under it,
-    // then the cover's background where the guest is
-    // transparent, which is the same colour the opaque
-    // ground used to flip to. Only a real change writes.
-    UIColor *ground = (!keepingSceneHidden && self.zoomSnapshotVC)
-        ? UIColor.clearColor : UIColor.systemBackgroundColor;
-    if (![self.view.backgroundColor isEqual:ground]) {
-        self.view.backgroundColor = ground;
-    }
-    if (![self.appSceneVC.view.backgroundColor isEqual:ground]) {
-        self.appSceneVC.view.backgroundColor = ground;
-    }
+    // No ground is written here: the window's and the scene
+    // view's backgrounds stand clear for the window's whole
+    // life (setupDecoratedView), on the cover and off it.
+    // A synthesised system-background ground under a guest
+    // whose first frame has not come, or where the guest is
+    // transparent, is a launch picture of ours standing in
+    // for the guest's own; with none, the still, the live
+    // scene or the desktop shows as it stands, and no flip
+    // lands a few frames after a restore either.
     // The corners and border stand as the state says, on
     // every return: cleanup home leaves the hidden window
     // at the display radius for its next entrance picture,
     // and a reopen that never passed a state change used
-    // to stand full screen with that radius still on --
-    // white ground showing at all four corners. Full
+    // to stand full screen with that radius still on, its
+    // corners cut out of the picture. Full
     // screen at rest is square (see updateWindowCornerMask).
     [self updateWindowCornerMask];
     [self updateLightsVisibility];
@@ -3693,12 +3822,15 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     BOOL liveSwap = !animated && !self.view.hidden;
     // What the system scales: the scene this instant when it is on screen, the
     // last picture taken when reopening from home, and the guest's own
-    // launch screen on a cold launch, as iOS shows it. The live swap
-    // captures too: its cover goes up unanimated over the live window and
-    // stands there a runloop before the finish adopts the window above
-    // it, so the cover must carry a picture of this instant -- with no
-    // picture it is the plain system background flashing over the guest
-    // at the landing.
+    // launch screen on a cold launch, as iOS shows it -- and
+    // where the guest has none of those, no picture at all: the
+    // cover is transparent and the desktop, then the live
+    // window, shows through it, never a synthesised ground.
+    // The live swap captures too: its cover goes up unanimated
+    // over the live window and stands there a runloop before
+    // the finish adopts the window above it, so a picture of
+    // this instant stands under the live window at the landing
+    // where one exists.
     UIView *snapshot = [self lc_captureZoomSnapshot];
 
     LCZoomSnapshotViewController *vc = [[LCZoomSnapshotViewController alloc]
@@ -4019,7 +4151,6 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     self.lightsView.hidden = YES;
     self.topStripView.hidden = YES;
     self.tapOutsideScrim.hidden = YES;
-    self.view.backgroundColor = UIColor.clearColor;
 }
 
 - (void)lc_resumeLiveAfterZoomCancel {

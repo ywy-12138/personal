@@ -2733,14 +2733,21 @@ static BOOL LCGuestCaptureSwitcherStill(BOOL inactive, BOOL forced,
     CGSize bounds = window ? window.bounds.size : CGSizeZero;
     NSInteger sceneState = window.windowScene
         ? (NSInteger)window.windowScene.activationState : -1;
+    // The container this capture answers for, on every line:
+    // host and guest lines join on the uuid, and a capture
+    // logged without it cannot be told from another guest's.
+    const char *uuidEnv = getenv("LC_DATA_UUID");
+    const char *homeEnv = getenv("HOME");
+    NSString *logUUID = (uuidEnv && uuidEnv[0]) ? @(uuidEnv)
+        : (homeEnv ? @(homeEnv).lastPathComponent : @"(none)");
     // One failure line, with the reason: what the window stood
     // as is the first thing a black card asks about.
     BOOL (^fail)(NSString *) = ^BOOL(NSString *reason) {
         LCGuestNavLog([NSString stringWithFormat:
-            @"[LCNav] guest still capture failed base=%@ forced=%@ "
+            @"[LCNav] guest still capture failed uuid=%@ base=%@ forced=%@ "
             @"audioAllowed=%@ appState=%ld sceneState=%ld "
             @"window=%.0fx%.0f level=%.0f key=%@ reason=%@ retry=%@",
-            base, forced ? @"yes" : @"no",
+            logUUID, base, forced ? @"yes" : @"no",
             audioAllowed ? @"yes" : @"no",
             (long)UIApplication.sharedApplication.applicationState,
             (long)sceneState, bounds.width, bounds.height,
@@ -2857,12 +2864,12 @@ static BOOL LCGuestCaptureSwitcherStill(BOOL inactive, BOOL forced,
     double mainMs = (NSProcessInfo.processInfo.systemUptime - start)
         * 1000;
     LCGuestNavLog([NSString stringWithFormat:
-        @"[LCNav] guest still capture base=%@ forced=%@ "
+        @"[LCNav] guest still capture uuid=%@ base=%@ forced=%@ "
         @"audioAllowed=%@ appState=%ld sceneState=%ld "
         @"window=%.0fx%.0f level=%.0f key=%@ snapshotPx=%lux%lu "
         @"meanLum=%lu brightest=%lu nearBlackShare=%.3f "
         @"hasReal=%@ mainMs=%.1f retry=%@%@",
-        base, forced ? @"yes" : @"no",
+        logUUID, base, forced ? @"yes" : @"no",
         audioAllowed ? @"yes" : @"no",
         (long)UIApplication.sharedApplication.applicationState,
         (long)sceneState, bounds.width, bounds.height,
@@ -2990,10 +2997,10 @@ static BOOL LCGuestCaptureSwitcherStill(BOOL inactive, BOOL forced,
             (NSProcessInfo.processInfo.systemUptime - queueStart)
             * 1000;
         LCGuestNavLog([NSString stringWithFormat:
-            @"[LCNav] guest still wrote homeLast=%@ "
+            @"[LCNav] guest still wrote uuid=%@ homeLast=%@ "
             @"homeMatchesUUID=%@ bytes=%lu encodeMs=%.1f "
             @"result=%@%@",
-            homeLast, homeMatchesUUID ? @"yes" : @"no",
+            logUUID, homeLast, homeMatchesUUID ? @"yes" : @"no",
             (unsigned long)jpeg.length, encodeMs,
             wrote ? @"ok" : @"error",
             wrote ? @"" : [NSString stringWithFormat:

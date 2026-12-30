@@ -153,24 +153,9 @@
     UIInterfaceOrientation host = self.view.window.windowScene.interfaceOrientation;
     if (UIInterfaceOrientationIsLandscape(orientation)) {
         if (UIInterfaceOrientationIsLandscape(host)) return;
-        NSTimeInterval now = CACurrentMediaTime();
-        // The exit cooldown, before the burst throttle: a
-        // landscape ask landing just after this window asked
-        // the host back to portrait is the player's exit
-        // burst bouncing, not a hand meaning fullscreen
-        // again. Refused whole; the ask stands recorded and
-        // the diff retry re-asks past the cooldown if it
-        // still stands then. A reapply is never a bounce.
-        if (![source isEqualToString:@"reapply"]
-            && self.lc_lastLandscapeExitTime > 0
-            && now - self.lc_lastLandscapeExitTime < 0.8) {
-            LCNavLogF(@"[LCNav] orientation landscape ask refused by exit cooldown source=%@ sinceExit=%.3f bundleId=%@",
-                      source, now - self.lc_lastLandscapeExitTime,
-                      self.appSceneVC.bundleId);
-            return;
-        }
         // Diffs arrive in bursts while a rotation is in flight;
         // one ask per turn of the screen is enough.
+        NSTimeInterval now = CACurrentMediaTime();
         if (now - self.lc_lastOrientationRequestTime < 1.0) return;
         self.lc_lastOrientationRequestTime = now;
         self.lc_forcedHostLandscape = YES;
@@ -203,11 +188,6 @@
     self.lc_forcedHostLandscape = NO;
     self.lc_lastOrientationRequestTime = 0;
     if (!UIInterfaceOrientationIsLandscape(self.view.window.windowScene.interfaceOrientation)) return;
-    // The exit the cooldown reads from: stamped where the
-    // portrait ask actually goes out, so a restore that
-    // found the host already portrait starts no cooldown
-    // over a landscape ask that follows it honestly.
-    self.lc_lastLandscapeExitTime = CACurrentMediaTime();
     [self lc_requestHostOrientationMask:UIInterfaceOrientationMaskPortrait reason:reason];
 }
 

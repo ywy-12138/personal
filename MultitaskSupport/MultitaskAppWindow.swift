@@ -154,9 +154,9 @@ struct MultitaskAppWindow: View {
                         DataManager.shared.model.pidCallback = nil
                     }
                 })
-                // The system background, not black, so the window
-                // does not flash black while the guest renders.
-                .background(Color(.systemBackground))
+                // No synthesised ground while the guest
+                // renders: only its own picture shows.
+                .background(Color.clear)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .ignoresSafeArea(.all, edges: .all)

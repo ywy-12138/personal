@@ -375,6 +375,15 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// behind it -- a missed post costs freshness only,
     /// the next raise's opening ask reads the file anyway.
     private var stillWrittenToken: Int32 = Int32(NOTIFY_TOKEN_INVALID)
+    /// The running guest's container folder, resolved once
+    /// from its window at the first disk ask (never in
+    /// `init`, under the finger): the card names that folder
+    /// to the store instead of probing by uuid alone, so
+    /// card and window resolve one folder. Nil resolved is
+    /// a bookmark container or a terminated guest, and the
+    /// ask probes by uuid as before.
+    private var diskContainerFolder: String?
+    private var diskContainerFolderResolved = false
 
     init(_ entry: HomeAppSwitcherViewController.Entry) {
         let title: String
@@ -562,9 +571,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // answers to the same generation; an ask falling
         // due while a load is still out is owed, not
         // doubled.
-        LCNavLog("[LCNav] switcher card picture: source=%@ id=%@ captureAge=%.2fs",
+        LCNavLog("[LCNav] switcher card picture: source=%@ id=%@ dataUUID=%@ captureAge=%.2fs",
                  pictureSource,
                  builtInID ?? app?.appUUID ?? terminatedUUID ?? "-",
+                 decorated?.dataUUID ?? "-",
                  pictureCaptureTime > 0
                      ? Date().timeIntervalSince1970 - pictureCaptureTime : -1)
         if let uuid = app?.appUUID ?? terminatedUUID, !uuid.isEmpty {
@@ -614,12 +624,16 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// One disk-still ask, legacy-probe by uuid alone as
-    /// the card has always asked: it holds no container
-    /// folder path of its own to name, and the probe's
-    /// identity check is the store's. The completion
-    /// carries the file's mtime beside the image, which
-    /// is what freshness is read from at install.
+    /// One disk-still ask. A running guest's card names its
+    /// window's own container folder, resolved once here --
+    /// the first ask runs a runloop past the raise, so the
+    /// probe never stands under the finger -- and the store
+    /// reads that folder whole. Only where the window names
+    /// none (a bookmark container) or no window stands (a
+    /// terminated guest) does the ask fall back to probing
+    /// by uuid alone. The completion carries the file's
+    /// mtime beside the image, which is what freshness is
+    /// read from at install.
     private func requestDiskStill(uuid: String, generation: Int, isRetry: Bool) {
         guard stillLoadGeneration == generation else { return }
         if diskLoadInFlight {
@@ -630,11 +644,21 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             if isRetry { diskRetryPending = true }
             return
         }
+        if !diskContainerFolderResolved {
+            diskContainerFolderResolved = true
+            diskContainerFolder =
+                decorated?.lc_switcherStillContainerFolderPath()
+            LCNavLog("[LCNav] switcher card disk ask: uuid=%@ folder=%@ retry=%@",
+                     uuid,
+                     diskContainerFolder != nil ? "known" : "probe",
+                     isRetry ? "yes" : "no")
+        }
         diskLoadInFlight = true
         LCSwitcherStillStore.lc_loadStillImage(
             forDataUUID: uuid,
-            containerFolderPath: nil,
-            containerState: .legacyProbe,
+            containerFolderPath: diskContainerFolder,
+            containerState: diskContainerFolder != nil
+                ? .known : .legacyProbe,
             expectedAppIdentifier: nil) { [weak self] image, mtime in
             guard let self else { return }
             self.diskLoadInFlight = false

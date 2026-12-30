@@ -391,7 +391,8 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// left the glass (green-dot maximize landing, promoted
     /// partner), so the still stands under it, as it did
     /// before the reopen-black fix. Over it, a refused
-    /// capture's launch picture whites over a running guest
+    /// capture's picture -- the guest's own launch screen
+    /// where it has one -- would stand over a running guest
     /// for the hide gate's whole count.
     private let entranceWasLiveSwap: Bool
     @objc var isSnapshotHidden: Bool { snapshot?.isHidden ?? true }
@@ -459,12 +460,12 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// ceiling. Nil keeps the old fixed-frame hide.
     @objc var liveSceneHasRealPicture: (() -> Bool)?
     // No snapshot-did-hide report: the ground under the
-    // live window stays clear for the cover's whole life
-    // (the cover's own system background is under it), so
-    // the still leaving the render tree changes nothing
-    // anybody can see and nobody needs telling. The
-    // opaque-ground flip that report drove was a second
-    // visible step a few frames after every landing.
+    // live window stays clear for the cover's whole life,
+    // as the cover itself does, so the still leaving the
+    // render tree changes nothing anybody can see and
+    // nobody needs telling. The opaque-ground flip that
+    // report drove was a second visible step a few frames
+    // after every landing.
 
     @objc convenience init(withSnapshotView snapshotView: UIView?) {
         self.init(withSnapshotView: snapshotView, isLaunchScreen: false,
@@ -911,11 +912,13 @@ final class LCZoomSnapshotViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // Only the ground under the picture: a cold launch's
+        // Clear, never a ground of ours: a cold launch's
         // picture is the guest's own launch screen, as iOS
-        // shows it, and this shows only where that picture is
-        // transparent or could not be rendered at all.
-        view.backgroundColor = .systemBackground
+        // shows it, and where the guest declared none (or
+        // its picture is transparent) the live window or
+        // the desktop shows through -- no synthesised white
+        // or system-background launch picture stands here.
+        view.backgroundColor = .clear
         if let snapshot { install(snapshot) }
         let probe = WindowProbeView(frame: .zero)
         probe.isUserInteractionEnabled = false
@@ -1032,8 +1035,9 @@ final class LCZoomSnapshotViewController: UIViewController {
         // frame, the reopen black screen on device. Live
         // swap: under it, as before that fix -- the live
         // window never left the glass, and a refused
-        // capture's launch picture over it whites over a
-        // running guest until the gate ceiling. Either
+        // capture's picture over it -- the guest's own
+        // launch screen where it has one -- would stand
+        // over a running guest until the gate ceiling. Either
         // way the picture takes no touches and hidden at
         // rest it is out of the render tree.
         if entranceWasLiveSwap {
@@ -1044,7 +1048,11 @@ final class LCZoomSnapshotViewController: UIViewController {
     }
 
     /// Replaces the picture with a fresh capture, dropping the old one: one
-    /// snapshot exists at a time. Entrance and code dismissals only --
+    /// snapshot exists at a time, and nil is no picture at all -- the
+    /// old one leaves whole rather than standing in for a capture
+    /// that found no still and no launch picture of the guest's
+    /// own, so the live window or the desktop shows through the
+    /// transparent cover. Entrance and code dismissals only --
     /// an edge swipe never swaps one in (see `interactionArmed`).
     @objc func updateSnapshot(_ picture: UIView?) {
         updateSnapshot(picture, isLaunchScreen: false)
@@ -1053,13 +1061,10 @@ final class LCZoomSnapshotViewController: UIViewController {
     @objc func updateSnapshot(_ picture: UIView?, isLaunchScreen: Bool) {
         snapshotHideGeneration += 1
         cancelSnapshotHide()
-        // A capture is only handed over when the picture is about to be
-        // what the system animates, so it shows — including when the
-        // capture failed and the last picture stands in.
         guard let picture else {
-            // Shown again whole: normalised and over the
-            // live window, wherever a previous trip left it.
-            if let snapshot, isViewLoaded { install(snapshot) }
+            snapshot?.removeFromSuperview()
+            snapshot = nil
+            snapshotIsLaunchScreen = false
             return
         }
         snapshotIsLaunchScreen = isLaunchScreen
@@ -1111,13 +1116,13 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// Showing the remote scene and hiding the still
     /// under it in one breath left a frame where the
     /// scene's layer had not composited yet and nothing
-    /// stood under it but the cover's system background;
+    /// stood under it at all;
     /// the fixed eight frames that followed were the same
     /// guess with a number on it -- a guest resuming from
     /// its pause, or cold-starting under its launch
     /// picture, does not promise a first real frame inside
     /// eight frames at either refresh rate, and the still
-    /// hiding first was the white flash. So eight frames
+    /// hiding first was the flash. So eight frames
     /// is now only the floor (the compositor presenting
     /// over the picture at all), and past it the window's
     /// content read answers: no contents, transparent,

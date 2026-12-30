@@ -43,6 +43,12 @@ API_AVAILABLE(ios(16.0))
 /// a black frame in memory must never outrank an older good
 /// still on disk (the guest's own, say) merely for being newer.
 - (NSTimeInterval)lc_memoryPictureCaptureTime;
+/// This window's container folder, where one stands under
+/// the probed roots, for the switcher card's disk-still
+/// ask: the card names this folder instead of probing by
+/// uuid alone, so card and window resolve one folder.
+/// Nil where none stands (a bookmark container).
+- (nullable NSString *)lc_switcherStillContainerFolderPath;
 /// One resource sample of this window's guest, logged at a state
 /// transition the caller names (the background cap's enforcement):
 /// CPU time and footprint read from the host by pid where the
@@ -240,16 +246,18 @@ API_AVAILABLE(ios(16.0))
 /// serial background queue, in call order, so a delete can
 /// never be overtaken by a persist queued before it.
 /// What the caller knows about the owning container folder.
-/// Known: `containerFolderPath` is that folder, verified
-/// against its `LCContainerInfo.plist` before use.
+/// Known: `containerFolderPath` is that folder -- a real
+/// directory named for the container; its
+/// `LCContainerInfo.plist`, where one stands, is a
+/// preference signal only, never a gate (containers made
+/// or imported without one still hold the guest's still).
 /// ExternalUnknown: the container stands outside the probed
-/// roots (a bookmark container), or several probed folders
-/// claim it and the owner cannot be told apart -- persist
-/// and load refuse rather than answer from a stranger's
-/// folder. NotFound: no container stands. LegacyProbe is
-/// the uuid-only doors below, for callers with no window:
-/// the probed roots answer only where exactly one folder
-/// carries a container identity.
+/// roots (a bookmark container) -- persist and load refuse
+/// rather than answer from a stranger's folder. NotFound:
+/// no container stands. LegacyProbe is the uuid-only doors
+/// below, for callers with no window: the probed roots
+/// answer with the folder standing there, duplicates
+/// chosen by plist app match, then by newest still.
 typedef NS_ENUM(NSInteger, LCSwitcherStillContainerState) {
     LCSwitcherStillContainerStateLegacyProbe = 0,
     LCSwitcherStillContainerStateKnown,
