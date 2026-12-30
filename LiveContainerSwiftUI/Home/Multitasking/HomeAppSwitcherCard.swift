@@ -364,8 +364,24 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// icon large in the middle (the header carries the
     /// icon, as iOS's cards do).
     private var pictureSource = "none"
+    /// The entry this card was raised from, kept so the face
+    /// (icon and picture, below) can be stood when the stack
+    /// brings the card near the centre instead of for every
+    /// card at the raising: behind the settled card only the
+    /// first two strips and their icons show at all, so a
+    /// card further back than that was paying its icon lookup
+    /// and its picture copy -- a snapshot or a full-screen
+    /// render where the standing picture carries no bitmap
+    /// to share -- for a face nobody could see, in the
+    /// entrance's first breath. The shell (frame, shadow,
+    /// name, gestures) is every card's from the start, so
+    /// the stack's mathematics never asks which cards have
+    /// faces yet.
+    private let entry: HomeAppSwitcherViewController.Entry
+    private var faceMaterialized = false
 
     init(_ entry: HomeAppSwitcherViewController.Entry) {
+        self.entry = entry
         let title: String
         switch entry.kind {
         case .guest(let app, let decorated):
@@ -392,24 +408,12 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         accessibilityLabel = title
         accessibilityTraits = .button
 
-        // The icon already drawn for the Home Screen, never one drawn
-        // here: the switcher opens under a finger, and a disk search or
-        // a draw per card is a hitch before the first frame. A
-        // built-in's is the one it was noted with. None to hand
-        // leaves the tile the name stands beside.
-        let icon: UIImage?
-        switch entry.kind {
-        case .guest(let app, _):
-            icon = MultitaskDockManager.shared.cachedIconImage(forAppUUID: app.appUUID, appName: app.appName)
-                ?? app.appInfo?.cachedHomeScreenIconIsDarkIcon(LCAppearance.isDarkIcon)
-        case .builtIn(let builtIn):
-            icon = builtIn.icon
-        case .terminated(let guest):
-            icon = guest.icon
-                ?? MultitaskDockManager.shared.cachedIconImage(forAppUUID: guest.uuid, appName: guest.title)
-        }
-        iconView.image = icon
-        iconView.backgroundColor = icon == nil ? UIColor.white.withAlphaComponent(0.22) : .clear
+        // The icon itself is the face's, stood in
+        // `materializeFace`; the tile it stands in is the
+        // shell's, shaped here and clear until then, so a
+        // card still waiting for its face shows no tile
+        // nobody has earned yet.
+        iconView.backgroundColor = .clear
         iconView.contentMode = .scaleAspectFill
         iconView.layer.cornerRadius = 8
         iconView.layer.cornerCurve = .continuous
@@ -449,6 +453,63 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             subview.isUserInteractionEnabled = false
             addSubview(subview)
         }
+        // Over the picture whole, dim under edge, whichever
+        // picture the face stands under them. The picture
+        // stands as captured -- the app's own blur cover
+        // included -- with nothing blurred or covered over
+        // it here.
+        pictureView.addSubview(dimView)
+        pictureView.addSubview(edgeView)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        addGestureRecognizer(tap)
+        swipeGesture.addTarget(self, action: #selector(swiped(_:)))
+        swipeGesture.delegate = self
+        addGestureRecognizer(swipeGesture)
+    }
+
+    /// The face stood whole -- icon and picture -- the
+    /// first time the stack brings this card near the
+    /// centre (the controller asks, on the drag's own
+    /// clock, never inside an animation block: a picture
+    /// added there would have its layout animated in).
+    /// Once only: a face dropped at the teardown or a
+    /// swipe-away is never stood again on this card.
+    func materializeFace() {
+        guard !faceMaterialized else { return }
+        faceMaterialized = true
+
+        // The icon already drawn for the Home Screen, never
+        // one drawn here: the switcher opens under a finger,
+        // and a disk search or a draw per card is a hitch
+        // before the first frame. A guest's own app info
+        // answers first -- it is this app, by identity, so
+        // scanning every installed app for its container
+        // only to land on the same info was the whole cost
+        // -- and the scan stands only where the window was
+        // registered with no info to hand. A built-in's is
+        // the one it was noted with; a terminated guest's
+        // the one its record kept. None to hand leaves the
+        // tile the name stands beside.
+        let icon: UIImage?
+        switch entry.kind {
+        case .guest(let app, _):
+            if let appInfo = app.appInfo {
+                let isDark = LCAppearance.isDarkIcon
+                icon = appInfo.cachedHomeScreenIconIsDarkIcon(isDark)
+                    ?? appInfo.cachedHomeScreenIconIsDarkIcon(!isDark)
+            } else {
+                icon = MultitaskDockManager.shared.cachedIconImage(forAppUUID: app.appUUID, appName: app.appName)
+            }
+        case .builtIn(let builtIn):
+            icon = builtIn.icon
+        case .terminated(let guest):
+            icon = guest.icon
+                ?? MultitaskDockManager.shared.cachedIconImage(forAppUUID: guest.uuid, appName: guest.title)
+        }
+        iconView.image = icon
+        iconView.backgroundColor = icon == nil ? UIColor.white.withAlphaComponent(0.22) : .clear
+
         // Handed in first: the front window's scene is hidden under
         // its cover and its cached picture stands in that cover's
         // hierarchy, so asking the window would get nothing (or a
@@ -514,27 +575,23 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             picture.isHidden = false
             picture.autoresizingMask = []
             picture.isUserInteractionEnabled = false
-            pictureView.addSubview(picture)
+            pictureView.insertSubview(picture, at: 0)
             self.picture = picture
         }
-
-        // Over the picture whole, dim under edge, whichever
-        // picture arrived above. The picture stands as
-        // captured -- the app's own blur cover included --
-        // with nothing blurred or covered over it here.
-        pictureView.addSubview(dimView)
-        pictureView.addSubview(edgeView)
 
         LCNavLog("[LCNav] switcher card picture: source=%@ id=%@ dataUUID=%@",
                  pictureSource,
                  builtInID ?? app?.appUUID ?? terminatedUUID ?? "-",
                  decorated?.dataUUID ?? "-")
-
-        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
-        addGestureRecognizer(tap)
-        swipeGesture.addTarget(self, action: #selector(swiped(_:)))
-        swipeGesture.delegate = self
-        addGestureRecognizer(swipeGesture)
+        // The picture stands by transform in the layout, and
+        // adding it flags only its superview: ask for this
+        // card's own layout in this same breath, or the
+        // picture renders one frame at full size in the
+        // card's corner.
+        if bounds.width > 0 {
+            setNeedsLayout()
+            layoutIfNeeded()
+        }
     }
 
     @available(*, unavailable)

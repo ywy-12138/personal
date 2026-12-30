@@ -1421,6 +1421,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // of the way in; the entrance takes it from wherever
         // the hand lets go.
         let follow = max(travel - 154, 0) * 0.75
+        materializeNearCards()
         applyPeek(shift: eased * 170 + follow, scale: 1.18 - 0.18 * eased)
         HomeWallpaperLayer.scrubDesktopBlur(progress: eased)
     }
@@ -1466,6 +1467,30 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         drag = CGFloat(min(max(centredIndex, 0), max(cards.count - 1, 0)))
             * Self.dragPerCard
         super.init(nibName: nil, bundle: nil)
+        materializeNearCards()
+    }
+
+    /// Faces for the cards the glass can show, and no
+    /// others: the settled card, the two peeking strips
+    /// behind it (the third back shows a point or two of
+    /// edge, under the card in front of it), the one
+    /// leaving to the right, and the front card always --
+    /// it shrinks off the full screen at the entrance and
+    /// its icon fades back into the desktop still, wherever
+    /// the stack comes to rest. Two cards of reach either
+    /// way, read off the drag, so a card walking in has its
+    /// face a whole step before its strip widens. Asked on
+    /// the drag's own clock -- the raising, the peek, the
+    /// pan, the snap's target, a swipe-away's new centre --
+    /// never inside an animation block, where a picture
+    /// added would have its layout animated in; a card
+    /// already faced answers with one flag read.
+    func materializeNearCards() {
+        let centre = drag / Self.dragPerCard
+        for (index, card) in cards.enumerated()
+        where index == 0 || abs(CGFloat(index) - centre) <= 2 {
+            card.materializeFace()
+        }
     }
 
     /// The stack answers touches only while the hand is free:
@@ -2118,9 +2143,10 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // layer had come back to 1.0 under the cards at
             // the teardown), a four-percent shrink of the
             // whole picture in the one teardown frame. A guest
-            // cover never zooms the wallpaper, so its copy
-            // measures the window and walks window to window;
-            // the desktop door stands no still at all.
+            // cover zooms the wallpaper the same way now, and the
+            // live layer stands back at rest under the cards at
+            // its teardown too, so its copy walks home from the
+            // same 1.04; the desktop door stands no still at all.
             measure(desktopStill?.isHidden == false ? desktopStillWallpaper : nil,
                     "wallpaper", to: window.bounds)
             // The live root walked from where the still's
@@ -2469,9 +2495,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // presentation where it was headed while the finger
             // writes the model; the finger wins whole.
             for card in cards { card.layer.removeAllAnimations() }
+            materializeNearCards()
             layoutStack()
         case .changed:
             drag = rubberBanded(dragAtPanStart + gesture.translation(in: stackView).x)
+            materializeNearCards()
             layoutStack()
         case .ended:
             snap(velocity: gesture.velocity(in: stackView).x)
@@ -2487,6 +2515,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         let raw = (drag + velocity * 0.12) / Self.dragPerCard
         let index = min(max(Int(raw.rounded()), 0), cards.count - 1)
         drag = CGFloat(index) * Self.dragPerCard
+        materializeNearCards()
         if UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: 0.18) { self.layoutStack() }
             return
@@ -2534,6 +2563,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// there, its icon the way in, as after any dead window's tap here.
     func open(_ card: HomeAppSwitcherCard) {
         guard !isOpeningCard, !handCommitted else { return }
+        card.materializeFace()
         // One line per card tap, naming the door it then takes
         // (the grow, no-growth and small-restore lines below):
         // a tap whose cards simply vanished reads here as the
@@ -3465,6 +3495,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // from the centre is clamped back to the one now oldest.
         if index < centred { drag -= Self.dragPerCard }
         drag = min(max(drag, 0), maxDrag)
+        materializeNearCards()
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         // From where the finger left it, up off the screen: its
         // stack offset and scale kept, only the swipe carried on,

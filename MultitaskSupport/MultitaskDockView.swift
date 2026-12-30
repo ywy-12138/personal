@@ -129,9 +129,25 @@ class AppInfoProvider {
     /// disk search or a draw would be a hitch before the first
     /// frame, and no icon at all is a perfectly good answer.
     func cachedIcon(appName: String, dataUUID: String) -> UIImage? {
+        // By container, from the table, where an earlier
+        // ask already found it: the shared-model search
+        // walks every installed app (and then every one
+        // again by name), and the cards ask per card per
+        // raising. The table holds the app info itself,
+        // so the icon is still read off it fresh -- a
+        // redrawn dark/light pair answers as drawn -- and
+        // a memory warning clears the table whole
+        // (`purgeCaches`), which is also where a replaced
+        // model's stale info leaves.
+        if let appInfo = cacheQueue.sync(execute: { infoCacheByUUID[dataUUID] }) {
+            let isDark = LCAppearance.isDarkIcon
+            return appInfo.cachedHomeScreenIconIsDarkIcon(isDark)
+                ?? appInfo.cachedHomeScreenIconIsDarkIcon(!isDark)
+        }
         guard let appInfo = findAppInfoFromSharedModel(appName: appName, dataUUID: dataUUID) else {
             return nil
         }
+        cacheQueue.async(flags: .barrier) { self.infoCacheByUUID[dataUUID] = appInfo }
         let isDark = LCAppearance.isDarkIcon
         return appInfo.cachedHomeScreenIconIsDarkIcon(isDark)
             ?? appInfo.cachedHomeScreenIconIsDarkIcon(!isDark)

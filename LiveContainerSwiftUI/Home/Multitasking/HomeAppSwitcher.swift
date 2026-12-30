@@ -740,9 +740,18 @@ enum HomeAppSwitcher {
             // No picture stands the plain card
             // face with its header, never a centred icon.
             let picture = decorated.lc_takeSwitcherPicture()
-            let icon = MultitaskDockManager.shared.cachedIconImage(
+            // The window's own app info first, as the card
+            // reads it: scanning every installed app for
+            // this container only lands on the same info.
+            let icon: UIImage?
+            if let appInfo = app.appInfo {
+                let isDark = LCAppearance.isDarkIcon
+                icon = appInfo.cachedHomeScreenIconIsDarkIcon(isDark)
+                    ?? appInfo.cachedHomeScreenIconIsDarkIcon(!isDark)
+            } else {
+                icon = MultitaskDockManager.shared.cachedIconImage(
                     forAppUUID: app.appUUID, appName: app.appName)
-                ?? app.appInfo?.cachedHomeScreenIconIsDarkIcon(LCAppearance.isDarkIcon)
+            }
             noteTerminatedGuest(TerminatedGuest(
                 uuid: app.appUUID, title: app.appName, icon: icon,
                 picture: picture))

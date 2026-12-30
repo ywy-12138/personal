@@ -480,7 +480,7 @@ static UIImage* LCDrawHomeScreenIcon(NSString* bundlePath, BOOL isDarkIcon) {
     NSString *execPath = [NSString stringWithFormat:@"%@/%@", appPath, _infoPlist[@"CFBundleExecutable"]];
     
     // Update patch
-    int currentPatchRev = 8;
+    int currentPatchRev = 7;
     bool needPatch = [info[@"LCPatchRevision"] intValue] < currentPatchRev;
     if (needPatch || forceSign) {
         // copy-delete-move to avoid EXC_BAD_ACCESS (SIGKILL - CODESIGNING)
@@ -518,7 +518,7 @@ static UIImage* LCDrawHomeScreenIcon(NSString* bundlePath, BOOL isDarkIcon) {
                     info[@"segCountMismatch"] = @YES;
                 }
             } else {
-                // fix #1803: to make codesign happy we change all slices' file type to MH_DYLIB
+                // fix #1803: to make Security's codesign happy we change all slices' file type to MH_DYLIB
                 header->filetype = MH_DYLIB;
             }
             isEncrypted |= LCIsMachOEncrypted(header);
@@ -576,30 +576,22 @@ static UIImage* LCDrawHomeScreenIcon(NSString* bundlePath, BOOL isDarkIcon) {
         return;
     }
     
-    // Sign app if JIT-less is set up
-        NSURL *appPathURL = [NSURL fileURLWithPath:appPath];
-            void (^signCompletionHandler)(BOOL success, NSError *error)  = ^(BOOL success, NSError *_Nullable error) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
-                    if(!success) {
-                        completetionHandler(NO, error.localizedDescription);
-                    } else {
-                        bool signatureValid = checkCodeSignature(executablePath.UTF8String);
-                        if(signatureValid) {
-                            completetionHandler(YES, [error localizedDescription]);
-                        } else {
-                            completetionHandler(NO, @"lc.signer.latestCertificateInvalidErr");
-                        }
-                    }
-                    
-                });
-            };
-            
-            __block NSProgress *progress = [LCUtils signAppBundleWithURL:appPathURL completionHandler:signCompletionHandler];
-
-            if (progress) {
-                progressHandler(progress);
+    NSURL *appPathURL = [NSURL fileURLWithPath:appPath];
+    NSProgress *progress = [LCUtils signAppBundleWithURL:appPathURL completionHandler:^(BOOL success, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+            if (!success) {
+                completetionHandler(NO, error.localizedDescription);
+            } else if (!checkCodeSignature(executablePath.UTF8String)) {
+                completetionHandler(NO, @"lc.signer.latestCertificateInvalidErr");
+            } else {
+                completetionHandler(YES, error.localizedDescription);
             }
+        });
+    }];
+    if (progress) {
+        progressHandler(progress);
+    }
 }
 
 - (NSString *)patchGuestExtensions {

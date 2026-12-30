@@ -28,6 +28,11 @@ struct AppearanceSettingsView: View {
     /// switcher's ground is blurred either way.
     @AppStorage(HomeWallpaperLayer.zoomBlurKey) private var zoomBackdropBlur = true
 
+    /// The wallpaper growing slightly as a screen zooms out of its
+    /// icon and settling back on the way home. On until turned
+    /// off; off, the wallpaper does not move at all.
+    @AppStorage(HomeWallpaperLayer.wallpaperZoomKey) private var wallpaperZoom = true
+
     /// The system zoom's input while an edge swipe is down, where
     /// the switch below allows (see `HomeZoomAnimationSettings`).
     /// Off until turned on, and off is the defaults whole, so the
@@ -53,6 +58,12 @@ struct AppearanceSettingsView: View {
                 Toggle("nc.settings.appearance.zoomBlur".loc, isOn: $zoomBackdropBlur)
             } footer: {
                 Text("nc.settings.appearance.zoomBlurFooter".loc)
+            }
+
+            Section {
+                Toggle("nc.settings.appearance.wallpaperZoom".loc, isOn: $wallpaperZoom)
+            } footer: {
+                Text("nc.settings.appearance.wallpaperZoomFooter".loc)
             }
 
             if !SharedModel.isPhone {

@@ -45,10 +45,15 @@ struct HomeScreenView: View {
                 }
             }
             .onChange(of: model.presentedScreen?.id) { _, screenID in
-                // Opening a screen over the Home Screen zooms the Home Screen
-                // out of its icon. The wallpaper, under the Home Screen, is
-                // enlarged slightly with that zoom, and comes back with it.
-                HomeWallpaperLayer.shared.setScreenZoom(progress: screenID == nil ? 0 : 1, animated: true)
+                // The wallpaper's slight enlargement is not driven from
+                // here: it rides the cover transition itself
+                // (HomeWallpaperLayer.driveScreenZoom), in step with
+                // the icon zoom. Only a cover torn down under the
+                // cards stands it back at rest here, unseen, so the
+                // still's copy and the live layer meet at the swap.
+                if screenID == nil, HomeAppSwitcher.isShown {
+                    HomeWallpaperLayer.shared.setScreenZoom(progress: 0)
+                }
                 // The one live blurred layer under the zoom,
                 // Settings, Sources and an app's settings alike:
                 // stood before the state moved (the model's
@@ -61,11 +66,14 @@ struct HomeScreenView: View {
                         HomeWallpaperLayer.shared.setDesktopBlur(true, duration: 0.38)
                     }
                 } else if !HomeAppSwitcher.isShown {
-                    HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.35)
+                    // Off, no fade either: the desktop is sharp the
+                    // whole way home and no backdrop pass runs.
+                    HomeWallpaperLayer.shared.setDesktopBlur(
+                        false, duration: HomeWallpaperLayer.zoomBlurEnabled ? 0.35 : 0)
                 }
             }
             .onAppear {
-                HomeWallpaperLayer.shared.setScreenZoom(progress: model.presentedScreen == nil ? 0 : 1, animated: false)
+                HomeWallpaperLayer.shared.setScreenZoom(progress: model.presentedScreen == nil ? 0 : 1)
             }
     }
 

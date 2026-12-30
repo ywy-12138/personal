@@ -974,7 +974,9 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         // taken back arrives without one.
         HomeBuiltInScreenKeepAlive.armScrollRestore(id: id)
         registerTransitionIfNeeded()
-        HomeWallpaperLayer.noteCoverTransition(transitionCoordinator)
+        // The cover transition itself is noted by the probe every
+        // built-in screen carries (HomeCoverTransitionProbe), the
+        // one door for kept and plain screens alike.
     }
 
     override func viewDidAppear(_ animated: Bool) {

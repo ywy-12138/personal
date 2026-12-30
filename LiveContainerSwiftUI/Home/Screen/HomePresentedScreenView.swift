@@ -97,6 +97,12 @@ struct HomePresentedScreenView: View {
                                onCrossPageClose: crossPageHandler,
                                onInstall: installHandler)
                 .frame(width: 0, height: 0)
+            // Notes this cover's transition to the wallpaper layer,
+            // so the wallpaper enlarges and settles back on the
+            // system zoom's own progress, kept and plain screens
+            // alike.
+            HomeCoverTransitionProbe()
+                .frame(width: 0, height: 0)
         }
         .onAppear {
             // The edges in here are this screen's — its driver's,

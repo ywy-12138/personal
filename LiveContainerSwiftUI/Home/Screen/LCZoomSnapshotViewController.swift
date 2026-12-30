@@ -1211,7 +1211,8 @@ final class LCZoomSnapshotViewController: UIViewController {
         // either way, and the next swipe's began places it
         // again before anything shrinks.
         HomeWallpaperLayer.noteCoverTransition(
-            transitionCoordinator ?? coverAncestor.transitionCoordinator)
+            transitionCoordinator ?? coverAncestor.transitionCoordinator,
+            cover: self)
         // The coordinator's completion beside the appearance
         // report; a cancelled entrance reports nothing, and
         // a spring-back's answers to `didPresent` already true.
@@ -1300,6 +1301,19 @@ final class LCZoomSnapshotViewController: UIViewController {
         // presentation, and the pinch scan asks now rather than on a
         // timer that could land mid-swipe.
         mirror.presentationSettled(in: view.window)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // Leaving for good, not covered by another presentation: the
+        // wallpaper settles back on this dismissal's own progress,
+        // with the picture shrinking into its icon, as a built-in
+        // cover's does. A spring-back reverses it whole with the
+        // transition, and the reappearance above answers nothing.
+        guard isBeingDismissed || coverAncestor.isBeingDismissed else { return }
+        HomeWallpaperLayer.noteCoverDismissal(
+            transitionCoordinator ?? coverAncestor.transitionCoordinator,
+            cover: self)
     }
 
     override func viewDidDisappear(_ animated: Bool) {

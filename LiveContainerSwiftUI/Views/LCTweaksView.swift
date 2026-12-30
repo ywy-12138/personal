@@ -411,6 +411,7 @@ struct LCTweakFolderView : View {
     }
     
     func startInstallTweak(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
         do {
             let fm = FileManager()
             

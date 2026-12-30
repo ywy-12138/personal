@@ -76,8 +76,22 @@ final class HomeWallpaperLayer {
     private var image: UIImage?
     private var isDimmed = false
     /// 0 is at rest, 1 is the slight enlargement while a screen is open over
-    /// the Home Screen.
+    /// the Home Screen. The target the glass is travelling to, set when a
+    /// cover transition is noted; the transform itself is animated by
+    /// that transition (see `driveScreenZoom`), never by a clock of ours.
     private var screenZoom: CGFloat = 0
+    /// The transition coordinator already driving the wallpaper, so a
+    /// spring-back's reappearance on that same coordinator does not
+    /// register a second alongside animation against the reversal the
+    /// system is already flying. Weak: the transition owns it.
+    private weak var screenZoomCoordinator: AnyObject?
+    /// Which drive a coordinator completion belongs to, so a completion
+    /// from a transition a newer one took over from resets nothing.
+    private var screenZoomGeneration = 0
+    /// The cover that most recently arrived, by identity: a dismissal
+    /// noted by an older cover still springing out under a newer one
+    /// standing must not settle the wallpaper under the new cover.
+    private weak var screenZoomCover: AnyObject?
     /// The one live blur over the desktop, shared by every
     /// surface that stands over it: a zoom cover opening or going
     /// home (where the setting allows), an edge pause the instant
@@ -186,6 +200,14 @@ final class HomeWallpaperLayer {
     nonisolated static let zoomBlurKey = "LCZoomBackdropBlur"
     nonisolated static var zoomBlurEnabled: Bool {
         UserDefaults.standard.object(forKey: zoomBlurKey) as? Bool ?? true
+    }
+
+    /// Settings > Appearance: the wallpaper growing slightly while a
+    /// screen zooms out of its icon and settling back on the way home.
+    /// On until turned off; off, the wallpaper does not move at all.
+    nonisolated static let wallpaperZoomKey = "LCWallpaperZoom"
+    nonisolated static var wallpaperZoomEnabled: Bool {
+        UserDefaults.standard.object(forKey: wallpaperZoomKey) as? Bool ?? true
     }
 
     private init() {
@@ -424,10 +446,88 @@ final class HomeWallpaperLayer {
     /// above as the system moves it into the transition
     /// container, so the blur travels with the scaling
     /// desktop instead of arriving over it at completion.
-    func noteCoverTransition(_ coordinator: UIViewControllerTransitionCoordinator?) {
-        _ = coordinator
+    func noteCoverTransition(_ coordinator: UIViewControllerTransitionCoordinator?,
+                             cover: AnyObject? = nil) {
+        if let cover { screenZoomCover = cover }
         placeDesktopBlur()
         followDesktopBlurPlacement()
+        driveScreenZoom(opening: true, coordinator: coordinator)
+    }
+
+    /// A cover leaving (its viewWillDisappear, only where it is really
+    /// being dismissed): the wallpaper settles back on that dismissal's
+    /// own progress, the same shrink that lands the picture in its
+    /// icon. The blur is not re-placed here -- the edge driver's began
+    /// already stood it over the root, and a placement follow landing
+    /// mid-shrink would reparent the effect view round the returning
+    /// picture and resample the backdrop for a frame.
+    func noteCoverDismissal(_ coordinator: UIViewControllerTransitionCoordinator?,
+                            cover: AnyObject? = nil) {
+        if let cover, let current = screenZoomCover, current !== cover {
+            return
+        }
+        driveScreenZoom(opening: false, coordinator: coordinator)
+    }
+
+    /// The wallpaper's slight enlargement, driven by the cover
+    /// transition itself: the transform's final value is set inside
+    /// the coordinator's alongside block, so the system animates it
+    /// with the zoom's own duration, curve and -- on an edge swipe --
+    /// the finger's own progress, reversing it whole on a spring-back.
+    /// This replaces a spring of our own (0.42s, damping 0.92) started
+    /// from a SwiftUI state change: it began a beat after the icon
+    /// zoom and travelled on a different curve, so the wallpaper
+    /// lagged the shrinking desktop and then caught up, which is the
+    /// unsynced, stuttering enlargement that was reported. No clock,
+    /// no display link and no per-frame work of ours stands behind
+    /// this now; one transform, composited by the GPU, and the blur
+    /// over it is neither re-placed nor re-walked for the wallpaper's
+    /// sake. An unanimated cover (a card gate, a teardown under the
+    /// cards) takes the value at once, unseen under the ground that
+    /// stands over it. The setting off, the target is rest in both
+    /// directions and the wallpaper never moves.
+    private func driveScreenZoom(opening: Bool,
+                                 coordinator: UIViewControllerTransitionCoordinator?) {
+        // The same coordinator already driving it -- a spring-back's
+        // reappearance -- is the system's reversal of the alongside
+        // animation registered at the dismissal; a second registration
+        // would fight that reversal.
+        if let coordinator, let driving = screenZoomCoordinator,
+           driving === coordinator as AnyObject {
+            return
+        }
+        let target: CGFloat = opening && Self.wallpaperZoomEnabled ? 1 : 0
+        guard target != screenZoom else { return }
+        screenZoom = target
+        screenZoomGeneration += 1
+        let generation = screenZoomGeneration
+        guard let coordinator, coordinator.isAnimated else {
+            screenZoomCoordinator = nil
+            container.layer.removeAnimation(forKey: "transform")
+            applyScreenZoom()
+            return
+        }
+        screenZoomCoordinator = coordinator as AnyObject
+        let registered = coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.applyScreenZoom()
+        }) { [weak self] context in
+            guard let self, generation == screenZoomGeneration else { return }
+            screenZoomCoordinator = nil
+            guard context.isCancelled else { return }
+            // The system reversed the alongside animation with the
+            // transition, so the glass already stands where it
+            // started; the model value is put back to match, with
+            // actions disabled so nothing snaps.
+            screenZoom = opening ? 0 : (Self.wallpaperZoomEnabled ? 1 : 0)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            applyScreenZoom()
+            CATransaction.commit()
+        }
+        if !registered {
+            screenZoomCoordinator = nil
+            applyScreenZoom()
+        }
     }
 
     /// The spring-back's door: the bounded follow from
@@ -457,6 +557,17 @@ final class HomeWallpaperLayer {
     /// bounded clock, so a pause haptic a beat later finds it
     /// in place and its effect can actually travel.
     func warmDesktopBlur() {
+        // The zoom-blur setting off, a cover blur slept under the
+        // settled cover is not stood back up on the way home: it is
+        // dropped whole in this breath and only the clear layer is
+        // warmed, so opening and going home run no backdrop pass at
+        // all and the desktop stays sharp. The cards' pinned ground
+        // is not this setting's to take away and is left whole; a
+        // pause from here still pins it as before.
+        if !Self.zoomBlurEnabled, !desktopBlurPinned,
+           desktopBlurForeignHost == nil, desktopBlurWanted {
+            setDesktopBlur(false, duration: 0)
+        }
         // An edge swipe's first move: the root is about to
         // show round the shrinking cover. A blur slept under
         // a settled cover (effect nil, fraction remembered)
@@ -596,20 +707,37 @@ final class HomeWallpaperLayer {
         still.isOpaque = true
         still.isUserInteractionEnabled = false
         still.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        var wallpaperStill: UIView?
-        if let wallpaper = container.snapshotView(afterScreenUpdates: false) {
-            wallpaperStill = wallpaper
-            // Identity FIRST: a snapshot can carry the original's
-            // transform, and setting frame/bounds under a non-identity
-            // transform is undefined -- one way the still landed a
-            // few percent smaller than the live desktop (#61).
-            wallpaper.transform = .identity
-            wallpaper.bounds = container.bounds
-            wallpaper.center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
-            wallpaper.transform = container.transform
-            wallpaper.isUserInteractionEnabled = false
-            still.addSubview(wallpaper)
-        }
+        // The wallpaper half is composed, not snapshotted:
+        // this layer already holds the picture, its ground
+        // and its dimming share, so a second full-screen
+        // snapshot of them bought nothing the held image
+        // does not say -- the root's snapshot above is the
+        // one picture this still has to take. Same geometry
+        // the snapshot stood at: the container's bounds
+        // centred in the window, at the container's own
+        // transform (a built-in cover's screen zoom above
+        // all), the exit walking it home from there. The
+        // dimming read off the presentation layer, so a
+        // share mid-travel stands where the glass has it.
+        let wallpaper = UIView()
+        wallpaper.backgroundColor = container.backgroundColor
+        wallpaper.isUserInteractionEnabled = false
+        let wallpaperImage = UIImageView(image: image)
+        wallpaperImage.contentMode = .scaleAspectFill
+        wallpaperImage.clipsToBounds = true
+        wallpaperImage.backgroundColor = imageView.backgroundColor
+        wallpaperImage.frame = CGRect(origin: .zero, size: container.bounds.size)
+        wallpaper.addSubview(wallpaperImage)
+        let wallpaperDimming = UIView(frame: wallpaperImage.frame)
+        wallpaperDimming.backgroundColor = .black
+        wallpaperDimming.alpha = CGFloat(
+            dimmingView.layer.presentation()?.opacity ?? Float(dimmingView.alpha))
+        wallpaper.addSubview(wallpaperDimming)
+        wallpaper.bounds = CGRect(origin: .zero, size: container.bounds.size)
+        wallpaper.center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+        wallpaper.transform = container.transform
+        still.addSubview(wallpaper)
+        let wallpaperStill: UIView? = wallpaper
         rootStill.transform = .identity
         rootStill.bounds = CGRect(origin: .zero, size: window.bounds.size)
         rootStill.center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
@@ -704,6 +832,12 @@ final class HomeWallpaperLayer {
     func sleepDesktopBlurForCover() {
         guard desktopBlurWanted, !desktopBlurPinned,
               desktopBlurForeignHost == nil else { return }
+        // Turned off while the cover stood (in Settings itself, say):
+        // nothing is remembered to stand back up on the way home.
+        guard Self.zoomBlurEnabled else {
+            setDesktopBlur(false, duration: 0)
+            return
+        }
         desktopBlurTravel = nil
         desktopBlurFraction = Self.desktopBlurHeldFraction
         desktopBlurAnimator?.stopAnimation(true)
@@ -1155,7 +1289,10 @@ final class HomeWallpaperLayer {
     /// The next swipe's began places and follows it again
     /// before anything shrinks.
     func restoreDesktopBlurForCover() {
-        setDesktopBlur(Self.zoomBlurEnabled, duration: 0.24,
+        // Off, the cover stands full-screen again and the blur goes
+        // at once behind it: no fade, no backdrop pass on the way.
+        setDesktopBlur(Self.zoomBlurEnabled,
+                       duration: Self.zoomBlurEnabled ? 0.24 : 0,
                        followPlacement: false)
     }
 
@@ -1243,9 +1380,17 @@ final class HomeWallpaperLayer {
     }
 
     nonisolated static func noteCoverTransition(
-        _ coordinator: UIViewControllerTransitionCoordinator?
+        _ coordinator: UIViewControllerTransitionCoordinator?,
+        cover: AnyObject? = nil
     ) {
-        MainActor.assumeIsolated { shared.noteCoverTransition(coordinator) }
+        MainActor.assumeIsolated { shared.noteCoverTransition(coordinator, cover: cover) }
+    }
+
+    nonisolated static func noteCoverDismissal(
+        _ coordinator: UIViewControllerTransitionCoordinator?,
+        cover: AnyObject? = nil
+    ) {
+        MainActor.assumeIsolated { shared.noteCoverDismissal(coordinator, cover: cover) }
     }
 
     nonisolated static func takeDesktopBlurForExit() -> CGFloat {
@@ -1272,21 +1417,20 @@ final class HomeWallpaperLayer {
         MainActor.assumeIsolated { shared.prepareDesktopBlurForCover() }
     }
 
-    /// Follows the screen's zoom transition, or a trailing-edge swipe that is
-    /// pulling a screen back into its icon.
-    func setScreenZoom(progress: CGFloat, animated: Bool, duration: TimeInterval = 0.42) {
-        let clamped = min(max(progress, 0), 1)
-        guard abs(clamped - screenZoom) > 0.0005 || !animated else { return }
-        screenZoom = clamped
-        guard animated else {
-            applyScreenZoom()
-            return
-        }
-        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: 0.92,
-                       initialSpringVelocity: 0,
-                       options: [.beginFromCurrentState, .allowUserInteraction]) {
-            self.applyScreenZoom()
-        }
+    /// The wallpaper's enlargement set at once, for the doors with no
+    /// transition to ride: seeding it as the Home Screen appears, and
+    /// standing it back at rest under the cards when a cover is torn
+    /// down beneath them (the still's copy walks home on the exit's
+    /// progress; the live layer must already be home at the swap).
+    /// Opening and going home themselves are `driveScreenZoom`'s,
+    /// on the system transition's own progress. The setting off,
+    /// rest is the only value this ever sets.
+    func setScreenZoom(progress: CGFloat) {
+        screenZoom = Self.wallpaperZoomEnabled ? min(max(progress, 0), 1) : 0
+        screenZoomGeneration += 1
+        screenZoomCoordinator = nil
+        container.layer.removeAnimation(forKey: "transform")
+        applyScreenZoom()
     }
 
     private func applyScreenZoom() {
@@ -1316,6 +1460,8 @@ final class HomeWallpaperLayer {
         window = nil
         image = nil
         screenZoom = 0
+        screenZoomGeneration += 1
+        screenZoomCoordinator = nil
         container.transform = .identity
         flipHost.transform = .identity
     }
@@ -1421,6 +1567,65 @@ struct HomeWallpaperLayerHost: UIViewRepresentable {
     static func dismantleUIView(_ view: UIView, coordinator: ()) {
         Task { @MainActor in
             HomeWallpaperLayer.shared.hide()
+        }
+    }
+}
+
+/// The one door every built-in cover notes its transition through,
+/// kept screen and plain alike: a view controller of no size in the
+/// cover's background, whose appearance callbacks carry the cover
+/// ancestor's transition coordinator -- the presentation and its
+/// transition live up there, not on any child. The wallpaper's
+/// enlargement rides that coordinator alongside the icon zoom, and
+/// the desktop blur is placed over the root from the same breath.
+/// A sheet standing over the cover dismisses nothing here, and a
+/// spring-back's reappearance on the dismissal's own coordinator is
+/// the system's reversal, answered by the layer's dedupe.
+struct HomeCoverTransitionProbe: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> ProbeViewController {
+        ProbeViewController()
+    }
+
+    func updateUIViewController(_ controller: ProbeViewController, context: Context) {}
+
+    final class ProbeViewController: UIViewController {
+        override func loadView() {
+            let view = UIView()
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+            view.accessibilityElementsHidden = true
+            self.view = view
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            HomeWallpaperLayer.noteCoverTransition(coverCoordinator, cover: self)
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            guard coverIsBeingDismissed else { return }
+            HomeWallpaperLayer.noteCoverDismissal(coverCoordinator, cover: self)
+        }
+
+        private var coverCoordinator: UIViewControllerTransitionCoordinator? {
+            var current: UIViewController? = self
+            while let controller = current {
+                if let coordinator = controller.transitionCoordinator {
+                    return coordinator
+                }
+                current = controller.parent
+            }
+            return nil
+        }
+
+        private var coverIsBeingDismissed: Bool {
+            var current: UIViewController? = self
+            while let controller = current {
+                if controller.isBeingDismissed { return true }
+                current = controller.parent
+            }
+            return false
         }
     }
 }

@@ -72,7 +72,10 @@ struct HomeScreenPresentation: ViewModifier {
             // a built-in screen gets (HomeScreenView): stood as
             // the cover opens, out as it leaves, kept where the
             // cards stand on it. Small and split windows raise no
-            // cover and keep the plain desktop.
+            // cover and keep the plain desktop. The wallpaper's
+            // enlargement rides the cover transition itself, as a
+            // built-in's does; only a cover torn down under the
+            // cards stands it back at rest here, unseen.
             .onChange(of: guestCover.cover?.id) { _, coverID in
                 // Stood before the cover state moved
                 // (LCZoomCoverState.present); re-placed only.
@@ -86,8 +89,12 @@ struct HomeScreenPresentation: ViewModifier {
                        guestCover.cover?.controller.entranceWasLiveSwap != true {
                         HomeWallpaperLayer.shared.setDesktopBlur(true, duration: 0.38)
                     }
-                } else if !HomeAppSwitcher.isShown {
-                    HomeWallpaperLayer.shared.setDesktopBlur(false, duration: 0.35)
+                } else if HomeAppSwitcher.isShown {
+                    HomeWallpaperLayer.shared.setScreenZoom(progress: 0)
+                } else {
+                    // Off, no fade either: sharp the whole way home.
+                    HomeWallpaperLayer.shared.setDesktopBlur(
+                        false, duration: HomeWallpaperLayer.zoomBlurEnabled ? 0.35 : 0)
                 }
             }
         } else if SharedModel.isPhone {

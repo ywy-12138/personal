@@ -30547,31 +30547,67 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Blur Background When Opening Apps"
+            "value": "Blur Desktop When Opening and Going Home"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开与返回时模糊背景"
+            "value": "打开和回桌面时模糊桌面"
           }
         }
       }
     },
     "nc.settings.appearance.zoomBlurFooter": {
-      "comment": "Settings > Appearance: footer under the Blur Background When Opening Apps switch.",
+      "comment": "Settings > Appearance: footer under the Blur Desktop When Opening and Going Home switch.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Blurs the Home Screen behind an app or screen as it opens from its icon and as you swipe back home. The app switcher is blurred either way."
+            "value": "Turn it off and the desktop stays sharp as apps open and as you go home, with no blur work running. The app switcher's background is still blurred either way."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "App 或界面从图标打开、以及边缘滑动返回桌面时，背景桌面会模糊。多任务卡片背景不受此开关影响。"
+            "value": "关了打开和回桌面都不模糊，桌面一直清晰，也不用跑模糊。多任务卡片的背景还是模糊的，不受这个开关影响。"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.wallpaperZoom": {
+      "comment": "Settings > Appearance: switch that grows the wallpaper slightly as a screen zooms out of its icon and back.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom Wallpaper When Opening Apps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开时放大壁纸"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.wallpaperZoomFooter": {
+      "comment": "Settings > Appearance: footer under the Zoom Wallpaper When Opening Apps switch.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The wallpaper grows a little as an app or screen opens from its icon, in step with the icon shrinking, and settles back as you go home. Turn it off and the wallpaper stays completely still."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 App 或界面时，壁纸会跟着图标缩小一起轻轻放大一点，回桌面时再变回来。关了壁纸完全不动。"
           }
         }
       }
