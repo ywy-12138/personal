@@ -52,7 +52,7 @@ typedef NS_ENUM(NSInteger, LCGuestSpawnGateError) {
 /// later one is a no-op.
 API_AVAILABLE(ios(16.0))
 @interface LCGuestSpawnGate : NSObject
-- (void)releaseWithError:(NSError * _Nullable)error;
+- (void)openWithError:(NSError * _Nullable)error;
 - (void)cancel;
 @end
 

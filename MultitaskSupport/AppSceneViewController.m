@@ -92,7 +92,7 @@ NSString *const LCGuestSpawnGateErrorDomain = @"LCGuestSpawnGate";
     [_lock unlock];
     dispatch_semaphore_signal(_semaphore);
 }
-- (void)releaseWithError:(NSError *)error {
+- (void)openWithError:(NSError *)error {
     [self lc_answerWithError:error];
 }
 - (void)cancel {
