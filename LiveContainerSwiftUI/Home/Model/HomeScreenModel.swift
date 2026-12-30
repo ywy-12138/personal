@@ -234,6 +234,9 @@ final class HomeScreenModel {
     /// Whether the apps the multitask dock's plus offers show.
     var isAddingMultitaskApp = false
     @ObservationIgnored var launchZoomContinuation: CheckedContinuation<Void, Never>?
+    /// Which zoom the standing continuation belongs to, so a
+    /// stale cancel/finish cannot release a newer zoom's wait.
+    @ObservationIgnored var launchZoomContinuationID: UUID?
 
     /// The recent apps the iPad's dock keeps, as saved, including any that
     /// went into the dock since and don't show; `dockRecents` are those that do.

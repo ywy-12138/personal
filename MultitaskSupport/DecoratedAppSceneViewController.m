@@ -412,12 +412,130 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         _isOpeningIntoSplitSlot = YES;
     }
     [self listenForGuestTouches];
+    // A fresh window stands in the foreground: any minimized
+    // word a previous life of this container left standing is
+    // cleared before the guest spawns, so it never starts
+    // paused. Small and maximized alike -- the word may stand
+    // only over a maximized window that has left.
+    [self lc_signalGuestMinimized:NO];
     _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
     self.title = windowName;
     [self setupDecoratedView];
 
     [MultitaskDockManager.shared addRunningApp:windowName appUUID:dataUUID view:self.view];
 
+    // The traffic-light capsule is heavy chrome -- glass,
+    // buttons, glyphs, gestures -- and none of it is needed
+    // for the guest's first frame. Building it here blocked
+    // the main queue between spawn and presenter setup, which
+    // is exactly the queue the first frame waits on. A
+    // maximized window builds it at the zoom landing
+    // (lc_finishZoomPresentation, cleanup, plain show); a
+    // small or split window builds it on the next runloop,
+    // while its entrance is already moving. Every reader of
+    // the capsule is nil-safe until then.
+    BOOL defersToSystemZoom = NO;
+    if (@available(iOS 18.0, *)) {
+        defersToSystemZoom = _isMaximized && self.snapSlot == 0 && !UIAccessibilityIsReduceMotionEnabled();
+    }
+    if (!defersToSystemZoom) {
+        __weak typeof(self) weakChromeSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakChromeSelf lc_buildTrafficLightsIfNeeded];
+        });
+    }
+
+    // A full-screen window does not animate its own entrance: the system's
+    // zoom transition does it, out of the icon the user tapped (see
+    // lc_openFullScreenWithZoomAnimated:).
+
+    // The window grows in gently: its background stands clear
+    // (set in setupDecoratedView, and on the scene view there),
+    // so no synthesised ground shows while the guest's first
+    // frame is coming, and a window brought back from the dock
+    // or the home screen grows out of the tapped icon (the
+    // dock's appearance animation).
+    // A first launch has no icon rect to grow from here — the
+    // launch path does not pass one — so it scales up in place.
+    if (!defersToSystemZoom && !UIAccessibilityIsReduceMotionEnabled()) {
+        // A floating small window may yet grow out of its icon instead
+        // (see entranceAwaitingIconRect); a half is placed by layout
+        // and a full-screen window without the zoom (Reduce Motion is
+        // already out; an old system, say) keeps this entrance.
+        self.entranceAwaitingIconRect = !_isMaximized && self.snapSlot == 0;
+        self.view.alpha = 0;
+        self.view.transform = CGAffineTransformMakeScale(0.92, 0.92);
+        __weak typeof(self) weakSelf = self;
+        [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+            self.view.alpha = 1;
+            self.view.transform = CGAffineTransformIdentity;
+        } completion:^(BOOL finished) {
+            // However the entrance ended — interrupted by a
+            // layout pass, a divider refresh, a bring-forward
+            // — a window that just opened is visible: never
+            // leave it at the entrance's alpha or scale.
+            typeof(self) strongSelf = weakSelf;
+            strongSelf.entranceAwaitingIconRect = NO;
+            if (!strongSelf || strongSelf.isMinimizing) return;
+            // Pouring out of its icon instead (the first-open
+            // genie): that trip shows the window where it lands,
+            // and this entrance must not put it up whole first.
+            if (strongSelf.lc_genieRestoring) return;
+            if (!strongSelf.view.hidden) {
+                strongSelf.view.alpha = 1;
+                strongSelf.view.transform = CGAffineTransformIdentity;
+            }
+        }];
+    }
+    // A window that just opened is on stage: in its host,
+    // frontmost there (the host re-raises the split
+    // divider above it), with a real frame. The host
+    // itself is re-asserted above the desktop by
+    // addRunningApp above; this covers the window's own
+    // state, so no entrance or layout path can leave a
+    // running guest invisible.
+    // Born in the hierarchy and never hidden, as official
+    // LiveContainer's window is: alpha 0 only until the cover
+    // adopts it (onCoverInWindow restores alpha under the
+    // opaque picture), so the scene renders while it spawns
+    // and the remote layer never leaves the window.
+    self.view.hidden = NO;
+    if (defersToSystemZoom) {
+        self.view.alpha = 0;
+        self.view.transform = CGAffineTransformIdentity;
+        self.pendingZoomOpen = YES;
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) strongSelf = weakSelf;
+            if (!strongSelf || !strongSelf.pendingZoomOpen) return;
+            strongSelf.pendingZoomOpen = NO;
+            // No icon on screen (a launch from a URL or a link) still goes
+            // through the presentation, from the middle of the screen: a
+            // full-screen window without one has no edge swipes home.
+            [strongSelf lc_openFullScreenWithZoomAnimated:YES];
+        });
+    }
+    if (CGRectIsEmpty(self.view.frame)) {
+        CGRect hostBounds = self.view.superview.bounds;
+        self.view.frame = CGRectIsEmpty(hostBounds)
+            ? CGRectMake(0, 0, 320, 423 + LCWindowTopStripHeight)
+            : hostBounds;
+    }
+    [self.view.superview bringSubviewToFront:self.view];
+    // Opening straight into a half completes the pair: the divider
+    // between the halves shows from the start.
+    [self refreshSplitDivider];
+
+    return self;
+}
+
+/// Builds the traffic-light capsule whole, once. Deferred off
+/// the cold-open path (see init): a maximized window calls
+/// this at its zoom landing, a small or split window on the
+/// runloop after creation. Idempotent; every capsule reader
+/// is nil-safe before it lands.
+- (void)lc_buildTrafficLightsIfNeeded {
+    if (self.lightsView || !self.view) return;
     // The traffic-light capsule, Ncontainer style: a Liquid Glass
     // capsule holding the red/yellow/green dots. Closed it is a
     // small 41x22 capsule with three muted 6pt dots; a tap opens
@@ -584,88 +702,6 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self updateLightsVisibility];
     [self scheduleLightsAutoDismissAfter:LCControlsFirstOpenDuration];
 
-    // A full-screen window does not animate its own entrance: the system's
-    // zoom transition does it, out of the icon the user tapped (see
-    // lc_openFullScreenWithZoomAnimated:). It stays out of sight until then, so
-    // nothing of it shows under or beside the growing picture.
-    BOOL defersToSystemZoom = NO;
-    if (@available(iOS 18.0, *)) {
-        defersToSystemZoom = _isMaximized && self.snapSlot == 0 && !UIAccessibilityIsReduceMotionEnabled();
-    }
-
-    // The window grows in gently: its background stands clear
-    // (set in setupDecoratedView, and on the scene view there),
-    // so no synthesised ground shows while the guest's first
-    // frame is coming, and a window brought back from the dock
-    // or the home screen grows out of the tapped icon (the
-    // dock's appearance animation).
-    // A first launch has no icon rect to grow from here — the
-    // launch path does not pass one — so it scales up in place.
-    if (!defersToSystemZoom && !UIAccessibilityIsReduceMotionEnabled()) {
-        // A floating small window may yet grow out of its icon instead
-        // (see entranceAwaitingIconRect); a half is placed by layout
-        // and a full-screen window without the zoom (Reduce Motion is
-        // already out; an old system, say) keeps this entrance.
-        self.entranceAwaitingIconRect = !_isMaximized && self.snapSlot == 0;
-        self.view.alpha = 0;
-        self.view.transform = CGAffineTransformMakeScale(0.92, 0.92);
-        __weak typeof(self) weakSelf = self;
-        [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-            self.view.alpha = 1;
-            self.view.transform = CGAffineTransformIdentity;
-        } completion:^(BOOL finished) {
-            // However the entrance ended — interrupted by a
-            // layout pass, a divider refresh, a bring-forward
-            // — a window that just opened is visible: never
-            // leave it at the entrance's alpha or scale.
-            typeof(self) strongSelf = weakSelf;
-            strongSelf.entranceAwaitingIconRect = NO;
-            if (!strongSelf || strongSelf.isMinimizing) return;
-            // Pouring out of its icon instead (the first-open
-            // genie): that trip shows the window where it lands,
-            // and this entrance must not put it up whole first.
-            if (strongSelf.lc_genieRestoring) return;
-            if (!strongSelf.view.hidden) {
-                strongSelf.view.alpha = 1;
-                strongSelf.view.transform = CGAffineTransformIdentity;
-            }
-        }];
-    }
-    // A window that just opened is on stage: in its host,
-    // frontmost there (the host re-raises the split
-    // divider above it), with a real frame. The host
-    // itself is re-asserted above the desktop by
-    // addRunningApp above; this covers the window's own
-    // state, so no entrance or layout path can leave a
-    // running guest invisible.
-    self.view.hidden = defersToSystemZoom;
-    if (defersToSystemZoom) {
-        self.view.alpha = 1;
-        self.view.transform = CGAffineTransformIdentity;
-        self.pendingZoomOpen = YES;
-        __weak typeof(self) weakSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            typeof(self) strongSelf = weakSelf;
-            if (!strongSelf || !strongSelf.pendingZoomOpen) return;
-            strongSelf.pendingZoomOpen = NO;
-            // No icon on screen (a launch from a URL or a link) still goes
-            // through the presentation, from the middle of the screen: a
-            // full-screen window without one has no edge swipes home.
-            [strongSelf lc_openFullScreenWithZoomAnimated:YES];
-        });
-    }
-    if (CGRectIsEmpty(self.view.frame)) {
-        CGRect hostBounds = self.view.superview.bounds;
-        self.view.frame = CGRectIsEmpty(hostBounds)
-            ? CGRectMake(0, 0, 320, 423 + LCWindowTopStripHeight)
-            : hostBounds;
-    }
-    [self.view.superview bringSubviewToFront:self.view];
-    // Opening straight into a half completes the pair: the divider
-    // between the halves shows from the start.
-    [self refreshSplitDivider];
-
-    return self;
 }
 
 - (void)dealloc {
@@ -686,6 +722,14 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (self.hasGuestOrientationNotifyToken) {
         self.hasGuestOrientationNotifyToken = NO;
         notify_cancel(self.guestOrientationNotifyToken);
+    }
+    if (self.hasGuestMinimizedNotifyToken) {
+        self.hasGuestMinimizedNotifyToken = NO;
+        notify_cancel(self.guestMinimizedNotifyToken);
+    }
+    if (self.hasGuestAudioNotifyToken) {
+        self.hasGuestAudioNotifyToken = NO;
+        notify_cancel(self.guestAudioNotifyToken);
     }
 }
 

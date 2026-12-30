@@ -1854,7 +1854,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     && decisionVelocity(currentVelocity) >= 0.35
                 let fastAtRelease = decisionVelocity(currentVelocity)
                     <= -zoomTuning.releaseVelocity
-                var switcherRefused = false
                 var goesHome = pauseCarriedHome
                 if !goesHome, travel >= 12, !openingAtRelease {
                     if fastAtRelease || !switcherDoor {
@@ -1864,25 +1863,16 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                         armedEdge = edge
                         armedRect = heldRect()
                         onHoldArmedMoved?(currentScale, armedRect)
-                        LC37ALog.log("velocity commit label=\(diagnosticLabel) travel=\(Int(travel)) v=\(currentVelocity) line=\(zoomTuning.releaseVelocity) scale=\(currentScale); slow at the lift, cards")
                         if commitSwitcherOnRelease(source: "velocity") {
                             hasBegun = false
                             diagFlush("velocity-commit")
                             clearTracking()
                             return
                         }
-                        switcherRefused = true
-                        LC37ALog.log("velocity commit refused label=\(diagnosticLabel); ordinary close runs")
                         goesHome = true
                     }
                 }
                 let committed = goesHome
-                if committed, !pauseCarriedHome {
-                    LC37ALog.log("release decision label=\(diagnosticLabel) travel=\(Int(travel)) v=\(currentVelocity) line=\(zoomTuning.releaseVelocity) decision=\(switcherRefused ? "home-refused-cards" : fastAtRelease ? "home-fast" : "home-no-switcher-door") gen=\(touchGeneration)")
-                }
-                if openingAtRelease, travel >= 12 {
-                    LC37ALog.log("opening release label=\(diagnosticLabel) travel=\(Int(travel)) v=\(currentVelocity); pulled back at the lift, spring-back gen=\(touchGeneration)")
-                }
                 if committed {
                     outcome = .close
                     // Home for good: the blurred desktop clears

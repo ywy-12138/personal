@@ -36,6 +36,11 @@
 // appended with a single O_APPEND write, so host and guest lines never
 // interleave mid-line.
 + (void)appendNavLogLine:(NSString *)line NS_SWIFT_NAME(appendNavLogLine(_:));
+// Writes land on one serial queue; flush waits for the lines
+// already asked for, and clear truncates in that same order,
+// so a clear cannot be overtaken by a line queued before it.
++ (void)flushNavLog;
++ (BOOL)clearNavLog;
 @end
 
 // NSLog-shaped entry to appendNavLogLine: for the host's Objective-C.

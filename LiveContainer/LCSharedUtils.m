@@ -704,6 +704,33 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
             stringByAppendingPathComponent:@"LCNav.log"];
 }
 
+static dispatch_queue_t LCNavLogQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        queue = dispatch_queue_create("com.kdt.ncontainer.nav-log",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+                                                    QOS_CLASS_UTILITY, 0));
+    });
+    return queue;
+}
+
++ (void)flushNavLog {
+    dispatch_sync(LCNavLogQueue(), ^{});
+}
+
++ (BOOL)clearNavLog {
+    __block BOOL cleared = NO;
+    dispatch_sync(LCNavLogQueue(), ^{
+        NSString *path = [self navLogPath];
+        int fd = open(path.fileSystemRepresentation, O_WRONLY);
+        if(fd < 0) return;
+        cleared = ftruncate(fd, 0) == 0;
+        close(fd);
+    });
+    return cleared;
+}
+
 + (void)appendNavLogLine:(NSString *)line {
     if(!line) return;
     NSLog(@"%@", line);
@@ -716,19 +743,14 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     NSString *full = [NSString stringWithFormat:@"%s.%03d pid=%d %@\n",
                       stamp, (int)(tv.tv_usec / 1000), (int)getpid(), line];
     NSData *data = [full dataUsingEncoding:NSUTF8StringEncoding];
-    // The path and its descriptor are kept open between lines: a gesture
-    // writes dozens, and opening and closing the file for each was pure
-    // overhead on the thread being measured. The write itself stays
-    // synchronous and whole under O_APPEND, exactly as before, so a line
-    // is on disk before the call returns and host and guest lines still
-    // land whole or not at all. Clearing the log truncates the same file
-    // in place, which an O_APPEND descriptor follows to the new end (0)
-    // on its next write, so the kept descriptor needs no reopening for
-    // that. It is reopened only if LC_HOME_PATH has moved since it was
-    // opened, or a write fails.
-    static int navLogFD = -1;
-    static NSString *navLogFDHome = nil;
-    @synchronized (self) {
+    // The file write runs on one serial utility queue, in call
+    // order: a synchronous write per line put disk latency on
+    // the main queue's open path, dozens of times per launch.
+    // Lines still land whole under O_APPEND and in order; only
+    // a crash in the same breath can lose the last of them.
+    dispatch_async(LCNavLogQueue(), ^{
+        static int navLogFD = -1;
+        static NSString *navLogFDHome = nil;
         const char *home = getenv("LC_HOME_PATH");
         NSString *homeKey = (home && home[0]) ? @(home) : @"";
         if(navLogFD >= 0 && ![navLogFDHome isEqualToString:homeKey]) {
@@ -740,8 +762,6 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
                 NSString *path = [self navLogPath];
                 navLogFD = open(path.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT, 0644);
                 if(navLogFD < 0) {
-                    // Documents may not exist yet on a first launch; make
-                    // it and retry once.
                     mkdir(path.stringByDeletingLastPathComponent.fileSystemRepresentation, 0755);
                     navLogFD = open(path.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT, 0644);
                 }
@@ -749,12 +769,10 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
                 navLogFDHome = homeKey;
             }
             if(write(navLogFD, data.bytes, data.length) >= 0) return;
-            // A descriptor gone stale (the file replaced under it):
-            // drop it and write the line through a fresh one, once.
             close(navLogFD);
             navLogFD = -1;
         }
-    }
+    });
 }
 @end
 

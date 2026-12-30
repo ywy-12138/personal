@@ -112,11 +112,20 @@
     // whatever the private-data sharing setting says about the rest of
     // Documents. Created here so the bookmark always names a real file;
     // clearing it truncates in place, so the bookmark never goes stale.
-    NSString *navLogPath = [LCSharedUtils navLogPath];
-    if(![NSFileManager.defaultManager fileExistsAtPath:navLogPath]) {
-        [NSFileManager.defaultManager createFileAtPath:navLogPath contents:nil attributes:nil];
+    // Computed once per host process, not per window: the file
+    // check and bookmark minting stood in front of every spawn.
+    // Only a success is cached; a failed mint retries at the
+    // next spawn instead of standing for the process's life.
+    static NSData *navLogBookmark;
+    @synchronized (AppSceneViewController.class) {
+        if(!navLogBookmark) {
+            NSString *navLogPath = [LCSharedUtils navLogPath];
+            if(![NSFileManager.defaultManager fileExistsAtPath:navLogPath]) {
+                [NSFileManager.defaultManager createFileAtPath:navLogPath contents:nil attributes:nil];
+            }
+            navLogBookmark = [[NSURL fileURLWithPath:navLogPath] bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
+        }
     }
-    NSData *navLogBookmark = [[NSURL fileURLWithPath:navLogPath] bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
     if(navLogBookmark) {
         [bookmarks addObject:navLogBookmark];
     }
@@ -165,9 +174,15 @@
             self.identifier = identifier;
             self.pid = [self.extension pidForRequestIdentifier:self.identifier];
             [self.delegate appSceneVC:self didInitializeWithError:nil];
-            dispatch_async(dispatch_get_main_queue(), ^{
+            // Presenter setup in this breath when already on the
+            // main queue; no extra turn between spawn and scene.
+            if (NSThread.isMainThread) {
                 [self setUpAppPresenter];
-            });
+            } else {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self setUpAppPresenter];
+                });
+            }
         } else {
             NSError* error = [NSError errorWithDomain:@"LiveProcess" code:2 userInfo:@{NSLocalizedDescriptionKey: @"Failed to start app. Child process has unexpectedly crashed"}];
             [self.delegate appSceneVC:self didInitializeWithError:error];
@@ -464,8 +479,6 @@
 }
 
 - (void)terminate {
-    // A guest still held on its spawn gate never spawns
-    // into a window that is going away.
     LCNavLogF(@"[LCNav] terminate requested bundleId=%@ running=%@",
               self.bundleId, self.isAppRunning ? @"yes" : @"no");
     if(self.isAppRunning) {
@@ -852,33 +865,6 @@
         [center removeObserver:self.extension name:UIApplicationDidEnterBackgroundNotification object:UIApp];
         [center removeObserver:self.extension name:UIApplicationWillResignActiveNotification object:UIApp];
     }
-}
-
-- (void)lc_pinSceneForeground {
-    // No presenter (the guest has exited, or has not landed yet):
-    // nothing to pin, and no scene to wake.
-    if(!self.presenter.scene) return;
-    // Already foreground and active: nothing to pin, and no diff
-    // sent for it. A window switch calls this at every step of the
-    // swap (adopted, cleaned up, settled), and under the hold the
-    // scene is already standing there at each of them — three
-    // settings updates for nothing, in the turns the guest is
-    // relaying itself out at a new size, read on device as part of
-    // the switch's hitch. A scene really left in the background or
-    // deactivated still gets the write, which is the case this
-    // exists for.
-    id current = [self.presenter.scene settings];
-    if([current respondsToSelector:@selector(isForeground)] && [current isForeground]
-       && (![current respondsToSelector:@selector(deactivationReasons)]
-           || [current deactivationReasons] == 0)) {
-        return;
-    }
-    if(![self.presenter.scene respondsToSelector:@selector(updateSettingsWithBlock:)]) return;
-    [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-        if([settings respondsToSelector:@selector(setForeground:)]) settings.foreground = YES;
-        if([settings respondsToSelector:@selector(setDeactivationReasons:)]) settings.deactivationReasons = 0;
-    }];
-    LCNavLogF(@"[LCNav] scene pinned foreground bundleId=%@", self.bundleId);
 }
 
 - (void)viewDidMoveToWindow:(UIWindow *)newWindow shouldAppearOrDisappear:(BOOL)appear {

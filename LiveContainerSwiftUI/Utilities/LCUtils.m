@@ -112,7 +112,10 @@
         return;
     }
     
-    dispatch_async(dispatch_get_main_queue(), ^{
+    // No extra main-queue turn when already on it: the window,
+    // its spawn and the zoom cover all start in this breath,
+    // as official LiveContainer's launch does from its caller.
+    void (^createWindow)(void) = ^{
         if (@available(iOS 16.1, *)) {
             if(UIApplication.sharedApplication.supportsMultipleScenes && [NSUserDefaults.lcSharedDefaults integerForKey:@"LCMultitaskMode"] == 1) {
                 [MultitaskWindowManager openAppWindowWithDisplayName:displayName dataUUID:dataUUID bundleId:bundleId pidCallback:completionHandler];
@@ -138,7 +141,12 @@
         // On iPhone a pending split-screen request is claimed by the window
         // itself: DecoratedAppSceneViewController consumes it from
         // MultitaskManager as it sets up, so nothing to do here.
-    });
+    };
+    if (NSThread.isMainThread) {
+        createWindow();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), createWindow);
+    }
 }
 
 #pragma mark Code signing

@@ -108,7 +108,7 @@
     // A window coming back from home may carry a minimize;
     // it comes off here, before the entrance, whatever slot
     // the window returns to.
-    [self lc_clearSceneHoldForReopen];
+    [self lc_clearGuestMinimizedForReopen];
     if (self.snapSlot == 0) return;
     [self restoreSplitLinkagePartnerToSlot:3 - self.snapSlot];
     // The divider refreshes from layout (viewDidLayoutSubviews
@@ -547,9 +547,8 @@
 // there is none.
 - (void)restoreSmallWindow {
     // The menu's small window is the green dot's shrink by another
-    // name, and stands under the same hold from before the cover
-    // comes down or the frame moves (see maximizeWindow).
-    NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
+    // name. Leaving maximized clears any minimized word at the
+    // setter below, so video resumes in the small window.
     if (self.zoomSnapshotVC) {
         __weak typeof(self) weakSelf = self;
         [self lc_dismissZoomAnimated:NO goesHome:NO completion:^{
@@ -621,7 +620,6 @@
         [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
-        [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
     }];
 }
 
@@ -641,6 +639,18 @@
 - (void)setIsMaximized:(BOOL)isMaximized {
     if (_isMaximized == isMaximized) return;
     _isMaximized = isMaximized;
+    // The minimized word's whole scope, at the one funnel every
+    // form change passes: it may stand only while the window is
+    // maximized and has left the foreground. Leaving maximized
+    // by any door -- green dot, split half, restore-small, the
+    // reopen-form setting on a hidden window -- clears it here,
+    // so a small/split window always keeps playing, video
+    // included, and a maximized pause resumes on conversion.
+    // Entering maximized sends nothing: only a later maximized
+    // leave commits the pause.
+    if (!isMaximized) {
+        [self lc_signalGuestMinimized:NO];
+    }
     // Leaving full screen by any door that flips this flag
     // (green dot, split half, a partner restored): a host this
     // window turned landscape for its guest turns back, or the

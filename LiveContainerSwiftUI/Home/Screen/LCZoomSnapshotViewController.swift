@@ -32,38 +32,6 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// Edge spring-back flash diagnostics: the ONE switch and
-/// prefix for this hunt. Every `[LCEdgeFlash]` line in the
-/// tree is asked for through here (the window's restore in
-/// DecoratedAppSceneViewController+Zoom.m included), so
-/// cleaning up after the fix is: flip `enabled` off, or
-/// delete this class and grep the prefix. Nothing else in
-/// the gesture path logs for this.
-@objc(LCEdgeFlashLog)
-final class LCEdgeFlashLog: NSObject {
-    @objc static let enabled = true
-    @objc static func log(_ message: String) {
-        guard enabled else { return }
-        LCNavLog("[LCEdgeFlash] %@", message)
-    }
-}
-
-/// A-group diagnostics (maximized pause / velocity commit /
-/// built-in card open): the ONE switch and prefix for this
-/// round. Every `[LC37A]` line in the tree is asked for
-/// through here (the ObjC hold in
-/// DecoratedAppSceneViewController+Zoom.m included), so
-/// cleaning up is: flip `enabled` off, or delete this class
-/// and grep the prefix.
-@objc(LC37ALog)
-final class LC37ALog: NSObject {
-    @objc static let enabled = true
-    @objc static func log(_ message: String) {
-        guard enabled else { return }
-        LCNavLog("[LC37A] %@", message)
-    }
-}
-
 /// The one guest-app cover, as SwiftUI state — the single truth for whether
 /// a guest is presented. This is the refactor that matters: the guest now
 /// goes through the very same SwiftUI presentation as Settings and an app's
@@ -432,12 +400,13 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// clears this and lays out once at the landed size.
     private var rotationInFlight = false
     private var rotationGeneration = 0
-    /// The entrance picture stands as ground under the live
-    /// window (see `hideSnapshotAfterLiveRestore`): the live
-    /// scene covers it whenever its frame arrives, and no
-    /// door may swap another picture over the live guest in
-    /// its place. Cleared wherever a picture is installed
-    /// to be looked at (an entrance, a dismissal shrink).
+    /// The entrance picture has sunk to ground under the live
+    /// window (see `hideSnapshotAfterLiveRestore`), which the
+    /// window asks for only once the guest's real frame
+    /// stands under it. No door may swap another picture over
+    /// the live guest in its place. Cleared wherever a
+    /// picture is installed to be looked at (an entrance, a
+    /// dismissal shrink).
     @objc private(set) var snapshotIsGroundUnderLive = false
     /// The standing picture is the guest's own launch screen,
     /// not a still of it: a disk still arriving late may take
@@ -506,8 +475,8 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// That gesture ended without closing: the window must show itself again.
     @objc var onInteractionCancelled: (() -> Void)?
     /// The release committed to leaving: the window takes the
-    /// minimize commit in that breath (still, word, resident
-    /// hold), while the shrink still scales the live window.
+    /// minimize commit in that breath (still, word), while the
+    /// shrink still scales the live window.
     @objc var onInteractionCommitted: (() -> Void)?
     /// This cover reached a window: the window adopts itself
     /// into the cover and unhides over the opaque ground,
@@ -521,11 +490,10 @@ final class LCZoomSnapshotViewController: UIViewController {
     @objc var leftEdgeShouldClaim: (() -> Bool)?
     /// The SwiftUI cover's entrance finished: show the live window.
     @objc var onPresented: (() -> Void)?
-    // No picture-hide report and no content read: the
-    // entrance picture simply stays as ground under the
-    // live window (see `hideSnapshotAfterLiveRestore`), so
-    // nothing about its leaving is a visible step anybody
-    // needs telling about.
+    // No picture-hide report: the window sinks the entrance
+    // picture itself once the guest's frame stands under it
+    // (see `hideSnapshotAfterLiveRestore`), so its leaving
+    // is not a visible step anybody needs telling about.
 
     @objc convenience init(withSnapshotView snapshotView: UIView?) {
         self.init(withSnapshotView: snapshotView, isLaunchScreen: false,
@@ -619,7 +587,6 @@ final class LCZoomSnapshotViewController: UIViewController {
            coverAncestor.transitionCoordinator == nil,
            transitionCoordinator == nil,
            !coverAncestor.isBeingDismissed, !isBeingDismissed {
-            LCEdgeFlashLog.log("stale unsettled gesture settled at next intent")
             settleInteraction(closed: false)
         }
         guard !interactionArmed, !interactionUnsettled else { return }
@@ -808,7 +775,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         // stands minimized under it -- video paused, audio
         // and the process running on. A small window never
         // reaches this cover, so nothing here can minimize one.
-        LC37ALog.log("maximized switcher commit: still card up, guest minimized")
         decorated.lc_minimizeGuestForSwitcher()
         HomeAppSwitcher.quarantineCover(coverAncestor.viewIfLoaded)
         LCNavLog("[LCNav] guest hold: cards up, picture=%@ cover quarantined; waiting for the spring-back to settle",
@@ -1090,9 +1056,9 @@ final class LCZoomSnapshotViewController: UIViewController {
         standSnapshot(picture)
         // Order by entrance. Reopen/cold: over the live
         // window rendering under it -- the picture is the
-        // screen the zoom grows, and the landing sinks it
-        // under the live window, where it stays as ground
-        // (`hideSnapshotAfterLiveRestore`). Live swap: under
+        // screen the zoom grows, and it sinks under the live
+        // window only once the guest's real frame stands
+        // there (`hideSnapshotAfterLiveRestore`). Live swap: under
         // it -- the entrance itself installs no picture, so a
         // picture standing here is a later door's (a code
         // dismissal's capture), and it waits under the live
@@ -1108,7 +1074,7 @@ final class LCZoomSnapshotViewController: UIViewController {
 
     /// The adopted live window under the entrance picture,
     /// over the opaque ground: it renders while the zoom
-    /// grows, and the landing sinks the picture under it.
+    /// grows, and the picture sinks once its frame stands.
     /// No picture standing (a live swap, a guest with no
     /// launch screen and no still): the live window stands
     /// over the ground whole, its first frame the screen
@@ -1181,28 +1147,16 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
     }
 
-    /// The live window stands again (an entrance landing; a
-    /// spring-back finds the picture already hidden): the
-    /// entrance picture -- the still, or the guest's own
-    /// launch screen -- becomes ground under the live
-    /// window and stays there. Nothing waits on the guest
-    /// and nothing samples it: official LiveContainer shows
-    /// the guest's first frame directly with no picture over
-    /// it at all, and ZContainer's zoom hands straight
-    /// to the guest the same way, so here the picture is
-    /// only what the zoom grew and what stands under the
-    /// live scene until its frame covers it -- whenever
-    /// that frame arrives, it is the screen, with no floor,
-    /// no sampling and no ceiling between the landing and
-    /// the guest. A guest whose first frame is black or
-    /// white shows exactly that, as it does on iOS once its
-    /// launch screen leaves; a frame not yet composited
-    /// shows the picture instead of a clear flash.
-    /// The picture leaves at the next door that has a
-    /// reason: an edge swipe's intent hides it, a dismissal
-    /// capture replaces it, the cover going down takes it
-    /// with it. A live swap with no picture standing is a
-    /// no-op whole: the live scene never left the glass.
+    /// The guest's real frame stands under the entrance
+    /// picture (the window checked, bounded -- see
+    /// `lc_sinkCoverPictureWhenLiveFrameStands`): the picture
+    /// sinks to ground under the live window and stays there
+    /// until a door with a reason takes it -- an edge swipe's
+    /// intent hides it, a dismissal capture replaces it, the
+    /// cover going down takes it with it. Sinking it at the
+    /// landing instead exposed the live window's opaque
+    /// ground, black in dark mode and white in light, for
+    /// exactly the frames the picture exists to cover.
     @objc func hideSnapshotAfterLiveRestore() {
         guard let snapshot, !snapshot.isHidden, isViewLoaded,
               snapshot.superview === view else { return }
@@ -1249,7 +1203,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         // window is restored after the transition cleanup,
         // never in an appearance callback ahead of it.
         if didPresent, interactionUnsettled {
-            LCEdgeFlashLog.log("cover will reappear (spring-back); coordinator owns settle, coordinator=\((transitionCoordinator ?? coverAncestor.transitionCoordinator) != nil)")
             _ = readSystemDismissal(requireDismissing: false)
             return
         }
@@ -1328,13 +1281,11 @@ final class LCZoomSnapshotViewController: UIViewController {
         // signal there will be and it settles here.
         if didPresent, interactionUnsettled, view.window != nil {
             let coordinator = coverAncestor.transitionCoordinator ?? transitionCoordinator
-            LCEdgeFlashLog.log("cover reappeared outcome=\(releaseOutcome.map { String(describing: $0) } ?? "none") coordinator=\(coordinator != nil) dismissing=\(coverAncestor.isBeingDismissed || isBeingDismissed)")
             if coordinator != nil {
                 _ = readSystemDismissal(requireDismissing: false)
                 return
             }
             if releaseOutcome != nil, !coverAncestor.isBeingDismissed, !isBeingDismissed {
-                LCEdgeFlashLog.log("cover reappeared, no coordinator after release; fallback settle")
                 settleInteraction(closed: false)
                 return
             }
@@ -1440,9 +1391,9 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// This swipe is closing, said once and remembered, so the
     /// teardown that follows closes instead of springing back.
     /// The minimize commit lands in this breath -- still
-    /// captured, video stopped in the guest, resident hold
-    /// taken -- while the live layer still shrinks whole;
-    /// parking and hiding wait for cleanup. Once per gesture:
+    /// captured, video stopped in the guest -- while the live
+    /// layer still shrinks whole; hiding the shell waits for
+    /// cleanup. Once per gesture:
     /// a second commit word finds the first standing.
     private func noteCommittedToClose() {
         guard !interactionCommittedToClose else { return }
@@ -1487,10 +1438,8 @@ final class LCZoomSnapshotViewController: UIViewController {
             let generation = interactionGeneration
             let registered = coordinator.animate(alongsideTransition: nil) { [weak self] context in
                 guard let self, generation == self.interactionGeneration else {
-                    LCEdgeFlashLog.log("stale coordinator completion ignored gen=\(generation)")
                     return
                 }
-                LCEdgeFlashLog.log("coordinator finished cancelled=\(context.isCancelled) outcome=\(self.releaseOutcome.map { String(describing: $0) } ?? "none")")
                 if context.isCancelled {
                     self.settleInteraction(closed: false, generation: generation)
                 }
@@ -1502,7 +1451,6 @@ final class LCZoomSnapshotViewController: UIViewController {
             // dismissed beside it is the rebound already landed.
             if !registered, releaseOutcome != nil,
                !coverAncestor.isBeingDismissed, !isBeingDismissed {
-                LCEdgeFlashLog.log("coordinator already finished at registration; fallback settle")
                 settleInteraction(closed: false)
             }
         }
@@ -1529,7 +1477,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         _ = velocity
         releaseOutcome = outcome
         let meantToClose = outcome != .springBack
-        LCEdgeFlashLog.log("release outcome=\(outcome) systemTook=\(systemTookGesture) coordinator=\((coverAncestor.transitionCoordinator ?? transitionCoordinator) != nil) dismissing=\(coverAncestor.isBeingDismissed || isBeingDismissed)")
         // Said before the decision below, not after it: the driver's
         // commit already said this for an ordinary swipe, and this
         // covers a release that reached the line any other way.
@@ -1562,7 +1509,6 @@ final class LCZoomSnapshotViewController: UIViewController {
                transitionCoordinator == nil,
                !coverAncestor.isBeingDismissed, !isBeingDismissed,
                view.window != nil {
-                LCEdgeFlashLog.log("spring-back already landed at ended; settle")
                 settleInteraction(closed: false)
             }
             return
@@ -1588,7 +1534,6 @@ final class LCZoomSnapshotViewController: UIViewController {
     private func settleInteraction(closed: Bool, generation: Int? = nil) {
         if let generation, generation != interactionGeneration { return }
         guard interactionUnsettled, !switcherTeardownPending else { return }
-        LCEdgeFlashLog.log("settle closed=\(closed) outcome=\(releaseOutcome.map { String(describing: $0) } ?? "none")")
         // A flick cleared the zoom blur on its way home and then
         // rebounded: the cover stands, so its ground does too.
         if !closed, let outcome = releaseOutcome, outcome != .springBack {

@@ -21,26 +21,6 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCDockEarWidth", store: LCUtils.appGroupUserDefault) var dockEarWidth: Double = 14
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
 
-    init() {
-        // The bottom window bar is gone for good -- its runtime
-        // went when the window bar itself became the traffic-light
-        // capsule (DecoratedAppSceneViewController: "There is no
-        // window bar"), and this page's switch was the last reader
-        // of the key. Drop a value an older build left in the app
-        // group so nothing stale can be read back if the name is
-        // ever reused. One defaults look-up when the page is made,
-        // nothing standing.
-        let defaults = LCUtils.appGroupUserDefault
-        if defaults.object(forKey: "LCMultitaskBottomWindowBar") != nil {
-            defaults.removeObject(forKey: "LCMultitaskBottomWindowBar")
-        }
-        // The background-suspend switch is gone with the ladder it
-        // governed; drop its stale value the same way.
-        if defaults.object(forKey: "LCBackgroundSuspendEnabled") != nil {
-            defaults.removeObject(forKey: "LCBackgroundSuspendEnabled")
-        }
-    }
-
     var body: some View {
         List {
             Section {

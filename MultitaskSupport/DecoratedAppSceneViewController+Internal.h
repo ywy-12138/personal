@@ -144,10 +144,9 @@ static const CGFloat LCWindowCornerRadius = 28;
 // settles into the landing: about 90% of the travel is done by
 // ~0.13s (against ~0.22s for the old curve), while the tail
 // still lands gently and nothing overshoots the screen edge or
-// the small frame. The guest resize sync, the foreground hold
-// and the cover swap around it are untouched -- those are what
-// keep a playing guest from pausing or flashing, and none of
-// them was the wait the hand felt.
+// the small frame. The guest resize sync and the cover swap
+// around it are untouched -- none of that was the wait the
+// hand felt.
 static const NSTimeInterval LCWindowTransitionDuration = 0.24;
 
 /// This screen's own corner radius, as iOS gives it (the same key the
@@ -433,12 +432,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) BOOL zoomInteractionInFlight;
 @property(nonatomic) NSArray<UIView *> *zoomHiddenSiblings;
 @property(nonatomic, weak) UIViewController *zoomStageParent;
-@property(nonatomic) NSUInteger zoomForegroundHoldGeneration;
-/// The resident foreground hold a minimized maximized guest
-/// stands under, generation-checked like the swap hold above
-/// but released only on reopen (or a spring-back that takes a
-/// commit back), never on a timer.
-@property(nonatomic) NSUInteger zoomMinimizedHoldGeneration;
 @property(nonatomic) BOOL zoomFinishPending;
 @property(nonatomic) UIGestureRecognizer *topStripGesture;
 @property(nonatomic) NSInteger dragOriginSlot;
@@ -576,6 +569,17 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// right to put one back.
 @property(nonatomic) BOOL lc_coverStillLoadInFlight;
 @property(nonatomic) NSUInteger lc_coverStillLoadGeneration;
+/// The cover whose picture-sink check chain is running, so the
+/// cover-in-window and finish doors do not run two chains (two
+/// remote snapshots per attempt) over the same cover.
+@property(nonatomic, weak) LCZoomSnapshotViewController *lc_sinkCover;
+@property(nonatomic) BOOL lc_sinkChainRunning;
+/// Darwin check registrations for the minimized word and the
+/// guest's published playing state, cancelled in dealloc.
+@property(nonatomic) int guestMinimizedNotifyToken;
+@property(nonatomic) BOOL hasGuestMinimizedNotifyToken;
+@property(nonatomic) int guestAudioNotifyToken;
+@property(nonatomic) BOOL hasGuestAudioNotifyToken;
 /// When the picture above was captured at an edge touch-down, so the
 /// swipe that follows can use it instead of capturing again on its
 /// first moved frame. 0 when no touch-down capture is standing.
@@ -657,6 +661,9 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_installZoomEdgeStrips;
 - (void)lc_removeZoomEdgeStrips;
 - (void)lc_restoreLiveParts;
+- (void)lc_sinkCoverPictureWhenLiveFrameStands:(LCZoomSnapshotViewController *)cover;
+- (void)lc_sinkCoverPicture:(LCZoomSnapshotViewController *)cover attempt:(NSUInteger)attempt;
+- (void)lc_buildTrafficLightsIfNeeded;
 - (void)lc_beginZoomInteraction;
 - (void)lc_finishCloseWindow;
 - (void)lc_resumeLiveAfterZoomCancel;
@@ -665,20 +672,16 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_restoreSiblingsAfterZoom;
 - (void)lc_applyLeftEdgeStripVisibility;
 - (void)lc_finishZoomPresentation:(LCZoomSnapshotViewController *)vc;
-- (NSUInteger)lc_beginSceneForegroundHold;
-- (void)lc_scheduleSceneForegroundHoldReleaseAfter:(NSTimeInterval)delay;
-- (void)lc_scheduleSceneForegroundHoldReleaseGeneration:(NSUInteger)generation after:(NSTimeInterval)delay;
-- (void)lc_clearSceneHoldForReopen;
+- (void)lc_clearGuestMinimizedForReopen;
 /// The maximized commit, whole: still captured, minimized word
 /// posted (video stops in the guest, audio and the process
-/// keep running), resident foreground hold taken, use noted.
-/// No hiding or parking: the caller owns the visual leaving.
+/// keep running), use noted. No hiding and no detaching: the
+/// scene controller stays in the shell and the caller owns
+/// the visual leaving.
 - (UIView * _Nullable)lc_commitGuestMinimized;
 - (void)lc_clearGuestMinimizedForStaying;
 - (uint64_t)lc_guestAudioPlayingState;
 - (void)lc_signalGuestMinimized:(BOOL)minimized;
-- (void)lc_parkSceneVC;
-- (void)lc_unparkSceneVC;
 - (void)showSplitPickerForOtherHalf;
 - (void)dismissSplitPicker;
 - (NSArray<UIMenuElement *> *)windowMenuElements;
@@ -810,5 +813,4 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (CGFloat)lightsMenuEstimatedHeight:(UIMenu *)menu;
 - (void)lightsCapsuleLongPressed:(UILongPressGestureRecognizer *)sender;
 - (void)fadeTrafficLightPressAtIndex:(NSInteger)index;
-- (void)lc_restoreLivePartsKeepingSceneHidden:(BOOL)keepingSceneHidden;
 @end

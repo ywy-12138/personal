@@ -921,12 +921,12 @@ final class AppLaunchCoordinator {
     /// in a multitasking window or with Ncontainer turning into it, as its
     /// settings say, and with JIT when `forceJIT` asks, as Open with JIT does.
     /// `multitask` overrides the settings, as Open in Split Screen does.
-    /// `willLaunch` runs just before Ncontainer turns into the app, after
-    /// signing, so the Home Screen can zoom into it. Returns whether the app
+    /// `willLaunch` is the classic zoom feedback, started before
+    /// signing and run beside it. Returns whether the app
     /// opened or came forward, which it doesn't when Face ID is cancelled or
     /// running it fails.
     @discardableResult
-    func open(_ app: LCAppModel, forceJIT: Bool? = nil, multitask: Bool? = nil, containerFolderName: String? = nil, sourceRect: CGRect? = nil, willLaunch: (@MainActor () async -> Void)? = nil) async -> Bool {
+    func open(_ app: LCAppModel, forceJIT: Bool? = nil, multitask: Bool? = nil, containerFolderName: String? = nil, sourceRect: CGRect? = nil, willLaunch: (@MainActor () async -> Void)? = nil, cancelLaunchFeedback: (@MainActor () -> Void)? = nil) async -> Bool {
         if #available(iOS 16.0, *),
            let folderName = containerFolderName ?? app.uiSelectedContainer?.folderName,
            MultitaskManager.isUsing(container: folderName) {
@@ -965,7 +965,7 @@ final class AppLaunchCoordinator {
         }
 
         do {
-            try await app.runApp(multitask: multitask, containerFolderName: containerFolderName, forceJIT: forceJIT, willLaunch: willLaunch, sourceRect: sourceRect)
+            try await app.runApp(multitask: multitask, containerFolderName: containerFolderName, forceJIT: forceJIT, willLaunch: willLaunch, cancelLaunchFeedback: cancelLaunchFeedback, sourceRect: sourceRect)
             return true
         } catch {
             errorMessage = error.localizedDescription

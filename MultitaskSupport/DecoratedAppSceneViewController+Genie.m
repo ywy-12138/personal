@@ -174,15 +174,15 @@
     }
     // Full screen with no cover up (the zoom never landed, or was
     // refused): the yellow dot still goes home, so the minimize
-    // commit still lands -- still, word, resident hold -- and the
-    // scene parks, exactly as the cover path's cleanup leaves it.
-    // After the picture, so the flyer is of the screen as it was;
-    // a small or split window into the dock keeps playing exactly
-    // as it always has, and a reopen clears the minimize
-    // (restoreFromDock, the open path).
+    // commit still lands -- still captured, minimized word posted,
+    // video paused -- exactly as the cover path's cleanup leaves
+    // it. The scene controller stays in the shell; hideInDock
+    // hides the shell whole, as official LiveContainer minimizes.
+    // After the picture, so the flyer is of the screen as it was.
+    // A small or split window into the dock is never committed:
+    // it keeps playing, video included, wherever it goes.
     if (self.isMaximized) {
         [self lc_commitGuestMinimized];
-        [self lc_parkSceneVC];
     }
     [self hideInDock];
     if (!flyer) return;
@@ -512,7 +512,7 @@
     // Back on stage: a minimize left by a trip home (a
     // maximized window shrunk since, say) comes off before
     // the window shows.
-    [self lc_clearSceneHoldForReopen];
+    [self lc_clearGuestMinimizedForReopen];
     // Already pouring back out of its icon, the window still hidden
     // under the sheet: a second tap leaves that trip to land.
     if (self.lc_genieRestoring) return;
@@ -750,6 +750,11 @@
     }
     [self dismissSplitPicker];
     self.isOpeningIntoSplitSlot = NO;
+    // Picture in picture is staying, never minimizing: no
+    // minimized word may stand over it, whatever form the
+    // window had. The cover dismissal above already cleared
+    // it; this is the same door for a coverless window.
+    [self lc_clearGuestMinimizedForStaying];
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
     [self refreshSplitDivider];
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
@@ -806,8 +811,11 @@
 /// window already visible on stage is the user's to look at,
 /// not ours to reshape under them -- only a background
 /// (hidden) window is re-formed. The scene is told its new
-/// size in the same breath, foreground as it stood the
-/// whole minimize.
+/// size in the same breath. A hidden maximized window put
+/// back to small clears its minimized word at the setter and
+/// resumes playing unseen, as a small window should; a small
+/// window put to maximized is sent nothing until it later
+/// leaves while maximized.
 - (void)lc_applyLaunchFormSettingForReopenFrom:(NSString *)source {
     BOOL settingMaximized = [NSUserDefaults.lcUserDefaults
         boolForKey:@"LCLaunchMultitaskMaximized"];
@@ -888,25 +896,20 @@
 // screen (a split window returns to its half, a small one to its
 // frame). The menu's 小窗 always lands on the small window.
 //
-// This is the shape that worked on device before the iOS 27.3.1
-// round (the 2026-12-22 build): one live frame animation either
-// way under a foreground hold, the guest told its new size
-// inside that animation, and the zoom cover put up in the
+// One live frame animation either way, the guest told its new
+// size inside that animation, and the zoom cover put up in the
 // landing completion when growing -- so the first edge swipe
 // after maximizing is already the zoom return, never a touch
 // spent arming a cover. Shrinking dismisses the cover first
-// and animates the live window on the stage. The layers added
-// after that build (diff refusal, content size withheld,
-// landing work stripped, lazy cover sensors) are gone; the
-// cover swap at the landing stands under the hold exactly as
-// it did then.
+// and animates the live window on the stage.
 - (void)maximizeWindow {
-    // Held in the foreground from before anything moves, either
-    // way: growing, the resize and the cover swap after the
-    // landing each earn hosting diffs, and unanswered a playing
-    // guest paused and resumed across them. A hidden window is
-    // not woken: whatever is placing it, it is not on stage.
-    NSUInteger holdGeneration = self.view.hidden ? 0 : [self lc_beginSceneForegroundHold];
+    // No foreground hold either way: the guest is never told it
+    // left, and whatever diff the resize or cover swap earns is
+    // the system's own, as official LiveContainer leaves it.
+    // Shrinking clears any minimized word at the isMaximized
+    // setter, so a paused maximized guest resumes as a small
+    // window; growing sends nothing, and only a later maximized
+    // leave commits the pause.
     [self cancelLightsAutoDismiss];
     [self hideSnapPreview];
     [self dismissSplitPicker];
@@ -971,7 +974,6 @@
             [self updateLightsVisibility];
             [self refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
-            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
         }];
     } else {
         if (self.isStashed) {
@@ -1030,10 +1032,6 @@
             if (!self.zoomPresenting) {
                 [[MultitaskDockManager shared] updateStatusBarFix];
             }
-            // A cover that went up opened its own generation and
-            // releases that; this timer then finds nothing of its
-            // own. No cover and this is the release.
-            [self lc_scheduleSceneForegroundHoldReleaseGeneration:holdGeneration after:0.5];
         }];
     }
 }

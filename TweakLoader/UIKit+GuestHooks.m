@@ -6,6 +6,7 @@
 #import "Localization.h"
 #include <notify.h>
 #import <mach-o/dyld.h>
+#import <dlfcn.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <math.h>
@@ -2001,8 +2002,22 @@ static void LCInstallGuestPlayerHooks(void) {
 }
 
 static void LCGuestImageLoaded(const struct mach_header *header, intptr_t slide) {
-    (void)header;
     (void)slide;
+    // This callback runs for every image the guest loads, on
+    // its cold-start path: only AVFoundation's arrival can
+    // make the player classes exist, so every other image
+    // answers with one path check instead of a lock and three
+    // class lookups. AVAudioPlayer lives in AVFAudio, which an
+    // audio-only guest may load without the AVFoundation
+    // umbrella, so its arrival counts too. Classes already
+    // loaded at constructor time were installed by the direct
+    // call there.
+    Dl_info info;
+    if (!dladdr(header, &info) || !info.dli_fname
+            || (!strstr(info.dli_fname, "AVFoundation")
+                && !strstr(info.dli_fname, "AVFAudio"))) {
+        return;
+    }
     LCInstallGuestPlayerHooks();
 }
 

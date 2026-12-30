@@ -290,13 +290,19 @@ public class LCAppModel: NSObject, ObservableObject {
     }
     
     // You should let LCAppModel.runApp to decide whether to run in multitask mode, but you may override the multitask parameter if necessary.
-    // `willLaunch` runs just before Ncontainer turns into the app the classic way, after signing, so the Home Screen can zoom into it.
-    @nonobjc func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil, willLaunch: (@MainActor () async -> Void)? = nil, sourceRect: CGRect? = nil) async throws{
+    // `willLaunch` is the classic launch feedback (the Home
+    // Screen zoom): it starts before signing and runs beside
+    // it, and the launch goes the moment signing finishes, so
+    // signing never blocks the click animation and the
+    // animation never delays a signed launch.
+    // `cancelLaunchFeedback` takes the feedback back down if
+    // signing fails.
+    @nonobjc func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil, willLaunch: (@MainActor () async -> Void)? = nil, cancelLaunchFeedback: (@MainActor () -> Void)? = nil, sourceRect: CGRect? = nil) async throws{
         if isAppRunning {
             return
         }
         
-        await MainActor.run {
+        let (isMultitasking, isInstalling) = await MainActor.run { () -> (Bool, Bool) in
             if uiContainers.isEmpty {
                 let newName = NSUUID().uuidString
                 let newContainer = LCContainer(folderName: newName, name: newName, isShared: uiIsShared)
@@ -312,14 +318,12 @@ public class LCAppModel: NSObject, ObservableObject {
             if let containerFolderName {
                 uiSelectedContainer = uiContainers.first { $0.folderName == containerFolderName } ?? uiSelectedContainer
             }
+            return (MultitaskManager.isMultitasking(), delegate?.isInstalling ?? false)
         }
         let currentDataFolder = containerFolderName ?? uiSelectedContainer?.folderName
         
         let classicMode = appInfo.defaultClassicMode
         let multitask = classicMode == 0 ? (multitask ?? shouldLaunchInMultitaskMode) : false
-
-        // MultitaskManager is changed only on the main thread, so read it there
-        let isMultitasking = await MainActor.run { MultitaskManager.isMultitasking() }
         if isMultitasking || multitask,
            let currentDataFolder {
             if await bringExistingMultitaskWindowIfNeeded(dataUUID: currentDataFolder, urlScheme: urlStr, sourceRect: sourceRect) {
@@ -328,7 +332,7 @@ public class LCAppModel: NSObject, ObservableObject {
             
         }
 
-        if await MainActor.run(body: { delegate?.isInstalling ?? false }) {
+        if isInstalling {
             throw "nc.install.busy".loc
         }
         
@@ -420,12 +424,13 @@ public class LCAppModel: NSObject, ObservableObject {
 #if targetEnvironment(simulator)
         jitNeeded = false
 #endif
-        // Signing first, then opening, as official
-        // LiveContainer does: no window stands beside the
-        // signing and no spawn waits on a gate. The entrance
-        // that follows overlaps the guest's first frame
-        // instead (the cover adopts the live window the
-        // moment it reaches a window).
+        // Signing first, then spawn/launch, as official
+        // LiveContainer does -- but the classic zoom feedback
+        // starts now and runs beside the signing check, so the
+        // click moves at once and a signed launch is never
+        // delayed by the animation. Multitask needs no such
+        // feedback task: its cover is the feedback, raised the
+        // moment the window exists after signing.
         let multitaskLaunch: Bool = {
             guard multitask else { return false }
             if jitNeeded {
@@ -435,67 +440,98 @@ public class LCAppModel: NSObject, ObservableObject {
             if #available(iOS 16.0, *) { return true }
             return false
         }()
-        try await signApp(force: false)
-
-        // The app is opening: its new / updated dot goes for good
-        // (HomeIconDots). Here, in the one launch funnel every
-        // entry takes — desktop, dock, folder, search, small
-        // window, split, launch links, schemes — after signing
-        // has succeeded (a launch that fails to sign keeps its
-        // dot) and before the branches below, because the classic
-        // one quits this process into the guest and nothing after
-        // it is promised a run.
-        await MainActor.run {
-            HomeIconDotStore.shared.clearMark(for: self)
-        }
-
-        if let bundleIdOverride {
-            UserDefaults.standard.set(bundleIdOverride, forKey: "selected")
-        } else {
-            UserDefaults.standard.set(self.appInfo.relativeBundlePath, forKey: "selected")
-        }
-        if let urlStr {
-            UserDefaults.standard.setValue(urlStr, forKey: "launchAppUrlScheme")
-        }
-        UserDefaults.standard.set(uiSelectedContainer?.folderName, forKey: "selectedContainer")
-
-        if multitaskLaunch {
-            let pid = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int, Error>) in
-                LCUtils.launchMultitaskGuestApp(appInfo.displayName(), sourceRect: sourceRect ?? .zero) { pidNumber, error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                        return
-                    }
-                    guard let pidNumber = pidNumber else {
-                        continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
-                        return
-                    }
-                    continuation.resume(returning: pidNumber.intValue)
-                }
+        let launchFeedback: Task<Void, Never>? = (!multitaskLaunch && !jitNeeded && willLaunch != nil)
+            ? Task { @MainActor in
+                // Signing can fail before this task first runs:
+                // a cancelled feedback must never stand the zoom
+                // up after the cancel already brought it down.
+                guard !Task.isCancelled else { return }
+                await willLaunch?()
             }
-            if jitNeeded {
-                if let scriptData = self.jitLaunchScriptJs, !scriptData.isEmpty {
-                    await self.delegate?.jitLaunch(withPID: pid, withScript: scriptData, appName: self.appInfo.displayName())
-                } else {
-                    await self.delegate?.jitLaunch(withPID: pid, withScript: nil, appName: self.appInfo.displayName())
-                }
+            : nil
+        // The feedback stands from here until the launch
+        // itself: any failure in between -- signing, or the
+        // classic preparation after it -- takes it back down
+        // at once, never leaving the zoom over the desktop.
+        // Only a launch that started feedback cancels it, so
+        // a multitask/JIT failure cannot take another
+        // launch's zoom down.
+        do {
+            try await signApp(force: false)
+
+            // The app is opening: its new / updated dot goes for good
+            // (HomeIconDots). Here, in the one launch funnel every
+            // entry takes — desktop, dock, folder, search, small
+            // window, split, launch links, schemes — after signing
+            // has succeeded (a launch that fails to sign keeps its
+            // dot) and before the branches below, because the classic
+            // one quits this process into the guest and nothing after
+            // it is promised a run.
+            await MainActor.run {
+                HomeIconDotStore.shared.clearMark(for: self)
             }
-        } else {
-            if jitNeeded {
-                if let scriptData = jitLaunchScriptJs, !scriptData.isEmpty {
-                    await delegate?.jitLaunch(withScript: scriptData, appName: self.appInfo.displayName(), classicMode: classicMode)
-                } else {
-                    await delegate?.jitLaunch(appName: self.appInfo.displayName(), classicMode: classicMode)
+
+            if let bundleIdOverride {
+                UserDefaults.standard.set(bundleIdOverride, forKey: "selected")
+            } else {
+                UserDefaults.standard.set(self.appInfo.relativeBundlePath, forKey: "selected")
+            }
+            if let urlStr {
+                UserDefaults.standard.setValue(urlStr, forKey: "launchAppUrlScheme")
+            }
+            UserDefaults.standard.set(uiSelectedContainer?.folderName, forKey: "selectedContainer")
+
+            if multitaskLaunch {
+                let pid = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int, Error>) in
+                    LCUtils.launchMultitaskGuestApp(appInfo.displayName(), sourceRect: sourceRect ?? .zero) { pidNumber, error in
+                        if let error {
+                            continuation.resume(throwing: error)
+                            return
+                        }
+                        guard let pidNumber = pidNumber else {
+                            continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
+                            return
+                        }
+                        continuation.resume(returning: pidNumber.intValue)
+                    }
+                }
+                if jitNeeded {
+                    if let scriptData = self.jitLaunchScriptJs, !scriptData.isEmpty {
+                        await self.delegate?.jitLaunch(withPID: pid, withScript: scriptData, appName: self.appInfo.displayName())
+                    } else {
+                        await self.delegate?.jitLaunch(withPID: pid, withScript: nil, appName: self.appInfo.displayName())
+                    }
                 }
             } else {
-                if #available(iOS 26.0, *), FileManager.default.fileExists(atPath: "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE") {
-                    let fileContents = "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE".data(using: .utf8)
-                    let fileURL = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("preloadLibraries.txt")
-                    try fileContents?.write(to: fileURL)
+                if jitNeeded {
+                    if let scriptData = jitLaunchScriptJs, !scriptData.isEmpty {
+                        await delegate?.jitLaunch(withScript: scriptData, appName: self.appInfo.displayName(), classicMode: classicMode)
+                    } else {
+                        await delegate?.jitLaunch(appName: self.appInfo.displayName(), classicMode: classicMode)
+                    }
+                } else {
+                    if #available(iOS 26.0, *), FileManager.default.fileExists(atPath: "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE") {
+                        let fileContents = "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE".data(using: .utf8)
+                        let fileURL = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("preloadLibraries.txt")
+                        try fileContents?.write(to: fileURL)
+                    }
+                    // Launch the moment signing is done, as official
+                    // LiveContainer does: the zoom feedback runs
+                    // beside it and never gates the launch, so a
+                    // fast signing check is not padded out to the
+                    // animation's length.
+                    _ = launchFeedback
+                    LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
                 }
-                await willLaunch?()
-                LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
             }
+        } catch {
+            if let launchFeedback {
+                launchFeedback.cancel()
+                if let cancelLaunchFeedback {
+                    await MainActor.run { cancelLaunchFeedback() }
+                }
+            }
+            throw error
         }
         
         await MainActor.run {

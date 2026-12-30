@@ -155,6 +155,7 @@ struct AdvancedSettingsView: View {
 
     /// 尾 300 行加版本头进剪贴板：一次真机测试的量，粘贴回传不至于刷屏。
     private func copyNavLog() {
+        LCSharedUtils.flushNavLog()
         let path = LCSharedUtils.navLogPath() ?? ""
         let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
@@ -171,13 +172,9 @@ struct AdvancedSettingsView: View {
     /// 原地 truncate，绝不删文件：guest 手里是这一个文件的书签，
     /// 删掉再建就是另一个文件，正在跑的 app 就再也写不进来了。
     private func clearNavLog() {
-        let path = LCSharedUtils.navLogPath() ?? ""
-        if let handle = FileHandle(forWritingAtPath: path) {
-            try? handle.truncate(atOffset: 0)
-            try? handle.close()
-            navLogMessage = "已清空"
-        } else {
-            navLogMessage = "日志文件还不存在"
-        }
+        // Through the log's own serial queue, in order with the
+        // lines already queued, truncating in place (see
+        // LCSharedUtils.clearNavLog).
+        navLogMessage = LCSharedUtils.clearNavLog() ? "已清空" : "日志文件还不存在"
     }
 }

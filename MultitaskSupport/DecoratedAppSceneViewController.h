@@ -92,10 +92,6 @@ API_AVAILABLE(ios(16.0))
 /// paths that end by simply showing the window plain, where
 /// standing is a fact to read, not a promise to make.
 - (void)lc_reportOpenStandingOrFailed:(NSString * _Nonnull)reason;
-/// Whether the live guest scene already shows a real
-/// picture, for the capture doors' blank refusal only:
-/// opening never samples the guest.
-- (BOOL)lc_liveSceneHasRealPicture;
 /// Opens a full-screen window through the system's zoom transition, growing
 /// out of `rect`: a snapshot of the window is presented by iOS itself, and the
 /// live window is shown the moment that entrance finishes.
@@ -113,14 +109,16 @@ API_AVAILABLE(ios(16.0))
 - (void)lc_openFullScreenWithZoomFromRect:(CGRect)rect NS_SWIFT_NAME(lc_openFullScreenWithZoom(fromRect:));
 /// Closes it the same way, shrinking into the icon. The window hides when
 /// the picture is gone; the guest is left minimized and running,
-/// its scene foreground, only its video paused.
+/// only its video paused.
 - (void)lc_closeFullScreenWithZoomAnimated:(BOOL)animated completion:(void (^)(void))completion NS_SWIFT_NAME(lc_closeFullScreenWithZoom(animated:completion:));
 /// The cards (or a cross-page close) accepted this window:
 /// the maximized commit lands now, before the driver is
-/// cancelled -- still captured, minimized word posted, scene
-/// parked -- so the spring-back under the cards is an
-/// appearance of an empty shell and the guest, still running
-/// true-background, is never told it came back.
+/// cancelled -- still captured, minimized word posted -- and
+/// the teardown hides the shell whole with the scene
+/// controller still inside it, as official LiveContainer
+/// minimizes. The guest keeps running true-background; only
+/// its video pauses. A small window is refused here and
+/// keeps playing.
 - (void)lc_minimizeGuestForSwitcher;
 /// The container the window's app runs in.
 @property(nonatomic, readonly) NSString *dataUUID;

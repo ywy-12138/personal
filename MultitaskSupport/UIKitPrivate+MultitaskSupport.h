@@ -152,14 +152,6 @@ extern const UIApplication *UIApp;
 
 @interface FBScene (a)
 - (UIApplicationSceneSettings*)settings;
-- (UIApplicationSceneClientSettings*)clientSettings;
-@end
-
-@interface UIApplicationSceneClientSettings (Multitask)
-/// The guest's own status-bar style ask, as its scene last
-/// published it. Read for the present-time log alone: no
-/// channel carries it to the cover's own declaration yet.
-@property(nonatomic, assign, readonly) NSInteger statusBarStyle;
 @end
 
 @interface UIMutableApplicationSceneSettings(Multitask)
@@ -336,29 +328,3 @@ API_AVAILABLE(ios(17.4)) // 17.0
 // Not really private ones
 UIEdgeInsets LCUIEdgeInsetsRotateToOrientation(UIEdgeInsets insets, UIInterfaceOrientation orientation);
 void UIKitFixesInit(void);
-
-/// Per-scene foreground hold (UIKitHooks.m). A one-shot settings
-/// write cannot win against the hosting controller: it answers a
-/// window changing parents, hiding or leaving the window with its
-/// own background diff, after (or before) ours, and whoever writes
-/// last decides whether a minimized guest is told it left. While a
-/// hold stands, every settings update that reaches the scene — the
-/// hosting controller's included, through the named doors and the
-/// generic doors found on the class at runtime — is forced back to
-/// foreground-active after its own block ran. Geometry,
-/// orientation, safe area and everything else pass through
-/// untouched, so a resize under a hold still resizes.
-///
-/// The hold is taken for a window swap (released on its timer) and
-/// resident for a minimized maximized guest (released on reopen,
-/// so the scene is foreground for the whole minimize and the guest
-/// keeps running true-background). It returns a generation token
-/// (0 for no scene); a release only lands if that generation is
-/// still the standing hold, so a stale timer can never lift a
-/// newer hold. The doors a hold guards are found on the class at
-/// runtime, not listed: the header list never had activate:,
-/// pb_activate:, pb_update:, updateUISettingsWithBlock: or
-/// updateSettings:, which are the ones the hosting controller
-/// writes through.
-NSUInteger LCSceneHoldForeground(FBScene *scene);
-BOOL LCSceneReleaseForegroundHold(FBScene *scene, NSUInteger generation);

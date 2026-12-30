@@ -100,8 +100,8 @@ extension HomeScreenModel {
         Task { await NCSourceStore.shared.refreshAll() }
     }
 
-    /// Launches an app through the coordinator. Just before Ncontainer turns
-    /// into the app, the app zooms open from `startFrame`, or else from its
+    /// Launches an app through the coordinator. The classic zoom
+    /// starts beside signing, growing from `startFrame`, or else from its
     /// icon, or from the middle of the screen when its icon isn't showing.
     /// The page showing is saved then, as Ncontainer quits on the way into
     /// the app and comes back to it. The iPad dock's recent apps note it
@@ -125,14 +125,17 @@ extension HomeScreenModel {
         if app.appInfo.isJITNeeded || app.appInfo.is32bit {
             HomeLayoutStorage.saveReturnPage(returnPage)
         }
+        let zoom = HomeLaunchZoom(item: zoomItem, app: app, iconFrame: frame)
         Task {
-            let didOpen = await coordinator.open(app, sourceRect: iconRect) {
+            let didOpen = await coordinator.open(app, sourceRect: iconRect, willLaunch: {
                 HomeLayoutStorage.saveReturnPage(returnPage)
-                await self.playLaunchZoom(HomeLaunchZoom(item: zoomItem, app: app, iconFrame: frame))
                 if let opened {
                     self.noteOpened(opened)
                 }
-            }
+                await self.playLaunchZoom(zoom)
+            }, cancelLaunchFeedback: {
+                self.cancelLaunchZoom(id: zoom.id)
+            })
             if didOpen, let opened {
                 noteOpened(opened)
             }
@@ -145,22 +148,44 @@ extension HomeScreenModel {
         await withCheckedContinuation { continuation in
             launchZoomContinuation?.resume()
             launchZoomContinuation = continuation
+            launchZoomContinuationID = zoom.id
             launchZoom = zoom
         }
-        // Ncontainer quits as the app opens. If it's still here after a few
-        // seconds, the launch didn't happen, so the Home Screen comes back.
+        // Ncontainer quits as the app opens. The zoom now runs
+        // beside signing, which can take longer than the old
+        // post-signing wait; only a launch that plainly never
+        // happened brings the Home Screen back on this clock.
+        // A signing failure cancels it at once instead.
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(30))
             if self?.launchZoom?.id == zoom.id {
                 self?.launchZoom = nil
             }
         }
     }
 
+    /// Signing failed under the zoom: the desktop comes back
+    /// at once and the launch waiting on the zoom is released
+    /// (it then throws the signing error, launching nothing).
+    func cancelLaunchZoom(id: UUID) {
+        // Only this launch's zoom: a newer launch may already
+        // stand its own, and this failure must not take it down.
+        if launchZoom?.id == id {
+            launchZoom = nil
+        }
+        if launchZoomContinuationID == id {
+            launchZoomContinuation?.resume()
+            launchZoomContinuation = nil
+            launchZoomContinuationID = nil
+        }
+    }
+
     /// Lets the launch go ahead once the zoom has filled the screen.
-    func launchZoomDidFinish() {
+    func launchZoomDidFinish(id: UUID) {
+        guard launchZoomContinuationID == id else { return }
         launchZoomContinuation?.resume()
         launchZoomContinuation = nil
+        launchZoomContinuationID = nil
     }
 
     /// An icon's frame on screen, when it shows on the page in view -- a

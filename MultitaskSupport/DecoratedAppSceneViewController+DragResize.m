@@ -272,12 +272,10 @@
 }
 
 - (void)appSceneVC:(AppSceneViewController*)vc didUpdateFromSettings:(UIMutableApplicationSceneSettings *)baseSettings transitionContext:(id)newContext lifecycleActionType:(uint32_t)actionType {
-    // No minimize guard here: a minimized guest's scene stands
-    // foreground under its resident hold, so answering a
-    // settings diff with foreground and its frame agrees with
-    // the state it already stands in, and its video stays
-    // paused by the guest's own minimized word, not by any
-    // scene state this update could undo.
+    // No minimize guard here: answering a settings diff is
+    // the official shape, and a minimized guest's video stays
+    // paused by its own minimized word, not by any scene
+    // state this update could undo.
     // Hear the guest's own orientation ask from the first diff
     // on, so a player going landscape in a small window is
     // remembered for the maximize. Once that channel has spoken
