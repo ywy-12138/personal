@@ -692,6 +692,12 @@ enum HomeAppSwitcher {
             return
         }
         capDeferredWhileCards = nil
+        // The cheap count first: the counted class is a
+        // subset of the dock's apps whole, so a dock no
+        // larger than the limit cannot be over it, and the
+        // per-app window resolution below -- every round,
+        // every open -- is work for an answer already known.
+        guard MultitaskDockManager.shared.apps.count > limit else { return }
         var seen = Set<String>()
         var background: [(app: DockAppModel,
                           decorated: DecoratedAppSceneViewController,
@@ -1423,9 +1429,11 @@ enum HomeAppSwitcher {
             controller.beginEntrance()
         }
         // No haptic here: the pause already tapped once, in the hand.
-        // The cards stand; only now may the persisted stills
-        // be swept, and never in this turn (see below).
-        sweepPersistedStills(presented: entries)
+        // No still sweep on the raise: presenting the cards
+        // changed no still's orphanhood, and sweeping here
+        // walked every container root every round for it.
+        // The sweep rides the events that orphan one -- a
+        // card closed, an app uninstalled.
         // Cards standing hand the screen back to auto-lock; a
         // peek does not (cardsStanding tells them apart), so
         // this same call holds keep-awake through a peek.
@@ -1433,35 +1441,31 @@ enum HomeAppSwitcher {
         return true
     }
 
-    /// Orphaned persisted stills collected once the cards
-    /// stand: a still whose guest was closed at its red
-    /// dot, uninstalled, or evicted by a door that could
-    /// not delete it has no card left to ask for it, and
-    /// this is where it goes. Detached whole -- the keep
-    /// set is read a runloop out, on the main queue where
-    /// the registries live, and the sweep itself runs at
-    /// utility priority -- so nothing here can hitch the
-    /// raise or the entrance. The keep set is every
-    /// container that could still card: the dock's apps
-    /// whole, dead-but-standing included, every tombstone,
-    /// the cards just presented and any already departing,
-    /// and the presented entries themselves. A union, read
-    /// fresh at the sweep's own moment beside the entries
-    /// that raised it, so a guest carded or docked can
-    /// never be swept from under its card; a guest closed
-    /// since the raise merely keeps its file until the
-    /// next sweep.
-    static func sweepPersistedStills(presented entries: [HomeAppSwitcherViewController.Entry]) {
-        let presentedUUIDs = entries.compactMap { $0.guestUUID }
+    /// Orphaned persisted stills collected at the events
+    /// that orphan one -- a card closed for good, an app
+    /// uninstalled -- never on every present, which walked
+    /// every container root each round for an answer the
+    /// raise could not have changed. Detached whole -- the
+    /// keep set is read a runloop out, on the main queue
+    /// where the registries live, and the sweep itself runs
+    /// at utility priority. The keep set is every container
+    /// that could still card: the dock's apps whole,
+    /// dead-but-standing included, every tombstone, and any
+    /// cards standing or departing. A union, read fresh at
+    /// the sweep's own moment, so a guest carded or docked
+    /// can never be swept from under its card; the closed
+    /// card's own still is deleted by its close directly,
+    /// before this runs, and a guest closed since merely
+    /// keeps its file until the next such event.
+    static func sweepPersistedStills() {
         DispatchQueue.main.async {
-            var keeping = Set(presentedUUIDs)
+            var keeping = Set<String>()
             keeping.formUnion(MultitaskDockManager.shared.apps.map { $0.appUUID })
             keeping.formUnion(terminatedGuests.map { $0.uuid })
             if let controller {
                 keeping.formUnion(controller.cards.compactMap { $0.app?.appUUID ?? $0.terminatedUUID })
                 keeping.formUnion(controller.departing.compactMap { $0.app?.appUUID ?? $0.terminatedUUID })
             }
-            LCNavLog("[LCNav] switcher still sweep: keeping=%d", keeping.count)
             DispatchQueue.global(qos: .utility).async {
                 LCSwitcherStillStore.lc_sweepStillFilesKeepingDataUUIDs(keeping)
             }

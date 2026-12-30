@@ -877,6 +877,9 @@ final class AppLaunchCoordinator {
             HomeAppSwitcher.forgetTerminatedGuest(uuid: container.folderName)
             HomeAppSwitcher.lastOpened[HomeAppSwitcher.guestKey(container.folderName)] = nil
         }
+        // An uninstall is an event that can orphan a still:
+        // collect here, not on every cards present.
+        HomeAppSwitcher.sweepPersistedStills()
 
         guard deletingData else {
             return

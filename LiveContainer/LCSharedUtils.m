@@ -719,6 +719,17 @@ static dispatch_queue_t LCNavLogQueue(void) {
     dispatch_sync(LCNavLogQueue(), ^{});
 }
 
+// The log file's standing descriptor and size, touched only
+// on LCNavLogQueue: appends, the clear and the size cap all
+// run there in call order, so no lock stands beside them.
+static int LCNavLogFD = -1;
+static NSString *LCNavLogFDHome = nil;
+static off_t LCNavLogSize = 0;
+// Bounded whole: past this the file truncates and starts
+// again, so months of rounds cannot grow it without limit
+// (the copy door reads only the tail either way).
+static const off_t LCNavLogMaxBytes = 2 * 1024 * 1024;
+
 + (BOOL)clearNavLog {
     __block BOOL cleared = NO;
     dispatch_sync(LCNavLogQueue(), ^{
@@ -726,6 +737,7 @@ static dispatch_queue_t LCNavLogQueue(void) {
         int fd = open(path.fileSystemRepresentation, O_WRONLY);
         if(fd < 0) return;
         cleared = ftruncate(fd, 0) == 0;
+        if(cleared) LCNavLogSize = 0;
         close(fd);
     });
     return cleared;
@@ -733,44 +745,61 @@ static dispatch_queue_t LCNavLogQueue(void) {
 
 + (void)appendNavLogLine:(NSString *)line {
     if(!line) return;
-    NSLog(@"%@", line);
+    // No NSLog: it was a synchronous console write per line
+    // on the caller's thread, dozens of times a round. The
+    // file is the log (Settings > Advanced reads it); the
+    // stamp, formatting and write all run on the one serial
+    // utility queue, in call order, so nothing here lands
+    // on a finger's or an opening's breath. Lines land
+    // whole under O_APPEND; only a crash in the same breath
+    // can lose the last of them.
     struct timeval tv;
     gettimeofday(&tv, NULL);
-    struct tm tm;
-    localtime_r(&tv.tv_sec, &tm);
-    char stamp[32];
-    strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
-    NSString *full = [NSString stringWithFormat:@"%s.%03d pid=%d %@\n",
-                      stamp, (int)(tv.tv_usec / 1000), (int)getpid(), line];
-    NSData *data = [full dataUsingEncoding:NSUTF8StringEncoding];
-    // The file write runs on one serial utility queue, in call
-    // order: a synchronous write per line put disk latency on
-    // the main queue's open path, dozens of times per launch.
-    // Lines still land whole under O_APPEND and in order; only
-    // a crash in the same breath can lose the last of them.
     dispatch_async(LCNavLogQueue(), ^{
-        static int navLogFD = -1;
-        static NSString *navLogFDHome = nil;
+        struct tm tm;
+        localtime_r(&tv.tv_sec, &tm);
+        char stamp[32];
+        strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
+        NSString *full = [NSString stringWithFormat:@"%s.%03d pid=%d %@\n",
+                          stamp, (int)(tv.tv_usec / 1000), (int)getpid(), line];
+        NSData *data = [full dataUsingEncoding:NSUTF8StringEncoding];
         const char *home = getenv("LC_HOME_PATH");
         NSString *homeKey = (home && home[0]) ? @(home) : @"";
-        if(navLogFD >= 0 && ![navLogFDHome isEqualToString:homeKey]) {
-            close(navLogFD);
-            navLogFD = -1;
+        if(LCNavLogFD >= 0 && ![LCNavLogFDHome isEqualToString:homeKey]) {
+            close(LCNavLogFD);
+            LCNavLogFD = -1;
+            LCNavLogSize = 0;
         }
         for(int attempt = 0; attempt < 2; attempt++) {
-            if(navLogFD < 0) {
+            if(LCNavLogFD < 0) {
                 NSString *path = [self navLogPath];
-                navLogFD = open(path.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT, 0644);
-                if(navLogFD < 0) {
+                LCNavLogFD = open(path.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT, 0644);
+                if(LCNavLogFD < 0) {
                     mkdir(path.stringByDeletingLastPathComponent.fileSystemRepresentation, 0755);
-                    navLogFD = open(path.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT, 0644);
+                    LCNavLogFD = open(path.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT, 0644);
                 }
-                if(navLogFD < 0) return;
-                navLogFDHome = homeKey;
+                if(LCNavLogFD < 0) return;
+                LCNavLogFDHome = homeKey;
+                struct stat logStat;
+                LCNavLogSize = fstat(LCNavLogFD, &logStat) == 0
+                    ? logStat.st_size : 0;
             }
-            if(write(navLogFD, data.bytes, data.length) >= 0) return;
-            close(navLogFD);
-            navLogFD = -1;
+            if(LCNavLogSize > LCNavLogMaxBytes) {
+                // Truncate in place on the standing
+                // descriptor: O_APPEND puts the next write
+                // at the new end (offset 0) either way, and
+                // a guest appending in the same breath can
+                // at worst lose a line to the cap.
+                if(ftruncate(LCNavLogFD, 0) == 0) LCNavLogSize = 0;
+            }
+            ssize_t written = write(LCNavLogFD, data.bytes, data.length);
+            if(written >= 0) {
+                LCNavLogSize += written;
+                return;
+            }
+            close(LCNavLogFD);
+            LCNavLogFD = -1;
+            LCNavLogSize = 0;
         }
     });
 }

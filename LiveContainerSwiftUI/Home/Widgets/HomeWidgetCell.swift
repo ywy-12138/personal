@@ -28,6 +28,11 @@ struct HomeWidgetCell: View {
     let isOnScreen: Bool
 
     @Environment(HomeScreenModel.self) private var model
+    /// The guest cover, observed: a maximized guest over
+    /// the desktop takes the widget out of sight exactly
+    /// as a presented screen does, and its tick stands
+    /// down instead of running under the guest all spell.
+    @ObservedObject private var guestCover = LCZoomCoverState.shared
     @Environment(\.homeIconStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
@@ -187,17 +192,19 @@ struct HomeWidgetCell: View {
     }
 
     /// Whether the widget is in sight: on the page showing, with no
-    /// screen over the Home Screen, outside edit mode.
+    /// screen or guest cover over the Home Screen, outside edit mode.
     private var isShowing: Bool {
         isOnScreen && model.presentedScreen == nil && !model.isEditing
+            && guestCover.cover == nil
     }
 
     /// Whether the widget's ticking runs: in sight as `isShowing` says, but
     /// edit mode counts -- a clock jiggling in edit mode still ticks, as
-    /// iOS's does. Only a neighbouring page or a screen over the Home
-    /// Screen stops it.
+    /// iOS's does. Only a neighbouring page, a screen over the Home
+    /// Screen, or a guest cover standing over it stops it.
     private var isInSight: Bool {
         isOnScreen && model.presentedScreen == nil
+            && guestCover.cover == nil
     }
 
     /// A number that stays the same for this widget, so it always jiggles its own way.

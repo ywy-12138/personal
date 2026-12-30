@@ -1027,9 +1027,6 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         guard hasAppeared, !transitionPending, !hasSettled,
               viewIfLoaded?.window != nil else { return }
         hasSettled = true
-        // The cover stands full-screen: a folder behind it
-        // needs no live material until it leaves.
-        HomeWallpaperLayer.setFolderBlurCovered(true)
         let generation = arrivalGeneration
         // One runloop turn first, not a delay: the landing's own
         // SwiftUI update and layout flush, then the cover itself
@@ -1116,9 +1113,6 @@ private final class HomeBuiltInContainerViewController: UIViewController {
         } else {
             LCNavLog("[LCNav] keepalive willDisappear id=%@: screen already taken by a newer cover, leaving not answered here", id)
         }
-        // Leaving: the root, folder blur included, shows
-        // round the shrinking cover again.
-        HomeWallpaperLayer.setFolderBlurCovered(false)
         arrivalGeneration += 1
         hasAppeared = false
         transitionPending = false

@@ -85,6 +85,18 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     private var nextGeneration = 0
     @Published var cover: Cover? {
         didSet {
+            // The surface AddOns read: a guest cover up is
+            // the desktop out of sight, exactly as a host
+            // screen over it is, so overlays and timers
+            // stand down under the guest. Down again, home
+            // answers where the guest surface was the one
+            // standing (a presented screen that changed
+            // under the cover has already said its own).
+            if cover != nil {
+                LCUITweakHelper.setHostSurface(.guestCover)
+            } else if LCUITweakHelper.hostSurface() == .guestCover {
+                LCUITweakHelper.setHostSurface(.home)
+            }
             // Whoever leaves queues for onDismiss, in leaving order —
             // code clearing the item and SwiftUI clearing it for the
             // system's own dismissal both pass through here.
@@ -127,13 +139,10 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         if let relativeBundlePath, !relativeBundlePath.isEmpty {
             sourceByBundleId[relativeBundlePath] = sourceID
         }
-        LCNavLog("[LCNav] noteSource id=%@ bundleId=%@ relativeBundlePath=%@",
-              sourceID, bundleId, relativeBundlePath ?? "nil")
     }
     @objc func sourceID(forBundleId bundleId: String?) -> String? {
         guard let bundleId else { return nil }
         let found = sourceByBundleId[bundleId]
-        LCNavLog("[LCNav] sourceID lookup key=%@ -> %@", bundleId, found ?? "MISS")
         return found
     }
     /// The icon's place can no longer be sworn to (a
@@ -147,8 +156,6 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         if let relativeBundlePath, !relativeBundlePath.isEmpty {
             sourceByBundleId[relativeBundlePath] = nil
         }
-        LCNavLog("[LCNav] clearSource bundleId=%@ relativeBundlePath=%@",
-              bundleId, relativeBundlePath ?? "nil")
     }
     @objc var isCoverUp: Bool { cover != nil }
     /// The next cover's door had the status bar hidden
@@ -245,8 +252,6 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         awaitingDismiss.removeAll { $0.controller.dismissalReported }
         guard !awaitingDismiss.isEmpty else { return }
         let gone = awaitingDismiss.removeFirst()
-        LCNavLog("[LCNav] cover onDismiss id=%@ generation=%d",
-                 gone.sourceID, gone.generation)
         gone.controller.coverDidDismiss()
     }
 
@@ -259,6 +264,14 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     /// another's. False where the generation no longer
     /// names a standing or queued cover (already
     /// reported whole).
+    /// A dismissal settled by its own fallback (no onDismiss
+    /// coming): its queue entry goes by identity now, not at
+    /// the next present, so the dead cover and its picture
+    /// are not retained until somebody opens another app.
+    func forgetAwaitingDismiss(controller: LCZoomSnapshotViewController) {
+        awaitingDismiss.removeAll { $0.controller === controller }
+    }
+
     @discardableResult
     func noteCardGateDismissed(controller: LCZoomSnapshotViewController,
                                generation: Int) -> Bool {
@@ -542,7 +555,6 @@ final class LCZoomSnapshotViewController: UIViewController {
             // arms here.
             if !self.interactionArmed {
                 self.interactionArmed = true
-                LCNavLog("[LCNav] guest close armed late, in began")
                 self.onInteractionBegan?()
             }
             self.watchForSystemDismissal()
@@ -591,8 +603,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
         guard !interactionArmed, !interactionUnsettled else { return }
         interactionArmed = true
-        LCNavLog("[LCNav] guest close armed on intent entrance=%@",
-                 didPresent ? "no" : "yes")
         onInteractionBegan?()
     }
 
@@ -618,7 +628,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         guard !interactionUnsettled else { return }
         if interactionArmed {
             interactionArmed = false
-            LCNavLog("[LCNav] guest edge touch abandoned; live window restored")
             onInteractionCancelled?()
         } else if didPresent {
             setSnapshotHidden(true)
@@ -693,14 +702,18 @@ final class LCZoomSnapshotViewController: UIViewController {
             LCNavLog("[LCNav] guest hold refused: no window under the cover")
             return false
         }
-        // Captured at this commit, from the live scene that
-        // stood visible and unpaused under the finger the
-        // whole swipe: its normal interface is the card's,
-        // clear, no privacy mask. The entrance picture copied
-        // is only the
-        // fallback for a capture that came back empty, so a
-        // card never stands picture-less where a picture was
-        // on the glass.
+        // The commit first, whole: the guest resigned at
+        // the swipe's began and stands covered where it
+        // covers itself, so this one capture is its own
+        // resigned interface -- the card's picture, the
+        // clone and the disk tier from the same frame.
+        // The card's copy then reads the clone; nothing is
+        // pictured fresh a second time, and nothing under
+        // the cards' quarantine pictures black over it.
+        // The entrance picture copied is only the fallback
+        // where no tier stands, so a card never stands
+        // picture-less where a picture was on the glass.
+        decorated.lc_minimizeGuestForSwitcher()
         let picture = decorated.lc_takeSwitcherPicture()
             ?? snapshot?.snapshotView(afterScreenUpdates: false)
         let cardPicture = (picture?.bounds.width ?? 0) >= 8 && (picture?.bounds.height ?? 0) >= 8
@@ -747,8 +760,6 @@ final class LCZoomSnapshotViewController: UIViewController {
                                 width: size.width, height: size.height)
         }
         let shownRect = sourceRect ?? .zero
-        LCNavLog("[LCNav] guest hold source rect=%.0f,%.0f %.0fx%.0f driverScale=%.3f from=%@",
-                 shownRect.origin.x, shownRect.origin.y, shownRect.width,
                  shownRect.height, driverScale, rectOrigin)
         // The guard before the cards, not after: putting a window
         // up can report appearances, and none of them may settle
@@ -757,6 +768,10 @@ final class LCZoomSnapshotViewController: UIViewController {
         guard HomeAppSwitcher.show(front: decorated, picture: cardPicture,
                                    sourceRect: sourceRect, edge: edge) else {
             switcherTeardownPending = false
+            // The cards refused after the commit: the window
+            // stands after all, so the leaving is taken back
+            // whole -- become-active, video resumed.
+            decorated.lc_clearGuestMinimizedForStaying()
             LCNavLog("[LCNav] guest hold refused: switcher would not show")
             return false
         }
@@ -766,19 +781,14 @@ final class LCZoomSnapshotViewController: UIViewController {
         // system's spring-back, whenever the cancelled reaches
         // it, runs on a hidden view under the cards. The poll
         // below tears it down whole either way.
-        // Before the driver is cancelled (it cancels only once
-        // this returns): the minimize commit lands and the
-        // scene parks, so the spring-back under the cards is
-        // an appearance of an empty shell.
-        // Maximized commit (pause or distance, the one door):
-        // the card above is a still copy, and the guest now
-        // stands minimized under it -- video paused, audio
-        // and the process running on. A small window never
-        // reaches this cover, so nothing here can minimize one.
-        decorated.lc_minimizeGuestForSwitcher()
+        // The commit already landed above, before the
+        // cards rose: the guest stands minimized under the
+        // card's still copy -- video paused, audio and the
+        // process running on -- and the spring-back under
+        // the cards is an appearance of an empty shell. A
+        // small window never reaches this cover, so
+        // nothing here can minimize one.
         HomeAppSwitcher.quarantineCover(coverAncestor.viewIfLoaded)
-        LCNavLog("[LCNav] guest hold: cards up, picture=%@ cover quarantined; waiting for the spring-back to settle",
-                 cardPicture != nil ? "copied" : "MISSING")
         pollForSwitcherSettle(decorated: decorated,
                               deadline: Date().addingTimeInterval(0.9))
         return true
@@ -787,15 +797,17 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// Home to a page this app's icon is not on: the picture
     /// shrinks to the middle of the glass, a third down, and
     /// fades (`HomeCrossPageClose`), never flown across to the
-    /// other page. The pause's order whole — the still captured
-    /// at this commit where the hand left it and the cover hidden in the same
+    /// other page. The pause's order whole — the commit's one
+    /// capture where the hand left it, its clone copy the
+    /// shrinking picture, the cover hidden in the same
     /// transaction, the driver then cancelled at rest by its
     /// caller, the same settle poll taking the window home
     /// unanimated underneath (its `enableInteraction` is a
     /// no-op with no cards standing). False, nothing touched,
-    /// whenever the icon is here or nobody can swear it is not,
-    /// mid-entrance, or with no picture to shrink: the system
-    /// close then runs exactly as accepted.
+    /// whenever the icon is here or nobody can swear it is not
+    /// or mid-entrance: the system close then runs exactly as
+    /// accepted. With no picture to shrink after the commit,
+    /// the leaving is taken back whole the same way.
     private func crossPageClose(from rect: CGRect?) -> Bool {
         guard !switcherTeardownPending, didPresent,
               let rect, rect.width > 8, rect.height > 8,
@@ -803,28 +815,25 @@ final class LCZoomSnapshotViewController: UIViewController {
               LCZoomCoverState.shared.cover?.controller === self,
               LCZoomCoverState.shared.cover?.landingCrossPage == true,
               let decorated = children.compactMap({ $0 as? DecoratedAppSceneViewController }).first
-                ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow(),
-              // Captured at this commit from the live scene, as
-              // the cards' front picture is; the entrance
-              // picture copied only if that capture came back
-              // empty (see the cards' door).
-              let picture = decorated.lc_takeSwitcherPicture()
+                ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow()
+        else { return false }
+        // The commit first (see the cards' door): one
+        // capture of the resigned interface, the clone
+        // copy shrinking; the entrance picture copied only
+        // where no tier stands.
+        decorated.lc_minimizeGuestForSwitcher()
+        guard let picture = decorated.lc_takeSwitcherPicture()
                 ?? snapshot?.snapshotView(afterScreenUpdates: false),
               picture.bounds.width >= 8, picture.bounds.height >= 8
-        else { return false }
+        else {
+            decorated.lc_clearGuestMinimizedForStaying()
+            return false
+        }
         interactionCommittedToClose = true
         switcherTeardownPending = true
-        // The minimize commit and parking, before the cover
-        // hides: the picture was copied in the guard above and
-        // the cover hides in this same turn, so nothing visible
-        // moves; the spring-back and the teardown are then
-        // appearances of an empty shell, and the video already
-        // stopped at the commit.
-        decorated.lc_minimizeGuestForSwitcher()
         coverAncestor.viewIfLoaded?.isHidden = true
         HomeCrossPageClose.animate(picture: picture, from: rect, in: window,
                                    hidingCover: coverAncestor.viewIfLoaded)
-        LCNavLog("[LCNav] guest cross-page close: picture shrinking to the middle, cover hidden")
         pollForSwitcherSettle(decorated: decorated,
                               deadline: Date().addingTimeInterval(0.9))
         return true
@@ -884,7 +893,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         switcherSettlePoll?.cancel()
         switcherSettlePoll = nil
         let live = {
-            LCNavLog("[LCNav] guest hold teardown done; cards live")
             HomeAppSwitcher.enableInteraction()
         }
         // In this breath, before the teardown: the frame that
@@ -900,7 +908,6 @@ final class LCZoomSnapshotViewController: UIViewController {
             dismissZoom(animated: false, completion: live)
             return
         }
-        LCNavLog("[LCNav] guest hold teardown: cover home unanimated under the cards")
         decorated.lc_closeFullScreenWithZoom(animated: false, completion: live)
     }
 
@@ -935,8 +942,6 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// representable, a hosting view the system has re-framed).
     private func installMirror(in window: UIWindow, from label: String) {
         let presented = coverAncestor
-        LCNavLog("[LCNav] guest mirror install from %@ presented=%@",
-                 label, NSStringFromClass(type(of: presented)))
         mirror.install(in: window, presentedController: presented)
     }
 
@@ -1165,6 +1170,11 @@ final class LCZoomSnapshotViewController: UIViewController {
         // would stand between the hand and the guest until
         // some door hid it, which is the wait this removes.
         view.insertSubview(snapshot, at: 0)
+        // Sunk means out of the render tree whole: hidden,
+        // not merely under the live window compositing a
+        // full-screen bitmap nobody sees. A door that wants
+        // it again installs it, which unhides.
+        snapshot.isHidden = true
         snapshotIsGroundUnderLive = true
     }
 
@@ -1255,7 +1265,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         // tearing down here would arm the desktop shrink
         // while the system still holds its geometry.
         if switcherTeardownPending {
-            LCNavLog("[LCNav] guest cover reappeared under the cards; teardown owns it")
             return
         }
         // Appearing again after a close gesture is the
@@ -1350,10 +1359,10 @@ final class LCZoomSnapshotViewController: UIViewController {
         if entranceWasLiveSwap {
             HomeWallpaperLayer.prepareDesktopBlurForCover()
         }
-        // The cover stands settled full-screen: a folder
-        // behind it needs no live material until an edge
+        // The cover stands settled full-screen: the desktop
+        // blur behind it sleeps (effect nil) until an edge
         // swipe or a dismissal asks for the root back.
-        HomeWallpaperLayer.setFolderBlurCovered(true)
+        HomeWallpaperLayer.sleepDesktopBlurForCover()
         // Settled: a hidden-bar door fades the bar in once,
         // here, already in the target style.
         if statusBarHiddenUntilSettled, !statusBarSettled {
@@ -1545,9 +1554,9 @@ final class LCZoomSnapshotViewController: UIViewController {
         releaseOutcome = nil
         systemTookGesture = false
         if !closed {
-            // The cover stands full-screen again: the folder
-            // material behind it goes back to sleep.
-            HomeWallpaperLayer.setFolderBlurCovered(true)
+            // The cover stands full-screen again: the
+            // desktop blur behind it goes back to sleep.
+            HomeWallpaperLayer.sleepDesktopBlurForCover()
             // The rebound stands whole; its edge is
             // re-armed and self-checked here, at the
             // settle, so the next swipe is never answered
@@ -1581,17 +1590,15 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// the user's hand, and firing both ran the window's teardown twice.
     @objc(dismissZoomAnimated:completion:)
     func dismissZoom(animated: Bool, completion: (() -> Void)?) {
-        LCNavLog("[LCNav] cover dismissal start animated=%@ id=%@",
-                 animated ? "yes" : "no", zoomSourceID ?? "nil")
         guard !isDismissing else {
             completion?()
             return
         }
         isDismissing = true
         // The root shows round the shrinking picture again:
-        // a folder material asleep under this cover stands
-        // back up before the shrink's first frame.
-        HomeWallpaperLayer.setFolderBlurCovered(false)
+        // a desktop blur slept under this cover stands back
+        // up before the shrink's first frame.
+        HomeWallpaperLayer.warmDesktopBlur()
         interactionUnsettled = false
         interactionArmed = false
         interactionCommittedToClose = false
@@ -1606,7 +1613,9 @@ final class LCZoomSnapshotViewController: UIViewController {
             let done = pendingDismissCompletion
             pendingDismissCompletion = nil
             dismissalReported = true
+            LCZoomCoverState.shared.forgetAwaitingDismiss(controller: self)
             done?()
+            dismantleAfterDismissal()
         } else if !animated {
             // An unanimated cover removal may not call onDismiss at all;
             // if it does, coverDidDismiss finds nothing left to run.
@@ -1614,7 +1623,9 @@ final class LCZoomSnapshotViewController: UIViewController {
                 guard let self, let done = self.pendingDismissCompletion else { return }
                 self.pendingDismissCompletion = nil
                 self.dismissalReported = true
+                LCZoomCoverState.shared.forgetAwaitingDismiss(controller: self)
                 done()
+                self.dismantleAfterDismissal()
             }
         }
     }
@@ -1628,14 +1639,39 @@ final class LCZoomSnapshotViewController: UIViewController {
         interactionCommittedToClose = false
         releaseOutcome = nil
         mirror.remove()
+        LCZoomCoverState.shared.forgetAwaitingDismiss(controller: self)
         if let done = pendingDismissCompletion {
             pendingDismissCompletion = nil
             onDismissed = nil
             done()
+            dismantleAfterDismissal()
             return
         }
         let handler = onDismissed
         onDismissed = nil
         handler?()
+        dismantleAfterDismissal()
+    }
+
+    /// The cover is gone by whichever door reported it: the
+    /// full-screen picture leaves the hierarchy and every
+    /// callback is let go in this breath, not retained by a
+    /// queue entry or a stale closure until the next open.
+    private func dismantleAfterDismissal() {
+        snapshot?.removeFromSuperview()
+        snapshot = nil
+        snapshotIsLaunchScreen = false
+        snapshotIsGroundUnderLive = false
+        onInteractionBegan = nil
+        onInteractionCancelled = nil
+        onInteractionCommitted = nil
+        onCoverInWindow = nil
+        onDismissed = nil
+        onPresented = nil
+        onDismissalAttached = nil
+        leftEdgeShouldClaim = nil
+        switcherSettlePoll?.cancel()
+        switcherSettlePoll = nil
+        switcherDecorated = nil
     }
 }

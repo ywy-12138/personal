@@ -188,6 +188,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             HomeAppSwitcher.forgetTerminatedGuest(uuid: terminatedUUID)
             LCSwitcherStillStore.lc_deleteStill(forDataUUID: terminatedUUID)
         }
+        // A close is an event that can orphan a still (a
+        // door that could not delete its own): collect
+        // here, not on every cards present.
+        HomeAppSwitcher.sweepPersistedStills()
     }
     var onTap: ((HomeAppSwitcherCard) -> Void)?
     var onSwipeAway: ((HomeAppSwitcherCard) -> Void)?

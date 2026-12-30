@@ -356,6 +356,15 @@ class AppInfoProvider {
     /// is minimized). Maintained by updateStatusBarFix(), which already
     /// runs on every front-app change.
     private var frontAppUUID: String?
+    /// One visibility refresh already queued: the doors
+    /// that ask (every status-bar ask, every mode setter)
+    /// land several times a round, and each queued its own
+    /// whole scan of the windows and their controllers.
+    private var windowVisibilityRefreshQueued = false
+    /// The last keep-awake fingerprint the gated door
+    /// recomputed for; an unchanged fingerprint is the
+    /// same answer standing, recomputed for nothing.
+    private var keepScreenAwakeFingerprint: String?
 
     /// Screen keep-awake (屏幕长亮), owned here whole: this manager
     /// is the one writer of the host's idle timer. A guest cannot
@@ -914,9 +923,6 @@ class AppInfoProvider {
             LCNavLog("[LCNav] bring refused uuid=%@: no window scene", uuid)
             return false
         }
-        LCNavLog("[LCNav] bring: uuid=%@ from=%@ windows=%@ hostInMain=%@",
-                 uuid, sourceRect == nil ? "card/nil" : "icon",
-                 windowScene.windows.map { String(format: "%.0f", $0.windowLevel.rawValue) }.joined(separator: ","),
                  windowHostingView.window === MainWindow.window ? "yes" : "NO")
 
         for window in windowScene.windows {
@@ -1242,7 +1248,13 @@ class AppInfoProvider {
     }
 
     @objc public func refreshWindowVisibility() {
+        // Coalesced to one queued scan: it reads the
+        // windows as they stand when it runs, so a second
+        // ask in the same turn has nothing to add.
+        guard !windowVisibilityRefreshQueued else { return }
+        windowVisibilityRefreshQueued = true
         DispatchQueue.main.async {
+            self.windowVisibilityRefreshQueued = false
             let hidden = Set(self.apps.compactMap { app -> String? in
                 guard let view = app.view else { return nil }
                 return view.isHidden || view.alpha < 0.1 ? app.appUUID : nil
@@ -1425,7 +1437,34 @@ class AppInfoProvider {
            LCStatusBarManager.lc_setOverridingStatusBarHidden(hide) {
             statusBarFixApplied = hide
         }
-        updateKeepScreenAwake()
+        updateKeepScreenAwakeIfChanged()
+    }
+
+    /// The keep-awake recompute behind a fingerprint of
+    /// everything it reads that a status-bar ask could
+    /// have changed: the windows standing, their
+    /// visibility and order, the cards, a presented
+    /// screen, the guest requests, the host's activity.
+    /// Unchanged, the standing answer is the answer, and
+    /// the whole scan -- observers ensured, controllers
+    /// resolved, occlusion walked, app infos looked up --
+    /// does not run again for the same round's second,
+    /// third and fourth ask. The doors that change an
+    /// input this fingerprint cannot see (a per-app mode,
+    /// a guest request, the host lifecycle, the cards)
+    /// call `updateKeepScreenAwake()` itself, which
+    /// always recomputes and re-seeds the fingerprint.
+    private func updateKeepScreenAwakeIfChanged() {
+        var fingerprint = "\(HomeAppSwitcher.cardsStanding)|\(presentedScreenCount)|\(UIApplication.shared.applicationState.rawValue)"
+        for app in apps {
+            let view = app.view
+            let order = view?.superview?.subviews
+                .firstIndex(where: { $0 === view }) ?? -1
+            fingerprint += "|\(app.appUUID):\(view?.isHidden == true ? 1 : 0):\((view?.alpha ?? 0) >= 0.1 ? 1 : 0):\(view?.window != nil ? 1 : 0):\(order):\(guestKeepScreenAwakeRequests[app.appUUID] == true ? 1 : 0)"
+        }
+        guard fingerprint != keepScreenAwakeFingerprint else { return }
+        keepScreenAwakeFingerprint = fingerprint
+        updateKeepScreenAwake(hostActive: nil)
     }
 
     // MARK: - Screen keep-awake
@@ -1710,6 +1749,10 @@ class AppInfoProvider {
         guard UIApplication.shared.isIdleTimerDisabled != target else {
             return
         }
+        // The answer changed under a forced recompute: the
+        // gated door's fingerprint no longer names the
+        // state this answer was derived from.
+        keepScreenAwakeFingerprint = nil
         UIApplication.shared.isIdleTimerDisabled = target
         LCNavLog("[LCNav] keep-awake: idleTimerDisabled=%@ contributors=%@",
                  target ? "yes" : "no",

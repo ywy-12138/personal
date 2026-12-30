@@ -94,14 +94,6 @@ final class HomeScreenModel {
     /// panel's own icons, which can be tapped and dragged, take over from
     /// the ones that zoom.
     var isFolderSettled = false
-    /// A screen is about to zoom out of an icon in the open
-    /// folder: the folder backdrop's overscan, taken back to
-    /// exactly the screen once the folder settled (the
-    /// material then costs a screen of pixels, not the
-    /// overscanned three-fifths more, on every animated frame
-    /// over it), stands restored from the tap's own breath,
-    /// before the zoom shrinks the root and needs it.
-    var folderBackdropOverscanRestored = false
     /// Whether the open folder has gone back into its icon for an icon dragged
     /// out of it. Its view stays to hold that drag, but draws nothing, rather
     /// than a copy of the folder's icon where it was as the Home Screen moves.
@@ -237,6 +229,13 @@ final class HomeScreenModel {
     /// Which zoom the standing continuation belongs to, so a
     /// stale cancel/finish cannot release a newer zoom's wait.
     @ObservationIgnored var launchZoomContinuationID: UUID?
+    /// The launch zoom's watchdog: cancelled the moment the
+    /// open it covers returns or is cancelled, so the zoom
+    /// ground never stands its full 30 seconds over a launch
+    /// already decided. Only an open that never returns
+    /// meets the clock.
+    @ObservationIgnored var launchZoomWatchdog: Task<Void, Never>?
+    @ObservationIgnored var launchZoomWatchdogID: UUID?
 
     /// The recent apps the iPad's dock keeps, as saved, including any that
     /// went into the dock since and don't show; `dockRecents` are those that do.

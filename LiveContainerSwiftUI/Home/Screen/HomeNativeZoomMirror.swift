@@ -120,7 +120,6 @@ final class HomeNativeZoomMirror {
     /// gesture delegate, whose simultaneous answer for a bound
     /// pan is always no.
     let boundSystemPans = NSHashTable<UIGestureRecognizer>.weakObjects()
-    var didLogSettledRecognizers = false
     var didLogRefusedStalePinch = false
     /// Dismissal interactions no presentation may ever drive
     /// again, and the ones a standing presentation already
@@ -283,28 +282,6 @@ final class HomeNativeZoomMirror {
         for strip in strips { strip.backgroundColor = visible ? LCEdgeSensorView.tint : .clear }
     }
 
-    /// The presented view's recognizers and its ancestors' up to the
-    /// window, one line: class, enabled, state, targets. Which of the
-    /// system's dismissal gestures this system really installs — edge
-    /// pan, pinch, and the content swipe that was never suppressed —
-    /// is a private name away from guesswork, and a device log should
-    /// say it outright instead of leaving the next round to infer it
-    /// from a picture running to the top-left. Guest only, at settled
-    /// and at the first touch, never per swipe.
-    func logAncestorRecognizers(_ label: String) {
-        guard !strips.isEmpty else { return }
-        let entries = ancestorRecognizers().prefix(32).map { recognizer in
-            let targets = SystemZoomDismissal.targets(of: recognizer)
-                .map { "\(NSStringFromClass(type(of: $0.target))).\(NSStringFromSelector($0.action))" }
-                .joined(separator: ",")
-            return "\(NSStringFromClass(type(of: recognizer)))"
-                + "[on=\(recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil")"
-                + " enabled=\(recognizer.isEnabled) state=\(recognizer.state.rawValue)"
-                + " targets=\(targets.isEmpty ? "none" : targets)]"
-        }
-        LCNavLog("[LCNav] recognizers %@ (%d): %@", label, entries.count, entries.joined(separator: " | "))
-    }
-
     func ancestorRecognizers() -> [UIGestureRecognizer] {
         var result: [UIGestureRecognizer] = []
         var seen: Set<ObjectIdentifier> = []
@@ -317,22 +294,6 @@ final class HomeNativeZoomMirror {
             view = current.superview
         }
         return result
-    }
-
-    /// Our driver just began: who else is already driving? The
-    /// delegate allows simultaneous recognition on purpose (refusing
-    /// it would let a bystander cancel the edge swipe), so a system
-    /// dismissal gesture left enabled can still take the same touch —
-    /// this line names it if one did.
-    func logRecognizersDrivingAlongside() {
-        guard !strips.isEmpty else { return }
-        let others = ancestorRecognizers().filter {
-            !($0 is EdgePinchDismissDriver) && ($0.state == .began || $0.state == .changed)
-        }
-        LCNavLog("[LCNav] driver began, others driving: %@",
-              others.isEmpty ? "none" : others.map {
-                  "\(NSStringFromClass(type(of: $0))) state=\($0.state.rawValue)"
-              }.joined(separator: " | "))
     }
 
     /// The guest cover's entrance is over, by whichever report landed:
@@ -361,13 +322,6 @@ final class HomeNativeZoomMirror {
                 self.bindZoomEdgePans()
                 self.attempt(in: window)
             }
-        }
-        // Once per cover, after binding, so the line shows what
-        // stands enabled over the finished hierarchy — settled can
-        // report twice (the window's finish, then viewDidAppear).
-        if !didLogSettledRecognizers {
-            didLogSettledRecognizers = true
-            logAncestorRecognizers("settled")
         }
     }
     /// The mirror installed on a window. The presented screen tears it down as
@@ -548,12 +502,6 @@ final class HomeNativeZoomMirror {
             gesture.rightStrip = strips.last
         }
         gesture.onBegan = { [weak self] in
-            // The diagnostic walk and its log-file write after this
-            // event, never inside it: the began the system anchors
-            // on must not wait on ivar reflection, first swipe above
-            // all (a cold log file, cold caches). A runloop later a
-            // second driver is still in began/changed if one exists.
-            DispatchQueue.main.async { self?.logRecognizersDrivingAlongside() }
             self?.onEdgeInteractionBegan?()
         }
         gesture.onEnded = { [weak self] outcome, velocity in
@@ -705,7 +653,6 @@ final class HomeNativeZoomMirror {
             presentationHasSettled = false
             entranceInProgress = false
         }
-        didLogSettledRecognizers = false
         didLogRefusedStalePinch = false
         didArmTransitionCompletion = false
         didSettledAsyncRetry = false
@@ -1106,8 +1053,6 @@ final class HomeNativeZoomMirror {
         for pair in pairs { Self.claimedDismissals.add(pair.target) }
         claimedPinch = source
         claimedGeneration = presentationGeneration
-        LCNavLog("[LCNav] system pinch dismissal installed on window driver (%@), guest=%@",
-              NSStringFromClass(type(of: source)), strips.isEmpty ? "no" : "yes")
         if strips.isEmpty {
             LCCardLog.log("mirror driver installed label=\(diagnosticLabel) pinch=\(NSStringFromClass(type(of: source))) presented=\(presentedController.map { "\(type(of: $0))" } ?? "none")")
         }
@@ -1154,7 +1099,6 @@ final class HomeNativeZoomMirror {
         boundSystemPans.removeAllObjects()
         presentationHasSettled = false
         entranceInProgress = false
-        didLogSettledRecognizers = false
         didLogRefusedStalePinch = false
         didArmTransitionCompletion = false
         didSettledAsyncRetry = false

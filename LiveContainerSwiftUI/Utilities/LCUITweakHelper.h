@@ -98,12 +98,12 @@ typedef UIViewController * _Nonnull (^LCUISettingsPageBuilder)(void);
 - (nullable UIViewController *)pageViewController;
 @end
 
-/// Which of the host's own screens stands over the Home Screen
-/// now, for an AddOn whose own overlay must not float over a
-/// page it does not own. This says only what the host itself
-/// presented: a guest app's window covering the desktop is not
-/// a host screen and is not reported here, so an overlay that
-/// also follows guests still tells that from the windows.
+/// Which screen stands over the Home Screen now, for an
+/// AddOn whose own overlay must not float over a page it
+/// does not own: the host's own presented screens, and a
+/// maximized guest's cover -- the desktop is not in sight
+/// under either, and an overlay or timer standing over the
+/// guest was the desktop never standing down.
 typedef NS_ENUM(NSInteger, LCUIHostSurface) {
     /// The host has not said yet (before its desktop stands).
     LCUIHostSurfaceUnknown = 0,
@@ -115,6 +115,8 @@ typedef NS_ENUM(NSInteger, LCUIHostSurface) {
     LCUIHostSurfaceAddOnPage,
     /// One app's settings page.
     LCUIHostSurfaceAppSettings,
+    /// A maximized guest app's cover over the desktop.
+    LCUIHostSurfaceGuestCover,
 };
 
 /// Posted on the main thread when the surface above changes;

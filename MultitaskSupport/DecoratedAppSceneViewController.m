@@ -731,6 +731,14 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.hasGuestAudioNotifyToken = NO;
         notify_cancel(self.guestAudioNotifyToken);
     }
+    if (self.isListeningForGuestTouches) {
+        self.isListeningForGuestTouches = NO;
+        notify_cancel(self.guestTouchNotifyToken);
+    }
+    if (self.hasGuestLifecycleAckNotifyToken) {
+        self.hasGuestLifecycleAckNotifyToken = NO;
+        notify_cancel(self.guestLifecycleAckNotifyToken);
+    }
 }
 
 /// A maximized window fills its host -- the stage, or the zoom

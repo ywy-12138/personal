@@ -1280,6 +1280,9 @@
 /// when the app itself is touched, with the touch reaching the
 /// app untouched.
 - (void)listenForGuestTouches {
+    // Once: a second registration leaked the first token
+    // and delivered every touch twice.
+    if (self.isListeningForGuestTouches) return;
     if (!self.dataUUID.length) return;
     NSString *name = [NSString stringWithFormat:@"%s%@", LCWindowTouchedNotificationPrefix, self.dataUUID];
     __weak typeof(self) weakSelf = self;

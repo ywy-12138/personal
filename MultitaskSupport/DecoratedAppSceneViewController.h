@@ -120,6 +120,11 @@ API_AVAILABLE(ios(16.0))
 /// its video pauses. A small window is refused here and
 /// keeps playing.
 - (void)lc_minimizeGuestForSwitcher;
+/// The leaving taken back where the cards (or a cross-page
+/// close) refused after the commit: become-active delivered
+/// answering the resign, the paused video resumed, the
+/// commit state cleared for the next leaving.
+- (void)lc_clearGuestMinimizedForStaying;
 /// The container the window's app runs in.
 @property(nonatomic, readonly) NSString *dataUUID;
 /// Which half of the screen the window is snapped to: 0 floating,
@@ -239,24 +244,24 @@ typedef NS_ENUM(NSInteger, LCSwitcherStillContainerState) {
 
 @interface LCSwitcherStillStore : NSObject
 /// Keeps `image` as the still for the container `dataUUID`
-/// names, replacing whatever stood there. Coalesced per uuid:
-/// captures in quick succession encode only the latest. A uuid
-/// that names no standing container folder -- or is no folder
-/// name at all -- keeps nothing.
-+ (void)lc_persistStillImage:(UIImage * _Nonnull)image forDataUUID:(NSString * _Nonnull)dataUUID;
-/// The same, with the owning container folder named by
-/// the caller that knows it (the window that captured
-/// the still): the file lands in that folder whole,
-/// never in a same-named folder under another root.
-/// A nil folder keeps the identity-verified lookup.
-+ (void)lc_persistStillImage:(UIImage * _Nonnull)image
-                 forDataUUID:(NSString * _Nonnull)dataUUID
-         containerFolderPath:(NSString * _Nullable)containerFolderPath;
+/// names, in the owning folder the caller resolved (the
+/// window that captured it), replacing whatever stood
+/// there. Coalesced per uuid: captures in quick succession
+/// encode only the latest. The capture sampled the frame
+/// it took: `sampleSignature` names that sample and
+/// `persistAllowed` is its blank verdict, so the store
+/// neither re-samples the whole bitmap nor re-encodes a
+/// frame whose sample is the one already on disk. A nil
+/// signature (the capture could not sample) is sampled
+/// here instead. A uuid that names no standing container
+/// folder -- or is no folder name at all -- keeps nothing.
 + (void)lc_persistStillImage:(UIImage * _Nonnull)image
                  forDataUUID:(NSString * _Nonnull)dataUUID
          containerFolderPath:(NSString * _Nullable)containerFolderPath
               containerState:(LCSwitcherStillContainerState)containerState
-       expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier;
+       expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier
+             sampleSignature:(NSString * _Nullable)sampleSignature
+              persistAllowed:(BOOL)persistAllowed;
 /// The still kept for `dataUUID`, decoded off the main queue,
 /// or nil where none stands or the file will not decode.
 /// Whatever picture was kept stands as kept: the black-frame

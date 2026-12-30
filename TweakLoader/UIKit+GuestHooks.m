@@ -439,23 +439,34 @@ static void LCScheduleGuestOrientationEvaluation(NSString *source) {
 
 // MARK: - Guest minimized state (maximized commit only)
 //
-// Minimizing a maximized guest is visual only: the host hides the
-// window, keeps its scene foreground, and this process keeps
-// running exactly as it stood -- no lifecycle word is synthesized
-// here and nothing is paused whole. The host says so in so many
-// words, as the *state* of a Darwin notification named for this
-// container (the guestNavState pattern in the other direction),
-// at the commit that takes the window away -- never under the
-// edge finger, so a spring-back has nothing to undo -- and clears
-// it on the reopen. The one thing the word stops is video: a
+// Minimizing a maximized guest is true background: the host
+// hides the window, keeps its scene foreground, and this
+// process keeps running exactly as it stood -- nothing is
+// suspended, frozen or paused whole. The host says where the
+// window stands in so many words, as the *state* of a Darwin
+// notification named for this container (the guestNavState
+// pattern in the other direction): resigned at a maximized
+// leaving's start (the edge swipe's began, or ahead of a code
+// close), minimized at the commit that takes the window
+// away, foreground again on the reopen or the spring-back.
+// Resigned delivers the one public word iOS delivers under
+// the home gesture -- scene/app resign, mutually exclusive,
+// with their notifications -- so the app covers itself where
+// it does, and the host's one capture reads that interface,
+// its own privacy mask included; no host mask, no detector.
+// Foreground delivers the matching become-active first, and
+// only then resumes video. The one thing minimized stops is
+// video: a
 // player standing in an AVPlayerLayer is paused at the commit and
 // remembered, and resumes at its rate when the clear lands. Audio
 // is never touched: an AVAudioPlayer, and an AVPlayer with no
 // layer, keep playing at the desktop, a play asked for while
 // minimized is let through (the door a Control Center restart
 // comes in by), and a pause asked for is respected. The audio
-// session is never deactivated. Only a maximized window ever
-// posts minimized; a small, split or picture-in-picture window
+// session is never deactivated, and no hold, park or freeze
+// stands behind any of it. Only a maximized window ever
+// posts resigned or minimized; a small, split or
+// picture-in-picture window
 // keeps playing wherever it goes and no signal is made for it,
 // so nothing here can pause one.
 //
@@ -531,6 +542,37 @@ static const char *LCGuestMinimizedStateName(void) {
     return name;
 }
 
+/// The lifecycle-ack name, built the same way: this side
+/// writes the sequence of the last host word it applied, so
+/// a code close can wait for the resign to have landed --
+/// and the frame its handler drew to stand -- before it
+/// captures or hides.
+static const char *LCGuestLifecycleAckName(void) {
+    static char name[256];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *uuid = getenv("LC_DATA_UUID");
+        const char *home = getenv("HOME");
+        NSString *folder = (uuid && uuid[0]) ? @(uuid)
+            : (home ? @(home).lastPathComponent : @"");
+        snprintf(name, sizeof(name), "%s%s",
+                 LC_GUEST_LIFECYCLE_ACK_NOTIFICATION_PREFIX,
+                 folder.UTF8String);
+    });
+    return name;
+}
+
+static void LCGuestAckLifecycle(uint64_t sequence) {
+    static int token = 0;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        notify_register_check(LCGuestLifecycleAckName(), &token);
+    });
+    if (token == 0) return;
+    notify_set_state(token, sequence);
+    notify_post(LCGuestLifecycleAckName());
+}
+
 /// The guest-audio-playing name, built the same way as the
 /// background-state name above: the container folder, from
 /// LC_DATA_UUID with HOME only as the fallback.
@@ -578,6 +620,11 @@ static NSObject *LCGuestPauseLock(void) {
 /// process still running. Read by the player hooks on whatever
 /// thread the app plays from, so every access is under the lock.
 static BOOL LCGuestMinimized = NO;
+/// A resign this side delivered and no become-active has
+/// answered yet. Main queue only, like the delivery itself:
+/// the word is applied on the main queue, and a real
+/// activation answering it clears it there too.
+static BOOL LCGuestSyntheticResignStanding = NO;
 /// The clear landed before this app became fully active (or the
 /// post-handler play is queued): the resume is still owed.
 static BOOL LCGuestResumePending = NO;
@@ -1189,7 +1236,7 @@ static BOOL LCGuestClearPosted(void) {
     if (token == 0) return NO;
     uint64_t state = LC_GUEST_MINIMIZED_STATE_FOREGROUND;
     if (notify_get_state(token, &state) != NOTIFY_STATUS_OK) return NO;
-    return state == LC_GUEST_MINIMIZED_STATE_FOREGROUND;
+    return (state & 0xff) == LC_GUEST_MINIMIZED_STATE_FOREGROUND;
 }
 
 /// The app stopped a player itself (pause, setRate:0, an
@@ -1766,14 +1813,106 @@ static void LCGuestResumeVideoAfterMinimize(void) {
     });
 }
 
+/// The public resign word, delivered the way the system
+/// delivers it and no further: each foreground-active
+/// scene's delegate, then its notification; the app
+/// delegate only where no scene delegate took it (never
+/// both -- an app answering both would cover itself
+/// twice), then the app notification. Nothing else is
+/// synthesized: no background word, no scene state write,
+/// no audio touch. An app already inactive has had its
+/// real resign from the system and is told nothing.
+static BOOL LCGuestDeliverResign(void) {
+    UIApplication *app = UIApplication.sharedApplication;
+    if (app.applicationState != UIApplicationStateActive) return NO;
+    BOOL sceneDelivered = NO;
+    for (UIScene *scene in app.connectedScenes) {
+        if (scene.activationState
+                != UISceneActivationStateForegroundActive) {
+            continue;
+        }
+        id<UISceneDelegate> delegate = scene.delegate;
+        if ([delegate respondsToSelector:@selector(sceneWillResignActive:)]) {
+            [delegate sceneWillResignActive:scene];
+            sceneDelivered = YES;
+        }
+        [NSNotificationCenter.defaultCenter
+            postNotificationName:UISceneWillDeactivateNotification
+                          object:scene];
+    }
+    if (!sceneDelivered
+            && [app.delegate respondsToSelector:
+                    @selector(applicationWillResignActive:)]) {
+        [app.delegate applicationWillResignActive:app];
+    }
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:UIApplicationWillResignActiveNotification
+                      object:app];
+    return YES;
+}
+
+/// The matching become-active, the same shape mirrored:
+/// scene delegates, their notification, the app delegate
+/// only where no scene delegate took it, the app
+/// notification. Delivered before the paused video
+/// resumes, so the app takes its own cover down first.
+static void LCGuestDeliverBecomeActive(void) {
+    UIApplication *app = UIApplication.sharedApplication;
+    BOOL sceneDelivered = NO;
+    for (UIScene *scene in app.connectedScenes) {
+        if (scene.activationState
+                != UISceneActivationStateForegroundActive) {
+            continue;
+        }
+        id<UISceneDelegate> delegate = scene.delegate;
+        if ([delegate respondsToSelector:@selector(sceneDidBecomeActive:)]) {
+            [delegate sceneDidBecomeActive:scene];
+            sceneDelivered = YES;
+        }
+        [NSNotificationCenter.defaultCenter
+            postNotificationName:UISceneDidActivateNotification
+                          object:scene];
+    }
+    if (!sceneDelivered
+            && [app.delegate respondsToSelector:
+                    @selector(applicationDidBecomeActive:)]) {
+        [app.delegate applicationDidBecomeActive:app];
+    }
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:UIApplicationDidBecomeActiveNotification
+                      object:app];
+}
+
 /// The host's word, read off the state so a post this process
-/// was not yet listening for is still obeyed. The flag is set
-/// in the one lock hold, before any pause below, which is the
-/// ordering the hooks rely on: a video play asked for from
-/// here on is blocked and remembered, an audio one passes and
-/// its pause is honoured.
+/// was not yet listening for is still obeyed. The low byte
+/// is the word, the sequence above it names this saying for
+/// the ack. Resigned: the public resign delivered once,
+/// video and audio untouched. Minimized: the resign first
+/// where it has not landed, then the flag set in the one
+/// lock hold before any pause below -- the ordering the
+/// hooks rely on: a video play asked for from here on is
+/// blocked and remembered, an audio one passes and its
+/// pause is honoured. Foreground: the become-active
+/// answering a standing resign first, and only then the
+/// video resume. Every word acks its sequence, delivered
+/// or not, so a host waiting on it is never wedged by an
+/// app that had nothing to be told.
 static void LCGuestApplyMinimizedState(uint64_t state) {
-    BOOL minimized = state == LC_GUEST_MINIMIZED_STATE_MINIMIZED;
+    uint64_t word = state & 0xff;
+    uint64_t sequence = state >> 8;
+    if (word == LC_GUEST_MINIMIZED_STATE_RESIGNED) {
+        if (!LCGuestSyntheticResignStanding
+                && LCGuestDeliverResign()) {
+            LCGuestSyntheticResignStanding = YES;
+        }
+        LCGuestAckLifecycle(sequence);
+        return;
+    }
+    BOOL minimized = word == LC_GUEST_MINIMIZED_STATE_MINIMIZED;
+    if (minimized && !LCGuestSyntheticResignStanding
+            && LCGuestDeliverResign()) {
+        LCGuestSyntheticResignStanding = YES;
+    }
     BOOL changed;
     @synchronized (LCGuestPauseLock()) {
         changed = LCGuestMinimized != minimized;
@@ -1788,21 +1927,32 @@ static void LCGuestApplyMinimizedState(uint64_t state) {
         // after it settles state 2, the owed video, so the
         // host's cap reads this spell's truth.
         LCGuestPauseVideoForMinimize();
-    } else if (changed) {
-        LCGuestPublishGuestAudioPlaying();
-        LCGuestResumeVideoAfterMinimize();
     } else {
-        // An unchanged clear still answers a pending resume:
-        // the host de-duplicates its signal, so a clear that
-        // was posted before the guest could act on it is never
-        // posted again, and this sync (becoming active asking
-        // the standing state) is the last word either way.
-        BOOL pending;
-        @synchronized (LCGuestPauseLock()) {
-            pending = LCGuestResumePending;
+        if (LCGuestSyntheticResignStanding) {
+            // Cleared before the delivery: the become-active
+            // notification reaches this side's own observer,
+            // whose sync re-applies the standing word, and
+            // that re-apply must find nothing left to deliver.
+            LCGuestSyntheticResignStanding = NO;
+            LCGuestDeliverBecomeActive();
         }
-        if (pending) LCGuestResumeVideoAfterMinimize();
+        if (changed) {
+            LCGuestPublishGuestAudioPlaying();
+            LCGuestResumeVideoAfterMinimize();
+        } else {
+            // An unchanged clear still answers a pending resume:
+            // the host de-duplicates its signal, so a clear that
+            // was posted before the guest could act on it is never
+            // posted again, and this sync (becoming active asking
+            // the standing state) is the last word either way.
+            BOOL pending;
+            @synchronized (LCGuestPauseLock()) {
+                pending = LCGuestResumePending;
+            }
+            if (pending) LCGuestResumeVideoAfterMinimize();
+        }
     }
+    LCGuestAckLifecycle(sequence);
 }
 
 /// Listen for the host's word. Retryable, not dispatch_once: a
@@ -1833,13 +1983,27 @@ static BOOL LCGuestRegisterMinimizedState(BOOL applyStanding) {
     if (notify_get_state(token, &state) == NOTIFY_STATUS_OK) {
         if (applyStanding) {
             LCGuestApplyMinimizedState(state);
-        } else if (state == LC_GUEST_MINIMIZED_STATE_MINIMIZED) {
+        } else if ((state & 0xff)
+                == LC_GUEST_MINIMIZED_STATE_MINIMIZED) {
             // Minimized at launch: obeyed from the first play.
             // A video play is blocked and remembered; audio
-            // passes, and its pause is honoured.
+            // passes, and its pause is honoured. No resign is
+            // delivered to an app that has not become active
+            // yet -- its real activation is still ahead of
+            // it, and a synthetic resign now would be answered
+            // by that, double. The word acks either way.
             @synchronized (LCGuestPauseLock()) {
                 LCGuestMinimized = YES;
             }
+            LCGuestAckLifecycle(state >> 8);
+        } else if ((state & 0xff)
+                == LC_GUEST_MINIMIZED_STATE_RESIGNED) {
+            // Resigned at launch: nothing to deliver to an
+            // app not yet active, and no standing flag --
+            // the foreground word, whenever it comes, finds
+            // no synthetic resign to answer. Acked, so a
+            // host waiting on it proceeds.
+            LCGuestAckLifecycle(state >> 8);
         }
     }
     return YES;
@@ -1876,6 +2040,12 @@ static void LCInstallGuestMinimizedState(void) {
     dispatch_once(&once, ^{
         void (^becameActive)(NSNotification *) = ^(NSNotification *note) {
             (void)note;
+            // A real activation answers a standing synthetic
+            // resign itself: the system just delivered the
+            // become-active this side would have synthesized,
+            // so the flag clears here and the sync below
+            // delivers nothing a second time.
+            LCGuestSyntheticResignStanding = NO;
             // A registration that failed at launch is retried
             // here, applying whatever stands; otherwise the
             // standing state is synced before any decision, so

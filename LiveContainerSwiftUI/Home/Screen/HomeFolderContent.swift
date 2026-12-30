@@ -56,20 +56,15 @@ struct HomeFolderContent: View {
             // wallpaper itself never scaled to fill the gap. Its
             // fraction travels with the folder zoom, walked by
             // HomeWallpaperLayer beside the desktop blur's.
-            // Settled, the overscan retires to exactly the
-            // screen: nothing is shrinking the root then, the
-            // material covers the glass whole either way, and
-            // every animated frame over it (the panel's glass,
-            // a drag) stops paying for the three-fifths more
-            // pixels past the edges. A tap on an icon in the
-            // folder restores it in the tap's own breath
-            // (`folderBackdropOverscanRestored`), before the
-            // zoom that needs it. Static, the standing
-            // material costs near nothing either way; this is
-            // the animated frames' share alone.
-            let overscan = model.isFolderSettled && isShown
-                && !model.folderBackdropOverscanRestored
-                ? 0 : HomeDesign.folderBackdropOverscan
+            // The overscan stands whole, settled or not: a
+            // screen zooming out of an icon in the folder
+            // shrinks this view with the desktop, and the
+            // material past every edge is what still covers
+            // the glass then. Retiring it at the settle and
+            // restoring it on a tap jumped, and doors that
+            // never restored it (a long-press small window,
+            // Settings) exposed the edge.
+            let overscan = HomeDesign.folderBackdropOverscan
             HomeFolderBackdrop(shown: isShown)
                 .frame(width: metrics.size.width + overscan * 2,
                        height: metrics.size.height + overscan * 2)

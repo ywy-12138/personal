@@ -33,7 +33,6 @@ extension HomeScreenModel {
         }
         folderPage = 0
         isFolderSettled = false
-        folderBackdropOverscanRestored = false
         openFolderID = id
         isFolderShown = true
     }
@@ -42,8 +41,7 @@ extension HomeScreenModel {
     func folderDidSettle() {
         if isFolderShown {
             isFolderSettled = true
-            folderBackdropOverscanRestored = false
-        }
+            }
     }
 
     /// Sends the open folder back into its icon. Its name, if being typed,
@@ -54,7 +52,6 @@ extension HomeScreenModel {
         }
         finishRenaming(id)
         isFolderSettled = false
-        folderBackdropOverscanRestored = false
         withAnimation(HomeDesign.folderZoom) {
             isFolderShown = false
         } completion: { [weak self] in

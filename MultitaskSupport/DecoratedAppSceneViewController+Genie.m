@@ -114,14 +114,40 @@
         [self lc_closeFullScreenWithZoomAnimated:YES completion:nil];
         return;
     }
+    if (self.isMaximized && !self.lc_commitStanding
+            && !self.lc_resignStanding) {
+        // Full screen with no cover up is still a code
+        // leaving: resign first, the guest's ack and the
+        // frame its handler drew, and only then the
+        // commit's capture and the hide -- never the
+        // interface it was about to cover. A small or
+        // split window sends neither word and goes now.
+        NSUInteger sequence = [self lc_signalGuestResigned];
+        if (sequence > 0) {
+            __weak typeof(self) weakSelf = self;
+            [self lc_waitGuestLifecycleAck:sequence completion:^{
+                [weakSelf lc_minimizeWindowNow];
+            }];
+            return;
+        }
+    }
+    [self lc_minimizeWindowNow];
+}
+
+- (void)lc_minimizeWindowNow {
+    if (self.view.hidden || self.isMinimizing) return;
     self.isOpeningIntoSplitSlot = NO;
-    // The window's one cached picture, taken while it still shows: a
-    // full-screen window's cover captures its own on the way down
-    // (the branch above), but a small or split window, or a full
-    // screen with no cover up, used to hide with whatever picture an
-    // earlier zoom left, or none — and hidden, the guest cannot be
-    // pictured again. The app switcher's card is what reads it.
-    [self lc_captureZoomSnapshot];
+    // The window's one picture, taken while it still shows.
+    // Full screen with no cover up commits here -- the one
+    // capture is the card's, the disk's and the flyer's
+    // alike, and the minimized word pauses the video. A
+    // small or split window captures for its card alone and
+    // is never committed: it keeps playing, video included,
+    // wherever it goes. Hidden, the guest cannot be
+    // pictured again, so neither may hide on a stale tier.
+    UIView *standingPicture = self.isMaximized
+        ? [self lc_commitGuestMinimized]
+        : [self lc_captureZoomSnapshot];
     // Minimizing one half: the other takes the whole screen until this
     // window comes back to its half.
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
@@ -161,7 +187,16 @@
     // deforms that one quad (lc_animateGeniePicture:); it takes no
     // second capture, and nothing synchronous stands between the
     // tap and the first frame but the snapshot the flyer always took.
-    UIView *flyer = hostView ? [self pictureOfWindow] : nil;
+    // The maximized flyer is the commit's own picture --
+    // the scene full-bleed, no second window snapshot for
+    // the same leaving. A small window's flyer keeps the
+    // window picture, traffic lights and corners included,
+    // which the scene capture deliberately leaves out.
+    UIView *flyer = hostView
+        ? (self.isMaximized && standingPicture
+            ? standingPicture : [self pictureOfWindow])
+        : nil;
+    if (flyer == standingPicture) flyer.frame = windowRect;
     genie = genie && flyer != nil;
     if (genie) {
         // Kept for the way back out: hidden, the guest scene cannot
@@ -172,18 +207,9 @@
         // Over the other windows, under the dock it goes into.
         [hostView addSubview:flyer];
     }
-    // Full screen with no cover up (the zoom never landed, or was
-    // refused): the yellow dot still goes home, so the minimize
-    // commit still lands -- still captured, minimized word posted,
-    // video paused -- exactly as the cover path's cleanup leaves
-    // it. The scene controller stays in the shell; hideInDock
-    // hides the shell whole, as official LiveContainer minimizes.
-    // After the picture, so the flyer is of the screen as it was.
-    // A small or split window into the dock is never committed:
-    // it keeps playing, video included, wherever it goes.
-    if (self.isMaximized) {
-        [self lc_commitGuestMinimized];
-    }
+    // The scene controller stays in the shell; hideInDock
+    // hides the shell whole, as official LiveContainer
+    // minimizes, maximized commit already landed above.
     [self hideInDock];
     if (!flyer) return;
     self.dockFlyer = flyer;
@@ -203,10 +229,6 @@
         // Dock. The window is already hidden and untouched, exactly
         // as under the flyer: no hold, no resize, a video in a small
         // window plays on behind the picture as it always has.
-        LCNavLogF(@"[LCNav] small genie minimize crossPage=%@ snap=%ld target=%.0f,%.0f %.0fx%.0f fade=%.2f uuid=%@",
-                  crossPage ? @"yes" : @"no", (long)self.snapSlot,
-                  icon.origin.x, icon.origin.y, icon.size.width, icon.size.height,
-                  crossPage ? LCGenieCrossPageFadeShare : LCGenieIconFadeShare, self.dataUUID);
         [self lc_animateGeniePicture:flyer
                           windowRect:windowRect
                             iconRect:icon

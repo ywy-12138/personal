@@ -68,15 +68,6 @@ final class HomeWallpaperLayer {
     /// instant, in whichever of the two places the surface
     /// above it needs it to stand.
     private var folderBlurShown = false
-    /// A cover stands settled full-screen over the folder:
-    /// the folder material's effect is nil and its dim
-    /// clear, so no backdrop pass stands under a screen
-    /// nobody can see through. The fraction is remembered
-    /// whole; the edge swipe's intent (the warm door), a
-    /// code dismissal and the cards' scrub each put the
-    /// effect back in their own first breath, before the
-    /// root shows again.
-    private var folderBlurCovered = false
     private var folderBlurFraction: CGFloat = 0
     private var folderBlurAnimator: UIViewPropertyAnimator?
     private var folderBlurTravel: (from: CGFloat, to: CGFloat,
@@ -394,10 +385,6 @@ final class HomeWallpaperLayer {
         // warmed layer has no animator and nothing to rebuild.
         if moved, desktopBlurAnimator != nil {
             rebuildDesktopBlurAnimator()
-            LCNavLog("[LCNav] blur-reparent: fraction=%.3f travelling=%@ pinned=%@",
-                     desktopBlurFraction,
-                     desktopBlurTravel != nil ? "yes" : "no",
-                     desktopBlurPinned ? "yes" : "no")
         }
     }
 
@@ -469,11 +456,17 @@ final class HomeWallpaperLayer {
     /// in place and its effect can actually travel.
     func warmDesktopBlur() {
         // An edge swipe's first move: the root is about to
-        // show round the shrinking cover, folder blur and
-        // all, so a covered folder material stands back up
-        // in this breath, before anything shrinks.
-        setFolderBlurCovered(false)
-        guard !desktopBlurWanted else { return }
+        // show round the shrinking cover. A blur slept under
+        // a settled cover (effect nil, fraction remembered)
+        // stands back up in this breath, before anything
+        // shrinks; a blur already standing is left whole.
+        if desktopBlurWanted {
+            if desktopBlurAnimator == nil, desktopBlurFraction > 0 {
+                rebuildDesktopBlurAnimator()
+            }
+            placeDesktopBlur()
+            return
+        }
         desktopBlurWarmed = true
         placeDesktopBlur()
         followDesktopBlurPlacement()
@@ -559,8 +552,6 @@ final class HomeWallpaperLayer {
         host.insertSubview(desktopBlurView, at: 0)
         host.insertSubview(still, at: 0)
         if desktopBlurAnimator != nil { rebuildDesktopBlurAnimator() }
-        LCNavLog("[LCNav] card-ground: still+blur at the back of the switcher window, fraction=%.3f",
-                 desktopBlurFraction)
         return still.superview === host && desktopBlurView.superview === host
     }
 
@@ -575,7 +566,6 @@ final class HomeWallpaperLayer {
         placeDesktopBlur()
         if desktopBlurAnimator != nil { rebuildDesktopBlurAnimator() }
         if let still { _ = reassertStillUnderDesktopBlur(still, in: window) }
-        LCNavLog("[LCNav] card-ground: returned to the main window (failed open)")
     }
 
     /// The desktop whole and OPAQUE, for the switcher's
@@ -673,7 +663,6 @@ final class HomeWallpaperLayer {
         folderBlurView = nil
         folderBlurDimView = nil
         folderBlurShown = false
-        folderBlurCovered = false
         folderBlurTravel = nil
         folderBlurFraction = 0
         stopBlurLinkIfIdle()
@@ -698,13 +687,28 @@ final class HomeWallpaperLayer {
         }
     }
 
-    /// A cover settled over the folder, or leaving it: the
-    /// effect nil while covered, restored at the standing
-    /// fraction the moment it is not.
-    func setFolderBlurCovered(_ covered: Bool) {
-        guard covered != folderBlurCovered else { return }
-        folderBlurCovered = covered
-        applyFolderBlurFraction()
+    /// A guest cover stands settled full-screen over the
+    /// desktop: the over-root blur's effect goes nil so no
+    /// backdrop pass stands under a screen nobody can see
+    /// through. Wanted and the held fraction are remembered
+    /// whole; the edge swipe's first move (`warmDesktopBlur`
+    /// or `setDesktopBlur(true)`), a code dismissal's warm
+    /// and the cards' pin/scrub each rebuild the animator
+    /// at that fraction in their own first breath, before
+    /// the root shows again. The folder's own material is
+    /// not slept: it stands inside the root the zoom
+    /// shrinks, and sleeping it left the folder sharp when
+    /// a swipe slid back into it.
+    func sleepDesktopBlurForCover() {
+        guard desktopBlurWanted, !desktopBlurPinned,
+              desktopBlurForeignHost == nil else { return }
+        desktopBlurTravel = nil
+        desktopBlurFraction = Self.desktopBlurHeldFraction
+        desktopBlurAnimator?.stopAnimation(true)
+        desktopBlurAnimator = nil
+        desktopBlurView.effect = nil
+        syncFolderBlurWithDesktopBlur()
+        stopBlurLinkIfIdle()
     }
 
     /// The folder's share walked to `target`, the same way the
@@ -750,13 +754,6 @@ final class HomeWallpaperLayer {
     /// clear, no backdrop pass standing over the desktop.
     private func applyFolderBlurFraction() {
         guard let view = folderBlurView else { return }
-        if folderBlurCovered {
-            folderBlurAnimator?.stopAnimation(true)
-            folderBlurAnimator = nil
-            view.effect = nil
-            folderBlurDimView?.alpha = 0
-            return
-        }
         folderBlurDimView?.alpha = HomeDesign.folderDim
             * min(folderBlurFraction / Self.desktopBlurHeldFraction, 1)
         guard folderBlurFraction > 0 else {
@@ -841,8 +838,6 @@ final class HomeWallpaperLayer {
         desktopBlurTravel = (desktopBlurFraction, target, CACurrentMediaTime(), scaled)
         blurLastTick = nil
         if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
-        LCNavLog("[LCNav] blur-travel: %.3f to %.3f over %.2fs",
-                 desktopBlurFraction, target, scaled)
         ensureBlurLink()
     }
 
@@ -929,8 +924,6 @@ final class HomeWallpaperLayer {
                     desktopBlurAnimator?.fractionComplete = travel.to
                     syncFolderBlurWithDesktopBlur()
                 }
-                LCNavLog("[LCNav] blur-travel done: fraction=%.3f wanted=%@",
-                         desktopBlurFraction, desktopBlurWanted ? "yes" : "no")
             }
         }
         if let travel = folderBlurTravel {
@@ -971,9 +964,6 @@ final class HomeWallpaperLayer {
     /// material; the commit pins this same layer and fades
     /// the remainder, a cancel asks it down as before.
     func scrubDesktopBlur(progress: CGFloat) {
-        // The peek stands over the folder whole; its share
-        // sync below needs the folder material standing.
-        setFolderBlurCovered(false)
         // The peek stands over the folder whole, panel
         // included, so unlike a zoom door it raises this layer
         // over a standing folder too; the folder's share
@@ -1021,10 +1011,14 @@ final class HomeWallpaperLayer {
             // layer; the fraction is logged so one device log
             // says what the pin found.
             if already {
-                LCNavLog("[LCNav] blur-asked-again: fraction=%.3f travelling=%@ pinned=%@",
-                         desktopBlurFraction,
-                         desktopBlurTravel != nil ? "yes" : "no",
-                         desktopBlurPinned ? "yes" : "no")
+                // Slept under a settled cover, the effect
+                // stands back up at the remembered fraction
+                // in this breath; standing or travelling, it
+                // is left exactly as it is.
+                if desktopBlurAnimator == nil, desktopBlurFraction > 0,
+                   desktopBlurTravel == nil {
+                    rebuildDesktopBlurAnimator()
+                }
                 return
             }
             if duration <= 0 {
@@ -1208,8 +1202,8 @@ final class HomeWallpaperLayer {
         MainActor.assumeIsolated { [shared.container, shared.desktopBlurView] }
     }
 
-    nonisolated static func setFolderBlurCovered(_ covered: Bool) {
-        MainActor.assumeIsolated { shared.setFolderBlurCovered(covered) }
+    nonisolated static func sleepDesktopBlurForCover() {
+        MainActor.assumeIsolated { shared.sleepDesktopBlurForCover() }
     }
 
     nonisolated static func warmDesktopBlur() {
@@ -1314,7 +1308,6 @@ final class HomeWallpaperLayer {
         folderBlurAnimator?.stopAnimation(true)
         folderBlurAnimator = nil
         folderBlurShown = false
-        folderBlurCovered = false
         folderBlurTravel = nil
         folderBlurFraction = 0
         dimmingView.alpha = 0

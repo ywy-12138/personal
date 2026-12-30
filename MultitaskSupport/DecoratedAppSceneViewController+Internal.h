@@ -574,6 +574,40 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// remote snapshots per attempt) over the same cover.
 @property(nonatomic, weak) LCZoomSnapshotViewController *lc_sinkCover;
 @property(nonatomic) BOOL lc_sinkChainRunning;
+/// The cover whose picture already sank (or whose bounded
+/// chain ran out): the finish asking again over it would
+/// snapshot the scene a second chain for the same answer.
+@property(nonatomic, weak) LCZoomSnapshotViewController *lc_sinkDoneCover;
+/// This leaving's commit already landed whole -- still
+/// captured once, persisted at most once, minimized word
+/// posted. A second commit door (cleanup behind the
+/// release, a card teardown behind the cards) reuses the
+/// standing picture and captures nothing. Cleared when
+/// the window stands again (reopen, spring-back, staying).
+@property(nonatomic) BOOL lc_commitStanding;
+/// The resign/inactive word stands over this maximized
+/// window (an edge began, or a code close on its way), and
+/// the sequence of the last lifecycle word said, which the
+/// guest's ack names back. The become-active sequence is
+/// kept apart so the entrance picture's sink can wait for
+/// the guest to have taken its own cover down.
+@property(nonatomic) BOOL lc_resignStanding;
+@property(nonatomic) NSUInteger lc_lifecycleSequence;
+@property(nonatomic) NSUInteger lc_becomeActiveSequence;
+@property(nonatomic) int guestLifecycleAckNotifyToken;
+@property(nonatomic) BOOL hasGuestLifecycleAckNotifyToken;
+/// A code dismissal waiting on the resign ack, and the
+/// completions queued behind that one wait.
+@property(nonatomic) BOOL lc_dismissWaitingForResignAck;
+@property(nonatomic, strong) NSMutableArray<void (^)(void)> *lc_dismissPendingCompletions;
+/// The owning container folder as first resolved for this
+/// window, cached whole: a container does not move roots
+/// under a standing window, and re-probing every capture
+/// read plists and lstat'ed roots on the main thread in
+/// the leaving's own breath. Only a known folder caches;
+/// external/not-found re-probes, as it may yet stand.
+@property(nonatomic, copy) NSString *lc_cachedContainerFolder;
+@property(nonatomic, copy) NSString *lc_cachedContainerExpectedApp;
 /// Darwin check registrations for the minimized word and the
 /// guest's published playing state, cancelled in dealloc.
 @property(nonatomic) int guestMinimizedNotifyToken;
@@ -682,6 +716,27 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_clearGuestMinimizedForStaying;
 - (uint64_t)lc_guestAudioPlayingState;
 - (void)lc_signalGuestMinimized:(BOOL)minimized;
+/// The resign/inactive word alone, for a maximized window
+/// starting to leave: the guest covers itself (its own
+/// privacy mask where it has one) before any capture.
+/// Answers the word's sequence, for the ack wait; 0 where
+/// no word was said (not maximized, already resigned or
+/// minimized, no container).
+- (NSUInteger)lc_signalGuestResigned;
+/// Waits, bounded, for the guest to ack lifecycle sequence
+/// `sequence` (then one frame for its redraw to stand),
+/// and runs `completion` on the main queue either way.
+- (void)lc_waitGuestLifecycleAck:(NSUInteger)sequence
+                      completion:(void (^)(void))completion;
+/// The last lifecycle sequence the guest acked, read
+/// standing; 0 where no ack channel answers.
+- (NSUInteger)lc_guestLifecycleAckSequence;
+/// A copy of the standing still (clone first, then the
+/// zoom picture) for a borrower to own -- the genie flyer
+/// flies this instead of capturing the window a second
+/// time beside the capture that made the clone.
+- (UIView * _Nullable)lc_standingPictureCopy;
+- (void)lc_minimizeWindowNow;
 - (void)showSplitPickerForOtherHalf;
 - (void)dismissSplitPicker;
 - (NSArray<UIMenuElement *> *)windowMenuElements;

@@ -18,7 +18,7 @@ import UIKit
 /// call sites, which the prefix finds in one search.
 /// Nothing else in the app may log through it.
 enum LCCardLog {
-    static let enabled = true
+    static let enabled = false
 
     static func log(_ message: String) {
         guard enabled else { return }

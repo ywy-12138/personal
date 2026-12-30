@@ -28,15 +28,6 @@ extension HomeScreenModel {
             openFolder(id)
             return true
         }
-        // A screen zooming out of an icon in the open folder
-        // shrinks the root, folder backdrop included: its
-        // overscan, retired at the folder's settle, stands
-        // restored in this same breath, before the cover is
-        // asked for, so the shrunken desktop and the
-        // wallpaper round it stay under the one material.
-        if isFolderShown {
-            folderBackdropOverscanRestored = true
-        }
         // Folder and edit mode hide the status bar on the
         // desktop: the cover keeps it hidden until settled.
         if isEditing || isFolderShown {
@@ -136,9 +127,30 @@ extension HomeScreenModel {
             }, cancelLaunchFeedback: {
                 self.cancelLaunchZoom(id: zoom.id)
             })
+            // The open returned, one way or the other: the
+            // zoom ground's work is done and its watchdog
+            // dies with it, instead of the ground standing
+            // over the desktop (or the guest) until a 30
+            // second clock nobody needed ran out.
+            finishLaunchZoom(id: zoom.id)
             if didOpen, let opened {
                 noteOpened(opened)
             }
+        }
+    }
+
+    /// The launch zoom cleared whole -- ground down,
+    /// watchdog cancelled -- where its open returned.
+    /// Only this launch's zoom: a newer launch may already
+    /// stand its own.
+    private func finishLaunchZoom(id: UUID) {
+        if launchZoomWatchdogID == id {
+            launchZoomWatchdog?.cancel()
+            launchZoomWatchdog = nil
+            launchZoomWatchdogID = nil
+        }
+        if launchZoom?.id == id {
+            launchZoom = nil
         }
     }
 
@@ -156,11 +168,12 @@ extension HomeScreenModel {
         // post-signing wait; only a launch that plainly never
         // happened brings the Home Screen back on this clock.
         // A signing failure cancels it at once instead.
-        Task { [weak self] in
+        launchZoomWatchdog?.cancel()
+        launchZoomWatchdogID = zoom.id
+        launchZoomWatchdog = Task { [weak self] in
             try? await Task.sleep(for: .seconds(30))
-            if self?.launchZoom?.id == zoom.id {
-                self?.launchZoom = nil
-            }
+            guard !Task.isCancelled else { return }
+            self?.finishLaunchZoom(id: zoom.id)
         }
     }
 
@@ -170,9 +183,7 @@ extension HomeScreenModel {
     func cancelLaunchZoom(id: UUID) {
         // Only this launch's zoom: a newer launch may already
         // stand its own, and this failure must not take it down.
-        if launchZoom?.id == id {
-            launchZoom = nil
-        }
+        finishLaunchZoom(id: id)
         if launchZoomContinuationID == id {
             launchZoomContinuation?.resume()
             launchZoomContinuation = nil

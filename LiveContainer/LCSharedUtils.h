@@ -32,9 +32,10 @@
 // for this file alone), so a device test can be read back from Settings
 // instead of needing a console nobody has attached.
 + (NSString *)navLogPath;
-// NSLog as before, plus one timestamped (millisecond), pid-stamped line
-// appended with a single O_APPEND write, so host and guest lines never
-// interleave mid-line.
+// One timestamped (millisecond), pid-stamped line appended
+// with a single O_APPEND write on a serial utility queue
+// (no synchronous NSLog), so host and guest lines never
+// interleave mid-line. The file truncates past a size cap.
 + (void)appendNavLogLine:(NSString *)line NS_SWIFT_NAME(appendNavLogLine(_:));
 // Writes land on one serial queue; flush waits for the lines
 // already asked for, and clear truncates in that same order,
