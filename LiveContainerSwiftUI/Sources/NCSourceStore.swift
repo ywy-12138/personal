@@ -229,14 +229,14 @@ final class NCSourceStore {
         guard !addresses.isEmpty else { return }
         loadGeneration += 1
         let generation = loadGeneration
-        let defaults = self.defaults
+        let storeDefaults = self.defaults
         // Cache keys computed here, on the main actor: the
         // detached decode below touches no `Self` at all.
         let cacheKeys = addresses.map { Self.cacheKey($0) }
         Task.detached(priority: .userInitiated) {
             var decoded: [String: AltStoreSource] = [:]
             for (address, cacheKey) in zip(addresses, cacheKeys) {
-                if let data = defaults.data(forKey: cacheKey),
+                if let data = storeDefaults.data(forKey: cacheKey),
                    let url = URL(string: address),
                    let source = try? AltStoreSourceLoader.decode(from: data, baseURL: url) {
                     decoded[address] = source
