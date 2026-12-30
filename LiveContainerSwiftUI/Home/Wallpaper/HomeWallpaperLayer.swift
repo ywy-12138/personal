@@ -222,6 +222,34 @@ final class HomeWallpaperLayer {
         UserDefaults.standard.string(forKey: desktopBlurStyleKey) == "systemFade"
     }
 
+    /// The third style, for comparison: the material's fixed
+    /// filters taken off its backdrop layer and one private
+    /// gaussian-blur filter put in their place, whose radius is
+    /// an ordinary animatable property -- written inside a zoom
+    /// transition's alongside block it travels on the system's
+    /// own progress and reverses whole on a spring-back, with
+    /// no link of ours walking it (the VisualEffectBlurView
+    /// route). The tint the material stands over the backdrop
+    /// stays, so the ground reads as the same ground. Private
+    /// names throughout: where any of them is missing the style
+    /// falls back to gradual for the session, below, and the
+    /// setting simply behaves as gradual until it is changed.
+    nonisolated static var desktopBlurRadiusStyle: Bool {
+        UserDefaults.standard.string(forKey: desktopBlurStyleKey) == "radiusBlur"
+    }
+
+    /// The radius the held fraction stands at, chosen to read
+    /// as the ultra-thin material held at that fraction does;
+    /// one number to move after a device look.
+    private static let desktopBlurHeldRadius: CGFloat = 24
+
+    /// Set where the private filter route proved missing on
+    /// this system; radius style then renders gradual.
+    private var desktopBlurRadiusUnavailable = false
+    private var desktopBlurRadiusActive: Bool {
+        Self.desktopBlurRadiusStyle && !desktopBlurRadiusUnavailable
+    }
+
     /// Settings > Appearance: the wallpaper growing slightly while a
     /// screen zooms out of its icon and settling back on the way home.
     /// On until turned off; off, the wallpaper does not move at all.
@@ -431,6 +459,12 @@ final class HomeWallpaperLayer {
         // warmed layer has no animator and nothing to rebuild.
         if moved, desktopBlurAnimator != nil {
             rebuildDesktopBlurAnimator()
+        } else if moved {
+            // Radius style: a move may have had the backdrop
+            // remade with the material's fixed filters; the
+            // radius filter goes back, its standing radius
+            // untouched where it survived.
+            ensureDesktopBlurRadiusFilter()
         }
     }
 
@@ -609,12 +643,34 @@ final class HomeWallpaperLayer {
         opening: Bool,
         coordinator: UIViewControllerTransitionCoordinator?
     ) {
-        guard Self.desktopBlurSystemFade, desktopBlurWanted || !opening,
+        guard Self.desktopBlurSystemFade || desktopBlurRadiusActive,
+              desktopBlurWanted || !opening,
               desktopBlurView.superview != nil,
               let coordinator, coordinator.isAnimated else { return }
         desktopBlurFadeGeneration += 1
         let generation = desktopBlurFadeGeneration
         if desktopBlurFraction <= 0 { desktopBlurFraction = Self.desktopBlurHeldFraction }
+        if desktopBlurRadiusActive {
+            desktopBlurTravel = nil
+            stopBlurLinkIfIdle()
+            guard let backdrop = ensureDesktopBlurRadiusFilter() else {
+                renderDesktopBlur()
+                return
+            }
+            desktopBlurView.alpha = 1
+            let radius = opening || desktopBlurWanted
+                ? Self.desktopBlurHeldRadius : 0
+            let registered = coordinator.animate(alongsideTransition: { _ in
+                backdrop.setValue(radius,
+                                  forKeyPath: "filters.gaussianBlur.inputRadius")
+            }) { [weak self] context in
+                guard let self, generation == desktopBlurFadeGeneration,
+                      context.isCancelled else { return }
+                renderDesktopBlur()
+            }
+            if !registered { renderDesktopBlur() }
+            return
+        }
         desktopBlurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
         let target: CGFloat = opening || desktopBlurWanted ? 1 : 0
         let registered = coordinator.animate(alongsideTransition: { [weak self] _ in
@@ -627,6 +683,71 @@ final class HomeWallpaperLayer {
         if !registered { renderDesktopBlur() }
     }
 
+    /// The backdrop layer carrying the radius style's one
+    /// private gaussian-blur filter, installed where it does
+    /// not already stand: the material is stood whole first
+    /// (its tint stays), then the backdrop's fixed filters are
+    /// replaced by the single radius filter, the backdrop
+    /// overscanned 40pt past every edge so the blur has
+    /// picture to sample at the rim instead of darkening
+    /// there. Nil, with the style marked unavailable for the
+    /// session, where the private class, filter name, radius
+    /// key or backdrop subview is missing -- the caller then
+    /// renders gradual, and no door ever stands a broken
+    /// layer. An already-standing filter is left exactly as
+    /// it is, radius included, so a reparent mid-alongside
+    /// never resets the travel the system is driving.
+    @discardableResult
+    private func ensureDesktopBlurRadiusFilter() -> CALayer? {
+        // Never for the clear warmed layer alone: standing the
+        // material there would show its tint over a sharp
+        // desktop nobody asked to blur.
+        guard desktopBlurRadiusActive,
+              desktopBlurWanted || desktopBlurFraction > 0 else { return nil }
+        if desktopBlurView.effect == nil {
+            desktopBlurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+        }
+        guard let backdropView = desktopBlurView.subviews.first(where: {
+            NSStringFromClass(type(of: $0)).contains("Backdrop")
+        }) else {
+            desktopBlurRadiusUnavailable = true
+            return nil
+        }
+        let overscan = desktopBlurView.bounds.insetBy(dx: -40, dy: -40)
+        if backdropView.frame != overscan {
+            backdropView.frame = overscan
+            backdropView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
+        let backdrop = backdropView.layer
+        if let filters = backdrop.filters, filters.count == 1,
+           (filters[0] as AnyObject).value(forKey: "name") as? String
+               == "gaussianBlur" {
+            return backdrop
+        }
+        guard let filterClass = NSClassFromString("CAFilter") as? NSObject.Type,
+              filterClass.responds(to: NSSelectorFromString("filterWithName:")),
+              let filter = filterClass
+                .perform(NSSelectorFromString("filterWithName:"),
+                         with: "gaussianBlur")?
+                .takeUnretainedValue() as? NSObject,
+              filter.value(forKey: "name") as? String == "gaussianBlur"
+        else {
+            desktopBlurRadiusUnavailable = true
+            return nil
+        }
+        let radius = Self.desktopBlurHeldRadius
+            * min(desktopBlurFraction / Self.desktopBlurHeldFraction, 1)
+        filter.setValue(radius, forKey: "inputRadius")
+        backdrop.filters = [filter]
+        guard (backdrop.value(forKeyPath: "filters.gaussianBlur.inputRadius")
+                as? NSNumber)?.doubleValue == Double(radius) else {
+            desktopBlurRadiusUnavailable = true
+            desktopBlurView.effect = nil
+            return nil
+        }
+        return backdrop
+    }
+
     /// `desktopBlurFraction` shown, in whichever style stands:
     /// gradual, the paused animator's fraction at alpha whole;
     /// system fade, the whole material at that share of alpha
@@ -635,6 +756,29 @@ final class HomeWallpaperLayer {
     /// one place and switching it in Settings is answered by
     /// the next door that stands the layer up.
     private func renderDesktopBlur() {
+        if desktopBlurRadiusActive {
+            desktopBlurAnimator?.stopAnimation(true)
+            desktopBlurAnimator = nil
+            desktopBlurView.alpha = 1
+            guard desktopBlurFraction > 0 else {
+                desktopBlurView.effect = nil
+                return
+            }
+            guard let backdrop = ensureDesktopBlurRadiusFilter() else {
+                // The private route is missing here; gradual
+                // below shows the same fraction instead.
+                renderDesktopBlur()
+                return
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            backdrop.setValue(Self.desktopBlurHeldRadius
+                                * min(desktopBlurFraction
+                                        / Self.desktopBlurHeldFraction, 1),
+                              forKeyPath: "filters.gaussianBlur.inputRadius")
+            CATransaction.commit()
+            return
+        }
         if Self.desktopBlurSystemFade {
             desktopBlurAnimator?.stopAnimation(true)
             desktopBlurAnimator = nil
@@ -1051,7 +1195,9 @@ final class HomeWallpaperLayer {
     /// back at every takeover, and rebuilding it mid-travel
     /// would restart the backdrop pass the eye is watching.
     private func rebuildDesktopBlurAnimator() {
-        if Self.desktopBlurSystemFade { renderDesktopBlur(); return }
+        if Self.desktopBlurSystemFade || desktopBlurRadiusActive {
+            renderDesktopBlur(); return
+        }
         desktopBlurView.alpha = 1
         desktopBlurAnimator?.stopAnimation(true)
         desktopBlurAnimator = nil
@@ -1089,6 +1235,10 @@ final class HomeWallpaperLayer {
             travelDesktopBlurFade(to: target, duration: duration)
             return
         }
+        if desktopBlurRadiusActive {
+            travelDesktopBlurRadius(to: target, duration: duration)
+            return
+        }
         desktopBlurView.alpha = 1
         let distance = abs(target - desktopBlurFraction)
         guard distance > 0.001 else {
@@ -1109,6 +1259,52 @@ final class HomeWallpaperLayer {
         blurLastTick = nil
         if desktopBlurAnimator == nil { rebuildDesktopBlurAnimator() }
         ensureBlurLink()
+    }
+
+    /// The radius travel, at the doors with no transition to
+    /// ride (the pause, the cards, the flash): the radius
+    /// animated by a plain system animation from wherever the
+    /// glass has it, the fraction set to its target in this
+    /// breath as the fade's is, a folder behind walking to
+    /// the complement on the same clock. Where the private
+    /// route is missing the gradual travel takes the same
+    /// door instead.
+    private func travelDesktopBlurRadius(to target: CGFloat,
+                                         duration: TimeInterval) {
+        desktopBlurTravel = nil
+        stopBlurLinkIfIdle()
+        desktopBlurFadeGeneration += 1
+        let generation = desktopBlurFadeGeneration
+        if target == 0, desktopBlurFraction <= 0 {
+            clearDesktopBlur()
+            return
+        }
+        guard let backdrop = ensureDesktopBlurRadiusFilter() else {
+            travelDesktopBlur(to: target, duration: duration)
+            return
+        }
+        desktopBlurFraction = target
+        desktopBlurAnimator?.stopAnimation(true)
+        desktopBlurAnimator = nil
+        desktopBlurView.alpha = 1
+        if folderBlurShown {
+            travelFolderBlur(
+                to: min(max(Self.desktopBlurHeldFraction - target, 0),
+                        Self.desktopBlurHeldFraction),
+                duration: duration)
+        }
+        let radius = Self.desktopBlurHeldRadius
+            * min(target / Self.desktopBlurHeldFraction, 1)
+        UIView.animate(withDuration: max(duration, 0.08), delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction,
+                                 .curveEaseInOut]) {
+            backdrop.setValue(radius,
+                              forKeyPath: "filters.gaussianBlur.inputRadius")
+        } completion: { [weak self] _ in
+            guard let self, generation == desktopBlurFadeGeneration,
+                  target == 0, !desktopBlurWanted else { return }
+            clearDesktopBlur()
+        }
     }
 
     /// The system-fade travel: the whole material stands and a

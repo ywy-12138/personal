@@ -90,6 +90,8 @@ struct AppearanceSettingsView: View {
                         .tag("gradual")
                     Text("nc.settings.appearance.zoomBlurSystemFade".loc)
                         .tag("systemFade")
+                    Text("nc.settings.appearance.zoomBlurRadius".loc)
+                        .tag("radiusBlur")
                 }
                 .disabled(!zoomBackdropBlur)
             } footer: {

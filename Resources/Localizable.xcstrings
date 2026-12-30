@@ -30565,13 +30565,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turn it off and the desktop stays sharp as apps open and as you go home, with no blur work running. Gradual Blur deepens the blur itself frame by frame; System Fade fades the whole system material in and out, which may feel smoother. The app switcher's background is still blurred either way."
+            "value": "Turn it off and the desktop stays sharp as apps open and as you go home, with no blur work running. Gradual Blur deepens the blur itself frame by frame; System Fade fades the whole system material in and out; Radius Blur animates the blur radius itself along with the zoom, which may feel smoothest. The app switcher's background is still blurred either way."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关了打开和回桌面都不模糊，桌面一直清晰，也不用跑模糊。渐变模糊是模糊本身逐帧变深；系统淡入淡出是整层系统材质淡入淡出，可能更流畅。多任务卡片的背景还是模糊的，不受这个开关影响。"
+            "value": "关了打开和回桌面都不模糊，桌面一直清晰，也不用跑模糊。渐变模糊是模糊本身逐帧变深；系统淡入淡出是整层系统材质淡入淡出；半径模糊是模糊半径跟着放大缩小一起走，可能最流畅。多任务卡片的背景还是模糊的，不受这个开关影响。"
           }
         }
       }
@@ -34112,6 +34112,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "堆疊像 iOS 一樣卡片重疊；平鋪用系統捲動容器等距橫滑。"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.zoomBlurRadius": {
+      "comment": "Settings > Appearance: desktop blur style that animates the blur radius itself with the zoom.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Radius Blur"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "半径模糊"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "半徑模糊"
           }
         }
       }
