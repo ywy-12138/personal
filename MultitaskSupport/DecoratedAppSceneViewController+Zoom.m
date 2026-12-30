@@ -1726,7 +1726,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     if (!self.zoomSnapshotVC && !self.zoomPresenting) [self lc_clearGuestMinimizedForReopen];
     if (!self.isMaximized || self.zoomSnapshotVC || self.zoomPresenting) {
         if (!self.zoomSnapshotVC && !self.zoomPresenting) {
-            [self lc_buildTrafficLightsIfNeeded];
+            [self updateLightsVisibility];
             self.view.hidden = NO;
             self.view.alpha = 1;
         }
@@ -1749,7 +1749,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     }
     if (@available(iOS 18.0, *)) {
     } else {
-        [self lc_buildTrafficLightsIfNeeded];
+        [self updateLightsVisibility];
         self.view.hidden = NO;
         self.view.alpha = 1;
         [self lc_reportOpenStandingOrFailed:@"pre-iOS 18, shown plain"];
@@ -1758,7 +1758,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     if (UIAccessibilityIsReduceMotionEnabled()) {
         // No zoom to drive and no picture to shrink: the window simply shows,
         // as it did before any of this, and the dots take it home.
-        [self lc_buildTrafficLightsIfNeeded];
+        [self updateLightsVisibility];
         self.view.hidden = NO;
         self.view.alpha = 1;
         [self lc_reportOpenStandingOrFailed:@"Reduce Motion, shown plain"];
@@ -1785,7 +1785,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     // zoom from nowhere or two covers tearing each other down.
     NSString *sourceID = [[LCZoomCoverState shared] sourceIDForBundleId:self.appSceneVC.bundleId];
     if (!window || !sourceID.length || [LCZoomCoverState shared].isCoverUp) {
-        [self lc_buildTrafficLightsIfNeeded];
+        [self updateLightsVisibility];
         self.view.hidden = NO;
         self.view.alpha = 1;
         // Shown plain, and no finish is coming: standing read off
@@ -2043,9 +2043,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     // suppressed, and a left swipe had two drivers.
     [self lc_adoptIntoZoomPresentation];
     [self lc_restoreSiblingsAfterZoom];
-    // Chrome deferred off the cold-open path is built at the
-    // landing, before the live parts read it.
-    [self lc_buildTrafficLightsIfNeeded];
+    // The capsule was built with the window and hidden under
+    // the cover; the landing only unhides it.
     [self lc_restoreLiveParts];
     self.view.hidden = NO;
     self.view.alpha = 1;
@@ -2161,7 +2160,6 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         return;
     }
     [self lc_restoreSiblingsAfterZoom];
-    [self lc_buildTrafficLightsIfNeeded];
     [self lc_restoreLiveParts];
     self.view.hidden = NO;
     self.view.alpha = 1;
@@ -2628,7 +2626,6 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         MultitaskDockManager *dock = [MultitaskDockManager shared];
         dock.zoomPresentationCount = MAX(0, dock.zoomPresentationCount - 1);
     }
-    [self lc_buildTrafficLightsIfNeeded];
     [self lc_restoreLiveParts];
     self.view.alpha = 1;
     self.view.transform = CGAffineTransformIdentity;

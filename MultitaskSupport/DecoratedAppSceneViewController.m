@@ -424,25 +424,20 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
     [MultitaskDockManager.shared addRunningApp:windowName appUUID:dataUUID view:self.view];
 
-    // The traffic-light capsule is heavy chrome -- glass,
-    // buttons, glyphs, gestures -- and none of it is needed
-    // for the guest's first frame. Building it here blocked
-    // the main queue between spawn and presenter setup, which
-    // is exactly the queue the first frame waits on. A
-    // maximized window builds it at the zoom landing
-    // (lc_finishZoomPresentation, cleanup, plain show); a
-    // small or split window builds it on the next runloop,
-    // while its entrance is already moving. Every reader of
-    // the capsule is nil-safe until then.
+    // The traffic-light capsule is the window's own chrome,
+    // built with the window as ZContainer builds its capsule
+    // in init -- maximized, small and split alike, one set.
+    // A maximized window opening through the system zoom
+    // keeps it hidden under the cover; the landing only
+    // unhides it (lc_restoreLiveParts), building nothing.
     BOOL defersToSystemZoom = NO;
     if (@available(iOS 18.0, *)) {
         defersToSystemZoom = _isMaximized && self.snapSlot == 0 && !UIAccessibilityIsReduceMotionEnabled();
     }
-    if (!defersToSystemZoom) {
-        __weak typeof(self) weakChromeSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [weakChromeSelf lc_buildTrafficLightsIfNeeded];
-        });
+    [self lc_buildTrafficLightsIfNeeded];
+    if (defersToSystemZoom) {
+        self.lightsView.hidden = YES;
+        self.lightsView.userInteractionEnabled = NO;
     }
 
     // A full-screen window does not animate its own entrance: the system's
@@ -529,11 +524,10 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     return self;
 }
 
-/// Builds the traffic-light capsule whole, once. Deferred off
-/// the cold-open path (see init): a maximized window calls
-/// this at its zoom landing, a small or split window on the
-/// runloop after creation. Idempotent; every capsule reader
-/// is nil-safe before it lands.
+/// Builds the traffic-light capsule whole, once, with the
+/// window in init -- maximized, small and split alike, as
+/// ZContainer builds its capsule. A maximized zoom opening
+/// hides it under the cover until the landing unhides it.
 - (void)lc_buildTrafficLightsIfNeeded {
     if (self.lightsView || !self.view) return;
     // The traffic-light capsule, Ncontainer style: a Liquid Glass
