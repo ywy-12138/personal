@@ -40,8 +40,8 @@
 //  stands, and put back where anything fails). Nothing is
 //  patched and nothing is force-signed on import, as
 //  official LiveContainer has no add-on import at all; the
-//  one automatic-signing addition signs what does not pass
-//  after a successful import, unless its switch is off.
+//  one automatic-signing addition signs only what this
+//  import just landed, unless its switch is off.
 //
 
 import SwiftUI
@@ -277,36 +277,32 @@ struct LCAddOnsView: View {
             LCAddOnPages.postEnabledStateDidChange()
         }
         var firstError: String?
-        var anyImported = false
+        var imported: [URL] = []
         for url in urls {
             // Unpacking, validating and installing run off the
             // main thread; only the answer comes back here.
-            let failure = await Task.detached(priority: .userInitiated) { () -> String? in
+            let result = await Task.detached(priority: .userInitiated) { () -> ([URL], String?) in
                 do {
-                    try await LCAddOnImporter.importPicked(url)
-                    return nil
+                    return (try await LCAddOnImporter.importPicked(url), nil)
                 } catch {
-                    return error.localizedDescription
+                    return ([], error.localizedDescription)
                 }
             }.value
-            if failure == nil {
-                anyImported = true
-            }
+            imported.append(contentsOf: result.0)
             if firstError == nil {
-                firstError = failure
+                firstError = result.1
             }
         }
         // The one automatic-signing addition answers here
-        // and at a module import only: one pass over the
-        // Tweaks tree, signing only what does not already
-        // pass -- this import included, since nothing above
-        // patches or signs it. No launch pass, no background
-        // scanning between imports. With the switch off the
-        // add-on stands unsigned until the sign button in
-        // Tweaks > UIAddOns, as a hand-dropped one would.
-        if anyImported {
+        // and at a module import only, signing only the
+        // add-ons this import just landed in UIAddOns, since
+        // nothing above patches or signs them. Nothing
+        // already installed is scanned again. With the switch
+        // off the add-on stands unsigned until the sign button
+        // in Tweaks > UIAddOns, as a hand-dropped one would.
+        if !imported.isEmpty {
             do {
-                try await LCUtils.autoSignAfterImportIfEnabled(root: LCPath.tweakPath)
+                try await LCUtils.autoSignAfterImportIfEnabled(imported: imported)
             } catch {
                 if firstError == nil {
                     firstError = error.localizedDescription
@@ -479,7 +475,10 @@ private enum LCAddOnImporter {
         let sourceURL: URL
     }
 
-    static func importPicked(_ url: URL) async throws {
+    /// Returns where each imported add-on landed in UIAddOns,
+    /// for the automatic-signing addition to sign exactly
+    /// those and nothing already installed.
+    static func importPicked(_ url: URL) async throws -> [URL] {
         let fm = FileManager.default
         let staging = fm.temporaryDirectory
             .appendingPathComponent("LCAddOnImport-" + UUID().uuidString, isDirectory: true)
@@ -517,7 +516,7 @@ private enum LCAddOnImporter {
         }
 
         let candidates = try candidateURLs.map(validate)
-        try install(candidates, staging: staging)
+        return try install(candidates, staging: staging)
     }
 
     // MARK: What a zip holds
@@ -655,8 +654,9 @@ private enum LCAddOnImporter {
     /// there is kept in staging until every candidate stands;
     /// where anything fails, the new files come back out and
     /// the old ones return, so a failed update is not a lost
-    /// add-on. Signing is not done here.
-    private static func install(_ candidates: [Candidate], staging: URL) throws {
+    /// add-on. Signing is not done here. Returns the
+    /// destinations that landed.
+    private static func install(_ candidates: [Candidate], staging: URL) throws -> [URL] {
         let fm = FileManager.default
         let root = LCAddOn.folderURL
         try fm.createDirectory(at: LCPath.tweakPath, withIntermediateDirectories: true)
@@ -690,6 +690,7 @@ private enum LCAddOnImporter {
             }
             throw error
         }
+        return installed.map(\.destination)
     }
 
     /// Whether anything stands at a path, a symbolic link

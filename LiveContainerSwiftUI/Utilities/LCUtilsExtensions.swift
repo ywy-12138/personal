@@ -23,9 +23,9 @@ extension LCUtils {
         )
     }
 
-    /// Official LiveContainer's signTweaks, unchanged: the top
+    /// Official LiveContainer's signTweaks: the top
     /// level of one folder -- its dylibs and its frameworks'
-    /// executables -- or a single file. Nothing below the top
+    /// executables -- or a single file or framework. Nothing below the top
     /// level is looked at. `force` re-signs everything there;
     /// without it, files whose signature already passes are
     /// left alone.
@@ -46,7 +46,8 @@ extension LCUtils {
         // check if re-sign is needed
         // if signature is invalid, we need to re-sign. dylib and framework's main binary are supported
         let fileURLs : [URL]
-        if isFolder.boolValue {
+        if isFolder.boolValue && !tweakFolderUrl.lastPathComponent.hasSuffix(".framework")
+            && !tweakFolderUrl.lastPathComponent.hasSuffix(".framework.disabled") {
             fileURLs = try fm.contentsOfDirectory(at: tweakFolderUrl, includingPropertiesForKeys: nil)
         } else {
             fileURLs = [tweakFolderUrl]
@@ -111,41 +112,33 @@ extension LCUtils {
 
     /// The one signing addition over official LiveContainer
     /// (Settings > Advanced, on unless turned off): after
-    /// add-ons or modules are imported successfully, sign once
-    /// everything under the Tweaks tree the import landed in
-    /// that does not already pass -- UIAddOns included, which
-    /// no official signing path reaches on import. Each folder
-    /// is signed by the official top-level signTweaks above;
-    /// the walk over folders is this addition, and it runs at
-    /// an import only. Nothing scans at launch or in the
-    /// background, and with the switch off signing is exactly
-    /// official: the imported files on a module import, the
-    /// selected folder and the Tweaks root top level at a
-    /// guest's launch, and the sign button in whichever folder
-    /// it is pressed. An add-on takes effect on the next
-    /// container launch either way.
-    public static func autoSignAfterImportIfEnabled(root: URL, progressHandler: ((Progress) -> Void)? = nil) async throws {
+    /// add-ons or modules are imported successfully, sign
+    /// only what this import just landed -- UIAddOns included,
+    /// which no official signing path reaches on import.
+    /// Nothing already installed is enumerated or verified
+    /// again; each imported path alone goes through the
+    /// official signTweaks above. Nothing scans at launch or in
+    /// the background, and with the switch off signing is
+    /// exactly official: the imported files on a module
+    /// import, the selected folder and the Tweaks root top
+    /// level at a guest's launch, and the sign button in
+    /// whichever folder it is pressed. An add-on takes effect
+    /// on the next container launch either way.
+    public static func autoSignAfterImportIfEnabled(imported: [URL], progressHandler: ((Progress) -> Void)? = nil) async throws {
         guard (UserDefaults.standard.object(forKey: "NCAutoSignOnLaunch") as? Bool) ?? true else {
             return
         }
-        let fm = FileManager.default
-        var folders: [URL] = [root]
-        if let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
-            for case let url as URL in enumerator {
-                if url.lastPathComponent.hasSuffix(".disabled") {
-                    enumerator.skipDescendants()
-                    continue
-                }
-                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-                if values?.isDirectory == true, values?.isSymbolicLink != true {
-                    folders.append(url)
-                }
+        var seen: Set<String> = []
+        var targets: [URL] = []
+        for url in imported {
+            if seen.insert(url.standardizedFileURL.path).inserted {
+                targets.append(url)
             }
         }
         var firstError: Error?
-        for folder in folders {
+        for target in targets {
             do {
-                try await signTweaks(tweakFolderUrl: folder, force: false, progressHandler: progressHandler)
+                try await signTweaks(tweakFolderUrl: target, force: false, progressHandler: progressHandler)
             } catch {
                 if firstError == nil {
                     firstError = error

@@ -30307,7 +30307,7 @@
       }
     },
     "nc.settings.advanced.autoSign": {
-      "comment": "Settings > Advanced: switch for signing everything in Tweaks automatically after an import.",
+      "comment": "Settings > Advanced: switch for signing just-imported add-ons and tweaks automatically.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -30331,13 +30331,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When add-ons or modules are imported, everything in Tweaks that does not already pass is signed once. Nothing is scanned at launch or in the background. Module imports and the modules an app loads are signed either way, as in official LiveContainer; add-ons take effect from the next launch."
+            "value": "When add-ons or modules are imported, only what was just imported is signed. Nothing already installed is scanned again, and nothing is scanned at launch or in the background. Module imports and the modules an app loads are signed either way, as in official LiveContainer; add-ons take effect from the next launch."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导入插件或模块时，会把 Tweaks 里签名无效的全部插件和模块签名一次。启动时和后台都不会扫描。模块导入时和 App 加载模块时的签名不受此开关影响，与官方 LiveContainer 一致；插件下次启动容器生效。"
+            "value": "导入插件或模块时，只签名刚导入的那些。已经装好的不会再扫描，启动时和后台也不会扫描。模块导入时和 App 加载模块时的签名不受此开关影响，与官方 LiveContainer 一致；插件下次启动容器生效。"
           }
         }
       }

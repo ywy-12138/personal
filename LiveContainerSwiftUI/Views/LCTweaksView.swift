@@ -414,7 +414,8 @@ struct LCTweakFolderView : View {
         guard !urls.isEmpty else { return }
         do {
             let fm = FileManager()
-            
+            var imported: [URL] = []
+
             for fileUrl in urls {
                 // handle deb file
                 if(!fileUrl.isFileURL) {
@@ -436,17 +437,16 @@ struct LCTweakFolderView : View {
                     isTweakSigning = true
                 }
                 isTweakSigning = false
+                imported.append(toPath)
             }
             // The one automatic-signing addition answers here
-            // and at an add-on import only: one pass over the
-            // Tweaks tree this import landed in, signing only
-            // what does not already pass. No launch pass, no
-            // background scanning between imports.
-            let groupRoot = LCPath.lcGroupTweakPath.standardizedFileURL.path
-            let basePath = self.baseUrl.standardizedFileURL.path
-            let importRoot = basePath == groupRoot || basePath.hasPrefix(groupRoot + "/")
-                ? LCPath.lcGroupTweakPath : LCPath.tweakPath
-            try await LCUtils.autoSignAfterImportIfEnabled(root: importRoot) { p in
+            // and at an add-on import only, over just the
+            // files this import landed -- already force-signed
+            // above as official does, so this pass only
+            // verifies those, and nothing already installed is
+            // scanned again. No launch pass, no background
+            // scanning between imports.
+            try await LCUtils.autoSignAfterImportIfEnabled(imported: imported) { p in
                 isTweakSigning = true
             }
             isTweakSigning = false
