@@ -306,13 +306,9 @@ struct LCContainerView : View {
         guard let ans = await removeContainerAlert.open(), ans else {
             return
         }
-        // The container is going, so its switcher still and any
-        // terminated-guest card for it go first, in place: the
-        // folder deletion below would take a still at the container
-        // root with it, but not where the folder name isn't one
-        // folder and nothing is deleted, and no card may stand for
-        // a container that no longer exists. Idempotent throughout.
-        LCSwitcherStillStore.lc_deleteStill(forDataUUID: container.folderName)
+        // The container is going, so any terminated-guest
+        // card for it goes first: no card may stand for a
+        // container that no longer exists.
         HomeAppSwitcher.forgetTerminatedGuest(uuid: container.folderName)
         HomeAppSwitcher.lastOpened[HomeAppSwitcher.guestKey(container.folderName)] = nil
         let containerURL = container.containerURL
@@ -359,12 +355,9 @@ struct LCContainerView : View {
         }
 
         // Unbinding keeps the folder, as keeping an uninstalled
-        // app's data does, so -- as there -- the switcher still and
-        // any terminated-guest card go while the container is still
-        // in hand: afterwards nothing can reach a bookmarked
-        // folder's still to delete it, and a folder bound again
-        // later must not resurrect a stale picture or card.
-        LCSwitcherStillStore.lc_deleteStill(forDataUUID: container.folderName)
+        // app's data does, so any terminated-guest card goes
+        // while the container is still in hand: a folder bound
+        // again later must not resurrect a stale card.
         HomeAppSwitcher.forgetTerminatedGuest(uuid: container.folderName)
         HomeAppSwitcher.lastOpened[HomeAppSwitcher.guestKey(container.folderName)] = nil
 
@@ -403,10 +396,9 @@ struct LCContainerView : View {
         // if it ever lives outside that enumeration; idempotent.
         // The container and app stand, so no card is forgotten
         // here -- but every in-memory picture of the wiped state
-        // goes with the file: the tombstone record's still and a
+        // goes: the tombstone record's still and a
         // running window's cached pictures must not resurrect
         // what the wipe deleted.
-        LCSwitcherStillStore.lc_deleteStill(forDataUUID: container.folderName)
         HomeAppSwitcher.wipeGuestPictures(uuid: container.folderName)
         let renamesIntoTmp = container.storageBookMark == nil
         do {

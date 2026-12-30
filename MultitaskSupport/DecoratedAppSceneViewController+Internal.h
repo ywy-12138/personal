@@ -540,7 +540,7 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// system-background ground. Keyed by the size and appearance it
 /// was rendered at, the absence cached at the same key so the
 /// lookup is not retried on every empty capture, and dropped as
-/// soon as a real still stands (a fresh capture, the disk tier)
+/// soon as a real still stands (a fresh capture)
 /// or the cached pictures are shed, so it is never a second
 /// standing bitmap tier.
 @property(nonatomic, strong) UIView *lc_launchScreenPictureView;
@@ -548,9 +548,7 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) NSInteger lc_launchScreenPictureStyle;
 @property(nonatomic) BOOL lc_launchScreenPictureAbsent;
 /// Whether the picture the last `lc_captureZoomSnapshot` handed
-/// out is that launch screen rather than a still of the guest:
-/// the cover names it so a disk still arriving late may replace
-/// the launch picture, and never a real still.
+/// out is that launch screen rather than a still of the guest.
 @property(nonatomic) BOOL lc_lastCoverPictureWasLaunchScreen;
 /// An entrance is asking for its picture and a launch-picture
 /// render must not stand in front of the animation's first
@@ -562,19 +560,9 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// it; every other door renders where it stands.
 @property(nonatomic) BOOL lc_deferLaunchPictureRender;
 @property(nonatomic, copy) void (^lc_launchPictureLateBlock)(UIView *picture);
-/// A disk still load for the cover is already on the store's
-/// queue, and which shed generation it queued under: a memory
-/// warning that sheds the pictures meanwhile retires the load's
-/// right to put one back.
-@property(nonatomic) BOOL lc_coverStillLoadInFlight;
-@property(nonatomic) NSUInteger lc_coverStillLoadGeneration;
 /// The cover whose picture-sink check chain is running, so the
 /// cover-in-window and finish doors do not run two chains (two
 /// remote snapshots per attempt) over the same cover.
-/// Which capture's background clone may still install: a
-/// newer capture, a shed or a wipe retires the older job's
-/// right to put its picture back.
-@property(nonatomic) NSUInteger lc_captureSequence;
 /// This leaving's commit already landed whole -- minimized
 /// word posted, use noted, and (only where the slow slide
 /// into the cards asked) the still captured once. A second
@@ -583,14 +571,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// Cleared when the window stands again (reopen, spring-back,
 /// staying).
 @property(nonatomic) BOOL lc_commitStanding;
-/// The owning container folder as first resolved for this
-/// window, cached whole: a container does not move roots
-/// under a standing window, and re-probing every capture
-/// read plists and lstat'ed roots on the main thread in
-/// the leaving's own breath. Only a known folder caches;
-/// external/not-found re-probes, as it may yet stand.
-@property(nonatomic, copy) NSString *lc_cachedContainerFolder;
-@property(nonatomic, copy) NSString *lc_cachedContainerExpectedApp;
 /// Darwin check registrations for the minimized word and the
 /// guest's published playing state, cancelled in dealloc.
 @property(nonatomic) int guestMinimizedNotifyToken;
@@ -667,14 +647,11 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (BOOL)lc_guestLeftEdgeShouldGoHome;
 - (UIView * _Nullable)lc_captureZoomSnapshot;
 /// The cover picture when no fresh capture can be taken: the
-/// last zoom still, then a copy of the switcher clone, then the
-/// disk still (loaded off the main queue and installed on
-/// arrival), with the guest's own launch screen standing until
-/// one of those answers -- nil where none answers and the
-/// guest declared no launch picture of its own.
+/// last zoom still, then a copy of the switcher picture, then
+/// the guest's own launch screen -- nil where none answers
+/// and the guest declared no launch picture of its own.
 - (UIView * _Nullable)lc_cachedCoverPicture;
 - (UIView * _Nullable)lc_launchScreenPicture;
-- (void)lc_loadDiskStillForCoverIfNeeded;
 - (void)lc_installZoomEdgeStrips;
 - (void)lc_removeZoomEdgeStrips;
 - (void)lc_restoreLiveParts;

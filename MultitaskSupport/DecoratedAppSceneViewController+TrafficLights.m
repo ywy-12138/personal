@@ -868,15 +868,9 @@
     // the capsule does not answer at all while landscape stands.
     if ([self lc_lightsSuppressedForLandscape]) return;
     if (index == 0) {
-        // The red dot is the person's own close, the card swipe's
-        // equivalent: no tombstone stands for this guest afterwards,
-        // so its switcher still goes with the window. Said here, at
-        // this door only -- never in closeWindow itself, which the
-        // background cap also closes through, with a tombstone (and
-        // its still) recorded first. Deleting is idempotent, so a
-        // close already under way costs nothing.
+        // The red dot is the person's own close: no tombstone
+        // stands for this guest afterwards.
         [self closeWindow];
-        [LCSwitcherStillStore lc_deleteStillForDataUUID:self.dataUUID];
     } else if (index == 1) {
         LCNavLogF(@"[LCNav] yellow dot tap maximized=%@ uuid=%@",
                   self.isMaximized ? @"yes" : @"no", self.dataUUID);

@@ -49,11 +49,10 @@
 //  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
 //  the copy is the card's own, the clone stays with the
 //  window for the next raise). Where memory has no picture
-//  -- shed, or never captured -- the still persisted on disk
-//  (`LCSwitcherStillStore`) is loaded behind the plain
-//  ground and cross-faded in when it lands; a standing
-//  memory picture is never displaced by a file, and no
-//  icon stands in the card's middle where no still exists.
+//  -- shed, or never captured -- the card stands its plain
+//  ground, and no icon stands in the card's middle where
+//  no still exists. Pictures live in memory only and die
+//  with the container, as the cards themselves do.
 //
 //  The entrance, said plainly: from inside an app the front card
 //  shrinks from the geometry the cover reported at the pause
@@ -466,9 +465,7 @@ enum HomeAppSwitcher {
         /// unparents it at teardown, never drops the record's
         /// hold), so the card shows the same picture at every
         /// raise until the record is forgotten or a memory
-        /// warning sheds it. Nil asks the disk for the
-        /// persisted still, and only no file stands the
-        /// icon instead.
+        /// warning sheds it. Nil stands the plain card face.
         var picture: UIView?
     }
 
@@ -509,11 +506,6 @@ enum HomeAppSwitcher {
         terminatedGuests.append(guest)
         while terminatedGuests.count > terminatedGuestLimit {
             let dropped = terminatedGuests.removeFirst()
-            // Evicted whole, persisted still with it: no
-            // card will ever ask for this container's still
-            // again, and left standing it would outlive the
-            // record that was its only reason to exist.
-            LCSwitcherStillStore.lc_deleteStill(forDataUUID: dropped.uuid)
             LCNavLog("[LCNav] switcher terminated card dropped (registry full): uuid=%@ title=%@ kept=%d",
                      dropped.uuid, dropped.title, terminatedGuests.count)
         }
@@ -532,12 +524,7 @@ enum HomeAppSwitcher {
     /// for a standing guest, and a forgotten guest's stamp
     /// must not outlive the record it belonged to -- a
     /// guest coming back is restamped by `guestOpened`
-    /// itself, after this call. The persisted still is
-    /// left standing too, for the same reason as
-    /// `lastOpened`: two of the three doors here are the
-    /// guest coming back, whose next capture overwrites
-    /// the file, and only the swipe up -- in `closeCard`,
-    /// where the doors can be told apart -- deletes it.
+    /// itself, after this call.
     static func forgetTerminatedGuest(uuid: String) {
         guard terminatedGuests.contains(where: { $0.uuid == uuid }) else { return }
         terminatedGuests.removeAll { $0.uuid == uuid }
@@ -549,20 +536,15 @@ enum HomeAppSwitcher {
     /// A container's data wiped under it: every picture of
     /// the state being deleted goes, whole -- the tombstone
     /// record's still (the record and card stand,
-    /// pictureless), the disk still in the container folder
-    /// where it lives (deleted here, not left to whichever
-    /// door asked; the delete also retires any card load
-    /// queued before it), and every window standing for
-    /// this uuid, visible or under its cover, dead or not:
-    /// each clears its three pictures unconditionally and
-    /// caches/persists no further still for the wiped state,
-    /// so a running guest going home cannot write it back.
+    /// pictureless) and every window standing for this
+    /// uuid, visible or under its cover, dead or not: each
+    /// clears its three pictures unconditionally and caches
+    /// no further still for the wiped state.
     static func wipeGuestPictures(uuid: String) {
         for index in terminatedGuests.indices
         where terminatedGuests[index].uuid == uuid {
             terminatedGuests[index].picture = nil
         }
-        LCSwitcherStillStore.lc_deleteStill(forDataUUID: uuid)
         var seen = Set<ObjectIdentifier>()
         for app in MultitaskDockManager.shared.apps {
             guard let decorated = app.view?.lc_windowController()
@@ -621,6 +603,14 @@ enum HomeAppSwitcher {
     static var capDeferredWhileCards: String??
 
     static func scheduleGuestCapEnforcement(justOpened uuid: String?) {
+        // At or under the limit there is nothing to enforce:
+        // no work item queued every round for a count that
+        // cannot trip the cap.
+        guard MultitaskDockManager.shared.apps.count > backgroundGuestLimit else {
+            pendingCapWork?.cancel()
+            pendingCapWork = nil
+            return
+        }
         pendingCapWork?.cancel()
         let work = DispatchWorkItem {
             pendingCapWork = nil
@@ -747,8 +737,7 @@ enum HomeAppSwitcher {
             // The standing picture, read before the close:
             // the still the last slow slide into the cards
             // left, never a fresh capture for the tombstone.
-            // The persisted still under it stands as its disk
-            // tier. No picture anywhere stands the plain card
+            // No picture stands the plain card
             // face with its header, never a centred icon.
             let picture = decorated.lc_takeSwitcherPicture()
             let icon = MultitaskDockManager.shared.cachedIconImage(
@@ -800,12 +789,8 @@ enum HomeAppSwitcher {
     /// and the app-info caches are cleared whole -- they
     /// rebuild on the next ask. Built-in pictures stand:
     /// there are two, and their screens are kept alive on
-    /// purpose. The persisted stills stand too, whole:
-    /// they are the tier under this one, and a purged
-    /// guest's next card loads its still off disk, so the
-    /// shed is invisible where a file exists and the plain
-    /// dark ground where none does;
-    /// its next capture clones afresh either way.
+    /// purpose. A shed guest's next card stands the plain
+    /// dark ground until its next capture.
     static func handleMemoryWarning() {
         var seen = Set<String>()
         var guests: [(uuid: String,
@@ -1422,47 +1407,11 @@ enum HomeAppSwitcher {
             controller.beginEntrance()
         }
         // No haptic here: the pause already tapped once, in the hand.
-        // No still sweep on the raise: presenting the cards
-        // changed no still's orphanhood, and sweeping here
-        // walked every container root every round for it.
-        // The sweep rides the events that orphan one -- a
-        // card closed, an app uninstalled.
         // Cards standing hand the screen back to auto-lock; a
         // peek does not (cardsStanding tells them apart), so
         // this same call holds keep-awake through a peek.
         MultitaskDockManager.shared.updateKeepScreenAwake()
         return true
-    }
-
-    /// Orphaned persisted stills collected at the events
-    /// that orphan one -- a card closed for good, an app
-    /// uninstalled -- never on every present, which walked
-    /// every container root each round for an answer the
-    /// raise could not have changed. Detached whole -- the
-    /// keep set is read a runloop out, on the main queue
-    /// where the registries live, and the sweep itself runs
-    /// at utility priority. The keep set is every container
-    /// that could still card: the dock's apps whole,
-    /// dead-but-standing included, every tombstone, and any
-    /// cards standing or departing. A union, read fresh at
-    /// the sweep's own moment, so a guest carded or docked
-    /// can never be swept from under its card; the closed
-    /// card's own still is deleted by its close directly,
-    /// before this runs, and a guest closed since merely
-    /// keeps its file until the next such event.
-    static func sweepPersistedStills() {
-        DispatchQueue.main.async {
-            var keeping = Set<String>()
-            keeping.formUnion(MultitaskDockManager.shared.apps.map { $0.appUUID })
-            keeping.formUnion(terminatedGuests.map { $0.uuid })
-            if let controller {
-                keeping.formUnion(controller.cards.compactMap { $0.app?.appUUID ?? $0.terminatedUUID })
-                keeping.formUnion(controller.departing.compactMap { $0.app?.appUUID ?? $0.terminatedUUID })
-            }
-            DispatchQueue.global(qos: .utility).async {
-                LCSwitcherStillStore.lc_sweepStillFilesKeepingDataUUIDs(keeping)
-            }
-        }
     }
 
     /// Takes the switcher down whole — every card's picture

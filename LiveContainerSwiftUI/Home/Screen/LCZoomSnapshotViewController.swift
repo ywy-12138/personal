@@ -424,9 +424,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// dismissal shrink).
     @objc private(set) var snapshotIsGroundUnderLive = false
     /// The standing picture is the guest's own launch screen,
-    /// not a still of it: a disk still arriving late may take
-    /// its place, where a real still is never replaced under
-    /// the live window.
+    /// not a still of it.
     @objc private(set) var snapshotIsLaunchScreen = false
     /// The entrance was a live swap: the live window never
     /// left the glass (green-dot maximize landing, promoted
@@ -435,9 +433,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// reaches a window and adopts the live window over it,
     /// in that same breath. A still or a launch screen over
     /// a running guest for those runloops was the flash on
-    /// maximizing again. Read by the window too: a disk
-    /// still arriving mid-entrance is cached, never swapped
-    /// onto a cover whose live scene is showing.
+    /// maximizing again.
     @objc private(set) var entranceWasLiveSwap: Bool
     @objc var isSnapshotHidden: Bool { snapshot?.isHidden ?? true }
     /// The standing gesture was let go past the commit line: it is
@@ -705,8 +701,7 @@ final class LCZoomSnapshotViewController: UIViewController {
             return false
         }
         // The commit first, whole: this slow slide is the
-        // one leaving that captures -- the card's picture,
-        // the clone and the disk tier from the same frame.
+        // one leaving that captures -- the card's picture.
         // The card's copy then reads the standing tier;
         // nothing is pictured fresh a second time, and
         // nothing under the cards' quarantine pictures black

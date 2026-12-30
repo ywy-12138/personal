@@ -39,11 +39,7 @@ enum MultitaskMode : Int {
     /// multitask mode it is running. Returns false when the container is not
     /// running in this LiveContainer instance. A person's own close (the
     /// app list's red X), never the background cap -- the cap closes its
-    /// window directly, tombstone first -- so no card stands afterwards
-    /// and the switcher still goes with the session, in either mode: a
-    /// native window never had a card, but a still from an earlier
-    /// virtual session must not outlive the close. Only where a close
-    /// actually goes out; deleting is idempotent.
+    /// window directly, tombstone first -- so no card stands afterwards.
     @objc class func terminateApp(container: String) -> Bool {
         guard isUsing(container: container) else {
             return false
@@ -54,7 +50,6 @@ enum MultitaskMode : Int {
                let view = app.view,
                let decoratedVC = view.lc_windowController() as? DecoratedAppSceneViewController {
                 decoratedVC.closeWindow()
-                LCSwitcherStillStore.lc_deleteStill(forDataUUID: container)
                 return true
             }
         }
@@ -66,7 +61,6 @@ enum MultitaskMode : Int {
                     object: nil,
                     userInfo: ["dataUUID": container]
                 )
-                LCSwitcherStillStore.lc_deleteStill(forDataUUID: container)
                 return true
             }
         }

@@ -32,19 +32,13 @@ API_AVAILABLE(ios(16.0))
 /// picture or the genie picture -- so the standing tier stays with
 /// the window. Nothing is captured here, ever: the one capture is
 /// the slow slide into the cards, and a window with no standing
-/// picture cards plain or from its disk still.
+/// picture cards plain.
 - (nullable UIView *)lc_takeSwitcherPicture;
-/// This window's container folder, where one stands under
-/// the probed roots, for the switcher card's disk-still
-/// ask: the card names this folder instead of probing by
-/// uuid alone, so card and window resolve one folder.
-/// Nil where none stands (a bookmark container).
-- (nullable NSString *)lc_switcherStillContainerFolderPath;
 /// Drops the still pictures this window keeps cached for the
 /// switcher and the zoom (the switcher clone, the cached zoom
 /// picture, the genie picture), for a memory warning: the next
-/// card for this window stands plain or loads disk, and the next
-/// capture clones afresh. Refused -- nothing dropped, NO -- while
+/// card for this window stands plain, and the next
+/// capture stands afresh. Refused -- nothing dropped, NO -- while
 /// the zoom cover is up or the window stands visible, so nothing
 /// on the glass blanks. YES only where a cached picture really
 /// went.
@@ -52,8 +46,7 @@ API_AVAILABLE(ios(16.0))
 /// Data-wipe picture clearing: unconditional, unlike the
 /// memory-warning shed above. The switcher clone, zoom
 /// picture and genie picture go even while visible or under
-/// the cover, any disk-still load standing loses its right
-/// to install, and this window captures/persists no further
+/// the cover, and this window captures no further
 /// still for the wiped state.
 - (void)lc_wipeCachedPictures;
 /// Whether the guest says its audio is playing right now, read
@@ -210,95 +203,4 @@ API_AVAILABLE(ios(16.0))
 // container above the scene provably receive touches.
 - (void)setTapOutsideScrimVisible:(BOOL)visible;
 @property(nonatomic, copy) void (^pidAvailableHandler)(NSNumber *pid, NSError *error);
-@end
-
-/// The switcher still, kept on disk: one JPEG per container,
-/// `LCSwitcherStill.jpg` at the container folder's root, beside
-/// `LCContainerInfo.plist` and outside the guest's Documents, so
-/// it dies with the container and no registry of files is kept.
-/// The in-memory clone is taken by the first card that asks and
-/// shed whole on a memory warning; this is the tier under it --
-/// a card whose picture is gone from memory loads the file by
-/// container uuid alone, the one identity every card (running,
-/// terminated, shed) still has. The image handed in is the @2x
-/// switcher clone, and the image handed back stands at scale 2,
-/// so its point size is the scene's bounds and a card lays it
-/// out exactly as it lays out the clone. Nothing here is
-/// synchronous: encoding, reading and deleting all run on one
-/// serial background queue, in call order, so a delete can
-/// never be overtaken by a persist queued before it.
-/// What the caller knows about the owning container folder.
-/// Known: `containerFolderPath` is that folder -- a real
-/// directory named for the container; its
-/// `LCContainerInfo.plist`, where one stands, is a
-/// preference signal only, never a gate (containers made
-/// or imported without one still hold the still).
-/// ExternalUnknown: the container stands outside the probed
-/// roots (a bookmark container) -- persist and load refuse
-/// rather than answer from a stranger's folder. NotFound:
-/// no container stands. LegacyProbe is the uuid-only doors
-/// below, for callers with no window: the probed roots
-/// answer with the folder standing there, duplicates
-/// chosen by plist app match, then by newest still.
-typedef NS_ENUM(NSInteger, LCSwitcherStillContainerState) {
-    LCSwitcherStillContainerStateLegacyProbe = 0,
-    LCSwitcherStillContainerStateKnown,
-    LCSwitcherStillContainerStateExternalUnknown,
-    LCSwitcherStillContainerStateNotFound,
-};
-
-@interface LCSwitcherStillStore : NSObject
-/// Keeps `image` as the still for the container `dataUUID`
-/// names, in the owning folder the caller resolved (the
-/// window that captured it), replacing whatever stood
-/// there. Coalesced per uuid: captures in quick succession
-/// encode only the latest. The capture sampled the frame
-/// it took: `sampleSignature` names that sample and
-/// `persistAllowed` is its blank verdict, so the store
-/// neither re-samples the whole bitmap nor re-encodes a
-/// frame whose sample is the one already on disk. A nil
-/// signature (the capture could not sample) is sampled
-/// here instead. A uuid that names no standing container
-/// folder -- or is no folder name at all -- keeps nothing.
-+ (void)lc_persistCapturedImage:(UIImage * _Nonnull)image
-                     boundsSize:(CGSize)boundsSize
-                    targetScale:(CGFloat)targetScale
-                    forDataUUID:(NSString * _Nonnull)dataUUID
-            containerFolderPath:(NSString * _Nullable)containerFolderPath
-                 containerState:(LCSwitcherStillContainerState)containerState
-          expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier
-                sampleSignature:(NSString * _Nullable)sampleSignature
-                 persistAllowed:(BOOL)persistAllowed
-                     completion:(void (^ _Nullable)(UIImage * _Nullable cloneImage))completion;
-/// The still kept for `dataUUID`, decoded off the main queue,
-/// or nil where none stands or the file will not decode.
-/// Whatever picture was kept stands as kept: the black-frame
-/// refusal is at persist time alone, never at display.
-/// `completion` is called exactly once, on the main queue.
-+ (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
-+ (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID
-                 containerFolderPath:(NSString * _Nullable)containerFolderPath
-                          completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
-+ (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID
-                 containerFolderPath:(NSString * _Nullable)containerFolderPath
-                      containerState:(LCSwitcherStillContainerState)containerState
-               expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier
-                          completion:(void (^ _Nonnull)(UIImage * _Nullable image))completion;
-/// Takes the still away, from every root it might stand in,
-/// and invalidates any persist still queued for the uuid, so
-/// a write already on its way cannot resurrect the file
-/// behind the delete.
-+ (void)lc_deleteStillForDataUUID:(NSString * _Nonnull)dataUUID;
-+ (void)lc_deleteStillForDataUUID:(NSString * _Nonnull)dataUUID
-              containerFolderPath:(NSString * _Nullable)containerFolderPath;
-+ (void)lc_deleteStillForDataUUID:(NSString * _Nonnull)dataUUID
-              containerFolderPath:(NSString * _Nullable)containerFolderPath
-                   containerState:(LCSwitcherStillContainerState)containerState
-            expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier;
-/// Takes away every still whose container folder is not in
-/// `keepDataUUIDs` -- the containers that no longer exist, or
-/// no longer stand in the switcher. Kept folders are never
-/// touched, and a nil keep set sweeps nothing: without the
-/// list of what stands, there is nothing safe to take away.
-+ (void)lc_sweepStillFilesKeepingDataUUIDs:(NSSet<NSString *> * _Nonnull)keepDataUUIDs;
 @end

@@ -873,13 +873,9 @@ final class AppLaunchCoordinator {
         // for a container that never had any of them. Main actor,
         // like every other door into the switcher's registry.
         for container in containers {
-            LCSwitcherStillStore.lc_deleteStill(forDataUUID: container.folderName)
             HomeAppSwitcher.forgetTerminatedGuest(uuid: container.folderName)
             HomeAppSwitcher.lastOpened[HomeAppSwitcher.guestKey(container.folderName)] = nil
         }
-        // An uninstall is an event that can orphan a still:
-        // collect here, not on every cards present.
-        HomeAppSwitcher.sweepPersistedStills()
 
         guard deletingData else {
             return

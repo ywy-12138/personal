@@ -49,11 +49,10 @@
 //  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
 //  the copy is the card's own, the clone stays with the
 //  window for the next raise). Where memory has no picture
-//  -- shed, or never captured -- the still persisted on disk
-//  (`LCSwitcherStillStore`) is loaded behind the plain
-//  ground and cross-faded in when it lands; a standing
-//  memory picture is never displaced by a file, and no
-//  icon stands in the card's middle where no still exists.
+//  -- shed, or never captured -- the card stands its plain
+//  ground, and no icon stands in the card's middle where
+//  no still exists. Pictures live in memory only and die
+//  with the container, as the cards themselves do.
 //
 //  The entrance, said plainly: from inside an app the front card
 //  shrinks from the geometry the cover reported at the pause
@@ -161,38 +160,16 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// the note that it was left, and swiping it away is saying
     /// the note is done.
     func closeCard() {
-        // Closing for good: no disk still may land in this
-        // card after this, whatever load is still out.
-        stillLoadGeneration += 1
         if let decorated {
             decorated.closeWindow()
-            // Swiped away is closed for good, so the still
-            // persisted for its card goes with it -- after
-            // the close, whose own synchronous work may
-            // capture (and persist) one last time. The cap
-            // never comes through here: it records its
-            // tombstone and closes the window itself, and
-            // that still is the tombstone card's to keep.
-            if let uuid = app?.appUUID ?? decorated.dataUUID, !uuid.isEmpty {
-                LCSwitcherStillStore.lc_deleteStill(forDataUUID: uuid)
-            }
         } else if let builtInID {
             HomeAppSwitcher.forgetBuiltIn(id: builtInID)
         } else if let terminatedUUID {
             // Already terminated by the cap: swiping the card
             // up is saying the kept place is done, record and
-            // picture with it, the persisted still included.
-            // The deletion is here and not in
-            // `forgetTerminatedGuest`: that is also the
-            // relaunch/reopen door, where the still must
-            // stand until the next capture overwrites it.
+            // picture with it.
             HomeAppSwitcher.forgetTerminatedGuest(uuid: terminatedUUID)
-            LCSwitcherStillStore.lc_deleteStill(forDataUUID: terminatedUUID)
         }
-        // A close is an event that can orphan a still (a
-        // door that could not delete its own): collect
-        // here, not on every cards present.
-        HomeAppSwitcher.sweepPersistedStills()
     }
     var onTap: ((HomeAppSwitcherCard) -> Void)?
     var onSwipeAway: ((HomeAppSwitcherCard) -> Void)?
@@ -374,36 +351,19 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// picture's own corners.
     let edgeView = UIView()
     /// The card's own still, however it arrived -- handed in,
-    /// taken from the window, a built-in's noted image, or
-    /// the persisted still loaded off disk. Owned whole
+    /// taken from the window, or a built-in's noted image.
+    /// Owned whole
     /// and dropped whole
     /// (`dropPicture`); nothing is ever given back, so no
     /// geometry is kept to restore.
     var picture: UIView?
-    /// Which disk-still load may still land in this card.
-    /// Bumped by `dropPicture` and `closeCard`, so a load
-    /// that finishes after the teardown (or after the card
-    /// was swiped away) finds its generation gone and
-    /// installs nothing into a dead card.
-    private var stillLoadGeneration = 0
     /// Where the standing picture came from, for the one
-    /// log line that names it: injected, fresh/clone, disk,
-    /// or none where no picture stands at all -- the card
+    /// log line that names it: injected, fresh/clone, or
+    /// none where no picture stands at all -- the card
     /// face is its plain dark ground then, never the app
     /// icon large in the middle (the header carries the
     /// icon, as iOS's cards do).
     private var pictureSource = "none"
-    /// One disk load out at a time per card.
-    private var diskLoadInFlight = false
-    /// The running guest's container folder, resolved once
-    /// from its window at the first disk ask (never in
-    /// `init`, under the finger): the card names that folder
-    /// to the store instead of probing by uuid alone, so
-    /// card and window resolve one folder. Nil resolved is
-    /// a bookmark container or a terminated guest, and the
-    /// ask probes by uuid as before.
-    private var diskContainerFolder: String?
-    private var diskContainerFolderResolved = false
 
     init(_ entry: HomeAppSwitcherViewController.Entry) {
         let title: String
@@ -565,29 +525,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         pictureView.addSubview(dimView)
         pictureView.addSubview(edgeView)
 
-        // Last tier: no picture in memory -- shed by a
-        // memory warning, or never captured -- asks the disk
-        // for the still persisted at capture. The order
-        // stands whole: handed in, fresh, memory, disk, plain
-        // ground; disk never pre-empts a standing picture,
-        // and a built-in has no container and no file to ask
-        // for. Kicked a runloop out, never in the raise's own
-        // turn: the entrance's first frame stands before any
-        // of this, and the decode is the store's background
-        // queue -- the main thread only installs.
         LCNavLog("[LCNav] switcher card picture: source=%@ id=%@ dataUUID=%@",
                  pictureSource,
                  builtInID ?? app?.appUUID ?? terminatedUUID ?? "-",
                  decorated?.dataUUID ?? "-")
-        if self.picture == nil,
-           let uuid = app?.appUUID ?? terminatedUUID, !uuid.isEmpty {
-            let generation = stillLoadGeneration
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.stillLoadGeneration == generation,
-                      self.picture == nil else { return }
-                self.requestDiskStill(uuid: uuid, generation: generation)
-            }
-        }
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         addGestureRecognizer(tap)
@@ -599,87 +540,6 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// One disk-still ask. A running guest's card names its
-    /// window's own container folder, resolved once here --
-    /// the first ask runs a runloop past the raise, so the
-    /// probe never stands under the finger -- and the store
-    /// reads that folder whole. Only where the window names
-    /// none (a bookmark container) or no window stands (a
-    /// terminated guest) does the ask fall back to probing
-    /// by uuid alone.
-    private func requestDiskStill(uuid: String, generation: Int) {
-        guard stillLoadGeneration == generation else { return }
-        if diskLoadInFlight { return }
-        if !diskContainerFolderResolved {
-            diskContainerFolderResolved = true
-            diskContainerFolder =
-                decorated?.lc_switcherStillContainerFolderPath()
-            LCNavLog("[LCNav] switcher card disk ask: uuid=%@ folder=%@",
-                     uuid,
-                     diskContainerFolder != nil ? "known" : "probe")
-        }
-        diskLoadInFlight = true
-        LCSwitcherStillStore.lc_loadStillImage(
-            forDataUUID: uuid,
-            containerFolderPath: diskContainerFolder,
-            containerState: diskContainerFolder != nil
-                ? .known : .legacyProbe,
-            expectedAppIdentifier: nil) { [weak self] image in
-            guard let self else { return }
-            self.diskLoadInFlight = false
-            self.installDiskStill(image, uuid: uuid,
-                                  generation: generation)
-        }
-    }
-
-    /// The persisted still landing, on the main queue, into
-    /// a card that stood picture-less: installed under the
-    /// dim and the edge like any picture that arrived in
-    /// `init`, at the image's own size -- points are pixels
-    /// over scale, the scene's shape whole, as a built-in's
-    /// noted image stands -- so the layout scales it by
-    /// transform alone and a small window's still
-    /// letterboxes exactly as its clone would. Refused
-    /// where the card is no longer this load's to fill:
-    /// torn down or closed since the ask (the generation
-    /// moved), pictured since, or the hand already
-    /// committed -- a card growing into its app, or the
-    /// stack already leaving, must not change its picture
-    /// under the growth that read it. No image is the
-    /// store's to log; the plain ground simply stands.
-    private func installDiskStill(_ image: UIImage?, uuid: String,
-                                  generation: Int) {
-        guard let image, image.size.width >= 8, image.size.height >= 8 else { return }
-        guard stillLoadGeneration == generation, picture == nil else {
-            LCNavLog("[LCNav] switcher disk still skipped: uuid=%@ reason=card gone or pictured", uuid)
-            return
-        }
-        guard let controller = HomeAppSwitcher.controller,
-              !controller.isOpeningCard, !controller.handCommitted else {
-            LCNavLog("[LCNav] switcher disk still skipped: uuid=%@ reason=opening or leaving", uuid)
-            return
-        }
-        let imageView = UIImageView(image: image)
-        imageView.contentMode = .scaleToFill
-        imageView.clipsToBounds = true
-        imageView.isUserInteractionEnabled = false
-        pictureView.insertSubview(imageView, belowSubview: dimView)
-        picture = imageView
-        pictureSource = "disk"
-        setNeedsLayout()
-        layoutIfNeeded()
-        LCNavLog("[LCNav] switcher disk still installed: uuid=%@ size=%.0fx%.0f",
-                 uuid, image.size.width, image.size.height)
-        if UIAccessibility.isReduceMotionEnabled { return }
-        // A short cross-fade in: a back card popping whole
-        // under its dim is the one new visual disk backing
-        // adds, and this is all of it.
-        imageView.alpha = 0
-        UIView.animate(withDuration: 0.15) {
-            imageView.alpha = 1
-        }
-    }
-
     /// The picture dropped whole, in no hierarchy. A
     /// running guest's was taken, never lent, and the
     /// window's next capture clones afresh for its next
@@ -688,10 +548,8 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// geometry is handed back normalised -- the layout's
     /// scale transform and centre are this card's, and
     /// left standing they shrank the next card's picture
-    /// into its top-left corner. A disk still still
-    /// loading is disowned with it.
+    /// into its top-left corner.
     func dropPicture() {
-        stillLoadGeneration += 1
         if let picture {
             picture.layer.removeAllAnimations()
             picture.transform = .identity

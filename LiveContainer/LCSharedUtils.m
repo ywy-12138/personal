@@ -698,10 +698,16 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 }
 
 + (BOOL)diagnosticLogEnabled {
-    NSString *group = [self appGroupID];
-    NSUserDefaults *defaults = group.length
-        ? [[NSUserDefaults alloc] initWithSuiteName:group]
-        : NSUserDefaults.standardUserDefaults;
+    // Asked on every log call and every gesture frame: the
+    // defaults object stands cached, only the bool is read.
+    static NSUserDefaults *defaults;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSString *group = [self appGroupID];
+        defaults = group.length
+            ? [[NSUserDefaults alloc] initWithSuiteName:group]
+            : NSUserDefaults.standardUserDefaults;
+    });
     return [defaults boolForKey:@"LCDiagnosticLogEnabled"];
 }
 

@@ -1,5 +1,4 @@
 #import "DecoratedAppSceneViewController+Internal.h"
-#import <ImageIO/ImageIO.h>
 #import <sys/stat.h>
 
 /// The one timed backstop a zoom presentation keeps: seconds
@@ -10,1033 +9,10 @@
 /// insurance in front of this).
 static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 
-#pragma mark - Switcher still store (the disk tier under the clone)
-
-// The clone a card reads stands in memory alone: the first card
-// to ask takes it, a memory warning sheds it, and either way the
-// next card is the app's icon on dark ground. This store is the
-// tier under that -- the same @2x clone, kept as one JPEG at the
-// container folder's root (`LCSwitcherStill.jpg`, beside
-// LCContainerInfo.plist, outside the guest's Documents), so it
-// is found by container uuid alone, stands after the memory
-// tier is shed or consumed, and dies with the container when
-// the container goes. The zoom entrance picture and the genie
-// picture are never written here: full resolution and window
-// chrome are theirs, and the card shows neither.
-//
-// Everything runs on one serial background queue, in call
-// order -- persist, load, delete, sweep -- so no operation can
-// overtake one called before it, and nothing encodes, reads or
-// deletes on a finger's breath. A persist only queues its
-// image; a newer persist for the same uuid supersedes a queued
-// one whole (only the latest ever encodes), and a delete or a
-// sweep invalidates a queued persist on the spot, by generation,
-// so a write already on its way cannot resurrect a file behind
-// the hand that took it away. The pending table and the
-// generations are touched only under the class lock, briefly,
-// on whichever thread calls; the queue blocks take their image
-// out from under the same lock and work lock-free after that.
-
-static NSString * const LCSwitcherStillFileName = @"LCSwitcherStill.jpg";
 static const void *LCPictureWipeBlockedKey = &LCPictureWipeBlockedKey;
-
-/// One sampled read of a picture's own bitmap, behind two
-/// questions only: whether the live scene has a real picture
-/// yet (the good version's blank refusal at capture), and
-/// whether a still may stand in the disk tier. The gate
-/// answers at capture/persist alone: a frame already on
-/// disk stands as kept, and no readback re-judges it. It
-/// never judges a picture already standing in memory for
-/// display either: the frame captured at the slow slide
-/// into the cards is the card's picture as captured.
-/// `sampled` NO is no
-/// verdict at all (no bitmap, or one that would not draw):
-/// not real, and not proven black either, and an unsampled
-/// frame writes no tier at all (transient use alone), so a
-/// black clone can never lock itself in as the standing
-/// picture every later capture is refused against.
-typedef struct {
-    BOOL sampled;
-    BOOL hasRealPicture;
-    BOOL uniformBlack;
-    BOOL uniformWhite;
-    NSUInteger alphaMean;
-    NSUInteger pictured;
-    NSUInteger nearBlack;
-    NSUInteger nearWhite;
-    NSUInteger mean;
-    NSUInteger brightest;
-} LCPictureSample;
-
-/// Samples the middle of `image` on a coarse 16x16 grid: a
-/// tenth in from every edge, so a bright status bar over a
-/// black decoder cannot answer for the picture, and letterbox
-/// bars cannot either. Coarse because the question is only
-/// "is there any picture at all": a guest UI standing round a
-/// black video layer answers real, and rightly. No logging
-/// here -- only the capture/store points log, with the
-/// statistics this returns.
-static LCPictureSample lc_sampleCGImage(CGImageRef image) {
-    LCPictureSample sample = {0};
-    if (!image) return sample;
-    CGFloat width = CGImageGetWidth(image);
-    CGFloat height = CGImageGetHeight(image);
-    if (width < 1 || height < 1) return sample;
-    const size_t grid = 16;
-    uint8_t pixels[16 * 16 * 4] = {0};
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = space
-        ? CGBitmapContextCreate(pixels, grid, grid, 8, grid * 4, space,
-                                kCGImageAlphaPremultipliedLast)
-        : NULL;
-    if (space) CGColorSpaceRelease(space);
-    if (!context) return sample;
-    CGRect crop = CGRectMake(width * 0.1, height * 0.1,
-                             width * 0.8, height * 0.8);
-    CGImageRef middle = CGImageCreateWithImageInRect(image, crop);
-    if (middle) {
-        CGContextDrawImage(context, CGRectMake(0, 0, grid, grid), middle);
-        CGImageRelease(middle);
-    }
-    CGContextRelease(context);
-    if (!middle) return sample;
-    NSUInteger brightest = 0;
-    NSUInteger total = 0;
-    NSUInteger alphaTotal = 0;
-    NSUInteger pictured = 0;
-    NSUInteger nearBlack = 0;
-    NSUInteger nearWhite = 0;
-    for (size_t i = 0; i < grid * grid; i++) {
-        NSUInteger alpha = pixels[i * 4 + 3];
-        NSUInteger luminance = (pixels[i * 4] * 54 + pixels[i * 4 + 1] * 182
-                                + pixels[i * 4 + 2] * 19) >> 8;
-        total += luminance;
-        alphaTotal += alpha;
-        if (luminance > brightest) brightest = luminance;
-        if (alpha >= 32) {
-            // Unpremultiply for the near-black/near-white
-            // read: a half-transparent white frame is still
-            // a white frame, not a grey picture.
-            NSUInteger plain = MIN((NSUInteger)255, luminance * 255 / alpha);
-            pictured++;
-            if (plain <= 24) nearBlack++;
-            if (plain >= 231) nearWhite++;
-        }
-    }
-    sample.sampled = YES;
-    sample.alphaMean = alphaTotal / (grid * grid);
-    sample.pictured = pictured;
-    sample.nearBlack = nearBlack;
-    sample.nearWhite = nearWhite;
-    sample.mean = total / (grid * grid);
-    sample.brightest = brightest;
-    // Uniform extremes, not merely dark or light: the whole
-    // sampled middle at one flat extreme. These name only the
-    // frame that must not overwrite a standing good still (a
-    // transition's black, an empty white before the first
-    // frame); they never refuse a picture where nothing better
-    // stands, because a guest whose interface really is flat
-    // black or white -- a dark video, a light page -- is
-    // showing exactly that, and its card should too.
-    sample.uniformBlack = sample.mean <= 6 && brightest <= 24;
-    sample.uniformWhite = pictured > 0 && nearWhite == pictured
-        && sample.mean >= 249;
-    // A real picture is any pictured frame at all. Variation
-    // is not required: requiring points clear of both extremes
-    // refused legitimate dark, light and video interfaces and
-    // left their cards to whatever older tier answered, or to
-    // plain ground. Only a transparent/empty frame is not one.
-    sample.hasRealPicture = sample.alphaMean > 8 && pictured > 0;
-    return sample;
-}
-
-/// The same sample of an image's own bitmap. An image with no
-/// CGImage behind it (a CIImage-backed one, say) is
-/// unverifiable and answers unsampled, never real: a picture
-/// that cannot be read cannot be trusted into a tier.
-static LCPictureSample lc_sampleUIImage(UIImage *image) {
-    return lc_sampleCGImage(image.CGImage);
-}
-
-/// The statistics as one log field, no spaces, so a capture
-/// line's gate and stored samples read side by side.
-/// The sample as a signature, for the store's same-frame
-/// skip: every statistic the sampler read, so a changed
-/// interface is a different signature and persists whole,
-/// while the identical frame captured slide after slide
-/// encodes and writes nothing again.
-static NSString *lc_pictureSampleSignature(LCPictureSample sample,
-                                           CGSize size) {
-    if (!sample.sampled) return nil;
-    return [NSString stringWithFormat:
-        @"%.0fx%.0f/%lu/%lu/%lu/%lu/%lu/%lu",
-        size.width, size.height,
-        (unsigned long)sample.mean,
-        (unsigned long)sample.brightest,
-        (unsigned long)sample.nearBlack,
-        (unsigned long)sample.nearWhite,
-        (unsigned long)sample.pictured,
-        (unsigned long)sample.alphaMean];
-}
-
-static NSString *lc_pictureSampleDescription(LCPictureSample sample) {
-    if (!sample.sampled) return @"(none)";
-    return [NSString stringWithFormat:
-        @"(mean:%lu,brightest:%lu,nearBlack:%lu,nearWhite:%lu,pictured:%lu,alphaMean:%lu)",
-        (unsigned long)sample.mean, (unsigned long)sample.brightest,
-        (unsigned long)sample.nearBlack, (unsigned long)sample.nearWhite,
-        (unsigned long)sample.pictured, (unsigned long)sample.alphaMean];
-}
-
-/// The guest minimized signal's standing state on the window,
-/// so the signal door posts transitions alone.
 static const void *LCGuestMinimizedSignalKey =
     &LCGuestMinimizedSignalKey;
 
-/// Queued persists, uuid -> [image, sequence, generation]:
-/// the sequence says which persist is the latest for its
-/// uuid (an earlier block that finds a later sequence
-/// standing knows it was coalesced away), and the generation
-/// says whether a delete or sweep has since invalidated it.
-/// The host is the still's only writer, so queue order and
-/// sequence are the whole arbitration: the latest capture
-/// asked for is the one that lands.
-static NSMutableDictionary<NSString *, NSArray *> *LCSwitcherStillPending;
-/// Per-uuid invalidation count, bumped by every delete and by a
-/// sweep that does not keep the uuid. A persist encodes and
-/// writes only while the generation it queued under still
-/// stands, checked again at the write itself, so even a delete
-/// that lands mid-encode leaves no file behind it -- and the
-/// delete's own block, queued after the persist's on the serial
-/// queue, takes away anything that did land.
-static NSMutableDictionary<NSString *, NSNumber *> *LCSwitcherStillGenerations;
-/// Loads standing per uuid, so generation pruning cannot
-/// reset a uuid to 0 under a load that queued before a
-/// delete and let that load answer after the wipe.
-static NSMutableDictionary<NSString *, NSNumber *> *LCSwitcherStillLoads;
-static NSUInteger LCSwitcherStillNextSequence;
-/// A sweep queued but not yet run, and the union of the
-/// keep sets asked for since: sweeps coalesce whole --
-/// one directory walk answers every ask that landed
-/// while it queued, and the union is the safe merge
-/// (a container any ask kept is kept).
-static NSMutableSet<NSString *> *LCSwitcherStillSweepKeep;
-static BOOL LCSwitcherStillSweepQueued;
-/// The sample signature of the still last written (or read
-/// back whole) per uuid, under the class lock: a persist
-/// whose signature matches encodes and writes nothing.
-static NSMutableDictionary<NSString *, NSString *>
-    *LCSwitcherStillSignatures;
-
-static dispatch_queue_t LCSwitcherStillQueue(void) {
-    static dispatch_queue_t queue;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        queue = dispatch_queue_create("com.kdt.ncontainer.switcher-still",
-            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
-                                                    QOS_CLASS_UTILITY, 0));
-    });
-    return queue;
-}
-
-/// The uuid is a container folder name and nothing else: empty,
-/// a path, or a step up the tree names no container, and is
-/// refused before it can be joined onto a root.
-static BOOL LCSwitcherStillUUIDIsFolderName(NSString *uuid) {
-    return uuid.length > 0
-        && ![uuid isEqualToString:@"."]
-        && ![uuid containsString:@"/"]
-        && ![uuid containsString:@".."];
-}
-
-/// Where container folders stand, in the order they are probed:
-/// the app group's shared containers, the app group's legacy
-/// container root, then Documents' private ones -- the same
-/// roots, in the same order, the card side already probes to
-/// find a container by uuid alone. A uuid says nothing about
-/// which root holds it, so existence is the answer.
-static NSArray<NSString *> *LCSwitcherStillContainerRoots(void) {
-    NSMutableArray<NSString *> *roots = [NSMutableArray array];
-    NSString *appGroup = [LCSharedUtils appGroupPath].path;
-    if (appGroup.length) {
-        [roots addObject:[appGroup stringByAppendingPathComponent:@"Ncontainer/Data/Application"]];
-        [roots addObject:[appGroup stringByAppendingPathComponent:@"Containers"]];
-    }
-    NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,
-                                                               NSUserDomainMask, YES).firstObject;
-    if (documents.length) {
-        [roots addObject:[documents stringByAppendingPathComponent:@"Data/Application"]];
-    }
-    return roots;
-}
-
-/// A real directory where it stands, never a symlink to
-/// one: `lstat`, so a link is read as itself. This -- a
-/// folder named for the container under a root only the
-/// host writes containers into -- is the folder's identity
-/// for the still. `LCContainerInfo.plist` is not: containers
-/// imported, migrated or made before that file was written
-/// have none, so requiring it here
-/// refused the read of a file that was sitting whole on
-/// disk -- the black card with every capture succeeding.
-static BOOL LCSwitcherStillFolderIsRealDirectory(NSString *folder) {
-    if (!folder.length) return NO;
-    struct stat folderStat;
-    return lstat(folder.fileSystemRepresentation, &folderStat) == 0
-        && S_ISDIR(folderStat.st_mode);
-}
-
-/// The app identifier a folder's `LCContainerInfo.plist`
-/// names, or nil where none stands. A preference signal
-/// only, for telling duplicate folders apart below: never
-/// a gate. Its appIdentifier is the guest's original bundle
-/// id, which need not equal the running bundle's identifier
-/// (a guest told to use the host's bundle id has its
-/// Info.plist rewritten), so a mismatch proves nothing
-/// about whose folder this is.
-static NSString *LCSwitcherStillFolderAppIdentifier(NSString *folder) {
-    if (!LCSwitcherStillFolderIsRealDirectory(folder)) return nil;
-    NSString *infoPath =
-        [folder stringByAppendingPathComponent:@"LCContainerInfo.plist"];
-    struct stat infoStat;
-    if (lstat(infoPath.fileSystemRepresentation, &infoStat) != 0
-        || !S_ISREG(infoStat.st_mode)) {
-        return nil;
-    }
-    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:infoPath];
-    id appIdentifier = info[@"appIdentifier"];
-    return [appIdentifier isKindOfClass:NSString.class]
-            && [appIdentifier length] > 0
-        ? appIdentifier : nil;
-}
-
-static BOOL LCSwitcherStillStatIsPlausible(NSString *path,
-                                           NSTimeInterval *mtimeOut);
-
-/// Which of several same-named folders is this container's:
-/// the one whose plist names the expected app, else the one
-/// holding the newest plausible still -- the folder the
-/// host last pictured into, where a stale duplicate left by
-/// a move between roots holds an older file or none -- else
-/// the first in probe order. Duplicates used to answer nil
-/// whole, which lost the still to a folder nobody reads.
-static NSString *LCSwitcherStillChooseFolder(
-        NSArray<NSString *> *candidates,
-        NSString *expectedAppIdentifier) {
-    if (candidates.count <= 1) return candidates.firstObject;
-    if (expectedAppIdentifier.length) {
-        for (NSString *folder in candidates) {
-            if ([LCSwitcherStillFolderAppIdentifier(folder)
-                    isEqualToString:expectedAppIdentifier]) {
-                return folder;
-            }
-        }
-    }
-    NSString *newest = nil;
-    NSTimeInterval newestMtime = 0;
-    for (NSString *folder in candidates) {
-        NSTimeInterval mtime = 0;
-        NSString *path = [folder
-            stringByAppendingPathComponent:LCSwitcherStillFileName];
-        if (LCSwitcherStillStatIsPlausible(path, &mtime)
-            && mtime > newestMtime) {
-            newest = folder;
-            newestMtime = mtime;
-        }
-    }
-    return newest ?: candidates.firstObject;
-}
-
-/// Every probed folder standing for `uuid`, in probe order.
-static NSArray<NSString *> *LCSwitcherStillCandidateFolders(NSString *uuid) {
-    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
-    for (NSString *root in LCSwitcherStillContainerRoots()) {
-        NSString *folder = [root stringByAppendingPathComponent:uuid];
-        if (LCSwitcherStillFolderIsRealDirectory(folder)) {
-            [candidates addObject:folder];
-        }
-    }
-    return candidates;
-}
-
-/// A folder the caller named as this container's own,
-/// verified where it stands: last component the uuid and a
-/// real directory. The plist beside it is read for the log
-/// alone -- a caller that knows its window's folder is not
-/// overruled by a missing plist or an original-bundle-id
-/// mismatch (see LCSwitcherStillFolderAppIdentifier).
-static NSString *LCSwitcherStillVerifiedFolder(NSString *uuid,
-                                               NSString *folder,
-                                               NSString *expectedAppIdentifier) {
-    if (!folder.length) return nil;
-    if (![folder.lastPathComponent isEqualToString:uuid]
-        || !LCSwitcherStillFolderIsRealDirectory(folder)) {
-        LCNavLogF(@"[LCNav] switcher still folder refused uuid=%@ namedLast=%@ reason=%@",
-                  uuid, folder.lastPathComponent ?: @"(none)",
-                  ![folder.lastPathComponent isEqualToString:uuid]
-                      ? @"name-not-uuid" : @"not-a-directory");
-        return nil;
-    }
-    NSString *appIdentifier = LCSwitcherStillFolderAppIdentifier(folder);
-    if (!appIdentifier
-        || (expectedAppIdentifier.length
-            && ![appIdentifier isEqualToString:expectedAppIdentifier])) {
-        LCNavLogF(@"[LCNav] switcher still folder accepted uuid=%@ plistApp=%@ expectedApp=%@",
-                  uuid, appIdentifier ?: @"(none)",
-                  expectedAppIdentifier ?: @"(none)");
-    }
-    return folder;
-}
-
-/// The folder to read or write, by what the caller knows
-/// (see LCSwitcherStillContainerState): a known owning
-/// folder verified where it stands; external-unknown and
-/// not-found answer nil with no probed fallback, so a
-/// bookmark container's still is never kept in, or read
-/// from, a same-named folder under a probed root. The
-/// legacy uuid-only doors probe the roots and choose among
-/// the folders standing there (LCSwitcherStillChooseFolder).
-static NSString *LCSwitcherStillFolderFor(NSString *uuid,
-                                         NSString *namedFolder,
-                                         LCSwitcherStillContainerState state,
-                                         NSString *expectedAppIdentifier) {
-    switch (state) {
-        case LCSwitcherStillContainerStateKnown:
-            return LCSwitcherStillVerifiedFolder(uuid, namedFolder,
-                                                 expectedAppIdentifier);
-        case LCSwitcherStillContainerStateExternalUnknown:
-        case LCSwitcherStillContainerStateNotFound:
-            LCNavLogF(@"[LCNav] switcher still folder none uuid=%@ state=%ld reason=external-or-not-found",
-                      uuid, (long)state);
-            return nil;
-        case LCSwitcherStillContainerStateLegacyProbe:
-            break;
-    }
-    if (namedFolder.length) {
-        return LCSwitcherStillVerifiedFolder(uuid, namedFolder,
-                                             expectedAppIdentifier);
-    }
-    NSArray<NSString *> *candidates =
-        LCSwitcherStillCandidateFolders(uuid);
-    NSString *chosen = LCSwitcherStillChooseFolder(candidates,
-                                                   expectedAppIdentifier);
-    if (!chosen) {
-        LCNavLogF(@"[LCNav] switcher still folder none uuid=%@ state=legacy-probe candidates=0 roots=%lu",
-                  uuid,
-                  (unsigned long)LCSwitcherStillContainerRoots().count);
-        return nil;
-    }
-    if (candidates.count > 1
-        || !LCSwitcherStillFolderAppIdentifier(chosen)) {
-        LCNavLogF(@"[LCNav] switcher still folder chosen uuid=%@ candidates=%lu chosenIndex=%lu plistApp=%@",
-                  uuid, (unsigned long)candidates.count,
-                  (unsigned long)[candidates indexOfObject:chosen],
-                  LCSwitcherStillFolderAppIdentifier(chosen) ?: @"(none)");
-    }
-    return chosen;
-}
-
-/// Readback validation, in order, before any decode: the
-/// file stands in a guest-visible folder, so it is trusted exactly as
-/// far as it proves itself. First the stat alone -- a
-/// regular file, not a symlink, no larger than a @2x
-/// screen JPEG can honestly be -- and only a file that
-/// passes is read at all, ordinarily and bounded, never
-/// mapped; then the header's dimensions, inside a
-/// screen's bounds at that scale.
-static const unsigned long long LCSwitcherStillMaxBytes = 8 * 1024 * 1024;
-
-static BOOL LCSwitcherStillStatIsPlausible(NSString *path,
-                                           NSTimeInterval *mtimeOut) {
-    if (mtimeOut) *mtimeOut = 0;
-    struct stat fileStat;
-    if (lstat(path.fileSystemRepresentation, &fileStat) != 0
-        || !S_ISREG(fileStat.st_mode)
-        || fileStat.st_size <= 0
-        || (unsigned long long)fileStat.st_size
-            > LCSwitcherStillMaxBytes) {
-        return NO;
-    }
-    if (mtimeOut) {
-        *mtimeOut = (NSTimeInterval)fileStat.st_mtimespec.tv_sec
-            + (NSTimeInterval)fileStat.st_mtimespec.tv_nsec / 1e9;
-    }
-    return YES;
-}
-
-static BOOL LCSwitcherStillDimensionsArePlausible(NSData *data) {
-    static const NSUInteger kMaxDimension = 4096;
-    static const NSUInteger kMaxPixels = 16 * 1024 * 1024;
-    if (!data.length || data.length > LCSwitcherStillMaxBytes) return NO;
-    CGImageSourceRef source = CGImageSourceCreateWithData(
-        (__bridge CFDataRef)data, NULL);
-    if (!source) return NO;
-    NSDictionary *properties = (__bridge_transfer NSDictionary *)
-        CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
-    CFRelease(source);
-    id widthValue = properties[(NSString *)kCGImagePropertyPixelWidth];
-    id heightValue = properties[(NSString *)kCGImagePropertyPixelHeight];
-    if (![widthValue isKindOfClass:NSNumber.class]
-        || ![heightValue isKindOfClass:NSNumber.class]) {
-        return NO;
-    }
-    NSUInteger width = [widthValue unsignedIntegerValue];
-    NSUInteger height = [heightValue unsignedIntegerValue];
-    return width >= 8 && height >= 8
-        && width <= kMaxDimension && height <= kMaxDimension
-        && width <= kMaxPixels / height;
-}
-
-/// The standing generation for `uuid`; the class lock is held.
-static NSUInteger LCSwitcherStillGenerationLocked(NSString *uuid) {
-    return LCSwitcherStillGenerations[uuid].unsignedIntegerValue;
-}
-
-/// Invalidates whatever persist is queued for `uuid`, and any
-/// encode already running for it; the class lock is held.
-static void LCSwitcherStillInvalidateLocked(NSString *uuid) {
-    LCSwitcherStillGenerations[uuid] =
-        @(LCSwitcherStillGenerationLocked(uuid) + 1);
-    [LCSwitcherStillPending removeObjectForKey:uuid];
-    // The generation table is an invalidation witness,
-    // not a registry: past a bound, entries with nothing
-    // pending are dropped whole. A persist queued under
-    // a dropped entry is impossible -- pending is what
-    // keeps its entry -- and a later persist for that
-    // uuid starts again from the standing generation 0,
-    // with no older block left to confuse it.
-    if (LCSwitcherStillGenerations.count > 256) {
-        NSMutableArray<NSString *> *stale = [NSMutableArray array];
-        for (NSString *key in LCSwitcherStillGenerations) {
-            if (!LCSwitcherStillPending[key]
-                && !LCSwitcherStillLoads[key]) [stale addObject:key];
-        }
-        [LCSwitcherStillGenerations removeObjectsForKeys:stale];
-    }
-}
-
-
-/// The captured frame at card resolution, drawn with Core
-/// Graphics on the store's queue: the capture breath used to
-/// redraw the whole scene at @2x on the main thread, inside
-/// the leaving animation. Opaque on black, as the card's
-/// own ground; already at or under the cap, the frame stands
-/// wrapped at the target scale.
-static UIImage *lc_downscaledStillImage(UIImage *image, CGSize bounds,
-                                        CGFloat targetScale) {
-    CGImageRef source = image.CGImage;
-    if (!source || bounds.width < 1 || bounds.height < 1) return image;
-    if (!(targetScale > 0) || !isfinite(targetScale)) targetScale = 2;
-    size_t targetWidth = (size_t)lround(bounds.width * targetScale);
-    size_t targetHeight = (size_t)lround(bounds.height * targetScale);
-    if (targetWidth < 1 || targetHeight < 1) return image;
-    if (targetWidth >= CGImageGetWidth(source)
-            && targetHeight >= CGImageGetHeight(source)) {
-        return [UIImage imageWithCGImage:source scale:targetScale
-                             orientation:UIImageOrientationUp] ?: image;
-    }
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = space
-        ? CGBitmapContextCreate(NULL, targetWidth, targetHeight, 8,
-                                targetWidth * 4, space,
-                                kCGImageAlphaNoneSkipLast)
-        : NULL;
-    if (space) CGColorSpaceRelease(space);
-    if (!context) return image;
-    CGContextSetRGBFillColor(context, 0, 0, 0, 1);
-    CGContextFillRect(context, CGRectMake(0, 0, targetWidth, targetHeight));
-    CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
-    CGContextDrawImage(context, CGRectMake(0, 0, targetWidth, targetHeight),
-                       source);
-    CGImageRef drawn = CGBitmapContextCreateImage(context);
-    CGContextRelease(context);
-    if (!drawn) return image;
-    UIImage *clone = [UIImage imageWithCGImage:drawn scale:targetScale
-                                   orientation:UIImageOrientationUp];
-    CGImageRelease(drawn);
-    return clone ?: image;
-}
-
-@implementation LCSwitcherStillStore
-
-+ (void)initialize {
-    if (self == LCSwitcherStillStore.class) {
-        LCSwitcherStillPending = [NSMutableDictionary dictionary];
-        LCSwitcherStillGenerations = [NSMutableDictionary dictionary];
-        LCSwitcherStillLoads = [NSMutableDictionary dictionary];
-        LCSwitcherStillSignatures = [NSMutableDictionary dictionary];
-    }
-}
-
-+ (void)lc_persistCapturedImage:(UIImage *)image
-                     boundsSize:(CGSize)boundsSize
-                    targetScale:(CGFloat)targetScale
-                    forDataUUID:(NSString *)dataUUID
-            containerFolderPath:(NSString *)containerFolderPath
-                 containerState:(LCSwitcherStillContainerState)containerState
-          expectedAppIdentifier:(NSString *)expectedAppIdentifier
-                sampleSignature:(NSString *)sampleSignature
-                 persistAllowed:(BOOL)persistAllowed
-                     completion:(void (^)(UIImage * _Nullable))completion {
-    if (!LCSwitcherStillUUIDIsFolderName(dataUUID)
-        || image.size.width < 1 || image.size.height < 1) {
-        LCNavLogF(@"[LCNav] switcher still persist refused uuid=%@ image=%@",
-                  dataUUID, image ? @"unusable" : @"none");
-        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
-        return;
-    }
-    if (!persistAllowed) {
-        // The capture's own blank verdict: a uniform
-        // black/white or empty frame must not overwrite the
-        // still a tombstone card will read. The same frame
-        // in memory still stands transiently as captured --
-        // display is not this gate's to refuse.
-        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
-        return;
-    }
-    NSString *uuid = [dataUUID copy];
-    NSString *namedFolder = [containerFolderPath copy];
-    NSString *expected = [expectedAppIdentifier copy];
-    NSString *signature = [sampleSignature copy];
-    NSUInteger sequence = 0;
-    NSUInteger generation = 0;
-    @synchronized (self) {
-        sequence = ++LCSwitcherStillNextSequence;
-        generation = LCSwitcherStillGenerationLocked(uuid);
-        // The latest image stands in the table; any block queued
-        // for an earlier one finds its sequence superseded and
-        // encodes nothing.
-        LCSwitcherStillPending[uuid] =
-            @[image, @(sequence), @(generation),
-              completion ? [completion copy] : NSNull.null];
-    }
-    dispatch_async(LCSwitcherStillQueue(), ^{
-        UIImage *standing = nil;
-        @synchronized (self) {
-            NSArray *pending = LCSwitcherStillPending[uuid];
-            if (pending
-                && [pending[1] unsignedIntegerValue] == sequence
-                && [pending[2] unsignedIntegerValue] == generation
-                && LCSwitcherStillGenerationLocked(uuid) == generation) {
-                standing = pending[0];
-                [LCSwitcherStillPending removeObjectForKey:uuid];
-            }
-        }
-        if (!standing) {
-            // Coalesced into a newer persist, or invalidated by
-            // a delete/sweep behind it: that newer word owns
-            // what stands on disk, and this one writes nothing.
-            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
-            return;
-        }
-        // Downscale here, on the store queue, never in the
-        // leaving animation; the clone answers the window
-        // before any encode or write below.
-        UIImage *clone = lc_downscaledStillImage(standing, boundsSize,
-                                                 targetScale);
-        if (completion) {
-            dispatch_async(dispatch_get_main_queue(), ^{ completion(clone); });
-        }
-        // Sampled here only where the capture could not
-        // sample (no signature handed over): the same
-        // blank-frame gate, guarding the disk alone.
-        NSString *standingSignature = signature;
-        if (!standingSignature) {
-            LCPictureSample sample = lc_sampleUIImage(standing);
-            if (!sample.hasRealPicture || sample.uniformBlack
-                    || sample.uniformWhite) {
-                LCNavLogF(@"[LCNav] switcher still persist refused uuid=%@ reason=not-real stats=%@",
-                          uuid, lc_pictureSampleDescription(sample));
-                return;
-            }
-            standingSignature =
-                lc_pictureSampleSignature(sample, boundsSize);
-            @synchronized (self) {
-                if ([LCSwitcherStillSignatures[uuid]
-                        isEqualToString:standingSignature]) {
-                    return;
-                }
-            }
-        }
-        @synchronized (self) {
-            if (standingSignature
-                    && [LCSwitcherStillSignatures[uuid]
-                            isEqualToString:standingSignature]) {
-                return;
-            }
-        }
-        NSString *folder = LCSwitcherStillFolderFor(uuid, namedFolder,
-                                                    containerState, expected);
-        if (!folder) {
-            LCNavLogF(@"[LCNav] switcher still persist skipped uuid=%@ reason=no-owning-container",
-                      uuid);
-            return;
-        }
-        NSString *path = [folder stringByAppendingPathComponent:LCSwitcherStillFileName];
-        // No flatten pass: the clone is redrawn opaque at
-        // the downscale, and a raw clone's alpha is the
-        // encoder's to composite on black, the card's own
-        // ground -- the extra full-bitmap redraw bought
-        // nothing the JPEG did not already decide.
-        NSData *jpeg = UIImageJPEGRepresentation(clone, 0.85);
-        if (!jpeg.length) {
-            LCNavLogF(@"[LCNav] switcher still persist failed uuid=%@ reason=encode",
-                      uuid);
-            return;
-        }
-        // Asked again at the write: a delete that landed while
-        // this encoded invalidated the generation, and the file
-        // must not come back behind it.
-        @synchronized (self) {
-            if (LCSwitcherStillGenerationLocked(uuid) != generation) {
-                return;
-            }
-        }
-        NSURL *fileURL = [NSURL fileURLWithPath:path];
-        NSError *error = nil;
-        // Atomic, so a card never reads half a still, and under
-        // complete file protection: it is the guest's screen at
-        // rest, in a folder the guest itself can see.
-        if (![jpeg writeToURL:fileURL
-                      options:NSDataWritingAtomic | NSDataWritingFileProtectionComplete
-                        error:&error]) {
-            LCNavLogF(@"[LCNav] switcher still persist failed uuid=%@ error=%@",
-                      uuid, error);
-            return;
-        }
-        @synchronized (self) {
-            if (standingSignature) {
-                LCSwitcherStillSignatures[uuid] = standingSignature;
-            }
-        }
-        // The atomic write lands a new file every time, so the
-        // standing file is told both things afresh: its
-        // protection class, reasserted on the file that stands
-        // rather than the temp it arrived through, and that it
-        // stays out of backups -- a cache the next capture
-        // remakes has no business being restored.
-        NSError *attributeError = nil;
-        if (![NSFileManager.defaultManager
-                setAttributes:@{NSFileProtectionKey: NSFileProtectionComplete}
-                 ofItemAtPath:path error:&attributeError]) {
-            LCNavLogF(@"[LCNav] switcher still persist protection failed uuid=%@ error=%@",
-                      uuid, attributeError);
-        }
-        NSError *backupError = nil;
-        if (![fileURL setResourceValue:@YES
-                                 forKey:NSURLIsExcludedFromBackupKey
-                                  error:&backupError]) {
-            LCNavLogF(@"[LCNav] switcher still persist backup-exclusion failed uuid=%@ error=%@",
-                      uuid, backupError);
-        }
-    });
-}
-
-+ (void)lc_loadStillImageForDataUUID:(NSString *)dataUUID
-                         completion:(void (^)(UIImage * _Nullable))completion {
-    [self lc_loadStillImageForDataUUID:dataUUID
-                   containerFolderPath:nil
-                            completion:completion];
-}
-
-+ (void)lc_loadStillImageForDataUUID:(NSString *)dataUUID
-                 containerFolderPath:(NSString *)containerFolderPath
-                          completion:(void (^)(UIImage * _Nullable))completion {
-    [self lc_loadStillImageForDataUUID:dataUUID
-                   containerFolderPath:containerFolderPath
-                        containerState:LCSwitcherStillContainerStateLegacyProbe
-                 expectedAppIdentifier:nil
-                            completion:completion];
-}
-
-+ (void)lc_loadStillImageForDataUUID:(NSString *)dataUUID
-                 containerFolderPath:(NSString *)containerFolderPath
-                      containerState:(LCSwitcherStillContainerState)containerState
-               expectedAppIdentifier:(NSString *)expectedAppIdentifier
-                          completion:(void (^)(UIImage * _Nullable))completion {
-    if (!completion) return;
-    if (!LCSwitcherStillUUIDIsFolderName(dataUUID)) {
-        LCNavLogF(@"[LCNav] switcher still load miss uuid=%@ reason=not-a-folder-name",
-                  dataUUID);
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
-        return;
-    }
-    NSString *uuid = [dataUUID copy];
-    NSString *namedFolder = [containerFolderPath copy];
-    NSString *expected = [expectedAppIdentifier copy];
-    // The generation this load queued under: a delete or
-    // wipe landing before the answer stands retires it, so
-    // a card load asked before a wipe cannot resurrect the
-    // wiped still behind it. The standing-load count keeps
-    // pruning from resetting the generation under it.
-    NSUInteger generation = 0;
-    @synchronized (self) {
-        generation = LCSwitcherStillGenerationLocked(uuid);
-        LCSwitcherStillLoads[uuid] =
-            @(LCSwitcherStillLoads[uuid].unsignedIntegerValue + 1);
-    }
-    dispatch_async(LCSwitcherStillQueue(), ^{
-        UIImage *image = nil;
-        BOOL retired = NO;
-        @synchronized (self) {
-            retired = LCSwitcherStillGenerationLocked(uuid) != generation;
-        }
-        NSString *folder = retired ? nil
-            : LCSwitcherStillFolderFor(uuid, namedFolder,
-                                       containerState, expected);
-        NSString *path = folder
-            ? [folder stringByAppendingPathComponent:LCSwitcherStillFileName] : nil;
-        if (!path) {
-            LCNavLogF(@"[LCNav] switcher still load miss uuid=%@ reason=%@",
-                      uuid, retired ? @"retired" : @"no-owning-container");
-        } else if (!LCSwitcherStillStatIsPlausible(path, NULL)) {
-            // Stat first, whole: a symlink, a non-regular
-            // file or an oversized one is refused before a
-            // byte is read.
-            LCNavLogF(@"[LCNav] switcher still load refused uuid=%@ reason=stat",
-                      uuid);
-        } else {
-            // Ordinary bounded read, never mapped: at most
-            // one byte past the stat bound, so a file swapped
-            // larger between stat and read is refused by
-            // length, not trusted by the earlier stat.
-            NSFileHandle *handle =
-                [NSFileHandle fileHandleForReadingAtPath:path];
-            NSData *jpeg = nil;
-            @try {
-                jpeg = [handle readDataOfLength:
-                    (NSUInteger)LCSwitcherStillMaxBytes + 1];
-            } @catch (NSException *exception) {
-                LCNavLogF(@"[LCNav] switcher still load failed uuid=%@ exception=%@",
-                          uuid, exception.name);
-            }
-            [handle closeFile];
-            UIImage *decoded = (jpeg.length
-                && LCSwitcherStillDimensionsArePlausible(jpeg))
-                ? [UIImage imageWithData:jpeg] : nil;
-            if (!decoded || decoded.size.width < 1
-                    || decoded.size.height < 1) {
-                // A file that will not decode is a miss, never
-                // a blank card: the plain ground stands. The
-                // file is removed on this same serial queue so
-                // the corrupt frame is not read back at every
-                // card, and so a still standing in a duplicate
-                // folder can answer the next load. Only a file
-                // whose bytes were actually read is removed --
-                // an unreadable file (file protection, a
-                // vanished folder) may still be a good still.
-                // What decoded stands as kept, flat or not:
-                // the blank gate is at capture/persist alone.
-                BOOL removed = NO;
-                if (jpeg.length) {
-                    removed = [NSFileManager.defaultManager
-                        removeItemAtPath:path error:nil];
-                }
-                LCNavLogF(@"[LCNav] switcher still load corrupt uuid=%@ bytes=%lu removed=%d",
-                          uuid, (unsigned long)jpeg.length, removed);
-            } else {
-                // The standing file's signature, so a later
-                // capture of the same frame persists nothing
-                // again. Sampled here, off the main queue,
-                // once per load -- never per round.
-                LCPictureSample sample = lc_sampleUIImage(decoded);
-                NSString *signature = lc_pictureSampleSignature(
-                    sample, CGSizeMake(decoded.size.width / 2,
-                                       decoded.size.height / 2));
-                // Decoded for display here, off the main queue,
-                // so installing it on a card costs no decode
-                // under the finger.
-                if ([decoded respondsToSelector:@selector(imageByPreparingForDisplay)]) {
-                    decoded = [decoded imageByPreparingForDisplay] ?: decoded;
-                }
-                // The file is the @2x clone and JPEG carries no
-                // scale, so scale 2 is restored by hand: the
-                // point size is the scene's bounds again, and a
-                // card lays this out as it lays out the clone.
-                if (decoded.CGImage) {
-                    decoded = [UIImage imageWithCGImage:decoded.CGImage
-                                                  scale:2.0
-                                            orientation:decoded.imageOrientation]
-                        ?: decoded;
-                }
-                image = decoded;
-                if (signature) {
-                    @synchronized (self) {
-                        LCSwitcherStillSignatures[uuid] = signature;
-                    }
-                }
-            }
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            BOOL stillRetired = NO;
-            @synchronized (self) {
-                NSUInteger loads =
-                    LCSwitcherStillLoads[uuid].unsignedIntegerValue;
-                if (loads <= 1) {
-                    [LCSwitcherStillLoads removeObjectForKey:uuid];
-                } else {
-                    LCSwitcherStillLoads[uuid] = @(loads - 1);
-                }
-                stillRetired =
-                    LCSwitcherStillGenerationLocked(uuid) != generation;
-            }
-            completion(stillRetired ? nil : image);
-        });
-    });
-}
-
-+ (void)lc_deleteStillForDataUUID:(NSString *)dataUUID {
-    [self lc_deleteStillForDataUUID:dataUUID containerFolderPath:nil];
-}
-
-+ (void)lc_deleteStillForDataUUID:(NSString *)dataUUID
-              containerFolderPath:(NSString *)containerFolderPath {
-    [self lc_deleteStillForDataUUID:dataUUID
-                containerFolderPath:containerFolderPath
-                     containerState:LCSwitcherStillContainerStateLegacyProbe
-              expectedAppIdentifier:nil];
-}
-
-+ (void)lc_deleteStillForDataUUID:(NSString *)dataUUID
-              containerFolderPath:(NSString *)containerFolderPath
-                   containerState:(LCSwitcherStillContainerState)containerState
-            expectedAppIdentifier:(NSString *)expectedAppIdentifier {
-    if (!LCSwitcherStillUUIDIsFolderName(dataUUID)) {
-        LCNavLogF(@"[LCNav] switcher still delete refused uuid=%@", dataUUID);
-        return;
-    }
-    NSString *uuid = [dataUUID copy];
-    NSString *namedFolder = [containerFolderPath copy];
-    NSString *expected = [expectedAppIdentifier copy];
-    // Invalidated now, on the calling thread, not when the
-    // delete's block runs: a persist queued ahead of the delete
-    // finds its generation gone and writes nothing, instead of
-    // landing a file the delete then has to chase.
-    @synchronized (self) {
-        LCSwitcherStillInvalidateLocked(uuid);
-        [LCSwitcherStillSignatures removeObjectForKey:uuid];
-    }
-    dispatch_async(LCSwitcherStillQueue(), ^{
-        // Every root, not just the first that holds the folder:
-        // a container that moved roots leaves the file in the
-        // old one, and a delete that stops at the first root
-        // leaves a still standing for a container that is gone.
-        NSMutableArray<NSString *> *folders = [NSMutableArray array];
-        if (containerState == LCSwitcherStillContainerStateKnown) {
-            NSString *verified = LCSwitcherStillVerifiedFolder(uuid,
-                                                               namedFolder,
-                                                               expected);
-            if (verified) [folders addObject:verified];
-        } else if (containerState
-                   == LCSwitcherStillContainerStateLegacyProbe) {
-            NSString *verified = LCSwitcherStillVerifiedFolder(uuid,
-                                                               namedFolder,
-                                                               expected);
-            if (verified) [folders addObject:verified];
-            // The probed roots beside the named folder: a
-            // container that moved roots, or a still written
-            // before the owning path was named, still dies
-            // with its delete.
-            for (NSString *root in LCSwitcherStillContainerRoots()) {
-                NSString *folder = [root stringByAppendingPathComponent:uuid];
-                if (![folders containsObject:folder]) [folders addObject:folder];
-            }
-        }
-        // External-unknown and not-found delete nothing by
-        // probe: the invalidation above is their whole
-        // answer here, and an external still dies with its
-        // container folder, where it lives.
-        for (NSString *folder in folders) {
-            NSString *path = [folder
-                stringByAppendingPathComponent:LCSwitcherStillFileName];
-            if (![NSFileManager.defaultManager fileExistsAtPath:path]) continue;
-            NSError *error = nil;
-            if (![NSFileManager.defaultManager removeItemAtPath:path error:&error]) {
-                LCNavLogF(@"[LCNav] switcher still delete failed uuid=%@ error=%@",
-                          uuid, error);
-            }
-        }
-    });
-}
-
-+ (void)lc_sweepStillFilesKeepingDataUUIDs:(NSSet<NSString *> *)keepDataUUIDs {
-    if (!keepDataUUIDs) {
-        LCNavLogF(@"[LCNav] switcher still sweep refused reason=no-keep-set");
-        return;
-    }
-    // Coalesced: an ask landing while a sweep already
-    // queues merges its keep set into that sweep's union
-    // and queues nothing of its own -- every switcher
-    // present used to walk every root again.
-    __block NSSet<NSString *> *keep = nil;
-    @synchronized (self) {
-        if (LCSwitcherStillSweepQueued) {
-            [LCSwitcherStillSweepKeep unionSet:keepDataUUIDs];
-            return;
-        }
-        LCSwitcherStillSweepQueued = YES;
-        LCSwitcherStillSweepKeep = [keepDataUUIDs mutableCopy];
-    }
-    dispatch_async(LCSwitcherStillQueue(), ^{
-        @synchronized (self) {
-            keep = [LCSwitcherStillSweepKeep copy];
-            LCSwitcherStillSweepKeep = nil;
-            LCSwitcherStillSweepQueued = NO;
-        }
-        // Queued persists for containers the sweep does
-        // not keep are invalidated before the walk, as a
-        // delete invalidates its own, so none of them
-        // lands a file behind the sweep's back. Read
-        // here, against the merged keep set, not at the
-        // first ask.
-        @synchronized (self) {
-            for (NSString *uuid in LCSwitcherStillPending.allKeys) {
-                if (![keep containsObject:uuid]) {
-                    LCSwitcherStillInvalidateLocked(uuid);
-                    [LCSwitcherStillSignatures removeObjectForKey:uuid];
-                }
-            }
-            for (NSString *uuid in LCSwitcherStillSignatures.allKeys) {
-                if (![keep containsObject:uuid]) {
-                    [LCSwitcherStillSignatures removeObjectForKey:uuid];
-                }
-            }
-            // Generation entries for containers neither
-            // kept nor pending die with the sweep.
-            NSMutableArray<NSString *> *stale = [NSMutableArray array];
-            for (NSString *uuid in LCSwitcherStillGenerations) {
-                if (![keep containsObject:uuid]
-                    && !LCSwitcherStillPending[uuid]
-                    && !LCSwitcherStillLoads[uuid]) {
-                    [stale addObject:uuid];
-                }
-            }
-            [LCSwitcherStillGenerations removeObjectsForKeys:stale];
-        }
-        NSFileManager *files = NSFileManager.defaultManager;
-        for (NSString *root in LCSwitcherStillContainerRoots()) {
-            for (NSString *name in [files contentsOfDirectoryAtPath:root error:nil]) {
-                if ([keep containsObject:name]) continue;
-                NSString *folder = [root stringByAppendingPathComponent:name];
-                BOOL isDirectory = NO;
-                if (![files fileExistsAtPath:folder isDirectory:&isDirectory]
-                    || !isDirectory) {
-                    continue;
-                }
-                NSString *path =
-                    [folder stringByAppendingPathComponent:LCSwitcherStillFileName];
-                if (![files fileExistsAtPath:path]) continue;
-                NSError *error = nil;
-                if (![files removeItemAtPath:path error:&error]) {
-                    LCNavLogF(@"[LCNav] switcher still sweep failed uuid=%@ error=%@",
-                              name, error);
-                }
-            }
-        }
-    });
-}
-
-@end
 
 @implementation DecoratedAppSceneViewController (Zoom)
 
@@ -1487,9 +463,7 @@ static BOOL lc_pictureIsUsable(UIView *picture) {
 /// bitmap, no redraw), or a snapshot of the picture where it
 /// carries no image shape to share. Bounds are the whole
 /// check: a picture already standing -- the app's own blur
-/// cover included -- is handed out as captured, never refused
-/// for sampling flat or dark. The black-frame gate guards
-/// persisting to disk alone.
+/// cover included -- is handed out as captured.
 static UIView *lc_copyOfPicture(UIView *picture) {
     if (!lc_pictureIsUsable(picture)) return nil;
     UIImage *image = lc_imageFromSwitcherPicture(picture);
@@ -1872,10 +846,8 @@ static NSDictionary *lc_launchDefaultDefinition(
                                 CGRectMake(0, 0, size.width, size.height)
                                              afterScreenUpdates:YES];
                         }];
-                    LCPictureSample sample = lc_sampleUIImage(rendered);
                     if (drew && rendered.size.width >= 8
-                        && rendered.size.height >= 8
-                        && sample.sampled && sample.alphaMean > 8) {
+                        && rendered.size.height >= 8) {
                         UIImageView *imageView =
                             [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
                         imageView.image = rendered;
@@ -1888,10 +860,9 @@ static NSDictionary *lc_launchDefaultDefinition(
                         source = @"launch storyboard";
                     } else {
                         renderFailed = YES;
-                        LCNavLogF(@"[LCNav] cover launch storyboard render failed uuid=%@ name=%@ drew=%@ stats=%@",
+                        LCNavLogF(@"[LCNav] cover launch storyboard render failed uuid=%@ name=%@ drew=%@",
                                   self.dataUUID, storyboardName,
-                                  drew ? @"yes" : @"no",
-                                  lc_pictureSampleDescription(sample));
+                                  drew ? @"yes" : @"no");
                     }
                 } else {
                     renderFailed = YES;
@@ -2061,8 +1032,7 @@ static NSDictionary *lc_launchDefaultDefinition(
                 }
             }
             if (best) {
-                LCPictureSample sample = lc_sampleUIImage(best);
-                if (sample.sampled && sample.alphaMean > 8) {
+                if (best.size.width >= 8 && best.size.height >= 8) {
                     // Downscaled to the window at scale 1 once,
                     // over systemBackground: the asset's own
                     // full-resolution bitmap is neither retained
@@ -2087,9 +1057,8 @@ static NSDictionary *lc_launchDefaultDefinition(
                     source = @"launch image";
                 } else {
                     renderFailed = YES;
-                    LCNavLogF(@"[LCNav] cover launch image render failed uuid=%@ stats=%@",
-                              self.dataUUID,
-                              lc_pictureSampleDescription(sample));
+                    LCNavLogF(@"[LCNav] cover launch image render failed uuid=%@",
+                              self.dataUUID);
                 }
             }
         }
@@ -2136,109 +1105,11 @@ static NSDictionary *lc_launchDefaultDefinition(
     return picture;
 }
 
-/// This window's owning container folder, as a tri-state
-/// (see LCSwitcherStillContainerState): known wherever a
-/// folder named for the container stands under a probed
-/// root, chosen among duplicates by plist app match, then
-/// by newest still (LCSwitcherStillChooseFolder). The plist
-/// and the bundle identifier are preference signals, never
-/// gates: a container with no `LCContainerInfo.plist`, or
-/// one naming the guest's original bundle id while the
-/// running bundle carries the host's, is still this
-/// window's container, and refusing it lost every still
-/// kept in it. None standing under a running
-/// window is external-unknown: a bookmark container stands
-/// under none of these roots, the launch layer owns that
-/// path and does not hand it to this window, and the still
-/// is then not kept at all rather than kept in, or read
-/// from, a stranger's folder. A dead window with no folder
-/// standing is not-found.
-- (LCSwitcherStillContainerState)lc_switcherStillContainerState:
-        (NSString **)folderOut
-        expectedAppIdentifier:(NSString **)expectedOut {
-    if (folderOut) *folderOut = nil;
-    if (expectedOut) *expectedOut = nil;
-    // Cached whole once known (see the property): the probe
-    // below -- bundle lookup, root lstats, plist read -- ran
-    // on the main thread at every capture, every load and
-    // every card ask. The store still verifies the named
-    // folder where it stands before any read or write.
-    if (self.lc_cachedContainerFolder.length
-            && [self.lc_cachedContainerFolder.lastPathComponent
-                    isEqualToString:self.dataUUID]) {
-        if (folderOut) *folderOut = self.lc_cachedContainerFolder;
-        if (expectedOut) {
-            *expectedOut = self.lc_cachedContainerExpectedApp;
-        }
-        return LCSwitcherStillContainerStateKnown;
-    }
-    if (!self.dataUUID.length) {
-        LCNavLogF(@"[LCNav] switcher still container none uuid=(none) reason=no-data-uuid dead=%@",
-                  self.lc_isDead ? @"yes" : @"no");
-        return self.lc_isDead
-            ? LCSwitcherStillContainerStateNotFound
-            : LCSwitcherStillContainerStateExternalUnknown;
-    }
-    NSString *relative = self.appSceneVC.bundleId;
-    NSString *bundleIdentifier = nil;
-    if (relative.length
-        && ![relative containsString:@"/"]
-        && ![relative isEqualToString:@"."]
-        && ![relative isEqualToString:@".."]) {
-        BOOL isSharedApp = NO;
-        NSBundle *bundle = [LCSharedUtils findBundleWithBundleId:relative
-                                                   isSharedAppOut:&isSharedApp];
-        bundleIdentifier = bundle.bundleIdentifier;
-    }
-    NSArray<NSString *> *candidates =
-        LCSwitcherStillCandidateFolders(self.dataUUID);
-    NSString *found = LCSwitcherStillChooseFolder(candidates,
-                                                  bundleIdentifier);
-    if (!found) {
-        LCNavLogF(@"[LCNav] switcher still container none uuid=%@ candidates=0 bundleId=%@ dead=%@",
-                  self.dataUUID, bundleIdentifier ?: @"(none)",
-                  self.lc_isDead ? @"yes" : @"no");
-        return self.lc_isDead
-            ? LCSwitcherStillContainerStateNotFound
-            : LCSwitcherStillContainerStateExternalUnknown;
-    }
-    NSString *plistApp = LCSwitcherStillFolderAppIdentifier(found);
-    if (candidates.count > 1 || !plistApp
-        || (bundleIdentifier.length
-            && ![plistApp isEqualToString:bundleIdentifier])) {
-        LCNavLogF(@"[LCNav] switcher still container known uuid=%@ candidates=%lu chosenIndex=%lu plistApp=%@ bundleId=%@",
-                  self.dataUUID, (unsigned long)candidates.count,
-                  (unsigned long)[candidates indexOfObject:found],
-                  plistApp ?: @"(none)",
-                  bundleIdentifier ?: @"(none)");
-    }
-    self.lc_cachedContainerFolder = found;
-    self.lc_cachedContainerExpectedApp = plistApp ?: bundleIdentifier;
-    if (folderOut) *folderOut = found;
-    if (expectedOut) *expectedOut = plistApp ?: bundleIdentifier;
-    return LCSwitcherStillContainerStateKnown;
-}
-
-/// The owning container folder alone, for the switcher
-/// card: a running guest's card asks the disk tier for
-/// this folder by name instead of probing by uuid, so the
-/// card and this window can never resolve the container
-/// to different roots. Nil where no probed folder stands
-/// (a bookmark container); the card then probes by uuid,
-/// which answers the same nil there.
-- (NSString *)lc_switcherStillContainerFolderPath {
-    NSString *folder = nil;
-    LCSwitcherStillContainerState state =
-        [self lc_switcherStillContainerState:&folder
-                       expectedAppIdentifier:NULL];
-    return state == LCSwitcherStillContainerStateKnown ? folder : nil;
-}
-
 /// Whether a data wipe has retired this window's pictures:
 /// set by `lc_wipeCachedPictures`, standing for the
 /// window's life. The guest process in it still holds the
-/// wiped state in memory, so no capture of it is cached,
-/// cloned or persisted again -- a transient close picture
+/// wiped state in memory, so no capture of it is cached
+/// again -- a transient close picture
 /// may still be taken for the animation alone. A fresh
 /// window after relaunch starts unblocked.
 - (BOOL)lc_pictureWipeBlocked {
@@ -2251,85 +1122,18 @@ static NSDictionary *lc_launchDefaultDefinition(
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-/// The disk still for the cover, asked for off the main queue
-/// (the store decodes there) and installed on arrival only
-/// where no zoom still stands: memory's picture, whatever
-/// frame the app left standing, is never displaced by a file,
-/// and no freshness arbitration runs between the tiers. The
-/// launch picture stands meanwhile, exactly as iOS stands it
-/// until the first frame, and a still that lands while it
-/// stands takes its place under the live window. One load at
-/// a time; a shed meanwhile retires it by generation, and a
-/// still that lands after the guest's real picture already
-/// hid the launch picture is cached for the next open instead
-/// of being swapped in under a running guest.
-- (void)lc_loadDiskStillForCoverIfNeeded {
-    // Only a standing zoom still answers this load. The
-    // switcher clone does not: this door is reached exactly
-    // where copying the clone for the cover failed, and
-    // refusing the disk tier for the clone's sake left the
-    // launch picture standing over a still that was on disk.
-    if (self.lc_coverStillLoadInFlight || !self.dataUUID.length
-        || [self lc_pictureWipeBlocked]
-        || lc_pictureIsUsable(self.lastZoomSnapshotView)) {
-        return;
-    }
-    self.lc_coverStillLoadInFlight = YES;
-    NSUInteger generation = self.lc_coverStillLoadGeneration;
-    __weak typeof(self) weakSelf = self;
-    NSString *containerFolder = nil;
-    NSString *expectedAppIdentifier = nil;
-    LCSwitcherStillContainerState containerState =
-        [self lc_switcherStillContainerState:&containerFolder
-                       expectedAppIdentifier:&expectedAppIdentifier];
-    [LCSwitcherStillStore lc_loadStillImageForDataUUID:self.dataUUID
-                                   containerFolderPath:containerFolder
-                                        containerState:containerState
-                                 expectedAppIdentifier:expectedAppIdentifier
-                                            completion:^(UIImage *image) {
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        strongSelf.lc_coverStillLoadInFlight = NO;
-        if (!image || [strongSelf lc_pictureWipeBlocked]
-            || generation != strongSelf.lc_coverStillLoadGeneration
-            || lc_pictureIsUsable(strongSelf.lastZoomSnapshotView)) {
-            return;
-        }
-        UIImageView *picture = [[UIImageView alloc]
-            initWithFrame:CGRectMake(0, 0, image.size.width, image.size.height)];
-        picture.image = image;
-        picture.contentMode = UIViewContentModeScaleToFill;
-        picture.autoresizingMask = UIViewAutoresizingNone;
-        strongSelf.lastZoomSnapshotView = picture;
-        // A real still stands now; the launch picture's cache
-        // goes (a cover showing it holds its own copy until
-        // the swap below, or the cover itself goes down).
-        lc_dropLaunchScreenPicture(strongSelf);
-        LCZoomSnapshotViewController *cover = strongSelf.zoomSnapshotVC;
-        if (cover && strongSelf.zoomPresenting && cover.snapshotIsLaunchScreen && !cover.isSnapshotHidden) {
-            strongSelf.lc_lastCoverPictureWasLaunchScreen = NO;
-            [cover updateSnapshot:picture isLaunchScreen:NO];
-            // Mid-entrance only: once landed, the live guest
-            // is the screen and the cover picture is ground
-            // under it; swapping then would cover the guest
-            // with an older frame. Cached above instead.
-        }
-    }];
-}
-
 /// The cover picture when no fresh capture can be taken -- a
-/// hidden scene (reopening, cold) or a capture that came back
-/// blank: the last zoom still, then a copy of the switcher
-/// clone (the clone itself stays for the card), then the disk
-/// still on its way in, with the guest's own launch screen
-/// standing until it lands. Bounds are the whole check on a
-/// standing tier: the frame captured at the slow slide
-/// into the cards answers as captured. Nil where no
-/// tier answers and the guest declared no launch picture of
-/// its own: no picture stands, never a synthesised ground.
+/// hidden scene (reopening, cold): the last zoom still, then
+/// a copy of the switcher picture (the standing picture
+/// itself stays for the card), then the guest's own launch
+/// screen. Bounds are the whole check on a standing tier:
+/// the frame captured at the slow slide into the cards
+/// answers as captured. Nil where no tier answers and the
+/// guest declared no launch picture of its own: no picture
+/// stands, never a synthesised ground.
 - (UIView * _Nullable)lc_cachedCoverPicture {
     if ([self lc_pictureWipeBlocked]) {
-        // Wiped: no cached tier answers, disk included --
+        // Wiped: no cached tier answers --
         // the guest's own launch picture stands, as cold,
         // and where it has none, no picture stands.
         UIView *launch = [self lc_launchScreenPicture];
@@ -2346,7 +1150,6 @@ static NSDictionary *lc_launchDefaultDefinition(
         self.lc_lastCoverPictureWasLaunchScreen = NO;
         return copy;
     }
-    [self lc_loadDiskStillForCoverIfNeeded];
     UIView *launch = [self lc_launchScreenPicture];
     self.lc_lastCoverPictureWasLaunchScreen = launch != nil;
     return launch;
@@ -2357,8 +1160,8 @@ static NSDictionary *lc_launchDefaultDefinition(
 /// old guard read the window's and scene's own flags alone,
 /// so a capture taken under a quarantined cover or a hidden
 /// host -- the second commit behind the cards -- pictured
-/// black and wrote it over the standing clone and disk
-/// still. An off-window or covered scene answers no here,
+/// black and wrote it over the standing picture. An
+/// off-window or covered scene answers no here,
 /// and the standing tiers answer instead, whole.
 static BOOL lc_sceneCanBePictured(UIView *scene) {
     if (!scene || !scene.window
@@ -2391,19 +1194,11 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 /// that commit, before the minimized word and before
 /// hiding, with the scene still in its window drawing. A
 /// hidden, covered or off-window scene keeps the standing
-/// tiers whole rather than replacing them with a blank. A
-/// blank frame -- uniform black/white, transparent, no
-/// contents -- and an unsampled one write no tier at all
-/// (clone, cover cache and disk alike): where a standing
-/// picture exists it answers, and where none does the frame
-/// is transient only, for the card in hand, so a black frame
-/// can never become the clone every later capture is
-/// refused against. A pictured frame with variation stores
-/// as the @2x clone and the disk still; the full-resolution
-/// snapshot itself is the caller's transient and is not
-/// retained resident beside the clone -- a reopen's entrance
-/// copies the clone, shared bitmap, no redraw and no second
-/// full-screen bitmap standing over every background guest.
+/// picture whole rather than replacing it with a blank.
+/// The frame stands in memory as captured -- no sampling,
+/// no downscale, no encode, no disk: a card reads a copy
+/// of it, a reopen copies it for the cover, and it dies
+/// with the container, as the cards themselves do.
 - (UIView * _Nullable)lc_captureZoomSnapshot {
     UIView *scene = self.appSceneVC.view;
     if (!lc_sceneCanBePictured(scene)) {
@@ -2415,91 +1210,21 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         // ground or of a quarantined cover's black.
         return [self lc_cachedCoverPicture];
     }
-    // One snapshot, sampled in place: the clone below is a
-    // copy of this same bitmap, downscaled for the card,
-    // and the sample's verdict and signature travel with
-    // the persist, so the store re-samples nothing.
     UIView *snapshot = [scene snapshotViewAfterScreenUpdates:NO];
     if (!lc_pictureIsUsable(snapshot)) {
         return [self lc_cachedCoverPicture];
     }
-    id contents = snapshot.layer.contents;
-    LCPictureSample sample = (contents
-        && CFGetTypeID((__bridge CFTypeRef)contents) == CGImageGetTypeID())
-        ? lc_sampleCGImage((__bridge CGImageRef)contents)
-        : (LCPictureSample){0};
-    BOOL blankExtreme = sample.sampled
-        && (!sample.hasRealPicture || sample.uniformBlack
-            || sample.uniformWhite);
-    BOOL standingTier = lc_pictureIsUsable(self.lastZoomSnapshotView)
-        || lc_pictureIsUsable(self.lc_switcherPictureView);
-    if ((blankExtreme || !sample.sampled) && standingTier) {
-        // A uniform black/white, empty or unsampled frame
-        // never overwrites a standing good still.
-        return [self lc_cachedCoverPicture];
-    }
     self.lc_lastCoverPictureWasLaunchScreen = NO;
-    if ([self lc_pictureWipeBlocked] || blankExtreme
-            || !sample.sampled) {
-        // Transient only, for the animation in hand: never
-        // cached, cloned or persisted (a wiped state, or a
-        // frame no tier may keep -- see above).
+    if ([self lc_pictureWipeBlocked]) {
+        // Transient only, for the animation in hand: a wiped
+        // state's frame is never cached.
         return snapshot;
     }
     // A fresh still stands; the launch picture's cache goes
     // with it (a cover showing it holds its own copy).
     lc_dropLaunchScreenPicture(self);
-    UIImage *still = lc_imageFromSwitcherPicture(snapshot);
-    if (!still) {
-        self.lc_switcherPictureView = nil;
-        self.lastZoomSnapshotView = snapshot;
-        return snapshot;
-    }
-    // The full frame stands as the pending tier until the
-    // store queue hands back the @2x clone: downscale,
-    // encode and write all run there, after this breath,
-    // never inside the leaving animation. The old clone
-    // goes now, so no door reads last round's picture
-    // while the new one is on its way.
-    self.lc_switcherPictureView = nil;
-    self.lastZoomSnapshotView = snapshot;
-    NSUInteger captureSequence = ++self.lc_captureSequence;
-    CGRect snapshotFrame = snapshot.frame;
-    UIColor *snapshotGround = snapshot.backgroundColor;
-    NSString *containerFolder = nil;
-    NSString *expectedAppIdentifier = nil;
-    LCSwitcherStillContainerState containerState =
-        [self lc_switcherStillContainerState:&containerFolder
-                       expectedAppIdentifier:&expectedAppIdentifier];
-    __weak typeof(self) weakSelf = self;
-    __weak UIView *weakSnapshot = snapshot;
-    [LCSwitcherStillStore lc_persistCapturedImage:still
-                                       boundsSize:scene.bounds.size
-                                      targetScale:MIN(2.0, UIScreen.mainScreen.scale)
-                                      forDataUUID:self.dataUUID
-                              containerFolderPath:containerFolder
-                                   containerState:containerState
-                            expectedAppIdentifier:expectedAppIdentifier
-                                  sampleSignature:lc_pictureSampleSignature(
-                                      sample, scene.bounds.size)
-                                   persistAllowed:!blankExtreme
-                                       completion:^(UIImage *cloneImage) {
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf || !cloneImage
-                || strongSelf.lc_captureSequence != captureSequence
-                || [strongSelf lc_pictureWipeBlocked]) return;
-        UIImageView *picture =
-            [[UIImageView alloc] initWithFrame:snapshotFrame];
-        picture.image = cloneImage;
-        picture.contentMode = UIViewContentModeScaleToFill;
-        picture.backgroundColor = snapshotGround;
-        picture.opaque = YES;
-        picture.autoresizingMask = UIViewAutoresizingNone;
-        strongSelf.lc_switcherPictureView = picture;
-        if (strongSelf.lastZoomSnapshotView == weakSnapshot) {
-            strongSelf.lastZoomSnapshotView = nil;
-        }
-    }];
+    self.lc_switcherPictureView = snapshot;
+    self.lastZoomSnapshotView = nil;
     return snapshot;
 }
 
@@ -2526,8 +1251,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 /// no view is ever lent into two hierarchies. Nothing is
 /// captured here, whatever stands: the one capture is the
 /// slow slide into the cards, and from the desktop the
-/// cards read the standing picture, the disk still, or the
-/// plain ground. Bounds are the whole check on a standing
+/// cards read the standing picture or the plain ground.
+/// Bounds are the whole check on a standing
 /// tier. Nil is a perfectly good answer -- a window never
 /// pictured -- and the card stands its plain ground, no
 /// icon in the middle.
@@ -2584,10 +1309,6 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         }
         return hasLaunch;
     }
-    // A disk still load standing meanwhile loses its right to
-    // put a picture back behind the shed, cached or not.
-    self.lc_coverStillLoadGeneration++;
-    self.lc_captureSequence++;
     if (!hasCached) return NO;
     self.lc_switcherPictureView = nil;
     self.lastZoomSnapshotView = nil;
@@ -2606,13 +1327,10 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 /// launch picture where it shows and the guest has one, no
 /// picture at all where it stands hidden under the live
 /// window or the guest declared none, so no later door can
-/// reinstall the wiped frame), a disk-still load standing
-/// loses its right to install, and the window is blocked
-/// from caching or persisting the wiped state again.
+/// reinstall the wiped frame), and the window is blocked
+/// from caching the wiped state again.
 - (void)lc_wipeCachedPictures {
     [self lc_setPictureWipeBlocked];
-    self.lc_coverStillLoadGeneration++;
-    self.lc_captureSequence++;
     LCZoomSnapshotViewController *cover = self.zoomSnapshotVC;
     // A picture standing as ground under the live window is
     // not showing: replacing it with the launch picture
