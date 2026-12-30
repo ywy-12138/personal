@@ -460,13 +460,13 @@ public class LCAppModel: NSObject, ObservableObject {
                 do {
                     try await self.signApp(force: false)
                 } catch {
-                    spawnGate.lc_open(withError: error as NSError)
+                    spawnGate.lcOpen(withError: error as NSError)
                     throw error
                 }
                 await MainActor.run {
                     HomeIconDotStore.shared.clearMark(for: self)
                 }
-                spawnGate.lc_open(withError: nil)
+                spawnGate.lcOpen(withError: nil)
             }
             do {
                 let pid = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int, Error>) in
