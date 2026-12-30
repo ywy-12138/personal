@@ -116,13 +116,15 @@ struct SettingsPageView: View {
                 isRoot: false)
                 .settingsPageMargins()
         case .addOnSettings(let identifier):
-            if let builder = LCUITweakHelper.settingsPage(forAddOn: identifier) {
-                LCAddOnSettingsPage(builder: builder)
-                    .ignoresSafeArea(.container)
-            } else {
-                LCAddOnsView()
-                    .settingsPageMargins()
-            }
+            // The add-on's detail page: its registered pages'
+            // icon switches over its own settings page, or the
+            // settings page alone where it registered none.
+            // Keyed by the add-on, so moving between add-ons in
+            // the iPad detail column rebuilds the page -- its
+            // builder's view controller and its icon switches
+            // are the add-on's own, not the last one's.
+            LCAddOnDetailView(identifier: identifier)
+                .id(identifier)
         }
         }
         .listStyle(.insetGrouped)

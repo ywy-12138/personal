@@ -560,26 +560,39 @@ public class LCAppModel: NSObject, ObservableObject {
             }
         }
         
+        // The automatic-signing switches (Settings > Advanced, in
+        // Ncontainer's own defaults, on unless turned off) gate the
+        // signing a launch does on its own. A manual force re-sign
+        // (force, from the app's settings) is the user asking
+        // outright, so it signs either way, as the tweaks page's
+        // own sign button does.
+        let autoSignTweaks = (UserDefaults.standard.object(forKey: "NCAutoSignTweaks") as? Bool) ?? true
+        let autoSignAddOns = (UserDefaults.standard.object(forKey: "NCAutoSignAddOns") as? Bool) ?? true
+
         // Sign the tweaks this app will load, in the tweaks root it
         // loads them from: its selected folder if it has one, and the
         // global tweaks either way. An app with no folder selected
         // still loads the global ones, so they are signed regardless.
         let tweakRoot = appInfo.isShared ? LCPath.lcGroupTweakPath : LCPath.tweakPath
-        if let tweakFolder = appInfo.tweakFolder, !tweakFolder.isEmpty, tweakFolder != "global" {
-            try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent(tweakFolder), force: force, progressHandler: observeSigning)
-        }
+        if force || autoSignTweaks {
+            if let tweakFolder = appInfo.tweakFolder, !tweakFolder.isEmpty, tweakFolder != "global" {
+                try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent(tweakFolder), force: force, progressHandler: observeSigning)
+            }
 
-        // sign global tweaks: the official "global" folder, and the
-        // ones kept as files in the tweaks root itself
-        try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent("global"), force: force, progressHandler: observeSigning)
-        try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot, force: force, recursive: false, progressHandler: observeSigning)
+            // sign global tweaks: the official "global" folder, and the
+            // ones kept as files in the tweaks root itself
+            try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent("global"), force: force, progressHandler: observeSigning)
+            try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot, force: force, recursive: false, progressHandler: observeSigning)
+        }
 
         // UI add-ons load into Ncontainer itself at launch, before
         // anything could sign them, so they are signed here, with
         // the tweaks, ready for the next launch. Official
         // LiveContainer does not sign them at all; an unsigned
-        // add-on then fails to load.
-        if tweakRoot == LCPath.tweakPath {
+        // add-on then fails to load. The add-ons' own switch, not
+        // the modules', answers for this folder; LCBootstrap also
+        // signs them at cold start, before they load.
+        if tweakRoot == LCPath.tweakPath, force || autoSignAddOns {
             try await LCUtils.signTweaks(tweakFolderUrl: tweakRoot.appendingPathComponent(LCAddOn.folderName), force: force, progressHandler: observeSigning)
         }
     }

@@ -29976,13 +29976,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No add-ons installed. Import a trusted .dylib or .framework to get started."
+            "value": "No add-ons installed. Import a trusted .dylib, .framework, or .zip to get started."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "尚未安装插件。导入可信的 .dylib 或 .framework 即可开始。"
+            "value": "尚未安装插件。导入可信的 .dylib、.framework 或 .zip 即可开始。"
           }
         }
       }
@@ -30012,13 +30012,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add-ons load into Ncontainer itself. Only import add-ons you trust; restart Ncontainer after importing, enabling, disabling, or deleting one."
+            "value": "Import a trusted .dylib, .framework, or a .zip holding them. Add-ons load into Ncontainer itself, so only import add-ons you trust; restart Ncontainer after importing, enabling, disabling, or deleting one."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "插件会加载到 Ncontainer 本身。只导入可信插件；导入、启用、停用或删除后请重启 Ncontainer。"
+            "value": "可导入可信的 .dylib、.framework，或装有插件的 .zip。插件会加载到 Ncontainer 本身，只导入可信插件；导入、启用、停用或删除后请重启 Ncontainer。"
           }
         }
       }
@@ -30037,6 +30037,168 @@
           "stringUnit": {
             "state": "translated",
             "value": "只能导入 .dylib 文件或 .framework 包作为插件。"
+          }
+        }
+      }
+    },
+    "nc.addOns.zipNoAddOn": {
+      "comment": "Settings > Add-Ons: a picked zip held no add-on.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No add-on was found in this zip. It must hold a .dylib file or a .framework folder, at the top or inside one folder."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 zip 里没有找到插件。zip 顶层（或其中唯一一个文件夹里）需要有 .dylib 文件或 .framework 文件夹。"
+          }
+        }
+      }
+    },
+    "nc.addOns.zipUnexpected %@": {
+      "comment": "Settings > Add-Ons: a picked zip held things that are not add-ons; %@ lists them.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This zip holds things that are not add-ons: %@. Nothing was imported."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 zip 里有不是插件的内容：%@。未导入任何内容。"
+          }
+        }
+      }
+    },
+    "nc.addOns.zipAppUnsupported %@": {
+      "comment": "Settings > Add-Ons: a picked zip held an app; %@ is its name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is an app, not an add-on. Install apps from the Home Screen instead."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 是应用，不是插件。应用请从桌面安装。"
+          }
+        }
+      }
+    },
+    "nc.addOns.zipDuplicate %@": {
+      "comment": "Settings > Add-Ons: a picked zip held one add-on name twice; %@ is the name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This zip holds %@ more than once. Nothing was imported."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 zip 里有多个同名的 %@。未导入任何内容。"
+          }
+        }
+      }
+    },
+    "nc.addOns.invalidFramework %@": {
+      "comment": "Settings > Add-Ons: a framework add-on failed validation; %@ is its name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is not a valid framework add-on: its Info.plist or main executable is missing or unreadable."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不是有效的 framework 插件：Info.plist 或主二进制缺失或无法读取。"
+          }
+        }
+      }
+    },
+    "nc.addOns.invalidMachO %@": {
+      "comment": "Settings > Add-Ons: an add-on binary failed validation; %@ is its name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is not a valid add-on binary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不是有效的插件二进制。"
+          }
+        }
+      }
+    },
+    "nc.addOns.patchFailed %@": {
+      "comment": "Settings > Add-Ons: an add-on could not be patched for loading; %@ is its name, sometimes with the reason.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not patch %@ for loading. Nothing was imported."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法为 %@ 打加载所需的补丁。未导入任何内容。"
+          }
+        }
+      }
+    },
+    "nc.addOns.zipExtractFailed": {
+      "comment": "Settings > Add-Ons: a picked zip could not be unpacked.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This zip could not be unpacked. Nothing was imported."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 zip 无法解压。未导入任何内容。"
+          }
+        }
+      }
+    },
+    "nc.addOns.zipTooLarge": {
+      "comment": "Settings > Add-Ons: a picked zip passed the unpacking ceiling.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This zip unpacks to more than 200 MB or holds more than 10,000 files. Nothing was imported."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 zip 解压后超过 200 MB，或文件数超过 10,000。未导入任何内容。"
           }
         }
       }
@@ -30077,42 +30239,6 @@
         }
       }
     },
-    "nc.addOns.pages": {
-      "comment": "Settings > Add-Ons: header over the whole pages add-ons registered on the Home Screen, with their count.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add-On Pages"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "插件页面"
-          }
-        }
-      }
-    },
-    "nc.addOns.pagesFooter": {
-      "comment": "Settings > Add-Ons: footer under the registered add-on pages.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Each page stands on the Home Screen as a built-in screen does. Turning its icon off takes the icon, its multitasking card and its kept screen away at once; turning it back on returns the icon where it stood. The add-on itself stays on either way."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每个页面都像内置页一样立在桌面上。关闭图标后，图标、多任务卡片和保活页面会立即撤下；重新打开后，图标会回到原来的位置。插件本身不受影响。"
-          }
-        }
-      }
-    },
     "nc.addOns.showIcon": {
       "comment": "Settings > Add-Ons: switch beside a registered add-on page, for its Home Screen icon alone.",
       "extractionState": "manual",
@@ -30131,42 +30257,6 @@
         }
       }
     },
-    "nc.addOns.pageEnabled": {
-      "comment": "Settings > Add-Ons: beside a registered page, its add-on is switched on.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enabled"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已启用"
-          }
-        }
-      }
-    },
-    "nc.addOns.pageDisabled": {
-      "comment": "Settings > Add-Ons: beside a registered page, its add-on or the master switch is off.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Disabled"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已停用"
-          }
-        }
-      }
-    },
     "nc.settings.advanced": {
       "comment": "Settings: row and page title for the power-user settings (tweaks, JIT, multitasking, diagnosis).",
       "extractionState": "manual",
@@ -30181,6 +30271,60 @@
           "stringUnit": {
             "state": "translated",
             "value": "高级"
+          }
+        }
+      }
+    },
+    "nc.settings.advanced.autoSignAddOns": {
+      "comment": "Settings > Advanced: switch for signing add-ons automatically at launch, before they load into Ncontainer.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically Sign Add-Ons"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动签名插件"
+          }
+        }
+      }
+    },
+    "nc.settings.advanced.autoSignFooter": {
+      "comment": "Settings > Advanced: footer under the automatic-signing switches for add-ons and modules.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add-ons are checked and signed at launch, before they load into Ncontainer; modules are signed when an app that loads them launches and when they are imported. Turn one off to leave those files as they are — they can still be signed by hand from the Tweaks page, and an unsigned add-on or module may not load."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插件会在启动时、加载进 Ncontainer 之前检查并签名；模块会在加载它的 App 启动时及导入时签名。关闭后对应文件保持原样，仍可在模块页面手动签名；未签名的插件或模块可能无法加载。"
+          }
+        }
+      }
+    },
+    "nc.settings.advanced.autoSignTweaks": {
+      "comment": "Settings > Advanced: switch for signing modules (tweaks) automatically when an app that loads them launches and when they are imported.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically Sign Tweaks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动签名模块"
           }
         }
       }

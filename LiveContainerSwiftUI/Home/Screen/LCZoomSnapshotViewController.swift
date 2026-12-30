@@ -460,12 +460,13 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// ceiling. Nil keeps the old fixed-frame hide.
     @objc var liveSceneHasRealPicture: (() -> Bool)?
     // No snapshot-did-hide report: the ground under the
-    // live window stays clear for the cover's whole life,
-    // as the cover itself does, so the still leaving the
-    // render tree changes nothing anybody can see and
-    // nobody needs telling. The opaque-ground flip that
-    // report drove was a second visible step a few frames
-    // after every landing.
+    // live window stands as the picture left it for the
+    // cover's whole life -- clear where a picture stood,
+    // the container's black where none did -- so the still
+    // leaving the render tree changes nothing anybody can
+    // see and nobody needs telling. The opaque-ground flip
+    // that report drove was a second visible step a few
+    // frames after every landing.
 
     @objc convenience init(withSnapshotView snapshotView: UIView?) {
         self.init(withSnapshotView: snapshotView, isLaunchScreen: false,
@@ -912,13 +913,19 @@ final class LCZoomSnapshotViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // Clear, never a ground of ours: a cold launch's
-        // picture is the guest's own launch screen, as iOS
-        // shows it, and where the guest declared none (or
-        // its picture is transparent) the live window or
-        // the desktop shows through -- no synthesised white
-        // or system-background launch picture stands here.
-        view.backgroundColor = .clear
+        // The transition container's own ground, and only
+        // where no picture stands: a cold launch's picture
+        // is the guest's own launch screen, as iOS shows
+        // it, opaque whole; where the guest declared none
+        // and no still exists, the container stands black
+        // -- an opaque ground for the zoom to scale, not a
+        // launch picture of ours, and never a clear frame
+        // the desktop shows through. With a picture
+        // standing the ground is clear, as it always was:
+        // the picture is the opaque thing, and a ground
+        // flip under the live window at the landing was a
+        // second visible step.
+        view.backgroundColor = snapshot == nil ? .black : .clear
         if let snapshot { install(snapshot) }
         let probe = WindowProbeView(frame: .zero)
         probe.isUserInteractionEnabled = false
@@ -1051,9 +1058,10 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// snapshot exists at a time, and nil is no picture at all -- the
     /// old one leaves whole rather than standing in for a capture
     /// that found no still and no launch picture of the guest's
-    /// own, so the live window or the desktop shows through the
-    /// transparent cover. Entrance and code dismissals only --
-    /// an edge swipe never swaps one in (see `interactionArmed`).
+    /// own, and the cover's black container ground stands in
+    /// its place (see `viewDidLoad`). Entrance and code
+    /// dismissals only -- an edge swipe never swaps one in
+    /// (see `interactionArmed`).
     @objc func updateSnapshot(_ picture: UIView?) {
         updateSnapshot(picture, isLaunchScreen: false)
     }
@@ -1065,8 +1073,10 @@ final class LCZoomSnapshotViewController: UIViewController {
             snapshot?.removeFromSuperview()
             snapshot = nil
             snapshotIsLaunchScreen = false
+            if isViewLoaded { view.backgroundColor = .black }
             return
         }
+        if isViewLoaded { view.backgroundColor = .clear }
         snapshotIsLaunchScreen = isLaunchScreen
         guard picture !== snapshot else {
             if isViewLoaded { install(picture) }

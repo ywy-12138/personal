@@ -124,6 +124,14 @@ API_AVAILABLE(ios(16.0))
 /// can be taken. The card handoff's still dissolve and the zoom
 /// cover's picture hide both wait on this, bounded.
 - (BOOL)lc_liveSceneHasRealPicture;
+/// Three-state content read off one sampled snapshot:
+/// 0 unsampled (no usable picture), 1 sampled-blank
+/// (uniform black/white/transparent), 2 sampled-real.
+- (NSNumber *)lc_liveSceneContentState;
+/// Adopts a card-installed disk still into the clone and
+/// zoom tiers, arbitrated by capture time.
+- (void)lc_adoptCardDiskStill:(UIImage *)image
+                  capturedAt:(NSNumber *)capturedAt;
 /// Opens a full-screen window through the system's zoom transition, growing
 /// out of `rect`: a snapshot of the window is presented by iOS itself, and the
 /// live window is shown the moment that entrance finishes.

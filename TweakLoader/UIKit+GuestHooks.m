@@ -3014,6 +3014,185 @@ static BOOL LCGuestCaptureSwitcherStill(BOOL inactive, BOOL forced,
     return YES;
 }
 
+/// The privacy mask an app stands over itself on resigning,
+/// kept in the still. The held edge captures the clear
+/// picture before the resign -- rightly, that is the app as
+/// the hand left it -- but an app that then covers itself
+/// with a blur or an opaque screen means that cover to be
+/// what the switcher shows, as iOS's own snapshot shows it.
+/// Left alone, the clear still stood on the card and the
+/// mask was for nothing. So the visible hierarchy of the
+/// main window is recorded whole before the resign, and
+/// after it -- immediately, on the next runloop, and at
+/// the plain-held commit -- any NEW visible view covering
+/// at least 90% of the window that is a blur effect view or
+/// an opaque mask is the app covering itself: the still is
+/// recaptured with the mask standing, its generation
+/// invalidating the queued clear write before the capture
+/// is even attempted, so a recapture that samples blank
+/// still never lets the clear frame land behind it. The
+/// write and its notification are the capture's own, above.
+///
+/// Honest limits: a mask already standing before the held
+/// word (a real deactivation resigned the app first) is in
+/// the baseline and is never detected; a mask that is a
+/// clear container with a centred logo and no opaque or
+/// blurred full-screen layer is not detected either; and a
+/// full-screen opaque view an app stands for its paused UI
+/// reads as a mask, which is at least the picture the app
+/// itself chose to leave standing. One recapture per hold
+/// spell; the clear disarms the whole watch.
+static NSHashTable<UIView *> *LCGuestPrivacyBaseline;
+static BOOL LCGuestPrivacyArmed = NO;
+static BOOL LCGuestPrivacyDetected = NO;
+static BOOL LCGuestPrivacyRecaptured = NO;
+static BOOL LCGuestPrivacyWasInactive = NO;
+static NSUInteger LCGuestPrivacySpell = 0;
+
+static void LCGuestPrivacyCollectVisible(UIView *view,
+                                         NSHashTable<UIView *> *into,
+                                         NSUInteger *visited) {
+    if (!view || view.hidden || view.alpha <= 0.01) return;
+    if (++(*visited) > 6000) return;
+    [into addObject:view];
+    for (UIView *subview in view.subviews) {
+        LCGuestPrivacyCollectVisible(subview, into, visited);
+    }
+}
+
+/// The baseline, taken before the resign: every visible
+/// view in the main window, weakly held so a view the app
+/// takes down leaves the set with it and no address reuse
+/// can stand in for a view that is gone. A new spell (the
+/// held edge) resets the watch whole; a refresh before a
+/// later resign in the same spell keeps a detection
+/// already made, whose mask a fresh baseline would
+/// otherwise swallow.
+static void LCGuestPrivacyRecordBaseline(BOOL newSpell) {
+    if (newSpell) {
+        LCGuestPrivacySpell++;
+        LCGuestPrivacyDetected = NO;
+        LCGuestPrivacyRecaptured = NO;
+    }
+    if (LCGuestPrivacyDetected) return;
+    UIWindow *window = LCNavMainWindow();
+    if (!window) {
+        LCGuestPrivacyArmed = NO;
+        LCGuestPrivacyBaseline = nil;
+        return;
+    }
+    NSHashTable<UIView *> *baseline =
+        [NSHashTable weakObjectsHashTable];
+    NSUInteger visited = 0;
+    LCGuestPrivacyCollectVisible(window, baseline, &visited);
+    LCGuestPrivacyBaseline = baseline;
+    LCGuestPrivacyArmed = YES;
+}
+
+static UIView *LCGuestPrivacyFindMask(UIView *view, UIWindow *window,
+                                      CGFloat parentAlpha,
+                                      NSUInteger *visited) {
+    if (!view || view.hidden || view.alpha <= 0.01) return nil;
+    if (++(*visited) > 6000) return nil;
+    CGFloat alpha = parentAlpha * view.alpha;
+    if (view != window
+        && ![LCGuestPrivacyBaseline containsObject:view]) {
+        CGRect frame = [view convertRect:view.bounds toView:window];
+        CGRect covered = CGRectIntersection(frame, window.bounds);
+        CGFloat windowArea = window.bounds.size.width
+            * window.bounds.size.height;
+        BOOL fullScreen = windowArea > 0
+            && covered.size.width * covered.size.height
+                >= windowArea * 0.9;
+        if (fullScreen && alpha >= 0.99) {
+            BOOL blur = [view isKindOfClass:UIVisualEffectView.class]
+                && [((UIVisualEffectView *)view).effect
+                    isKindOfClass:UIBlurEffect.class];
+            UIColor *background = view.backgroundColor;
+            BOOL opaque = background
+                && CGColorGetAlpha(background.CGColor) >= 0.99;
+            BOOL image = [view isKindOfClass:UIImageView.class]
+                && ((UIImageView *)view).image != nil;
+            if (blur || opaque || image) return view;
+        }
+    }
+    // Topmost last: a mask stands over the app, so the
+    // search reads the stack from the top down and the
+    // first new full-screen cover it meets is the mask,
+    // never a full-screen layer of the app under it that
+    // happened to be rebuilt in the same breath.
+    for (UIView *subview in view.subviews.reverseObjectEnumerator) {
+        UIView *found = LCGuestPrivacyFindMask(subview, window,
+                                               alpha, visited);
+        if (found) return found;
+    }
+    return nil;
+}
+
+/// One check, at one of the three doors the apply calls it
+/// from. Main thread, like the apply and the capture.
+static void LCGuestPrivacyMaskCheck(NSString *when, BOOL inactive,
+                                    BOOL forced, BOOL audioAllowed) {
+    if (!LCGuestPrivacyArmed || LCGuestPrivacyRecaptured) return;
+    UIWindow *window = LCNavMainWindow();
+    if (!window) return;
+    NSUInteger visited = 0;
+    UIView *mask = LCGuestPrivacyFindMask(window, window, 1, &visited);
+    if (!mask) return;
+    if (!LCGuestPrivacyDetected) {
+        LCGuestPrivacyDetected = YES;
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest privacy mask detected when=%@ view=%@ "
+            @"frame=%.0fx%.0f window=%.0fx%.0f",
+            when, NSStringFromClass(mask.class),
+            mask.bounds.size.width, mask.bounds.size.height,
+            window.bounds.size.width, window.bounds.size.height]);
+    }
+    // The queued clear write dies here, before the capture:
+    // whatever the recapture makes of the mask, the clear
+    // frame the edge pictured must not land behind it.
+    @synchronized (LCGuestPauseLock()) {
+        LCGuestStillGeneration++;
+    }
+    BOOL captured = LCGuestCaptureSwitcherStill(inactive, forced,
+                                                audioAllowed, YES);
+    if (captured) {
+        LCGuestPrivacyRecaptured = YES;
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest privacy mask recaptured when=%@", when]);
+    } else {
+        // The mask sampled as no real picture (a flat
+        // opaque cover with nothing in it): nothing is
+        // written, the clear write already invalidated
+        // above, and a later door may try once more.
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest privacy mask recapture failed when=%@",
+            when]);
+    }
+}
+
+/// The next-runloop check: a resign handler that stands
+/// its mask up a breath after the delivery -- an animation
+/// completion, a queued main-queue block of the app's own
+/// -- is still this spell's mask. Guarded by the spell and
+/// the armed flag, so a clear (or a new hold) in between
+/// answers it with nothing.
+static void LCGuestPrivacyScheduleRunloopCheck(BOOL inactive,
+                                               BOOL forced,
+                                               BOOL audioAllowed) {
+    if (!LCGuestPrivacyArmed || LCGuestPrivacyRecaptured) return;
+    NSUInteger spell = LCGuestPrivacySpell;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (spell != LCGuestPrivacySpell
+            || !LCGuestPrivacyArmed
+            || !LCGuestIsBackgroundHeld()) {
+            return;
+        }
+        LCGuestPrivacyMaskCheck(@"next-runloop", inactive, forced,
+                                audioAllowed);
+    });
+}
+
 /// The host's word, read off the state so a post this process
 /// was not yet listening for is still obeyed. The base state
 /// and the audio bit are decoded apart, always: foreground
@@ -3066,8 +3245,18 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
     // A clear ends the still retry's spell with the hold's:
     // the next held edge captures afresh, and a retry armed
     // under this hold must not fire under the next one, after
-    // its resign.
-    if (!held) LCGuestStillRetryArmed = NO;
+    // its resign. The privacy watch ends with it too, its
+    // spell advanced so a queued runloop check answers
+    // nothing under the next hold.
+    if (!held) {
+        LCGuestStillRetryArmed = NO;
+        LCGuestPrivacyArmed = NO;
+        LCGuestPrivacyBaseline = nil;
+        LCGuestPrivacyDetected = NO;
+        LCGuestPrivacyRecaptured = NO;
+        LCGuestPrivacyWasInactive = NO;
+        LCGuestPrivacySpell++;
+    }
     if (held) {
         BOOL staleSessionReactivated = NO;
         if (reactivateStaleSession) {
@@ -3097,6 +3286,18 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
             audioAllowed ? @"yes" : @"no",
             forced ? @"yes" : @"no",
             staleSessionReactivated ? @"yes" : @"no"]);
+        // The privacy baseline, before the pause and the
+        // resign below: the visible hierarchy as the hand
+        // left it, against which a mask the resign stands
+        // up is new. The held edge opens a spell; a resign
+        // about to be delivered later in the same spell
+        // refreshes it, unless a mask was already detected
+        // (whose retry must still find it new).
+        if (changed) {
+            LCGuestPrivacyRecordBaseline(YES);
+        } else if (inactive && !LCGuestSyntheticResignStanding) {
+            LCGuestPrivacyRecordBaseline(NO);
+        }
         // The switcher still, before the pause and the resign
         // below: after either, the picture is the paused UI or
         // the app's own mask. The held edge captures; a plain
@@ -3120,6 +3321,7 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
         // the audio tier the call stands and the gate inside
         // answers it.
         LCGuestPauseForBackgroundHold();
+        BOOL resignDelivered = NO;
         if (inactive && !LCGuestSyntheticResignStanding) {
             // Players first, resign second: in the forced
             // tier the app's resign handler finds its player
@@ -3132,7 +3334,8 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
             // that somehow re-enters here cannot resign twice,
             // and taken back if nothing was delivered.
             LCGuestSyntheticResignStanding = YES;
-            if (!LCGuestDeliverSyntheticResign()) {
+            resignDelivered = LCGuestDeliverSyntheticResign();
+            if (!resignDelivered) {
                 LCGuestSyntheticResignStanding = NO;
             }
         } else if (!inactive && LCGuestSyntheticResignStanding) {
@@ -3143,6 +3346,31 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
             // a plain hold and resumes on the real activation.
             LCGuestSyntheticResignStanding = NO;
             LCGuestNavLog(@"[LCNav] guest synthetic resign retired, real background follows");
+        }
+        // The privacy mask, at its three doors: immediately
+        // after the resign delivery (the handler has run,
+        // in this breath), on the next runloop (a handler
+        // that stands its mask up a breath later), and at
+        // the plain-held commit, where the real background
+        // transition's resign may have stood one up since.
+        // A recapture supersedes the queued clear still
+        // whole; see the watch above.
+        // The plain-held commit alone, not every plain word:
+        // the ladder's later words would re-read a baseline
+        // a whole spell old and call the app's own rebuilt
+        // full-screen layers a mask.
+        BOOL plainCommit = !inactive && LCGuestPrivacyWasInactive;
+        LCGuestPrivacyWasInactive = inactive;
+        if (resignDelivered) {
+            LCGuestPrivacyMaskCheck(@"resign", inactive, forced,
+                                    audioAllowed);
+            LCGuestPrivacyScheduleRunloopCheck(inactive, forced,
+                                               audioAllowed);
+        } else if (plainCommit) {
+            LCGuestPrivacyMaskCheck(@"plain-held", inactive, forced,
+                                    audioAllowed);
+            LCGuestPrivacyScheduleRunloopCheck(inactive, forced,
+                                               audioAllowed);
         }
         // The audio word republished under the hold as it now
         // stands: state 2, the remote-resumable paused player,

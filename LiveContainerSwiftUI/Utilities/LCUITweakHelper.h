@@ -111,9 +111,34 @@ static NSNotificationName const LCUIHostSurfaceDidChangeNotification = @"LCUIHos
 /// always re-read rather than remembered from the last post.
 static NSNotificationName const LCUIAddOnEnabledStateDidChangeNotification = @"LCUIAddOnEnabledStateDidChangeNotification";
 
+/// The AddOn constructor contract. AddOns are dlopen'ed by the
+/// host at cold start (LCBootstrap, through TweakLoader) BEFORE
+/// UIApplicationMain runs: there is no UIApplication, no window
+/// and no scene yet, and UIKit is not ready to be touched. From
+/// a constructor (or +load), an AddOn may only register itself
+/// through the doors below and read its own files. In
+/// particular, a constructor must not:
+///   - draw or render anything (UIGraphics, CALayer rendering,
+///     UIImage drawing) -- there is no screen to draw for yet;
+///   - read UIScreen (bounds, scale, nativeBounds) or create
+///     views, view controllers or windows;
+///   - present, or wait on the main run loop.
+/// The page icon is the usual trap: hand the host PNG bytes
+/// read from the AddOn's own bundle or files
+/// (`[NSData dataWithContentsOfFile:]` on a PNG shipped in the
+/// framework), never an image rendered in the constructor.
+/// Everything UIKit belongs in the builder blocks, which the
+/// host calls later, on the main thread, when the user opens
+/// the page -- or behind UIApplicationDidFinishLaunching.
+/// A constructor that crashes or hangs the host is remembered:
+/// the host writes a marker before each AddOn's dlopen and
+/// clears it when the dlopen returns, so an AddOn whose marker
+/// survives to the next launch is skipped that launch and the
+/// user is told. Keep constructors short and crash-free.
 @interface LCUITweakHelper : NSObject
 
-// Call once from the AddOn constructor. The host builds the page when the user opens it.
+// Call once from the AddOn constructor (see the contract above).
+// The host builds the page when the user opens it.
 + (void)registerSettingsPage:(LCUISettingsPageBuilder)builder;
 
 /// Whether the calling AddOn is switched on now: the master
@@ -139,7 +164,10 @@ static NSNotificationName const LCUIAddOnEnabledStateDidChangeNotification = @"L
 
 /// Registers a whole Home Screen page (see LCUIAddOnPage).
 /// Call once from the AddOn constructor, as the settings page
-/// is registered. The first registration of an id stands: a
+/// is registered, under the constructor contract above: the
+/// icon is PNG data read from the AddOn's own bundle, not
+/// drawn there, and the builder is not called until the page
+/// first opens. The first registration of an id stands: a
 /// second one, from any AddOn, is refused, so one page can
 /// never take another's icon or its saved place. The icon
 /// shows while the AddOn and the master switch are on, and

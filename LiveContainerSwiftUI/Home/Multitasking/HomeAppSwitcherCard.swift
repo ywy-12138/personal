@@ -279,14 +279,36 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// (a small window letterboxed in its card). A copy, never
     /// the picture itself: the card's own is dropped at the
     /// teardown, and the grown still must survive that drop
-    /// dissolving over the live app.
+    /// dissolving over the live app. Where the picture
+    /// carries a bitmap -- an image view's image, a raw
+    /// snapshot's layer contents -- the copy is a fresh image
+    /// view over that same shared bitmap, no redraw and no
+    /// second full-screen image: a snapshot of the picture
+    /// re-rendered it at the tap, softened it, and paid a
+    /// server round trip in the growth's first frame. Only a
+    /// picture with no bitmap to share (a composed view)
+    /// snapshots, as before.
     func growthPictureCopy(screenSize: CGSize) -> UIView? {
         guard let picture, picture.bounds.width >= 8, picture.bounds.height >= 8,
               screenSize.width > 0, screenSize.height > 0 else { return nil }
         let pictureAspect = picture.bounds.width / picture.bounds.height
         let screenAspect = screenSize.width / screenSize.height
-        guard abs(pictureAspect - screenAspect) / screenAspect < 0.10,
-              let copy = picture.snapshotView(afterScreenUpdates: false) else { return nil }
+        guard abs(pictureAspect - screenAspect) / screenAspect < 0.10
+        else { return nil }
+        let copy: UIView
+        if picture.subviews.isEmpty,
+           let bitmap = Self.sharedBitmap(of: picture) {
+            let imageView = UIImageView(frame: picture.bounds)
+            imageView.image = bitmap
+            imageView.contentMode = .scaleToFill
+            imageView.backgroundColor = picture.backgroundColor
+            imageView.isOpaque = picture.isOpaque
+            copy = imageView
+        } else if let snapshot = picture.snapshotView(afterScreenUpdates: false) {
+            copy = snapshot
+        } else {
+            return nil
+        }
         // Whatever scale the card held it at is the card's, not
         // the copy's: it stands at the full screen inside the
         // growing overlay, which carries the one transform.
@@ -299,6 +321,25 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         copy.isHidden = false
         copy.isUserInteractionEnabled = false
         return copy
+    }
+
+    /// The picture's own bitmap, shared not copied: an image
+    /// view's image whole, or a raw snapshot's layer contents
+    /// wrapped at the scale its pixels stand at over the
+    /// bounds. Nil where neither shape answers.
+    private static func sharedBitmap(of picture: UIView) -> UIImage? {
+        if let imageView = picture as? UIImageView,
+           let image = imageView.image {
+            return image
+        }
+        guard let cgImage = picture.layer.contents as? CGImage
+        else { return nil }
+        let boundsWidth = picture.bounds.width
+        var scale = boundsWidth > 0
+            ? CGFloat(cgImage.width) / boundsWidth : 1
+        if !(scale > 0) || !scale.isFinite { scale = 1 }
+        return UIImage(cgImage: cgImage, scale: scale,
+                       orientation: .up)
     }
 
     /// Where the picture stands in `view` this instant,
@@ -733,6 +774,15 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         pictureSource = "disk"
         pictureCaptureTime = mtimeValue
         diskStillMTime = mtimeValue
+        // The window adopts the same still into its clone
+        // and zoom picture in this breath, so no clear
+        // pre-resign frame standing in memory can cover a
+        // privacy-masked still again at the next card or
+        // cover. The window arbitrates freshness against
+        // its own tiers and refuses a wiped or stale
+        // adoption whole.
+        decorated?.lc_adoptCardDiskStill(image,
+                                        capturedAt: NSNumber(value: mtimeValue))
         setNeedsLayout()
         layoutIfNeeded()
         LCNavLog("[LCNav] switcher disk still installed: uuid=%@ source=disk mtimeAge=%.2fs replaced=%@ size=%.0fx%.0f",

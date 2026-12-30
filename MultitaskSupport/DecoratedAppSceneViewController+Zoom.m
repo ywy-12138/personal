@@ -1275,20 +1275,22 @@ extern int proc_pid_rusage(int pid, int flavor, void *buffer);
     if (CGRectIsNull(icon)) return;
     // A first launch has no guest frame to picture yet, so what
     // pours out of the icon is the window it is becoming: a
-    // container the window's own size and corners, the app's icon
-    // centred in it, on the genie's reverse trip -- the same trip
-    // a restore takes, so the first open and every later one read
-    // as one motion. Only the icon already in memory or saved is
-    // used, never one drawn for this; with none to hand the live
-    // window simply grows out of the icon, as it always did.
-    UIImage *iconImage = [[MultitaskDockManager shared] cachedIconImageForAppUUID:self.dataUUID ?: @""
-                                                                          appName:self.title ?: @""];
-    if (!iconImage) {
-        [self.view.layer removeAllAnimations];
-        self.view.transform = CGAffineTransformIdentity;
-        self.view.alpha = 1;
-        [self lc_growLiveWindowFromRect:icon];
-        return;
+    // container the window's own size and corners carrying the
+    // guest's own launch picture itself where it declared one,
+    // and a plain black body where it declared none -- never
+    // the app icon centred in a clear frame, which read as a
+    // transparent box with a logo in it, and never a launch
+    // picture of ours. On the genie's reverse trip, the same
+    // trip a restore takes, so the first open and every later
+    // one read as one motion.
+    UIView *launchPicture = [self lc_launchScreenPicture];
+    if (launchPicture.window) {
+        // Standing on the glass already (a cover's picture):
+        // not this trip's to steal. The black body below
+        // answers instead. A picture left in a finished
+        // trip's removed container has no window and is
+        // this trip's to stand again.
+        launchPicture = nil;
     }
     // Said before the entrance's animations come off, so its
     // completion -- whenever it lands -- leaves the window to
@@ -1307,16 +1309,20 @@ extern int proc_pid_rusage(int pid, int flavor, void *buffer);
     UIView *picture = [[UIView alloc] initWithFrame:windowRect];
     picture.userInteractionEnabled = NO;
     UIView *body = [[UIView alloc] initWithFrame:picture.bounds];
-    body.backgroundColor = self.view.backgroundColor;
+    // Opaque either way: the launch picture itself, or black
+    // where the guest declared none. The window's own
+    // background is clear, and a clear body was the
+    // transparent frame around the centred icon.
+    body.backgroundColor = UIColor.blackColor;
+    body.opaque = YES;
     body.layer.cornerRadius = self.view.layer.cornerRadius;
     body.clipsToBounds = YES;
-    CGFloat iconSide = MIN(icon.size.width, icon.size.height);
-    UIImageView *iconView = [[UIImageView alloc] initWithImage:iconImage];
-    iconView.contentMode = UIViewContentModeScaleAspectFit;
-    iconView.frame = CGRectMake((picture.bounds.size.width - iconSide) / 2,
-                                (picture.bounds.size.height - iconSide) / 2,
-                                iconSide, iconSide);
-    [body addSubview:iconView];
+    if (launchPicture) {
+        launchPicture.frame = body.bounds;
+        launchPicture.autoresizingMask = UIViewAutoresizingFlexibleWidth
+            | UIViewAutoresizingFlexibleHeight;
+        [body addSubview:launchPicture];
+    }
     [picture addSubview:body];
     CALayer *windowLayer = self.view.layer;
     picture.layer.shadowColor = windowLayer.shadowColor;
@@ -1653,6 +1659,50 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     window.lc_launchScreenPictureAbsent = NO;
 }
 
+/// The default definition of a plural launch key
+/// (`UILaunchScreens` / `UILaunchStoryboards`): a dictionary
+/// holding an array of definitions, each named by its
+/// identifier, and a default identifier naming the one a
+/// plain launch -- no URL scheme to associate -- stands.
+/// That default definition alone is resolved here; the
+/// per-scheme variants are not this container's to choose
+/// between. A default that is itself a dictionary is taken
+/// whole, and a lone definition with no default named is
+/// the guest's only declaration, taken as its default.
+/// Nil where the plural key declares nothing usable.
+static NSDictionary *lc_launchDefaultDefinition(
+        NSDictionary *info, NSString *idiomSuffix,
+        NSString *pluralKey, NSString *definitionsKey,
+        NSString *defaultKey, NSString *identifierKey) {
+    id plural = idiomSuffix
+        ? info[[pluralKey stringByAppendingString:idiomSuffix]] : nil;
+    if (![plural isKindOfClass:NSDictionary.class]) {
+        plural = info[pluralKey];
+    }
+    if (![plural isKindOfClass:NSDictionary.class]) return nil;
+    id fallback = ((NSDictionary *)plural)[defaultKey];
+    if ([fallback isKindOfClass:NSDictionary.class]) {
+        return fallback;
+    }
+    id definitions = ((NSDictionary *)plural)[definitionsKey];
+    if (![definitions isKindOfClass:NSArray.class]) return nil;
+    NSDictionary *lone = nil;
+    NSUInteger usable = 0;
+    for (id entry in definitions) {
+        if (![entry isKindOfClass:NSDictionary.class]) continue;
+        usable++;
+        lone = entry;
+        id identifier = ((NSDictionary *)entry)[identifierKey];
+        if ([fallback isKindOfClass:NSString.class]
+            && [identifier isKindOfClass:NSString.class]
+            && [identifier isEqualToString:fallback]) {
+            return entry;
+        }
+    }
+    return usable == 1 && ![fallback isKindOfClass:NSString.class]
+        ? lone : nil;
+}
+
 /// The guest's bundle, found by the same door the guest itself
 /// is launched through (`findBundleWithBundleId:`), so a
 /// same-named private and shared copy resolve to the one that
@@ -1669,26 +1719,43 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 }
 
 /// The guest's own launch screen, as iOS shows it while the
-/// guest's first frame is coming: the `UILaunchScreen`
-/// dictionary's colour and image, else its launch storyboard
-/// rendered once, else a legacy launch image. Only what the
+/// guest's first frame is coming, resolved in iOS's own
+/// order: a launch storyboard first (where one is declared
+/// the system ignores the dictionary whole), then the
+/// `UILaunchScreen` dictionary, then a legacy launch image.
+/// The plural keys (`UILaunchStoryboards` /
+/// `UILaunchScreens`) answer through their default
+/// definition where no singular key stands. Only what the
 /// guest itself declared stands here -- no icon, no added
-/// launch screen of ours, and no white or system-background
-/// picture synthesised where the guest declared none: a
-/// guest with no launch picture of its own answers nil, and
-/// the cover stands transparent over the live window or the
-/// desktop until a real frame or still exists, as iOS leaves
-/// an app with no launch screen pictureless. A guest whose
-/// storyboard will not render in the host (a custom class, a
-/// missing resource) falls back by the same chain instead of
-/// taking the host down with it: every guest-supplied name
-/// and value is type-checked, and the storyboard is
-/// instantiated under @try. Looked up once per size and
-/// appearance -- the absence cached beside the picture, so a
-/// storyboard that will not render is not retried on every
-/// capture -- and kept on the window only until a real still
-/// stands in its place (a fresh capture, the disk tier) or
-/// the cached pictures are shed.
+/// launch screen of ours: a guest with no launch declaration
+/// at all answers nil, and the cover's own opaque black
+/// ground (the transition container's, not a launch
+/// picture) is what stands until a real frame or still
+/// exists.
+///
+/// The dictionary's semantics are the system's: its mere
+/// presence is a launch screen, an empty one included. The
+/// ground is the declared colour, or `systemBackground`
+/// where none is declared (or the named colour will not
+/// resolve), resolved against this appearance either way,
+/// and the declared image stands centred over it. A
+/// storyboard's ground is its root view's background, or
+/// black where the root declares none (a clear root is
+/// none); a legacy image's ground is black. A storyboard
+/// or legacy render that samples near-wholly transparent
+/// pictured nothing -- a custom class the host cannot
+/// stand, a resource that would not load -- and is a
+/// failure, not a picture: the chain falls through for
+/// this call and nothing is cached, neither the failure
+/// nor whatever answered behind it, so the next ask tries
+/// the declaration again rather than standing on a
+/// transparent frame or a cached absence. Every
+/// guest-supplied name and value is type-checked, and the
+/// storyboard is instantiated under @try. Looked up once
+/// per size and appearance otherwise -- the absence cached
+/// beside the picture -- and kept on the window only until
+/// a real still stands in its place (a fresh capture, the
+/// disk tier) or the cached pictures are shed.
 - (UIView * _Nullable)lc_launchScreenPicture {
     CGSize size = self.appSceneVC.view.bounds.size;
     if (size.width < 8 || size.height < 8) size = self.view.bounds.size;
@@ -1709,9 +1776,12 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 
     NSBundle *bundle = [self lc_guestBundle];
     NSDictionary *info = bundle.infoDictionary;
-    UIColor *declaredColor = nil;
     UIView *picture = nil;
     NSString *source = nil;
+    // A declared storyboard or legacy image that rendered
+    // near-wholly transparent: this call falls through the
+    // chain, but the result is not cached (see the header).
+    BOOL renderFailed = NO;
     // The device-suffixed keys are the ones iOS itself reads
     // for this idiom; the bare key answers only where the
     // guest declared no suffixed one.
@@ -1722,65 +1792,28 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     NSString *idiomSuffix = idiom == UIUserInterfaceIdiomPad ? @"~ipad"
         : idiom == UIUserInterfaceIdiomPhone ? @"~iphone" : nil;
 
-    id launchScreen = idiomSuffix
-        ? info[[@"UILaunchScreen" stringByAppendingString:idiomSuffix]] : nil;
-    if (![launchScreen isKindOfClass:NSDictionary.class]) {
-        launchScreen = info[@"UILaunchScreen"];
-    }
-    if ([launchScreen isKindOfClass:NSDictionary.class] && bundle) {
-        NSDictionary *launch = launchScreen;
-        id colorName = launch[@"UIColorName"];
-        if ([colorName isKindOfClass:NSString.class] && [colorName length]) {
-            declaredColor = [UIColor colorNamed:colorName
-                                       inBundle:bundle
-                 compatibleWithTraitCollection:trait];
-        }
-        id imageName = launch[@"UIImageName"];
-        UIImage *image = nil;
-        if ([imageName isKindOfClass:NSString.class] && [imageName length]) {
-            image = [UIImage imageNamed:imageName
-                               inBundle:bundle
-         compatibleWithTraitCollection:trait];
-        }
-        if (image) {
-            UIView *ground = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
-            ground.backgroundColor = declaredColor ?: UIColor.clearColor;
-            ground.clipsToBounds = YES;
-            UIImageView *imageView = [[UIImageView alloc] initWithImage:image];
-            imageView.contentMode = UIViewContentModeCenter;
-            imageView.clipsToBounds = YES;
-            imageView.translatesAutoresizingMaskIntoConstraints = NO;
-            [ground addSubview:imageView];
-            id respectsSafeArea = launch[@"UIImageRespectsSafeAreaInsets"];
-            BOOL safeArea = [respectsSafeArea respondsToSelector:@selector(boolValue)]
-                && [respectsSafeArea boolValue];
-            UILayoutGuide *guide = safeArea ? ground.safeAreaLayoutGuide : nil;
-            [NSLayoutConstraint activateConstraints:@[
-                [imageView.centerXAnchor constraintEqualToAnchor:
-                    guide ? guide.centerXAnchor : ground.centerXAnchor],
-                [imageView.centerYAnchor constraintEqualToAnchor:
-                    guide ? guide.centerYAnchor : ground.centerYAnchor],
-                [imageView.widthAnchor constraintLessThanOrEqualToAnchor:
-                    guide ? guide.widthAnchor : ground.widthAnchor],
-                [imageView.heightAnchor constraintLessThanOrEqualToAnchor:
-                    guide ? guide.heightAnchor : ground.heightAnchor],
-            ]];
-            picture = ground;
-            source = @"UILaunchScreen";
-        } else if (declaredColor) {
-            picture = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
-            picture.backgroundColor = declaredColor;
-            source = @"UILaunchScreen colour";
-        }
-    }
-
-    if (!picture && bundle) {
+    // The storyboard first, singular then the plural key's
+    // default definition: where a storyboard is declared,
+    // iOS stands it and ignores the dictionary whole.
+    if (bundle) {
         id storyboardName = idiomSuffix
             ? info[[@"UILaunchStoryboardName" stringByAppendingString:idiomSuffix]]
             : nil;
         if (![storyboardName isKindOfClass:NSString.class]
             || ![storyboardName length]) {
             storyboardName = info[@"UILaunchStoryboardName"];
+        }
+        if (![storyboardName isKindOfClass:NSString.class]
+            || ![storyboardName length]) {
+            NSDictionary *definition = lc_launchDefaultDefinition(
+                info, idiomSuffix, @"UILaunchStoryboards",
+                @"UILaunchStoryboardDefinitions",
+                @"UIDefaultLaunchStoryboard",
+                @"UILaunchStoryboardIdentifier");
+            id named = definition[@"UILaunchStoryboardName"];
+            if ([named isKindOfClass:NSString.class] && [named length]) {
+                storyboardName = named;
+            }
         }
         if ([storyboardName isKindOfClass:NSString.class] && [storyboardName length]
             && ![storyboardName containsString:@"/"]
@@ -1820,9 +1853,19 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
                     launchVC.additionalSafeAreaInsets =
                         hostWindow ? hostWindow.safeAreaInsets : UIEdgeInsetsZero;
                     [launchView layoutIfNeeded];
-                    if (launchView.backgroundColor) {
-                        declaredColor = launchView.backgroundColor;
+                    // The root's own background, resolved
+                    // against this appearance; no background,
+                    // or a clear one, is black -- the ground
+                    // the render's transparent parts stand on,
+                    // never the desktop through a clear frame.
+                    UIColor *rootColor = launchView.backgroundColor;
+                    if (rootColor
+                        && CGColorGetAlpha(rootColor.CGColor) < 0.99) {
+                        rootColor = nil;
                     }
+                    UIColor *groundColor = rootColor
+                        ? [rootColor resolvedColorWithTraitCollection:trait]
+                        : UIColor.blackColor;
                     UIGraphicsImageRendererFormat *format =
                         [UIGraphicsImageRendererFormat preferredFormat];
                     format.scale = MIN(2.0, UIScreen.mainScreen.scale);
@@ -1836,22 +1879,115 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
                                 CGRectMake(0, 0, size.width, size.height)
                                              afterScreenUpdates:YES];
                         }];
+                    LCPictureSample sample = lc_sampleUIImage(rendered);
                     if (drew && rendered.size.width >= 8
-                        && rendered.size.height >= 8) {
+                        && rendered.size.height >= 8
+                        && sample.sampled && sample.alphaMean > 8) {
                         UIImageView *imageView =
                             [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
                         imageView.image = rendered;
                         imageView.contentMode = UIViewContentModeScaleToFill;
-                        imageView.backgroundColor =
-                            declaredColor ?: UIColor.clearColor;
+                        imageView.backgroundColor = groundColor;
+                        imageView.opaque = YES;
                         picture = imageView;
                         source = @"launch storyboard";
+                    } else {
+                        renderFailed = YES;
+                        LCNavLogF(@"[LCNav] cover launch storyboard render failed uuid=%@ name=%@ drew=%@ stats=%@",
+                                  self.dataUUID, storyboardName,
+                                  drew ? @"yes" : @"no",
+                                  lc_pictureSampleDescription(sample));
                     }
+                } else {
+                    renderFailed = YES;
                 }
             } @catch (NSException *exception) {
+                renderFailed = YES;
                 LCNavLogF(@"[LCNav] cover launch storyboard refused uuid=%@ name=%@ exception=%@",
                           self.dataUUID, storyboardName, exception.name);
             }
+        } else if ([storyboardName isKindOfClass:NSString.class]
+                   && [storyboardName length]) {
+            // Declared, but no resource this host can stand:
+            // a failure like a transparent render, not an
+            // absence to cache over the declaration.
+            renderFailed = YES;
+            LCNavLogF(@"[LCNav] cover launch storyboard missing uuid=%@ name=%@",
+                      self.dataUUID, storyboardName);
+        }
+    }
+
+    // The dictionary, singular then the plural key's default
+    // definition (whose launch keys stand flat in the
+    // definition or nested under its own `UILaunchScreen`).
+    if (!picture && bundle) {
+        id launchScreen = idiomSuffix
+            ? info[[@"UILaunchScreen" stringByAppendingString:idiomSuffix]] : nil;
+        if (![launchScreen isKindOfClass:NSDictionary.class]) {
+            launchScreen = info[@"UILaunchScreen"];
+        }
+        if (![launchScreen isKindOfClass:NSDictionary.class]) {
+            NSDictionary *definition = lc_launchDefaultDefinition(
+                info, idiomSuffix, @"UILaunchScreens",
+                @"UILaunchScreenDefinitions",
+                @"UIDefaultLaunchScreen",
+                @"UILaunchScreenIdentifier");
+            id nested = definition[@"UILaunchScreen"];
+            launchScreen = [nested isKindOfClass:NSDictionary.class]
+                ? nested : definition;
+        }
+        if ([launchScreen isKindOfClass:NSDictionary.class]) {
+            NSDictionary *launch = launchScreen;
+            UIColor *declaredColor = nil;
+            id colorName = launch[@"UIColorName"];
+            if ([colorName isKindOfClass:NSString.class] && [colorName length]) {
+                declaredColor = [UIColor colorNamed:colorName
+                                           inBundle:bundle
+                     compatibleWithTraitCollection:trait];
+            }
+            // The dictionary standing at all is the launch
+            // screen, empty included: the declared colour,
+            // else the system background, either resolved
+            // against this appearance -- never clear, which
+            // was the transparent frame.
+            UIColor *groundColor = [(declaredColor
+                ?: UIColor.systemBackgroundColor)
+                resolvedColorWithTraitCollection:trait];
+            UIView *ground = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+            ground.backgroundColor = groundColor;
+            ground.opaque = YES;
+            ground.clipsToBounds = YES;
+            id imageName = launch[@"UIImageName"];
+            UIImage *image = nil;
+            if ([imageName isKindOfClass:NSString.class] && [imageName length]) {
+                image = [UIImage imageNamed:imageName
+                                   inBundle:bundle
+             compatibleWithTraitCollection:trait];
+            }
+            if (image) {
+                UIImageView *imageView = [[UIImageView alloc] initWithImage:image];
+                imageView.contentMode = UIViewContentModeCenter;
+                imageView.clipsToBounds = YES;
+                imageView.translatesAutoresizingMaskIntoConstraints = NO;
+                [ground addSubview:imageView];
+                id respectsSafeArea = launch[@"UIImageRespectsSafeAreaInsets"];
+                BOOL safeArea = [respectsSafeArea respondsToSelector:@selector(boolValue)]
+                    && [respectsSafeArea boolValue];
+                UILayoutGuide *guide = safeArea ? ground.safeAreaLayoutGuide : nil;
+                [NSLayoutConstraint activateConstraints:@[
+                    [imageView.centerXAnchor constraintEqualToAnchor:
+                        guide ? guide.centerXAnchor : ground.centerXAnchor],
+                    [imageView.centerYAnchor constraintEqualToAnchor:
+                        guide ? guide.centerYAnchor : ground.centerYAnchor],
+                    [imageView.widthAnchor constraintLessThanOrEqualToAnchor:
+                        guide ? guide.widthAnchor : ground.widthAnchor],
+                    [imageView.heightAnchor constraintLessThanOrEqualToAnchor:
+                        guide ? guide.heightAnchor : ground.heightAnchor],
+                ]];
+            }
+            picture = ground;
+            source = declaredColor ? @"UILaunchScreen colour"
+                : image ? @"UILaunchScreen" : @"UILaunchScreen empty";
         }
     }
 
@@ -1896,27 +2032,51 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
                 }
             }
             if (best) {
-                UIImageView *imageView =
-                    [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
-                imageView.image = best;
-                imageView.contentMode = UIViewContentModeScaleToFill;
-                imageView.clipsToBounds = YES;
-                imageView.backgroundColor =
-                    declaredColor ?: UIColor.clearColor;
-                picture = imageView;
-                source = @"launch image";
+                LCPictureSample sample = lc_sampleUIImage(best);
+                if (sample.sampled && sample.alphaMean > 8) {
+                    UIImageView *imageView =
+                        [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+                    imageView.image = best;
+                    imageView.contentMode = UIViewContentModeScaleToFill;
+                    imageView.clipsToBounds = YES;
+                    imageView.backgroundColor = UIColor.blackColor;
+                    imageView.opaque = YES;
+                    picture = imageView;
+                    source = @"launch image";
+                } else {
+                    renderFailed = YES;
+                    LCNavLogF(@"[LCNav] cover launch image render failed uuid=%@ stats=%@",
+                              self.dataUUID,
+                              lc_pictureSampleDescription(sample));
+                }
             }
         }
     }
 
+    if (renderFailed) {
+        // A declared launch screen that would not render:
+        // whatever answered behind it stands for this call
+        // alone, and no cache -- picture or absence -- is
+        // written over the declaration, so the next ask
+        // tries it again.
+        lc_dropLaunchScreenPicture(self);
+        if (picture) {
+            picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
+                | UIViewAutoresizingFlexibleHeight;
+            picture.userInteractionEnabled = NO;
+        }
+        LCNavLogF(@"[LCNav] cover launch picture uuid=%@ source=%@ cached=no reason=render-failed",
+                  self.dataUUID, source ?: @"none");
+        return picture;
+    }
     self.lc_launchScreenPictureSize = size;
     self.lc_launchScreenPictureStyle = style;
     if (!picture) {
-        // No launch picture of the guest's own: none stands.
-        // The absence is cached at this size and appearance
-        // (see the header) so the lookup -- a storyboard
-        // render that refused, above all -- is not retried
-        // on every capture that comes back empty.
+        // No launch declaration of the guest's own: none
+        // stands, and none is synthesised. The absence is
+        // cached at this size and appearance (see the
+        // header) so the lookup is not retried on every
+        // capture that comes back empty.
         self.lc_launchScreenPictureView = nil;
         self.lc_launchScreenPictureAbsent = YES;
         LCNavLogF(@"[LCNav] cover launch picture uuid=%@ source=none bundle=%@",
@@ -2147,8 +2307,9 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
         // No picture on the cover reads as hidden, and at
         // rest that is the live guest showing -- but
         // mid-entrance it is a guest with no still and no
-        // launch picture of its own, standing transparent,
-        // and this still is the picture that entrance
+        // launch picture of its own, standing on the
+        // cover's black container ground, and this still
+        // is the picture that entrance
         // should grow.
         if (cover && (!cover.isSnapshotHidden
                       || strongSelf.zoomPresenting)) {
@@ -2190,6 +2351,64 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     }];
 }
 
+/// A disk still a card just installed, adopted into this
+/// window's memory tiers in the same breath: the clone and
+/// the zoom picture both, as two image views over the one
+/// shared bitmap, stamped at the file's own moment. The
+/// card alone holding the still was not enough -- the
+/// guest's privacy-masked recapture landed on the card
+/// while the clear pre-resign frame still stood in clone
+/// and lastZoom, and the next card or cover raised from
+/// memory covered the mask with the clear picture again.
+/// Adopted whole, every tier answers the same frame the
+/// disk does. Only where the file is newer than every real
+/// memory picture (the card arbitrated against its own
+/// standing picture; a fresh capture may have landed
+/// since, and it stands), never over a wiped window, and
+/// only a verified real picture adopts. NSNumber for the
+/// moment because the one caller is Swift across a header
+/// this file does not own.
+- (void)lc_adoptCardDiskStill:(UIImage *)image
+                   capturedAt:(NSNumber *)capturedAt {
+    if (!image || image.size.width < 8 || image.size.height < 8
+        || [self lc_pictureWipeBlocked]) {
+        return;
+    }
+    if (!lc_sampleUIImage(image).hasRealPicture) return;
+    NSTimeInterval diskTime = capturedAt.doubleValue;
+    NSTimeInterval memoryTime = [self lc_memoryPictureCaptureTime];
+    if (diskTime > 0 && memoryTime > 0 && diskTime <= memoryTime) {
+        LCNavLogF(@"[LCNav] card disk still adopt skipped uuid=%@ reason=not-newer mtimeAgeSec=%.1f memoryAgeSec=%.1f",
+                  self.dataUUID,
+                  [NSDate date].timeIntervalSince1970 - diskTime,
+                  [NSDate date].timeIntervalSince1970 - memoryTime);
+        return;
+    }
+    NSTimeInterval stamp = diskTime > 0 ? diskTime
+        : [NSDate date].timeIntervalSince1970;
+    for (int tier = 0; tier < 2; tier++) {
+        UIImageView *picture = [[UIImageView alloc]
+            initWithFrame:CGRectMake(0, 0, image.size.width,
+                                     image.size.height)];
+        picture.image = image;
+        picture.contentMode = UIViewContentModeScaleToFill;
+        picture.autoresizingMask = UIViewAutoresizingNone;
+        if (tier == 0) {
+            self.lc_switcherPictureView = picture;
+            lc_setCloneCaptureTime(self, stamp);
+        } else {
+            self.lastZoomSnapshotView = picture;
+            lc_setLastZoomCaptureTime(self, stamp);
+        }
+    }
+    // A real still stands in both tiers now; the launch
+    // picture's cache goes with it, as at every still door.
+    lc_dropLaunchScreenPicture(self);
+    LCNavLogF(@"[LCNav] card disk still adopted uuid=%@ tiers=clone+lastZoom mtimeAgeSec=%.1f",
+              self.dataUUID,
+              [NSDate date].timeIntervalSince1970 - stamp);
+}
+
 /// The cover picture when no fresh capture can be taken -- a
 /// hidden scene (reopening, cold) or a capture that came back
 /// blank: the last zoom still, then a copy of the switcher
@@ -2205,8 +2424,9 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
 /// the memory picture being handed out; the load installs
 /// only where its modification time proves that. Where no
 /// tier answers and the guest declared no launch picture of
-/// its own, nil: the cover stands transparent and no
-/// synthesised ground takes the picture's place.
+/// its own, nil: no picture stands, and the cover's own
+/// black container ground -- not a launch picture -- is
+/// what the transition scales until a real frame lands.
 - (UIView * _Nullable)lc_cachedCoverPicture {
     if ([self lc_pictureWipeBlocked]) {
         // Wiped: no cached tier answers, disk included --
@@ -2553,6 +2773,31 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
                                 hasRealPicture:&hasRealPicture
                                         sample:NULL]
         && hasRealPicture;
+}
+
+/// The live scene's content as one tri-state read, for the
+/// card handoff's dissolve gate: 2 sampled-real (a picture
+/// with variation in it), 1 sampled-blank (a frame was
+/// pictured and it is uniform black, empty white or
+/// transparent -- the decoder's stretch, proven), 0
+/// unsampled (no usable picture could be taken at all: a
+/// hidden scene, contents that are no plain CGImage).
+/// The gate's old boolean folded the last two together, so
+/// a guest whose scene simply cannot be sampled from the
+/// host -- however real its picture on the glass -- held
+/// the still to the gate's ceiling every open, the blurred
+/// beat entering from a card. Unsampled proves nothing
+/// about the frame and must not hold anything; only a
+/// proven blank may. NSNumber because the one caller is
+/// Swift across a header this file does not own; the
+/// values are the contract, named at that call site.
+- (NSNumber *)lc_liveSceneContentState {
+    BOOL hasRealPicture = NO;
+    BOOL sampled = [self lc_sampleLiveSceneUniformBlack:NULL
+                                        hasRealPicture:&hasRealPicture
+                                                sample:NULL];
+    if (!sampled) return @0;
+    return hasRealPicture ? @2 : @1;
 }
 
 /// The capture doors' gate: the same read, with the sample
@@ -3245,11 +3490,11 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     // view's backgrounds stand clear for the window's whole
     // life (setupDecoratedView), on the cover and off it.
     // A synthesised system-background ground under a guest
-    // whose first frame has not come, or where the guest is
-    // transparent, is a launch picture of ours standing in
-    // for the guest's own; with none, the still, the live
-    // scene or the desktop shows as it stands, and no flip
-    // lands a few frames after a restore either.
+    // whose first frame has not come would be a launch
+    // picture of ours standing in for the guest's own; the
+    // cover's black ground where no picture stands is the
+    // transition container's alone, and no flip lands a
+    // few frames after a restore either.
     // The corners and border stand as the state says, on
     // every return: cleanup home leaves the hidden window
     // at the display radius for its next entrance picture,
@@ -3823,9 +4068,10 @@ static void lc_dropLaunchScreenPicture(DecoratedAppSceneViewController *window) 
     // What the system scales: the scene this instant when it is on screen, the
     // last picture taken when reopening from home, and the guest's own
     // launch screen on a cold launch, as iOS shows it -- and
-    // where the guest has none of those, no picture at all: the
-    // cover is transparent and the desktop, then the live
-    // window, shows through it, never a synthesised ground.
+    // where the guest has none of those, no picture at all:
+    // the cover's black container ground stands, never a
+    // synthesised launch picture and never a clear frame
+    // the desktop shows through.
     // The live swap captures too: its cover goes up unanimated
     // over the live window and stands there a runloop before
     // the finish adopts the window above it, so a picture of

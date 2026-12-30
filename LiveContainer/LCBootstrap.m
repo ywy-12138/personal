@@ -7,6 +7,7 @@
 #include <mach/mach.h>
 #include <mach-o/dyld.h>
 #include <mach-o/dyld_images.h>
+#include <objc/message.h>
 #include <objc/runtime.h>
 
 #include <dlfcn.h>
@@ -760,6 +761,116 @@ static void exceptionHandler(NSException *exception) {
     }
 }
 
+/// Cold-start add-on signing (NCAutoSignAddOns, on unless turned
+/// off): the add-ons about to load into the host are signed
+/// before TweakLoader dlopens them, the one moment signing them
+/// can still help this launch. The collection mirrors
+/// LCUtils.signTweaks (LCUtilsExtensions.swift) with force off --
+/// UIAddOns walked recursively, `.disabled` subtrees skipped, a
+/// framework's executable and regular dylibs collected, deduped,
+/// and only files whose signature checkCodeSignature (F_CHECK_LV)
+/// rejects kept -- but signing only: no rpath or arm64e patching
+/// is done here, as an import or a launch would. signTweaks
+/// itself is Swift and not callable from here, so the files go
+/// to LCUtils' signFilesWithURLs:completionHandler: (looked up
+/// by name; LiveContainerSwiftUI is already dlopen'ed) and this
+/// thread waits on a semaphore with a timeout: a signer that
+/// hangs must not hang the launch with it, and on timeout the
+/// load proceeds and TweakLoader's own pre-check skips whatever
+/// is still unsigned.
+static void LCAutoSignAddOns(NSString *addOnFolder) {
+    if (!LCSharedUtils.certificatePassword) {
+        LCNavLogF(@"[LCAddOn] auto-sign skipped: no certificate password");
+        return;
+    }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableArray<NSURL *> *filesToSign = [NSMutableArray new];
+    NSMutableSet<NSString *> *seen = [NSMutableSet new];
+    void (^collect)(NSURL *) = ^(NSURL *fileURL) {
+        NSString *path = fileURL.standardizedURL.path;
+        if ([seen containsObject:path]) {
+            return;
+        }
+        [seen addObject:path];
+        if (checkCodeSignature(fileURL.path.UTF8String)) {
+            return;
+        }
+        [filesToSign addObject:fileURL];
+    };
+    void (^consider)(NSURL *) = ^(NSURL *fileURL) {
+        NSString *name = fileURL.lastPathComponent;
+        if ([name hasSuffix:@".disabled"] || [name isEqualToString:@"TweakLoader.dylib"]) {
+            return;
+        }
+        BOOL isFolder = NO;
+        if (![fm fileExistsAtPath:fileURL.path isDirectory:&isFolder]) {
+            return;
+        }
+        if (isFolder) {
+            if ([name hasSuffix:@".framework"]) {
+                NSURL *executableURL = [NSBundle bundleWithURL:fileURL].executableURL;
+                if (executableURL) {
+                    collect(executableURL);
+                }
+            }
+        } else if ([name hasSuffix:@".dylib"]) {
+            // A symlink's target is signed where it lives, not here.
+            NSDictionary *attributes = [fm attributesOfItemAtPath:fileURL.path error:nil];
+            if ([attributes[NSFileType] isEqualToString:NSFileTypeRegular]) {
+                collect(fileURL);
+            }
+        }
+    };
+    NSDirectoryEnumerator<NSURL *> *enumerator =
+        [fm enumeratorAtURL:[NSURL fileURLWithPath:addOnFolder]
+  includingPropertiesForKeys:nil options:0 errorHandler:nil];
+    for (NSURL *fileURL in enumerator) {
+        if ([fileURL.lastPathComponent hasSuffix:@".disabled"]) {
+            [enumerator skipDescendants];
+            continue;
+        }
+        consider(fileURL);
+    }
+    if (!filesToSign.count) {
+        LCNavLogF(@"[LCAddOn] auto-sign: every enabled add-on file already passes checkCodeSignature, nothing to sign");
+        return;
+    }
+    NSMutableArray<NSString *> *names = [NSMutableArray new];
+    for (NSURL *fileURL in filesToSign) {
+        [names addObject:fileURL.lastPathComponent];
+    }
+    LCNavLogF(@"[LCAddOn] auto-sign: signing %lu file(s) failing checkCodeSignature: %@",
+              (unsigned long)filesToSign.count,
+              [names componentsJoinedByString:@", "]);
+    Class lcUtils = NSClassFromString(@"LCUtils");
+    SEL signSelector = @selector(signFilesWithURLs:completionHandler:);
+    if (![lcUtils respondsToSelector:signSelector]) {
+        LCNavLogF(@"[LCAddOn] auto-sign skipped: LCUtils does not answer signFilesWithURLs:completionHandler:");
+        return;
+    }
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block BOOL signSuccess = NO;
+    __block NSError *signError = nil;
+    void (^completion)(BOOL, NSError *) = ^(BOOL success, NSError *error) {
+        signSuccess = success;
+        signError = error;
+        dispatch_semaphore_signal(done);
+    };
+    typedef id (*LCSignFilesFn)(id, SEL, id, id);
+    ((LCSignFilesFn)objc_msgSend)(lcUtils, signSelector, filesToSign, completion);
+    long timedOut = dispatch_semaphore_wait(
+        done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)));
+    if (timedOut) {
+        LCNavLogF(@"[LCAddOn] auto-sign timed out after 20s; loading proceeds, unsigned add-ons will be skipped by the pre-check");
+    } else if (signSuccess) {
+        LCNavLogF(@"[LCAddOn] auto-sign finished: %lu file(s) signed",
+                  (unsigned long)filesToSign.count);
+    } else {
+        LCNavLogF(@"[LCAddOn] auto-sign failed: %@",
+                  signError.localizedDescription ?: @"unknown error");
+    }
+}
+
 int LiveContainerMain(int argc, char *argv[]) {
     lcMainBundle = [NSBundle mainBundle];
     lcUserDefaults = NSUserDefaults.standardUserDefaults;
@@ -957,6 +1068,15 @@ int LiveContainerMain(int argc, char *argv[]) {
     BOOL loadTweakToItself = [lcUserDefaults boolForKey:@"LCLoadTweaksToSelf"];
     NSNumber *addOnsEnabledObj = [lcUserDefaults objectForKey:@"LCAddOnsEnabled"];
     BOOL addOnsEnabled = (!addOnsEnabledObj || [addOnsEnabledObj boolValue]);
+    NSNumber *autoSignAddOnsObj = [lcUserDefaults objectForKey:@"NCAutoSignAddOns"];
+    BOOL autoSignAddOns = (!autoSignAddOnsObj || [autoSignAddOnsObj boolValue]);
+    // One line a cold start, synchronously to Documents/LCNav.log:
+    // which switches this launch loaded (or did not load) add-ons
+    // under, before any add-on code runs.
+    LCNavLogF(@"[LCAddOn] bootstrap masterSwitch=%@ loadTweaksToSelf=%@ autoSignAddOns=%@",
+              addOnsEnabled ? @"on" : @"off",
+              loadTweakToItself ? @"on" : @"off",
+              autoSignAddOns ? @"on" : @"off");
     if (loadTweakToItself || addOnsEnabled) {
         NSString *tweakFolder = nil;
         if (isSharedBundle) {
@@ -972,30 +1092,76 @@ int LiveContainerMain(int argc, char *argv[]) {
         [fm createDirectoryAtPath:addOnFolder withIntermediateDirectories:YES attributes:nil error:nil];
 
         BOOL loadTweakLoader = loadTweakToItself;
+        BOOL hostAddOns = NO;
         if (addOnsEnabled) {
             NSArray<NSString *> *contents = [fm contentsOfDirectoryAtPath:addOnFolder error:nil];
-            BOOL hasAddOn = NO;
+            NSMutableArray<NSString *> *candidates = [NSMutableArray new];
+            NSMutableArray<NSString *> *disabled = [NSMutableArray new];
             for (NSString *name in contents) {
-                if (![name hasSuffix:@".disabled"] &&
-                    ([name hasSuffix:@".dylib"] || [name hasSuffix:@".framework"])) {
-                    hasAddOn = YES;
-                    break;
+                BOOL isAddOn = [name hasSuffix:@".dylib"] || [name hasSuffix:@".framework"]
+                    || [name hasSuffix:@".dylib.disabled"] || [name hasSuffix:@".framework.disabled"];
+                if (!isAddOn) {
+                    continue;
+                }
+                if ([name hasSuffix:@".disabled"]) {
+                    [disabled addObject:name];
+                } else {
+                    [candidates addObject:name];
                 }
             }
-            if (hasAddOn) {
+            LCNavLogF(@"[LCAddOn] bootstrap candidates in %@: [%@] disabled: [%@]",
+                      addOnFolder,
+                      [candidates componentsJoinedByString:@", "],
+                      [disabled componentsJoinedByString:@", "]);
+            if (candidates.count) {
                 guestAppInfo = loadTweakToItself
                     ? @{@"LCTweakFolder": @"UIAddOns"}
                     : @{@"LCTweakFolder": @"UIAddOns", @"LCAddOnsOnly": @YES};
                 loadTweakLoader = YES;
+                hostAddOns = YES;
+                // Sign before loading, while signing can still help
+                // this launch (see LCAutoSignAddOns).
+                if (autoSignAddOns) {
+                    LCAutoSignAddOns(addOnFolder);
+                } else {
+                    LCNavLogF(@"[LCAddOn] auto-sign skipped: NCAutoSignAddOns is off");
+                }
             }
+        } else {
+            LCNavLogF(@"[LCAddOn] bootstrap add-ons not loaded: master switch is off");
         }
         if (loadTweakLoader) {
             setenv("LC_TWEAKS_FOLDER_ROOT", tweakFolder.UTF8String, 1);
+            if (hostAddOns) {
+                // TweakLoader's word that this load is the host's own
+                // UIAddOns, not a guest's tweaks: it pre-checks each
+                // add-on's signature and guards the dlopen with the
+                // crash marker at this path (beside Tweaks, where no
+                // list shows it). It unsets both as it reads them;
+                // unset again here so nothing outlives the load.
+                NSString *markerPath = [[tweakFolder stringByDeletingLastPathComponent]
+                    stringByAppendingPathComponent:@".LCAddOnLoading.marker"];
+                setenv("LC_HOST_UIADDONS", "1", 1);
+                setenv("LC_ADDON_LOAD_MARKER", markerPath.UTF8String, 1);
+                LCNavLogF(@"[LCAddOn] bootstrap loading add-ons through TweakLoader, crash marker %@",
+                          markerPath);
+            }
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
             extern void DyldHookLoadableIntoProcess(void);
             DyldHookLoadableIntoProcess();
 #endif
-            dlopen("@executable_path/Frameworks/TweakLoader.dylib", RTLD_LAZY);
+            void *tweakLoaderHandle = dlopen("@executable_path/Frameworks/TweakLoader.dylib", RTLD_LAZY);
+            if (tweakLoaderHandle) {
+                LCNavLogF(@"[LCAddOn] bootstrap TweakLoader dlopen succeeded");
+            } else {
+                const char *dlError = dlerror();
+                LCNavLogF(@"[LCAddOn] bootstrap TweakLoader dlopen failed: %s",
+                          dlError ?: "unknown error");
+            }
+            unsetenv("LC_HOST_UIADDONS");
+            unsetenv("LC_ADDON_LOAD_MARKER");
+        } else {
+            LCNavLogF(@"[LCAddOn] bootstrap TweakLoader not loaded: no enabled add-on candidates and loadTweaksToSelf is off");
         }
     }
 

@@ -117,6 +117,8 @@ enum SettingsSearch {
                 "nc.settings.advanced.jit",
                 "nc.settings.advanced.emulator",
                 "lc.settings.dontSign",
+                "nc.settings.advanced.autoSignAddOns",
+                "nc.settings.advanced.autoSignTweaks",
                 "lc.settings.silentSwitchApp",
                 "lc.settings.silentOpenWebPage",
                 "lc.settings.FrameIcon",

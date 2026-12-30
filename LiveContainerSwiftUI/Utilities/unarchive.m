@@ -3,8 +3,13 @@
 #include "archive.h"
 #include "archive_entry.h"
 
+/* Copies one entry's data, keeping the running total of what
+ * was written in `written` where a ceiling stands: past
+ * `maxTotalSize` the copy stops and answers 2 (see
+ * extractWithLimits), whatever the entry's header promised. */
 static int
-copy_data(struct archive *ar, struct archive *aw, NSProgress *progress)
+copy_data(struct archive *ar, struct archive *aw, NSProgress *progress,
+          int64_t maxTotalSize, int64_t *written)
 {
   int r;
   const void *buff;
@@ -17,6 +22,11 @@ copy_data(struct archive *ar, struct archive *aw, NSProgress *progress)
       return (ARCHIVE_OK);
     if (r < ARCHIVE_OK)
       return (r);
+    if (maxTotalSize > 0) {
+      *written += (int64_t)size;
+      if (*written > maxTotalSize)
+        return (2);
+    }
     r = archive_write_data_block(aw, buff, size, offset);
     if (r < ARCHIVE_OK) {
       fprintf(stderr, "%s\n", archive_error_string(aw));
@@ -101,6 +111,13 @@ is_app_entry(struct archive_entry *entry)
 
 int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progress)
 {
+    /* An IPA is unpacked without a ceiling, as it always was. */
+    return extractWithLimits(fileToExtract, extractionPath, progress, 0, 0);
+}
+
+int extractWithLimits(NSString* fileToExtract, NSString* extractionPath, NSProgress* progress,
+                      int64_t maxTotalSize, int64_t maxEntries)
+{
     struct archive *a;
     struct archive *ext;
     struct archive_entry *entry;
@@ -124,6 +141,8 @@ int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progr
         archive_read_free(a);
         return 1;
     }
+    int64_t entryCount = 0;
+    int64_t totalSize = 0;
     while ((r = archive_read_next_header(a, &entry)) != ARCHIVE_EOF) {
         if (r < ARCHIVE_OK)
             fprintf(stderr, "%s\n", archive_error_string(a));
@@ -132,7 +151,25 @@ int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progr
             archive_read_free(a);
             return 1;
         }
-        progress.totalUnitCount += archive_entry_size(entry);
+        /* The ceilings are settled from the headers, before a
+         * byte is written: an archive over them is refused
+         * whole. Sizes are added without overflowing, a size
+         * that cannot be added being over any ceiling. */
+        entryCount++;
+        la_int64_t entrySize = archive_entry_size(entry);
+        if (entrySize < 0 || totalSize > INT64_MAX - entrySize) {
+            archive_read_close(a);
+            archive_read_free(a);
+            return maxTotalSize > 0 ? 2 : 1;
+        }
+        totalSize += entrySize;
+        if ((maxEntries > 0 && entryCount > maxEntries) ||
+            (maxTotalSize > 0 && totalSize > maxTotalSize)) {
+            archive_read_close(a);
+            archive_read_free(a);
+            return 2;
+        }
+        progress.totalUnitCount += entrySize;
     }
     archive_read_close(a);
     archive_read_free(a);
@@ -150,8 +187,10 @@ int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progr
     archive_write_disk_set_standard_lookup(ext);
 
     // Set when an entry is refused or unpacking stops partway, so a partly
-    // unpacked app isn't installed.
+    // unpacked app isn't installed; 2 where a ceiling stopped it.
     int failed = 0;
+    int64_t written = 0;
+    int64_t writtenEntries = 0;
     while ((r = archive_read_next_header(a, &entry)) != ARCHIVE_EOF) {
         // Each entry's path strings go when the entry is done, not when the
         // whole IPA is.
@@ -160,6 +199,14 @@ int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progr
                 fprintf(stderr, "%s\n", archive_error_string(a));
             if (r < ARCHIVE_WARN) {
                 failed = 1;
+                break;
+            }
+            /* The ceilings again, against what is really
+             * written: headers that understated the archive in
+             * the first pass stop here instead. */
+            writtenEntries++;
+            if (maxEntries > 0 && writtenEntries > maxEntries) {
+                failed = 2;
                 break;
             }
 
@@ -198,7 +245,11 @@ int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progr
                 break;
             }
             if (archive_entry_size(entry) > 0) {
-                r = copy_data(a, ext, progress);
+                r = copy_data(a, ext, progress, maxTotalSize, &written);
+                if (r == 2) {
+                    failed = 2;
+                    break;
+                }
                 if (r < ARCHIVE_OK)
                     fprintf(stderr, "%s\n", archive_error_string(ext));
                 if (r < ARCHIVE_WARN) {

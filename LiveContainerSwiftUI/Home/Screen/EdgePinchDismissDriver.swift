@@ -567,6 +567,10 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// presentation is at rest.
     func prepareForNewPresentation() {
         cancelDwell()
+        // A new presentation owns no warmed window from the
+        // last one's gesture; where the cards took that
+        // window it is theirs already and this is nothing.
+        HomeAppSwitcher.cancelPrewarmedWindow()
         clearTracking()
         removeTarget(nil, action: nil)
         pinchTargetsInstalled = false
@@ -1190,10 +1194,10 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     func settleZombie() {
         guard !hasBegun else { return }
         cancelDwell(reason: "recognizer terminal")
-        if holdArmed {
-            holdArmed = false
-            HomeAppSwitcher.cancelPrewarmedWindow()
-        }
+        // Not the cards, armed or not: the window warmed at
+        // began goes with this touch.
+        holdArmed = false
+        HomeAppSwitcher.cancelPrewarmedWindow()
         abandonBeforeDriving()
         diagFlush("zombie")
     }
@@ -1461,6 +1465,22 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // inserting a layer and animating it in one
                 // breath, which landed whole in one frame.
                 HomeWallpaperLayer.warmDesktopBlur()
+            }
+            // The cards' window landed here too, beside the
+            // blur warm, wherever this touch may raise them:
+            // a slow slide that never pauses commits the
+            // cards at its lift with no pause haptic before
+            // it, and a window first stood in that breath
+            // composited a frame late -- the desktop flashed
+            // whole between cover hidden and cards shown.
+            // Clear and touchless, it switches nothing the
+            // eye can see; every ending that is not the
+            // cards takes it down (`cancelPrewarmedWindow`
+            // at each, audited), and the pause haptic's own
+            // prewarm stands behind it for a disarm that
+            // cancelled this one and then paused again.
+            if holdEnabled {
+                HomeAppSwitcher.prewarmWindow()
             }
             let driveLog = String(format: "[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f gen=%d",
                   edge == .left ? "left" : "right",
@@ -1932,6 +1952,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 // springs the hidden cover back unseen rather
                 // than flying it to another page, and no ended
                 // is reported for a finger the owner now owns.
+                // Home by the cross-page door, not the cards:
+                // the warmed window goes.
+                HomeAppSwitcher.cancelPrewarmedWindow()
                 CATransaction.flush()
                 currentVelocity = 0
                 currentTranslationVelocity = .zero
@@ -2002,12 +2025,18 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 }
                 state = .ended
             }
+            // Home or spring-back, either way not the cards:
+            // the warmed window goes before the owner hears
+            // the outcome, so nothing it stands up in answer
+            // can be read as standing in that window.
+            HomeAppSwitcher.cancelPrewarmedWindow()
             onEnded?(outcome, releaseVelocity)
         } else {
             // A tap, or a hold that never swiped: whatever the
             // touch armed on intent goes back before anything
             // else reads state; a plain tap armed nothing.
             logSectionIndexRefusal("ended")
+            HomeAppSwitcher.cancelPrewarmedWindow()
             onTouchAbandoned?()
         }
         diagFlush("ended")
@@ -2070,12 +2099,14 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             if state == .possible || state == .began || state == .changed {
                 state = .cancelled
             }
+            HomeAppSwitcher.cancelPrewarmedWindow()
             onEnded?(.springBack, 0)
         } else if trackedTouch != nil {
             // Cancelled before ever beginning, over the letters:
             // the one line that convicts arbitration outright if
             // it is arbitration, moves and all.
             logSectionIndexRefusal("cancelled")
+            HomeAppSwitcher.cancelPrewarmedWindow()
             onTouchAbandoned?()
         }
         diagFlush("cancelled")
@@ -2124,6 +2155,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 guard let self, self.holdArmed,
                       self.touchGeneration == generation else { return }
                 if !self.commitHoldOnRelease(source: "reset-fallback") {
+                    HomeAppSwitcher.cancelPrewarmedWindow()
                     self.onEnded?(.springBack, 0)
                 }
             }
@@ -2165,10 +2197,12 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         if orphanedBegun {
             LCNavLog("[LCNav] %@ reset settled an unreported gesture gen=%d; spring-back reported",
                      diagnosticLabel, generation)
+            HomeAppSwitcher.cancelPrewarmedWindow()
             onEnded?(.springBack, 0)
         } else if orphanedIntent {
             LCNavLog("[LCNav] %@ reset settled an unreported intent gen=%d; touch abandoned",
                      diagnosticLabel, generation)
+            HomeAppSwitcher.cancelPrewarmedWindow()
             onTouchAbandoned?()
         }
     }

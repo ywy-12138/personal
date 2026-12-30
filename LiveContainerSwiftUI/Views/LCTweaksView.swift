@@ -466,11 +466,23 @@ struct LCTweakFolderView : View {
                 // Sign it now, as official LiveContainer does: a tweak
                 // loaded into Ncontainer itself, or a global tweak for
                 // an app with no folder selected, is not signed again
-                // before it loads.
-                try await LCUtils.signTweaks(tweakFolderUrl: toPath, force: true) { p in
-                    isTweakSigning = true
+                // before it loads. Unless its automatic-signing switch
+                // (Settings > Advanced, on unless turned off) is off:
+                // then the import is patched above and left unsigned,
+                // and the sign button in the toolbar is the way to
+                // sign it by hand. An import into UIAddOns answers to
+                // the add-ons' switch, every other folder to the
+                // modules'.
+                let intoAddOns = self.baseUrl.standardizedFileURL
+                    == LCAddOn.folderURL.standardizedFileURL
+                let autoSignKey = intoAddOns ? "NCAutoSignAddOns" : "NCAutoSignTweaks"
+                let autoSign = (UserDefaults.standard.object(forKey: autoSignKey) as? Bool) ?? true
+                if autoSign {
+                    try await LCUtils.signTweaks(tweakFolderUrl: toPath, force: true) { p in
+                        isTweakSigning = true
+                    }
+                    isTweakSigning = false
                 }
-                isTweakSigning = false
             }
         } catch {
             errorInfo = error.localizedDescription

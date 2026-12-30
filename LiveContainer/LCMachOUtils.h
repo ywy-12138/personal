@@ -9,7 +9,14 @@ typedef void (^LCParseMachOCallback)(const char *path, struct mach_header_64 *he
 
 void LCPatchAppBundleFixupARM64eSlice(NSURL *bundleURL);
 NSString *LCParseMachO(const char *path, bool readOnly, NS_NOESCAPE LCParseMachOCallback callback);
-void LCPatchAddRPath(const char *path, struct mach_header_64 *header);
+/// Adds the two rpaths a tweak or add-on needs
+/// (`@executable_path/../../Tweaks` and `@loader_path`) to one
+/// 64-bit slice, skipping any already there. NO where the slice
+/// is not 64-bit, its load commands do not parse, or the header
+/// has no room for the missing commands before the first
+/// section: nothing is written then, rather than writing over
+/// whatever follows the load commands.
+BOOL LCPatchAddRPath(const char *path, struct mach_header_64 *header);
 int LCPatchExecSlice(const char *path, struct mach_header_64 *header, uint64_t sliceSize, bool doInject);
 void LCChangeMachOUUID(struct mach_header_64 *header);
 const uint8_t* LCGetMachOUUID(struct mach_header_64 *header);

@@ -843,6 +843,10 @@ enum HomeAppSwitcher {
     /// itself, while nothing on the glass has moved; the cards
     /// rising on the release add no second tap.
     static func pauseArmedHaptic() {
+        // Already warmed at the swipe's began where the
+        // touch may raise cards; asked again here for the
+        // pause that re-armed after a disarm took that
+        // window down. Nothing where one stands.
         prewarmWindow()
         // No status-bar claim here, and no blur either (the
         // driver's fireHold): the pause is still the hand
@@ -1260,17 +1264,19 @@ enum HomeAppSwitcher {
     /// it. Run #69 answered by holding the cover and the
     /// entrance two frames, and the cards jittered on device;
     /// that wait is gone whole and nothing here delays the
-    /// release by a frame. Instead the pause haptic -- the
-    /// finger still down, at least a hand's beat before any
-    /// release -- stands the very window the cards will use,
-    /// clear, touchless, never key, so its surface has long
-    /// composited when the release fills it in the same
-    /// transaction the cover hides in. A pause taken back or
-    /// refused takes it down (`cancelPrewarmedWindow`, the
-    /// driver's own disarm doors); the desktop peek already
-    /// has its window up, so this is nothing there. Cost: one
-    /// clear window for the length of a held pause, no
-    /// content, no link, nothing resident past it.
+    /// release by a frame. Instead the swipe's began -- the
+    /// finger still down, the whole drag before any release,
+    /// a slow slide that never pauses included -- stands
+    /// the very window the cards will use, clear, touchless,
+    /// never key, so its surface has long composited when
+    /// the release fills it in the same transaction the
+    /// cover hides in. Every ending that is not the cards
+    /// takes it down (`cancelPrewarmedWindow`, the driver's
+    /// audited doors); the desktop peek already has its
+    /// window up, so this is nothing there. Cost: one clear
+    /// window for the length of an edge swipe that may
+    /// raise cards, no content, no link, nothing resident
+    /// past it.
     static func prewarmWindow() {
         guard window == nil, prewarmedWindow == nil,
               let scene = UIApplication.shared.connectedScenes
@@ -1290,10 +1296,12 @@ enum HomeAppSwitcher {
         prewarmedWindow = made
     }
 
-    /// A pause taken back or refused: the empty window goes
-    /// with it, so no clear window outlives the hand that
-    /// asked for it. Nothing where none stands, and never
-    /// the switcher's own window once cards are in it.
+    /// Any ending that is not the cards -- a pause taken
+    /// back or refused, home, a spring-back, a cancellation,
+    /// a reset: the empty window goes with it, so no clear
+    /// window outlives the hand that asked for it. Nothing
+    /// where none stands, and never the switcher's own
+    /// window once cards are in it.
     static func cancelPrewarmedWindow() {
         prewarmedWindow?.isHidden = true
         prewarmedWindow?.rootViewController = nil

@@ -94,19 +94,133 @@ static void replaceDylinkerWithIDDylibCommand(struct dylinker_command* dylinkerC
     *((char *)newDylibCommand + newDylibCommand->dylib.name.offset + nameSize - 1) = 0;
 }
 
-static void insertRPathCommand(const char *path, struct mach_header_64 *header) {
-    struct rpath_command *rpath = (struct rpath_command *)(sizeof(struct mach_header_64) + (void *)header+header->sizeofcmds);
+static uint32_t rpathCommandSize(const char *path) {
+    /* The whole command rounded to 8, as load commands stand:
+     * struct rpath_command is 12 bytes, so rounding the path
+     * alone left the next command misaligned. */
+    return rnd32((uint32_t)sizeof(struct rpath_command) + (uint32_t)strlen(path) + 1, 8);
+}
+
+/* Walks the load commands once, refusing a header whose commands
+ * do not lie inside sizeofcmds, and answers where new commands
+ * must stop: the first section's file offset, or the first
+ * segment's where no section has one. The padding between the
+ * last command and there is the only room a new command has;
+ * past it is the image itself. */
+static BOOL loadCommandLimit(struct mach_header_64 *header, uint32_t *limitOut) {
+    uint32_t limit = UINT32_MAX;
+    uint32_t offset = 0;
+    for (uint32_t i = 0; i < header->ncmds; i++) {
+        if (header->sizeofcmds - offset < sizeof(struct load_command)) {
+            return NO;
+        }
+        struct load_command *command = (struct load_command *)((void *)header + sizeof(struct mach_header_64) + offset);
+        if (command->cmdsize < sizeof(struct load_command) || command->cmdsize % 8 != 0 ||
+            command->cmdsize > header->sizeofcmds - offset) {
+            return NO;
+        }
+        if (command->cmd == LC_SEGMENT_64) {
+            struct segment_command_64 *segment = (struct segment_command_64 *)command;
+            if (command->cmdsize < sizeof(struct segment_command_64) ||
+                segment->nsects > (command->cmdsize - sizeof(struct segment_command_64)) / sizeof(struct section_64)) {
+                return NO;
+            }
+            if (segment->fileoff > 0 && segment->fileoff < limit) {
+                limit = (uint32_t)segment->fileoff;
+            }
+            struct section_64 *section = (struct section_64 *)(segment + 1);
+            for (uint32_t j = 0; j < segment->nsects; j++, section++) {
+                if (section->offset > 0 && section->offset < limit) {
+                    limit = section->offset;
+                }
+            }
+        }
+        offset += command->cmdsize;
+    }
+    if (offset != header->sizeofcmds || limit == UINT32_MAX ||
+        limit < sizeof(struct mach_header_64) + header->sizeofcmds) {
+        return NO;
+    }
+    *limitOut = limit;
+    return YES;
+}
+
+static BOOL hasRPathCommand(struct mach_header_64 *header, const char *path) {
+    uint32_t offset = 0;
+    for (uint32_t i = 0; i < header->ncmds; i++) {
+        struct load_command *command = (struct load_command *)((void *)header + sizeof(struct mach_header_64) + offset);
+        if (command->cmd == LC_RPATH) {
+            struct rpath_command *rpath = (struct rpath_command *)command;
+            size_t length = strlen(path);
+            if (command->cmdsize >= sizeof(struct rpath_command) &&
+                rpath->path.offset >= sizeof(struct rpath_command) &&
+                rpath->path.offset + length < command->cmdsize &&
+                memcmp((char *)command + rpath->path.offset, path, length) == 0 &&
+                *((char *)command + rpath->path.offset + length) == '\0') {
+                return YES;
+            }
+        }
+        offset += command->cmdsize;
+    }
+    return NO;
+}
+
+/* Writes one LC_RPATH after the last load command, where the
+ * checked room before `limit` is still the zero padding it
+ * should be. NO, writing nothing, where it would not fit or
+ * the padding holds something. */
+static BOOL insertRPathCommand(const char *path, struct mach_header_64 *header, uint32_t limit) {
+    uint32_t cmdsize = rpathCommandSize(path);
+    uint32_t end = (uint32_t)sizeof(struct mach_header_64) + header->sizeofcmds;
+    if (cmdsize > limit - end) {
+        return NO;
+    }
+    const uint8_t *padding = (const uint8_t *)header + end;
+    for (uint32_t i = 0; i < cmdsize; i++) {
+        if (padding[i] != 0) {
+            return NO;
+        }
+    }
+    struct rpath_command *rpath = (struct rpath_command *)((void *)header + end);
     rpath->cmd = LC_RPATH;
-    rpath->cmdsize = sizeof(struct rpath_command) + rnd32((uint32_t)strlen(path) + 1, 8);
+    rpath->cmdsize = cmdsize;
     rpath->path.offset = sizeof(struct rpath_command);
     strncpy((void *)rpath + rpath->path.offset, path, strlen(path));
     header->ncmds++;
     header->sizeofcmds += rpath->cmdsize;
+    return YES;
 }
 
-void LCPatchAddRPath(const char *path, struct mach_header_64 *header) {
-    insertRPathCommand("@executable_path/../../Tweaks", header);
-    insertRPathCommand("@loader_path", header);
+BOOL LCPatchAddRPath(const char *path, struct mach_header_64 *header) {
+    (void)path;
+    if (!header || header->magic != MH_MAGIC_64) {
+        return NO;
+    }
+    static const char *rpaths[] = {"@executable_path/../../Tweaks", "@loader_path"};
+    uint32_t limit;
+    if (!loadCommandLimit(header, &limit)) {
+        return NO;
+    }
+    /* The room for every missing command is checked before any
+     * is written, so a slice never gains one rpath and lacks
+     * the other for want of space. */
+    uint32_t needed = 0;
+    for (size_t i = 0; i < sizeof(rpaths) / sizeof(rpaths[0]); i++) {
+        if (!hasRPathCommand(header, rpaths[i])) {
+            needed += rpathCommandSize(rpaths[i]);
+        }
+    }
+    uint32_t end = (uint32_t)sizeof(struct mach_header_64) + header->sizeofcmds;
+    if (needed > limit - end) {
+        return NO;
+    }
+    for (size_t i = 0; i < sizeof(rpaths) / sizeof(rpaths[0]); i++) {
+        if (!hasRPathCommand(header, rpaths[i]) &&
+            !insertRPathCommand(rpaths[i], header, limit)) {
+            return NO;
+        }
+    }
+    return YES;
 }
 
 int LCPatchExecSlice(const char *path, struct mach_header_64 *header, uint64_t sliceSize, bool doInject) {

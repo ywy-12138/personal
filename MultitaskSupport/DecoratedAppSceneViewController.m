@@ -1373,7 +1373,10 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// off the screen, which rounds them itself), and full screen
 /// none at rest -- square to the glass, which rounds them
 /// itself, exactly as a half's outer corners stand. The
-/// display's own radius is the growing flight's shape only:
+/// display's own radius is the flight's full-screen
+/// endpoint only -- where growing travels to and shrinking
+/// starts from; the square corners are the landed form,
+/// never a flight endpoint:
 /// standing at it full screen cut the corners out of a
 /// window, and the guest, told the same radii, cut its own
 /// corners inside them -- a frame round a full-screen
@@ -1416,13 +1419,19 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
     }
     // Full screen at rest stands square (above); the
-    // display radius is only where the growing flight's
-    // corners travel to, and the landing's re-sync --
+    // display radius is only the flight's full-screen
+    // endpoint -- where the growing flight's corners
+    // travel to, and (below) where a shrinking flight's
+    // corners start from -- and the landing's re-sync --
     // transition over, this same method -- stands them
     // square and pushes the guest square radii with it.
     // The snap from display radius to square lands at
     // the full glass, where the difference is off the
     // display's own rounded corners and cannot show.
+    // The square rest form is a landing, not an endpoint:
+    // a flight that started interpolating from it would
+    // leave full screen with pointed corners rounding
+    // only as the frame shrank away from the glass.
     CGFloat radius = self.isMaximized
         ? (self.isWindowFrameTransitioning ? LCMaximizedCornerRadius() : 0)
         : LCWindowCornerRadius;
@@ -1436,10 +1445,28 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                                          self.appSceneVC.contentView.layer ?: [NSNull null]];
     NSMutableArray<NSNumber *> *cornerFrom = [NSMutableArray array];
     for (CALayer *layer in cornerLayers) {
-        [cornerFrom addObject:@([layer isKindOfClass:CALayer.class]
+        CGFloat from = [layer isKindOfClass:CALayer.class]
             ? (layer.presentationLayer ? layer.presentationLayer.cornerRadius
                                        : layer.cornerRadius)
-            : radius)];
+            : radius;
+        // Leaving full screen, a layer standing at the
+        // square rest form (or anywhere below the small
+        // window's radius) is not where the flight starts:
+        // the corners on the glass are the display's own,
+        // the glass rounding the square window itself, so
+        // the interpolation starts at that display radius
+        // and comes back to 28 with the frame, as it did
+        // before the rest form went square. Only the
+        // recorded start changes -- the model value below
+        // still lands on 28 and the animation still runs
+        // on the frame's clock. A layer caught mid-flight
+        // at or above 28 keeps its presentation radius, so
+        // an interrupted flight resumes from the glass.
+        if (self.isWindowFrameTransitioning && !self.isMaximized
+            && from < LCWindowCornerRadius) {
+            from = LCMaximizedCornerRadius();
+        }
+        [cornerFrom addObject:@(from)];
     }
     self.view.layer.maskedCorners = maskedCorners;
     // Mid-transition this method owns the host's radius too

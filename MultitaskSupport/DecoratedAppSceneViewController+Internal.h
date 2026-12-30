@@ -167,17 +167,23 @@ static inline CGFloat LCDisplayCornerRadius(void) {
     }
     return radius;
 }
-/// The corners a full-screen window stands with: the display's
-/// own, as a full-screen app's scene is given by iOS, never 0.
-/// Square was the sharp-cornered switch on device: growing, the
-/// radius interpolated 28 -> 0 against a frame still short of
-/// the glass, so four points stood out against the desktop the
-/// whole way; shrinking, it started square at full size. With
-/// the display radius as the target the corners round further
-/// as the window fills the glass and come back to the small
-/// window's 28 as it leaves, one interpolation with the frame.
-/// A display that reports no radius keeps the window's 28 --
-/// still never square mid-flight.
+/// The flight's full-screen corner endpoint: the display's
+/// own radius, as a full-screen app's scene is given by iOS.
+/// At rest a full-screen window stands square (0) behind the
+/// glass, which rounds it itself -- that square form is the
+/// landed shape, never a flight endpoint. Square as an
+/// endpoint was the sharp-cornered switch on device: growing,
+/// the radius interpolated 28 -> 0 against a frame still short
+/// of the glass, so four points stood out against the desktop
+/// the whole way; shrinking, it started square at full size
+/// and rounded only as the frame left the glass. With the
+/// display radius as the endpoint both ways the corners round
+/// further as the window fills the glass and come back to the
+/// small window's 28 as it leaves, one interpolation with the
+/// frame; the snap between this radius and square happens
+/// only at the full glass, where it cannot show. A display
+/// that reports no radius keeps the window's 28 -- still
+/// never square mid-flight.
 static inline CGFloat LCMaximizedCornerRadius(void) {
     CGFloat display = LCDisplayCornerRadius();
     return display > 0 ? display : LCWindowCornerRadius;

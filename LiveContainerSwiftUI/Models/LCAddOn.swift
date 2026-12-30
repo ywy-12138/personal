@@ -46,33 +46,6 @@ final class LCAddOn {
         try FileManager.default.removeItem(at: fileURL)
     }
 
-    /// Moves a picked dylib or framework into `UIAddOns` and
-    /// returns where it landed, for the caller to patch and sign
-    /// the way the tweaks page does its imports. An add-on of the
-    /// same name already there — enabled or `.disabled` — is
-    /// replaced, so importing a newer build over the old one is
-    /// the update path and the list never holds both spellings of
-    /// one name.
-    static func importAddOn(from sourceURL: URL) throws -> URL {
-        let name = sourceURL.lastPathComponent
-        guard name.hasSuffix(".dylib") || name.hasSuffix(".framework") else {
-            throw NSError(domain: "LCAddOn", code: 0,
-                          userInfo: [NSLocalizedDescriptionKey: "nc.addOns.importUnsupported".loc])
-        }
-        let fm = FileManager.default
-        let root = folderURL
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        for existing in [name, name + LCTweakItem.disabledSuffix] {
-            let url = root.appendingPathComponent(existing)
-            if fm.fileExists(atPath: url.path) {
-                try fm.removeItem(at: url)
-            }
-        }
-        let destination = root.appendingPathComponent(name)
-        try fm.moveItem(at: sourceURL, to: destination)
-        return destination
-    }
-
     static func externalAddOns() throws -> [LCAddOn] {
         let fm = FileManager.default
         let root = folderURL
