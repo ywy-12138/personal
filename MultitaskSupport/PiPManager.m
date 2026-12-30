@@ -28,6 +28,7 @@ API_AVAILABLE(ios(16.0))
 // Whether willStart minimized the window, so a failed start only
 // undoes what willStart actually did.
 @property(nonatomic) BOOL didMinimizeForPiP;
+@property(nonatomic) BOOL audioSessionActivated;
 @end
 
 
@@ -61,17 +62,16 @@ static PiPManager* sharedInstance = nil;
     return self.pipController.isPictureInPictureActive && self.displayingDecoratedVC == vc;
 }
 
-- (instancetype)init {
-    self = [super init];
-    if (!self) return nil;
-    NSError* error = nil;
-    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&error];
-    [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&error];
-    return self;
-}
-
 - (void)startPiPWithVC:(AppSceneViewController*)vc {
     if (!vc) return;
+    // PiP needs the playback audio session, and activating it stops other apps' audio,
+    // so it is set up when PiP first starts rather than when PiPManager.shared is first used
+    if(!self.audioSessionActivated) {
+        self.audioSessionActivated = YES;
+        NSError* error = nil;
+        [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&error];
+        [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&error];
+    }
     if (self.pipController.isPictureInPictureActive && self.displayingVC == vc) {
         // Already the PiP window: asking again (the traffic-light
         // toggle checks isPiPWithVC first, other callers may not)

@@ -39,6 +39,13 @@ struct AppearanceSettingsView: View {
     /// off; off, the wallpaper does not move at all.
     @AppStorage(HomeWallpaperLayer.wallpaperZoomKey) private var wallpaperZoom = true
 
+    /// How the split-screen snap preview is drawn while a small
+    /// window is dragged to an edge: the ultra-thin blur it has
+    /// always used, or system glass where iOS 26 offers it.
+    /// Ultra-thin until changed; the window code reads the same
+    /// key (`LCSplitPreviewStyle`) when a drag starts.
+    @AppStorage("LCSplitPreviewStyle") private var splitPreviewStyle = "ultraThin"
+
     /// The system zoom's input while an edge swipe is down, where
     /// the switch below allows (see `HomeZoomAnimationSettings`).
     /// Off until turned on, and off is the defaults whole, so the
@@ -78,6 +85,18 @@ struct AppearanceSettingsView: View {
                 Toggle("nc.settings.appearance.wallpaperZoom".loc, isOn: $wallpaperZoom)
             } footer: {
                 Text("nc.settings.appearance.wallpaperZoomFooter".loc)
+            }
+
+            Section {
+                Picker("nc.settings.appearance.splitPreviewStyle".loc,
+                       selection: $splitPreviewStyle) {
+                    Text("nc.settings.appearance.splitPreviewUltraThin".loc)
+                        .tag("ultraThin")
+                    Text("nc.settings.appearance.splitPreviewSystemGlass".loc)
+                        .tag("systemGlass")
+                }
+            } footer: {
+                Text("nc.settings.appearance.splitPreviewFooter".loc)
             }
 
             if !SharedModel.isPhone {

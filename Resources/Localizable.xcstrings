@@ -33835,6 +33835,102 @@
           }
         }
       }
+    },
+    "nc.settings.appearance.splitPreviewStyle": {
+      "comment": "Settings > Appearance: picker for how the split-screen snap preview is drawn while dragging a small window to an edge.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split Preview Style"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分屏预览样式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分屏預覽樣式"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.splitPreviewUltraThin": {
+      "comment": "Settings > Appearance: split preview drawn with the ultra-thin blur.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ultra-Thin Blur"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超薄模糊"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超薄模糊"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.splitPreviewSystemGlass": {
+      "comment": "Settings > Appearance: split preview drawn with system glass.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Glass"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统玻璃"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統玻璃"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.splitPreviewFooter": {
+      "comment": "Settings > Appearance: footer under the split preview style picker.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The outline shown while you drag a small window to the top or bottom for split screen. Ultra-Thin Blur is how it has always looked; System Glass uses the system glass material on iOS 26 and falls back to the ultra-thin blur on older systems. Compare which feels smoother and looks better."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把小窗拖到屏幕上边或下边分屏时，显示的那块落点轮廓。超薄模糊是原来的样子；系统玻璃在 iOS 26 上用系统玻璃材质，旧系统自动用回超薄模糊。可以对比哪个更流畅、更好看。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把小窗拖到螢幕上邊或下邊分屏時，顯示的那塊落點輪廓。超薄模糊是原來的樣子；系統玻璃在 iOS 26 上用系統玻璃材質，舊系統自動用回超薄模糊。可以對比哪個更流暢、更好看。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

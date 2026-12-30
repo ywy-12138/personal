@@ -69,7 +69,7 @@ struct HomeDock: View {
             // long press on the bar did nothing. A press on an
             // icon is the icon's, above the glass, as on the pages.
             .onTapGesture(perform: model.wallpaperTapped)
-            .onLongPressGesture(perform: model.beginEditing)
+            .onLongPressGesture(perform: model.beginEditingFromEmptyDesktop)
             .position(x: glass.midX, y: glass.midY)
             .accessibilityHidden(true)
 
@@ -155,7 +155,7 @@ struct HomeDock: View {
                 // Empty glass reacts as the wallpaper does, as the
                 // iPhone's dock glass does above.
                 .onTapGesture(perform: model.wallpaperTapped)
-                .onLongPressGesture(perform: model.beginEditing)
+                .onLongPressGesture(perform: model.beginEditingFromEmptyDesktop)
                 .padDockResizing { glass in
                     glass
                         .frame(width: dock.platter.width, height: dock.platter.height)

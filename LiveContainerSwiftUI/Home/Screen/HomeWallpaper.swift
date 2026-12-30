@@ -18,7 +18,7 @@ struct HomeWallpaper: View {
             .contentShape(.rect)
             // A tap anywhere on the wallpaper has no button to belong to.
             .onTapGesture(perform: model.wallpaperTapped)
-            .onLongPressGesture(perform: model.beginEditing)
+            .onLongPressGesture(perform: model.beginEditingFromEmptyDesktop)
             .accessibilityHidden(true)
     }
 }

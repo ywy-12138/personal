@@ -247,7 +247,24 @@
 /// first move into a snap zone does not pay for the blur
 /// view's creation mid-drag.
 - (void)lc_ensureSnapPreviewView {
-    if (self.snapPreviewView) return;
+    // The style Settings > Appearance picked (`LCSplitPreviewStyle`):
+    // the ultra-thin blur it always was, or system glass where
+    // iOS 26 offers it. Read here, once per drag start, so a
+    // changed setting lands on the next drag without rebuilding
+    // the cached preview mid-drag.
+    UIVisualEffect *effect;
+    if (@available(iOS 26.0, *)) {
+        BOOL systemGlass = [[NSUserDefaults.standardUserDefaults stringForKey:@"LCSplitPreviewStyle"] isEqualToString:@"systemGlass"];
+        effect = systemGlass ? [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular]
+                             : [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    } else {
+        effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    }
+    if (self.snapPreviewView) {
+        UIVisualEffectView *glass = (UIVisualEffectView *)[self.snapPreviewView viewWithTag:2];
+        if (glass.effect != effect) glass.effect = effect;
+        return;
+    }
     UIView *preview = [[UIView alloc] initWithFrame:CGRectZero];
     preview.userInteractionEnabled = NO;
     preview.alpha = 0;
@@ -256,7 +273,8 @@
     preview.layer.borderWidth = 1;
     preview.layer.cornerRadius = LCWindowCornerRadius;
     preview.layer.cornerCurve = kCACornerCurveContinuous;
-    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:effect];
+    glass.tag = 2;
     glass.frame = preview.bounds;
     glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [preview addSubview:glass];

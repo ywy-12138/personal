@@ -69,6 +69,18 @@ extension HomeScreenModel {
         }
     }
 
+    /// Starts edit mode from a long press on empty desktop — the
+    /// wallpaper or the dock glass between icons — with the light
+    /// tap iOS gives there. The icon long-press menu path does not
+    /// come through here, so it never feels a second one.
+    func beginEditingFromEmptyDesktop() {
+        guard !isEditing else {
+            return
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        beginEditing()
+    }
+
     /// Starts edit mode from Edit Home Screen in an icon's long-press menu,
     /// under the menu's close rather than after it, as on iOS: the badges
     /// and controls arrive while the system's backdrop is clearing, and
