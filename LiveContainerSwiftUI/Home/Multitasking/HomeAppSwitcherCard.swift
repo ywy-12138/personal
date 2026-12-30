@@ -332,8 +332,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
            let image = imageView.image {
             return image
         }
-        guard let cgImage = picture.layer.contents as? CGImage
+        guard let contents = picture.layer.contents,
+              CFGetTypeID(contents as CFTypeRef) == CGImage.typeID
         else { return nil }
+        let cgImage = contents as! CGImage
         let boundsWidth = picture.bounds.width
         var scale = boundsWidth > 0
             ? CGFloat(cgImage.width) / boundsWidth : 1

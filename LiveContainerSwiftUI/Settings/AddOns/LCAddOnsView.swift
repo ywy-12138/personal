@@ -665,7 +665,7 @@ private enum LCAddOnImporter {
                 // CPU_TYPE_ARM64; the header and its load
                 // commands must lie inside the slice before
                 // they are walked.
-                guard header.pointee.cputype == 0x0100_000C else { return }
+                guard let header, header.pointee.cputype == 0x0100_000C else { return }
                 guard UInt64(header.pointee.sizeofcmds) + 32 <= size else {
                     failed = true
                     return
