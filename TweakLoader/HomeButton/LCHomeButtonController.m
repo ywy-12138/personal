@@ -1,5 +1,4 @@
 #import "LCHomeButtonController.h"
-#import "LCAppDeparture.h"
 #import "LCSidebarAppList.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 #import "Localization.h"
@@ -8,16 +7,12 @@
 #import "LCSharedUtils.h"
 #import "../../LiveContainer/utils.h"
 
-// How long the app gets to finish what it does on entering the background,
-// such as saving, before Ncontainer opens and the app's process ends.
-static const NSTimeInterval LCHomeButtonSaveTime = 0.3;
 // How long to wait for Ncontainer to open before giving the app back.
 static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
 
 @interface LCHomeButtonController ()
 @property (nonatomic, nullable) LCHomeButtonWindow *window;
 @property (nonatomic, nullable) LCHomeButtonViewController *buttonController;
-@property (nonatomic) LCAppDeparture *departure;
 @property (nonatomic) BOOL isLeaving;
 // Whether the round button and the sidebar each show, decided once when
 // TweakLoader starts this controller, from their settings.
@@ -34,14 +29,6 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
         controller = [[LCHomeButtonController alloc] init];
     });
     return controller;
-}
-
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _departure = [[LCAppDeparture alloc] init];
-    }
-    return self;
 }
 
 - (void)start {
@@ -235,10 +222,10 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
     }
 }
 
-// Covers the app in black, tells it that it is going to the background as
-// pressing Home would so it can save, then runs `open` to open Ncontainer
-// again, with its own screens or turned into another app. The opening ends
-// this process as soon as iOS has it open; if it's still here a few
+// Covers the app in black, then runs `open` to open Ncontainer again, with
+// its own screens or turned into another app, as official LiveContainer
+// does: the app is not told it is leaving and saves on its own. The opening
+// ends this process as soon as iOS has it open; if it's still here a few
 // seconds later, opening didn't work, so the app comes back.
 - (void)leaveWithOpenBlock:(void (^)(void))open {
     Class sharedUtils = NSClassFromString(@"LCSharedUtils");
@@ -248,12 +235,7 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
     self.isLeaving = YES;
     __weak LCHomeButtonController *weakSelf = self;
     [self.buttonController fadeOutWithCompletion:^{
-        [weakSelf.departure leave];
-        // The app's background work runs on the main queue too, so it gets a
-        // turn before Ncontainer opens.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LCHomeButtonSaveTime * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf openWithBlock:open];
-        });
+        [weakSelf openWithBlock:open];
     }];
 }
 
@@ -271,7 +253,6 @@ static const NSTimeInterval LCHomeButtonLeaveTimeout = 4;
         }
         controller.isLeaving = NO;
         NSLog(@"[LCSidebar] still here after opening; bringing the app back");
-        [controller.departure comeBack];
         [controller.buttonController fadeBackIn];
     });
 }

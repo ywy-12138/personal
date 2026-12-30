@@ -7,8 +7,6 @@ NS_ASSUME_NONNULL_BEGIN
 // opened it, so going back means opening Ncontainer again with no app chosen:
 // LCSharedUtils' launchToGuestAppWithClassicMode:, as the Home Screen uses to
 // open apps, which Ncontainer's launch takes as a request for its own screens.
-// First it tells the app it is going to the background (LCAppDeparture), as
-// pressing Home on the iPhone does, so the app can save before it ends.
 //
 // With the sidebar on (Settings > Advanced) the same window also carries
 // the sidebar: an edge handle that slides out a strip of every installed
