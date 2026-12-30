@@ -252,6 +252,53 @@ LCPet 是这两件的第一个使用者：设置页注册不变、不注册整�
   定时器的接启停查询+通知，被关即时撤下；靠扫宿主类名判断
   当前页的换 `hostSurface`。id 一旦发布不要改（图标位置按 id 存）。
 
+## 官方 tab 插件的桌面呈现
+
+为官方 LiveContainer 写的插件不必改代码就能在本容器用。官方的
+tab 注册（`registerTabBarItem:tag:tabBarText:tabBarSystemImage:`，
+签名与语义原样保留）在本桌面没有 tab 栏可站，宿主把它映射成
+整页：
+
+- **图标**：桌面多一个图标，id 为 `tab.<tag>`（命名空间与整页
+  注册 id 分开），标题用 tab 的 `tabBarText`（空则用 tag），
+  图标用 tab 的 SF Symbol（`tabBarSystemImage`）立在通用底块上，
+  无符号名时是通用拼图块。打开、zoom、多任务卡片、保活、
+  边缘回桌面与整页完全一致；builder 第一次打开才调用。
+- **去重**：同一插件既注册 tab 又注册整页时只立一个图标，
+  整页胜出，不论注册先后——整页是插件用本桌面语言说的话，
+  图标标题都是它自选的。`tab.<tag>` 已被别的页占着、或认不出
+  注册归属时不映射，tab 本身照常登记。
+- **管理**：映射页出现在「设置 > 插件」该插件的详情页里，
+  「显示图标」开关同样生效；关插件、关总开关、删除插件，
+  图标卡片保活立即回收，与整页一致。官方 tab 管理的显隐/
+  排序对应桌面的图标显隐与拖动排序；官方的启动 tab 在桌面
+  形态无对应物。
+- **badge**：官方 `setBadge:forTab:` 的文字画在映射图标的
+  右上角红徽标上（整页胜出时无映射图标，badge 不呈现）；
+  传 `nil` 清除。注册过的 tab 都可设 badge，图标藏着也行，
+  与官方一致。
+- **selectTab**：官方 `selectTab:` 在本桌面呈现 tab 所指的页：
+  `apps` 回桌面、`settings` 开设置、`tweaks` 开设置的模块页、
+  `sources` 开应用源、插件 tab 开它的映射页（或胜出的整页）。
+  选不站着的 tab（未注册、插件关、图标藏）返回 `NO`，与官方
+  选隐藏 tab 一致；`selectedTab` 回答最近一次选中的 tag，
+  未选过时 `apps`。选中通知照常发，object 为 tag。
+- **保留 tag**：`apps`/`tweaks`/`settings` 照官方拒绝注册；
+  `sources` 在官方是内置源管理插件注册的 tag，本容器应用源
+  是宿主的一部分，同样拒绝外部注册，`selectTab:@"sources"`
+  开应用源。
+
+官方其余注册面在本容器的呈现：设置页注册进插件详情页
+（点插件行进入，与官方一致）；URL handler 按 host 分发，
+宿主自己的路由（启动/安装/证书）先行、其余落到 handler，
+与官方分发顺序一致；应用列表 API（`apps`/`hiddenApps`/
+`arm32EmuApps`/`addApp`/`removeApp`/`updateVisibility`）与
+`LCUIAppListDidChangeNotification` 原样可用。包形式、放置
+目录（`Tweaks/UIAddOns` 的 `.dylib`/`.framework`）、启停
+语义（`.disabled` 后缀 + 总开关、重启才真正加载/卸载）与
+官方一致；本容器多出的导入按钮、zip 导入、冷启动自动签名
+是宿主层便利，不改变插件的注册与加载形状。
+
 ## 真机验收清单
 
 装上第一个整页插件（如红果）后逐项过；每项都应和设置/应用源的
@@ -287,3 +334,9 @@ LCPet 是这两件的第一个使用者：设置页注册不变、不注册整�
       `[LCUIAddOnPage] page id ... already registered`。
 - [ ] 重启宿主：图标位置保持；插件更新（同名导入）后重启，
       新版页面正常打开。
+- [ ] 官方 tab 插件（只注册 tab）：桌面出图标（标题与 SF Symbol
+      正确），zoom 打开、卡片、边缘回桌面与整页一致；详情页关
+      「显示图标」图标消失、再开回原位；关插件图标立即回收。
+- [ ] 同一插件 tab + 整页都注册：桌面只有一个图标，是整页的。
+- [ ] tab 插件设 badge：图标右上角红徽标显示文字，清除即消失；
+      `selectTab:` 开它的页，图标藏着时返回 NO。

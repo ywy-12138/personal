@@ -35,6 +35,12 @@ static NSNotificationName const LCUIAppListDidChangeNotification = @"LCUIAppList
 @property (nonatomic, copy) NSString* tag;
 @property NSString* tabBarText;
 @property NSString* tabBarSystemImage;
+/// Which AddOn registered the tab, in the host's own terms,
+/// read from the registering image as a whole page's owner
+/// is. The host's to say; an AddOn never sets it. It is what
+/// lets the tab stand on the desktop as a whole page (see
+/// LCUIAddOnPage.tabTag) and leave with its AddOn's switch.
+@property (nonatomic, copy) NSString* ownerIdentifier;
 
 @end
 
@@ -69,6 +75,21 @@ typedef UIViewController * _Nonnull (^LCUISettingsPageBuilder)(void);
 /// the way the settings page's owner is. The host's to say;
 /// an AddOn never sets it.
 @property (nonatomic, copy) NSString *ownerIdentifier;
+/// The SF Symbol name the icon stands where the page
+/// registered no artwork of its own: a page mapped from an
+/// official tab registration (below) carries the tab's
+/// `tabBarSystemImage` here. Nil where there is none, and
+/// the generic puzzle-piece tile stands instead. The host's
+/// to say; an AddOn never sets it.
+@property (nonatomic, copy, nullable) NSString *systemImageName;
+/// The official tab tag this page was mapped from, where the
+/// AddOn registered a tab (`registerTabBarItem:...`) and no
+/// whole page: this desktop has no tab bar, so the tab
+/// stands as a whole page under the id `tab.<tag>`, its icon
+/// the tab's system image, its title the tab's text, its
+/// badge the tab's badge. Nil for a page registered whole.
+/// The host's to say; an AddOn never sets it.
+@property (nonatomic, copy, nullable) NSString *tabTag;
 
 /// Builds the page, or nil where the builder handed back
 /// nothing: the host stands its plain named screen then,
@@ -192,6 +213,17 @@ static NSNotificationName const LCUIAddOnEnabledStateDidChangeNotification = @"L
 + (void)registerURLHandlerForHost:(NSString*)host handler:(NSObject<LCURLHandler>*)handler;
 + (void)handleURL:(NSURL*)url;
 
+/// The official tab registration, signature and meaning
+/// unchanged. This desktop has no tab bar for the tab to
+/// stand in, so the host maps it to a whole page instead
+/// (see LCUIAddOnPage.tabTag): a desktop icon under the id
+/// `tab.<tag>`, opened, carded and kept as any whole page,
+/// its icon switch in the AddOn's detail page in Settings.
+/// An AddOn that also registers a whole page of its own
+/// stands that page alone, whichever registration comes
+/// first: the explicit page is the AddOn speaking this
+/// desktop's own language, and one entry on the desktop is
+/// what either registration asked for.
 + (void)registerTabBarItem:(UIViewController* (^)(void))vcBuilder tag:(NSString*)tag tabBarText:(NSString*)tabBarText tabBarSystemImage:(NSString*)tabBarSystemImage;
 + (NSArray<LCUITweakTabBarItem*>*)tabBarItems;
 @end

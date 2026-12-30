@@ -123,6 +123,30 @@ enum LCAddOnPages {
             .map(\.pageID)
     }
 
+    /// The standing page an official tab tag opens here, or
+    /// nil where none stands: the tab's mapped page where it
+    /// stands, else the explicit page of the AddOn that
+    /// registered the tab (the mapping yields to it, and
+    /// selecting the tab opens what stands in its place).
+    /// Standing is `enabledPageIDs()`' answer whole -- master
+    /// switch, owner switch and the icon's shown answer -- as
+    /// official `selectTab:` refuses a hidden tab.
+    static func standingPageID(forTabTag tag: String) -> String? {
+        let standing = Set(enabledPageIDs())
+        let mappedID = "tab." + tag
+        if standing.contains(mappedID) {
+            return mappedID
+        }
+        guard let owner = LCUITweakHelper.tabBarItems()
+            .first(where: { $0.tag == tag })?.ownerIdentifier else {
+            return nil
+        }
+        return LCUITweakHelper.addOnPages()
+            .first { $0.tabTag == nil
+                && $0.ownerIdentifier == owner
+                && standing.contains($0.pageID) }?.pageID
+    }
+
     /// The name under the icon and on the card, or the id
     /// itself where no page answers to it any more -- an icon
     /// on its way out still has to say something.

@@ -176,6 +176,20 @@ static LCUIHostSurface hostSurface;
     page.iconData = iconData;
     page.builder = builder;
     page.ownerIdentifier = owner;
+    // An explicit whole page supersedes the same AddOn's
+    // tab-mapped page, whichever registered first (the tab
+    // door refuses to map where an explicit page stands):
+    // one desktop entry is what either registration asked
+    // for, and the explicit page carries the icon and title
+    // the AddOn chose for this desktop.
+    for (LCUIAddOnPage *mapped in [addOnPages copy]) {
+        if (mapped.tabTag && [mapped.ownerIdentifier isEqualToString:owner]) {
+            [addOnPages removeObject:mapped];
+            LCAddOnLog(@"[LCAddOn] tab page id=%@ owner=%@ superseded by explicit page id=%@",
+                       LCAddOnLogSafe(mapped.pageID), owner,
+                       LCAddOnLogSafe(pageID));
+        }
+    }
     [addOnPages addObject:page];
     LCAddOnLog(@"[LCAddOn] registerAddOnPage accepted id=%@ title=%@ iconBytes=%lu owner=%@",
                LCAddOnLogSafe(pageID), LCAddOnLogSafe(title),
@@ -277,7 +291,12 @@ static LCUIHostSurface hostSurface;
 }
 
 + (void)registerTabBarItem:(UIViewController* (^)(void))vcBuilder tag:(NSString*)tag tabBarText:(NSString*)tabBarText tabBarSystemImage:(NSString*)tabBarSystemImage {
-    if (!tag.length || !vcBuilder || [@[@"apps", @"tweaks", @"settings"] containsObject:tag]) {
+    // "sources" stands with the built-ins here: official's
+    // built-in source manager registers that tag itself, so
+    // an external AddOn asking for it is refused there by
+    // the duplicate rule, and here by name, Sources being
+    // part of the host rather than an AddOn.
+    if (!tag.length || !vcBuilder || [@[@"apps", @"tweaks", @"settings", @"sources"] containsObject:tag]) {
         return;
     }
     for (LCUITweakTabBarItem *existing in tabBarItems) {
@@ -285,12 +304,58 @@ static LCUIHostSurface hostSurface;
             return;
         }
     }
+    NSString *owner = [self ownerIdentifierForBuilder:vcBuilder
+                                               caller:__builtin_return_address(0)];
     LCUITweakTabBarItem* item = [LCUITweakTabBarItem new];
     item.vcBuilder = vcBuilder;
     item.tag = tag;
     item.tabBarText = tabBarText;
     item.tabBarSystemImage = tabBarSystemImage;
+    item.ownerIdentifier = owner;
     [tabBarItems addObject:item];
+    // No tab bar on this desktop: the tab stands as a whole
+    // page instead (see the header), under a namespaced id
+    // no explicit registration is likely to have chosen, so
+    // the icon, zoom, card, keeping and Settings icon switch
+    // are the whole-page ones whole. Two answers refuse the
+    // mapping and leave the tab registered alone: the AddOn
+    // already stands an explicit page (one desktop entry is
+    // what either registration asked for), or some page
+    // already holds the namespaced id. No owner answering
+    // for the builder refuses it too -- a page the host
+    // cannot attribute could never leave with its switch.
+    NSString *pageID = [@"tab." stringByAppendingString:tag];
+    if (!owner) {
+        LCAddOnLog(@"[LCAddOn] tab tag=%@ registered, no desktop page: no owner image answers for the builder/caller",
+                   LCAddOnLogSafe(tag));
+        return;
+    }
+    for (LCUIAddOnPage *existing in addOnPages) {
+        if ([existing.pageID isEqualToString:pageID]) {
+            LCAddOnLog(@"[LCAddOn] tab tag=%@ owner=%@ registered, no desktop page: id=%@ already held by %@",
+                       LCAddOnLogSafe(tag), owner,
+                       LCAddOnLogSafe(pageID), existing.ownerIdentifier);
+            return;
+        }
+        if (!existing.tabTag && [existing.ownerIdentifier isEqualToString:owner]) {
+            LCAddOnLog(@"[LCAddOn] tab tag=%@ owner=%@ registered, no desktop page: explicit page id=%@ stands for this AddOn",
+                       LCAddOnLogSafe(tag), owner,
+                       LCAddOnLogSafe(existing.pageID));
+            return;
+        }
+    }
+    LCUIAddOnPage *page = [LCUIAddOnPage new];
+    page.pageID = pageID;
+    page.title = tabBarText.length ? tabBarText : tag;
+    page.builder = vcBuilder;
+    page.ownerIdentifier = owner;
+    page.systemImageName = tabBarSystemImage;
+    page.tabTag = tag;
+    [addOnPages addObject:page];
+    LCAddOnLog(@"[LCAddOn] tab tag=%@ mapped to desktop page id=%@ title=%@ systemImage=%@ owner=%@",
+               LCAddOnLogSafe(tag), LCAddOnLogSafe(pageID),
+               LCAddOnLogSafe(page.title),
+               LCAddOnLogSafe(tabBarSystemImage), owner);
 }
 
 + (NSArray<LCUITweakTabBarItem*>*)tabBarItems {

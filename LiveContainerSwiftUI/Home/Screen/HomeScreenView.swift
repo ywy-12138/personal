@@ -176,6 +176,30 @@ struct HomeScreenView: View {
         .onReceive(NotificationCenter.default.publisher(for: .multitaskDockAddApp)) { _ in
             model.isAddingMultitaskApp = true
         }
+        // An add-on selecting an official tab (`selectTab:`)
+        // presents what the tab stands for on this desktop:
+        // home for "apps", Settings and its Tweaks page for
+        // theirs, and the tab's mapped page for an add-on's.
+        // The selection was already validated where it was
+        // made; a page that stopped standing since opens
+        // nothing, through `open`'s own refusal.
+        .onReceive(NotificationCenter.default.publisher(for: .LCUITabSelectionDidChange)) { notification in
+            guard let tag = notification.object as? String else { return }
+            switch tag {
+            case "apps":
+                model.goHome()
+            case "settings":
+                model.open(.settings)
+            case "tweaks":
+                model.openSettings(page: .tweaks)
+            case "sources":
+                model.open(.sources)
+            default:
+                if let pageID = LCAddOnPages.standingPageID(forTabTag: tag) {
+                    model.open(.addOn(pageID))
+                }
+            }
+        }
         .onChange(of: coordinator.appSettingsCloseRequests) {
             model.closeAppSettings()
         }

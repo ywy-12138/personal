@@ -56,12 +56,14 @@ class SharedModel: ObservableObject {
     @Published var multiLCStatus = 0
     /// Badges UI add-ons set for their tabs this session, by tab tag
     /// (official `setBadge:forTab:`). The desktop has no tab bar to
-    /// draw them on yet; they are kept here so the API holds.
+    /// draw them on; the tab's mapped desktop icon carries its
+    /// badge instead (HomeAddOnIcon).
     @Published var tabBadges: [String: String] = [:]
-    /// The add-on tab last selected through `selectTab:`, if any.
-    /// Selecting one records it and posts
-    /// `LCUITabSelectionDidChangeNotification`; presenting an add-on's
-    /// page on the desktop is not wired up yet.
+    /// The tab last selected through `selectTab:`, if any.
+    /// Selecting one records it, posts
+    /// `LCUITabSelectionDidChangeNotification`, and the desktop
+    /// presents what the tab stands for here (HomeScreenView):
+    /// the mapped page, Settings, its Tweaks page, or home.
     @Published var selectedAddOnTab: String?
     @Published var isJITModalOpen = false
 
@@ -336,9 +338,14 @@ extension Notification.Name {
 
 /// The tab-selection half of the add-on API. Ncontainer's desktop is
 /// not a tab bar: the built-in tags official add-ons know ("apps",
-/// "tweaks", "settings") and registered add-on tags are accepted,
-/// recorded, and announced, but nothing here moves the desktop.
-/// Returns false for unregistered tags, as official does.
+/// "tweaks", "settings", and the built-in "sources") and
+/// registered add-on tags select what
+/// they stand for here -- home, Settings' Tweaks page, Settings,
+/// and the tab's mapped desktop page -- through the announcement
+/// the desktop answers (HomeScreenView). As official, a badge may
+/// be set for any registered tab, hidden or not, while selecting
+/// a tab that does not stand (unregistered, switched off, its
+/// icon hidden) returns false.
 extension LCUITweakHelper: LCUITabSelection {
     public static var selectedTab: String {
         DataManager.shared.model.selectedAddOnTab ?? "apps"
@@ -357,14 +364,20 @@ extension LCUITweakHelper: LCUITabSelection {
     @discardableResult
     public static func selectTab(_ tag: String) -> Bool {
         let model = DataManager.shared.model
-        guard isKnownTab(tag) else { return false }
+        // Official selects among visible tabs alone; the
+        // built-ins always stand here, an add-on tab stands
+        // where its mapped (or explicit) page does.
+        guard ["apps", "tweaks", "settings", "sources"].contains(tag)
+                || LCAddOnPages.standingPageID(forTabTag: tag) != nil else {
+            return false
+        }
         model.selectedAddOnTab = tag
         NotificationCenter.default.post(name: .LCUITabSelectionDidChange, object: tag)
         return true
     }
 
     private static func isKnownTab(_ tag: String) -> Bool {
-        ["apps", "tweaks", "settings"].contains(tag)
+        ["apps", "tweaks", "settings", "sources"].contains(tag)
             || tabBarItems().contains { $0.tag == tag }
     }
 }
