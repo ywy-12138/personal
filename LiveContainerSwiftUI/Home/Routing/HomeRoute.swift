@@ -26,6 +26,16 @@ enum HomeRoute: Equatable {
     /// asked to open, once the person types its password and says to use it.
     case certificateFile(URL)
 
+    /// Adds the AltStore source at this address to App Sources, from
+    /// `livecontainer://source?url=<percent-encoded URL>`, the form
+    /// official LiveContainer's built-in source manager registers and
+    /// source pages link to. The address is nil when the link names
+    /// none, which still brings App Sources up, as official switching
+    /// to its Sources tab does. Official adds without asking; here the
+    /// person confirms first, since any page can open the link and a
+    /// source decides what the catalogue offers to install.
+    case source(String?)
+
 
     /// Reads the route from a URL the app was opened with, either a link
     /// with its own scheme or a file it was asked to open. Returns nil for
@@ -48,6 +58,15 @@ enum HomeRoute: Equatable {
                 return nil
             }
             self = .certificate(link)
+        case "source":
+            // The host is App Sources' own, as official's source
+            // manager registers it, so the link is claimed here even
+            // with no address to add: it never falls through to an
+            // add-on handler registered for the same host.
+            let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let address = queryItems.last(where: { $0.name == "url" })?.value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            self = .source(address?.isEmpty == false ? address : nil)
         default:
             return nil
         }

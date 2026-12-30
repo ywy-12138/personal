@@ -33,6 +33,9 @@ final class HomeRouter {
     /// The team of the certificate just stored from a link or a file,
     /// while the app says it's ready.
     var storedCertificateTeam: String?
+    /// A source a `livecontainer://source` link asked to add, while
+    /// the person is asked whether to add it.
+    var sourceOffer: SourceOffer?
 
     /// A problem a launch check found, or a certificate ran into, as the
     /// person reads it.
@@ -72,6 +75,8 @@ final class HomeRouter {
             Task { await review(link) }
         case .certificateFile(let url):
             openCertificateFile(url)
+        case .source(let address):
+            offerSource(address)
         }
         return route
     }

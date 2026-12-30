@@ -286,7 +286,11 @@ tab 注册（`registerTabBarItem:tag:tabBarText:tabBarSystemImage:`，
 - **保留 tag**：`apps`/`tweaks`/`settings` 照官方拒绝注册；
   `sources` 在官方是内置源管理插件注册的 tag，本容器应用源
   是宿主的一部分，同样拒绝外部注册，`selectTab:@"sources"`
-  开应用源。
+  开应用源。官方源管理插件的 URL host `source` 同样保留：
+  `livecontainer://source?url=<percent-encoded URL>` 由宿主
+  路由处理（打开应用源并确认后添加，官方是直接添加、本容器
+  先确认），不落到插件 handler；应用源开关关时确认会先重新
+  开启，总开关关时只提示。
 
 官方其余注册面在本容器的呈现：设置页注册进插件详情页
 （点插件行进入，与官方一致）；URL handler 按 host 分发，

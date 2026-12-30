@@ -228,6 +228,17 @@ final class NCSourceStore {
         // this is gone with its icon; a call that still arrives
         // adds nothing.
         guard Self.isBuiltInEnabled else { return }
+        // The switch may have come back on in this same breath --
+        // a source link confirming over a switched-off App Sources
+        // flips it and adds at once -- before the defaults observer
+        // has run and loaded the catalogue. Adding onto the empty
+        // entries deactivate() left would store the one new address
+        // over every address kept, so the catalogue loads first,
+        // here, where the need is known.
+        if !builtInEnabled {
+            builtInEnabled = true
+            activate()
+        }
         let trimmed = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         // A source address typed without a scheme is taken as https, the way

@@ -27981,6 +27981,78 @@
         }
       }
     },
+    "nc.sources.link.enableAndAdd": {
+      "comment": "Sources: button on the source-link question when App Sources is switched off.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On and Add"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启并添加"
+          }
+        }
+      }
+    },
+    "nc.sources.link.enableMessage %@": {
+      "comment": "Sources: source-link question when App Sources is switched off; the address follows.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Sources is switched off. Turn it back on and add this source?\n\n%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用源已关闭。重新开启并添加这个源吗？\n\n%@"
+          }
+        }
+      }
+    },
+    "nc.sources.link.masterOff %@": {
+      "comment": "Sources: source-link message while the add-ons master switch is off; the address follows.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add-ons are switched off, so this source cannot be added. Turn add-ons back on in Settings, then open the link again.\n\n%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插件总开关已关闭，无法添加这个源。请在设置中重新开启插件，再打开链接。\n\n%@"
+          }
+        }
+      }
+    },
+    "nc.sources.link.message %@": {
+      "comment": "Sources: source-link confirmation question; the address follows.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add this source to App Sources?\n\n%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将这个源添加到应用源吗？\n\n%@"
+          }
+        }
+      }
+    },
     "nc.sources.manage.add": {
       "extractionState": "manual",
       "localizations": {

@@ -35,6 +35,22 @@ struct HomeRouting: ViewModifier {
                 Text(problem)
             }
             .certificateImportPresentation(router)
+            .alert(
+                "lc.sources.addSource".loc,
+                isPresented: Binding<Bool>.isPresented(for: $router.sourceOffer),
+                presenting: router.sourceOffer
+            ) { offer in
+                if offer.masterIsOff {
+                    Button("lc.common.ok".loc) { router.decline(offer) }
+                } else {
+                    Button(offer.needsEnabling ? "nc.sources.link.enableAndAdd".loc : "lc.sources.addSource".loc) {
+                        confirm(offer)
+                    }
+                    Button("lc.common.cancel".loc, role: .cancel) { router.decline(offer) }
+                }
+            } message: { offer in
+                Text(sourceMessage(for: offer))
+            }
             .sheet(isPresented: $router.isShowingCrashReport) {
                 LaunchErrorReportView(report: router.crashReport)
             }
@@ -51,6 +67,35 @@ struct HomeRouting: ViewModifier {
                     onRoute(route)
                 }
             }
+    }
+
+    /// What the source question says: the address the link named,
+    /// and, where App Sources stands switched off, that adding
+    /// turns it back on -- or, under the master switch, that the
+    /// link cannot add while add-ons are off.
+    private func sourceMessage(for offer: SourceOffer) -> String {
+        if offer.masterIsOff {
+            return "nc.sources.link.masterOff %@".localizeWithFormat(offer.address)
+        }
+        if offer.needsEnabling {
+            return "nc.sources.link.enableMessage %@".localizeWithFormat(offer.address)
+        }
+        return "nc.sources.link.message %@".localizeWithFormat(offer.address)
+    }
+
+    /// Adds the offered source, then brings App Sources up over
+    /// the Home Screen with the route naming no address, so the
+    /// new source stands in the catalogue it was added to --
+    /// turned back on first, where confirming did that.
+    private func confirm(_ offer: SourceOffer) {
+        Task {
+            // Only on success: a failure's problem stands over
+            // the Home Screen, where a cover opened ahead of it
+            // would stand over the problem instead.
+            if await router.confirm(offer) {
+                onRoute(.source(nil))
+            }
+        }
     }
 
 }

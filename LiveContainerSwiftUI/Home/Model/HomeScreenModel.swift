@@ -89,7 +89,14 @@ final class HomeScreenModel {
     /// icon before `openFolderID` clears, and while an icon dragged out of it
     /// is still being moved, when the folder's view stays, hidden, holding
     /// the drag.
-    var isFolderShown = false
+    var isFolderShown = false {
+        didSet {
+            // The wallpaper layer stands the live desktop blur
+            // down while the folder's own blurred backdrop is up,
+            // so a zoom out of the folder blurs the desktop once.
+            HomeWallpaperLayer.shared.folderBackdropStanding = isFolderShown
+        }
+    }
     /// Whether the open folder has finished zooming out of its icon, when its
     /// panel's own icons, which can be tapped and dragged, take over from
     /// the ones that zoom.
@@ -851,6 +858,26 @@ final class HomeScreenModel {
         switch route {
         case .home, .app, .certificate, .certificateFile:
             showHomeScreen()
+        case .source(let address):
+            // A source link naming an address asks over the Home
+            // Screen first -- the question stands on the root, and
+            // a cover opened ahead of it would stand over the
+            // question -- and confirming sends this route again
+            // with no address, which only brings App Sources up,
+            // as a link naming none does at once. Switched off,
+            // the page would stand empty, so it stays down until
+            // confirming has turned App Sources back on.
+            guard address == nil, NCSourceStore.isBuiltInEnabled else {
+                showHomeScreen()
+                return
+            }
+            if case .sources = presentedScreen {
+                return
+            }
+            if !open(.sources) {
+                showHomeScreen()
+                open(.sources)
+            }
         }
     }
 }

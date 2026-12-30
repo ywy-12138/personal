@@ -30,6 +30,17 @@ final class HomeWallpaperLayer {
     /// prepared by `prepareFolderBackdrop`. Held as a picture, not a
     /// view: nothing in this layer stands it on screen.
     private(set) var folderBackdropImage: UIImage?
+    /// Whether an open folder's blurred backdrop picture stands
+    /// over the desktop now, as the model reports it. While it
+    /// stands, the desktop behind a zoom is already blurred --
+    /// by that picture, inside the root the zoom shrinks -- and
+    /// raising the live layer over it blurs the shrunken root a
+    /// second time, leaving a plainly blurrier block inside the
+    /// singly blurred edges the overscan band covers. The zoom
+    /// doors therefore ask and get nothing while a folder
+    /// stands; the cards' pinned ground still raises, as their
+    /// window stands over the folder whole.
+    var folderBackdropStanding = false
     private weak var window: UIWindow?
     private var image: UIImage?
     private var isDimmed = false
@@ -818,6 +829,10 @@ final class HomeWallpaperLayer {
     /// material; the commit pins this same layer and fades
     /// the remainder, a cancel asks it down as before.
     func scrubDesktopBlur(progress: CGFloat) {
+        // As in `setDesktopBlur`: over a standing folder
+        // backdrop the peek's ground is that picture's blur
+        // alone, until the cards pin and raise their own.
+        guard !folderBackdropStanding || desktopBlurPinned else { return }
         let clamped = min(max(progress, 0), 1)
         if !desktopBlurWanted { desktopBlurGeneration += 1 }
         desktopBlurWanted = true
@@ -832,6 +847,15 @@ final class HomeWallpaperLayer {
 
     func setDesktopBlur(_ shown: Bool, duration: TimeInterval = 0.32,
                         followPlacement: Bool = true) {
+        if shown, folderBackdropStanding, !desktopBlurPinned {
+            // One blur at a time: the folder's backdrop picture
+            // already blurs the desktop the zoom is shrinking,
+            // and the live layer over it would blur that block
+            // twice against the overscan band's once. The cards
+            // pin first and still raise, their ground standing
+            // over the folder whole.
+            return
+        }
         if shown {
             let already = desktopBlurWanted
             desktopBlurWanted = true
@@ -959,7 +983,7 @@ final class HomeWallpaperLayer {
     /// and one raised for real in between is never taken down
     /// by the flash's own clock.
     func flashDesktopBlur() {
-        guard !desktopBlurWanted else { return }
+        guard !desktopBlurWanted, !folderBackdropStanding else { return }
         setDesktopBlur(true, duration: 0.14)
         let generation = desktopBlurGeneration
         Task { @MainActor in
