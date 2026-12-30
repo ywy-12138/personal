@@ -195,13 +195,26 @@ class AppInfoProvider {
     @objc let appName: String
     @objc let appUUID: String
     let appInfo: LCAppInfo?
-    let view: UIView?
+    var view: UIView?
+    /// The window's controller, resolved once when the record
+    /// is made (or re-attached by a repeat add) instead of by
+    /// every reader walking the view's associated object.
+    weak var decorated: DecoratedAppSceneViewController?
+    /// Last time the guest was used (left for home/cards),
+    /// stamped at the change points; the cap reads it here.
+    var lastUsed: Date?
+    /// The guest's published keep-awake request and its
+    /// Darwin observer token, on the record itself.
+    var guestKeepAwakeRequest = false
+    var keepAwakeToken: Int32?
     
     @objc init(appName: String, appUUID: String, appInfo: LCAppInfo? = nil, view: UIView?) {
         self.appName = appName
         self.appUUID = appUUID
         self.appInfo = appInfo
         self.view = view
+        self.decorated = view?.lc_windowController()
+            as? DecoratedAppSceneViewController
         super.init()
     }
 }
@@ -275,6 +288,25 @@ class AppInfoProvider {
         !shared.apps.isEmpty
     }
 
+    /// The one live-app list every reader shares: the
+    /// registry itself, dead windows filtered in this one
+    /// place. Cards, Dock, keep-awake and the cap all read
+    /// `apps` (or this) instead of scanning windows afresh.
+    var liveApps: [DockAppModel] {
+        apps.filter { $0.decorated?.lc_isDead != true }
+    }
+
+    func guestRecord(uuid: String) -> DockAppModel? {
+        apps.first { $0.appUUID == uuid }
+    }
+
+    /// A keep-awake input changed at its change point
+    /// (cards, mode, PiP, guest request): mark and ask.
+    @objc public func noteKeepAwakeInputsChanged() {
+        keepScreenAwakeDirty = true
+        updateKeepScreenAwake()
+    }
+
     /// Puts the apps' windows back above the Home Screen, after a screen
     /// that covered it, like Settings, has closed.
     @objc public func keepWindowsAboveHomeScreen() {
@@ -331,7 +363,7 @@ class AppInfoProvider {
             // never writes this count, so neither init order nor
             // recursion is in play.
             if oldValue != presentedScreenCount {
-                updateKeepScreenAwake()
+                noteKeepAwakeInputsChanged()
             }
         }
     }
@@ -417,10 +449,10 @@ class AppInfoProvider {
     /// land several times a round, and each queued its own
     /// whole scan of the windows and their controllers.
     private var windowVisibilityRefreshQueued = false
-    /// The last keep-awake fingerprint the gated door
-    /// recomputed for; an unchanged fingerprint is the
-    /// same answer standing, recomputed for nothing.
-    private var keepScreenAwakeFingerprint: String?
+    /// Keep-awake inputs changed since the last recompute.
+    /// Change points set it; asks only check it, so a round
+    /// of repeated asks costs one Bool, not a full scan.
+    private var keepScreenAwakeDirty = true
 
     /// Screen keep-awake (屏幕长亮), owned here whole: this manager
     /// is the one writer of the host's idle timer. A guest cannot
@@ -431,8 +463,6 @@ class AppInfoProvider {
     /// always awake while visible (keepAwake), or ignored
     /// (allowSleep). Tokens and last-read requests by container;
     /// a container leaves both when its window leaves `apps`.
-    private var keepScreenAwakeTokens: [String: Int32] = [:]
-    private var guestKeepScreenAwakeRequests: [String: Bool] = [:]
     /// Containers whose observer registration has already been
     /// logged as failed, so a refresh retrying it does not log
     /// the same failure every time. Cleared on success/removal.
@@ -670,8 +700,8 @@ class AppInfoProvider {
     deinit {
         NotificationCenter.default.removeObserver(self)
         NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
-        for token in keepScreenAwakeTokens.values {
-            notify_cancel(token)
+        for app in apps {
+            if let token = app.keepAwakeToken { notify_cancel(token) }
         }
         Self.keepScreenAwakeLifecycleRegistered = false
     }
@@ -862,22 +892,24 @@ class AppInfoProvider {
     }
 
     @objc public func removeRunningApp(_ appUUID: String) {
-        guard isDockEnabled() else { return }
-
-        DispatchQueue.main.async {
-            withAnimation(Constants.appsAnimation, completionCriteria: .removed) {
-                self.apps.removeAll { $0.appUUID == appUUID }
-            } completion: {
-                if !self.apps.isEmpty && self.isVisible { self.updateDockFrame(animated: false) }
-            }
-
-            if self.apps.isEmpty {
-                self.hideDock()
-            }
-            self.unregisterKeepScreenAwakeObserver(appUUID: appUUID)
-            self.updateStatusBarFix()
-            self.updateKeepScreenAwake()
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.removeRunningApp(appUUID) }
+            return
         }
+        // Removal is never gated on the dock mode: a record
+        // that stood must leave whoever asks, or it leaks.
+        unregisterKeepScreenAwakeObserver(appUUID: appUUID)
+        withAnimation(Constants.appsAnimation, completionCriteria: .removed) {
+            self.apps.removeAll { $0.appUUID == appUUID }
+        } completion: {
+            if !self.apps.isEmpty && self.isVisible { self.updateDockFrame(animated: false) }
+        }
+        if self.apps.isEmpty {
+            self.hideDock()
+        }
+        keepScreenAwakeDirty = true
+        updateStatusBarFix()
+        updateKeepScreenAwake()
     }
 
     @objc public func showDock() {
@@ -1016,7 +1048,9 @@ class AppInfoProvider {
                     // fresh window's entry by the same uuid), then false:
                     // the caller launches it new.
                     LCNavLog("[LCNav] bring refused uuid=%@: window dead", uuid)
+                    unregisterKeepScreenAwakeObserver(appUUID: uuid)
                     apps.removeAll { $0.appUUID == uuid }
+                    keepScreenAwakeDirty = true
                     // View and controller leave together; only
                     // the view was removed, leaving a dead
                     // window the root's child with no view.
@@ -1208,43 +1242,51 @@ class AppInfoProvider {
 
     @objc public func addRunningAppWithInfo(_ appInfo: LCAppInfo?, appUUID: String, view: UIView?) {
         guard isDockEnabled() else { return }
-
-        if apps.contains(where: { $0.appUUID == appUUID }) {
-            // Already registered: no second observer, but a failed
-            // registration is retried and the standing guest
-            // request re-read.
+        if !Thread.isMainThread {
+            DispatchQueue.main.async {
+                self.addRunningAppWithInfo(appInfo, appUUID: appUUID, view: view)
+            }
+            return
+        }
+        if let record = guestRecord(uuid: appUUID) {
+            // Already registered: re-attach a view/controller
+            // a view-less first add could not give it, retry
+            // a failed observer, and re-ask keep-awake.
+            if record.view == nil { record.view = view }
+            if record.decorated == nil {
+                record.decorated = view?.lc_windowController()
+                    as? DecoratedAppSceneViewController
+            }
             ensureKeepScreenAwakeObserver(appUUID: appUUID)
+            keepScreenAwakeDirty = true
             updateKeepScreenAwake()
             return
         }
-        ensureKeepScreenAwakeObserver(appUUID: appUUID)
         if let appInfo {
             AppInfoProvider.shared.seedCache(appInfo, dataUUID: appUUID)
         }
-
         let appName = appInfo?.displayName() ?? "Unknown App"
         let appModel = DockAppModel(appName: appName, appUUID: appUUID, appInfo: appInfo, view: view)
-        // A window newly standing was just opened: the newest
-        // card in the switcher (HomeAppSwitcher), stamped here
-        // rather than read off a launch date written whenever
-        // the launch happened to return.
-        HomeAppSwitcher.noteGuestOpened(uuid: appUUID)
-
-        DispatchQueue.main.async {
-            withAnimation(Constants.appsAnimation) {
-                self.apps.append(appModel)
-            }
-
-            if self.apps.count == 1 {
-                self.showDock()
-            } else if self.isVisible {
-                // The frame grows at once, away from the edge the dock keeps
-                // to, and the icon comes into the room it makes.
-                self.updateDockFrame(animated: false)
-            }
-            self.updateStatusBarFix()
-            self.updateKeepScreenAwake()
+        // Synchronous entry: the registry is the live list,
+        // so a reader in the same breath (cap count, cards)
+        // already sees the new window; the icon animation
+        // still rides withAnimation.
+        withAnimation(Constants.appsAnimation) {
+            self.apps.append(appModel)
         }
+        ensureKeepScreenAwakeObserver(appUUID: appUUID)
+        // A window newly standing was just opened: the newest
+        // card in the switcher (HomeAppSwitcher), stamped
+        // after entry so the cap count includes it.
+        HomeAppSwitcher.noteGuestOpened(uuid: appUUID)
+        if self.apps.count == 1 {
+            self.showDock()
+        } else if self.isVisible {
+            self.updateDockFrame(animated: false)
+        }
+        keepScreenAwakeDirty = true
+        self.updateStatusBarFix()
+        self.updateKeepScreenAwake()
     }
 
     @objc public func minimizeAllWindows(except: DecoratedAppSceneViewController? = nil) {
@@ -1256,6 +1298,7 @@ class AppInfoProvider {
                     vc.minimizeWindow()
                 }
             }
+            self.keepScreenAwakeDirty = true
             self.updateKeepScreenAwake()
         }
     }
@@ -1322,6 +1365,7 @@ class AppInfoProvider {
             })
             if hidden != self.hiddenAppUUIDs {
                 self.hiddenAppUUIDs = hidden
+                self.keepScreenAwakeDirty = true
             }
             // The green dot before a desktop name (HomeIconDots),
             // read on this same refresh — which already runs
@@ -1344,8 +1388,8 @@ class AppInfoProvider {
             // the window out of `apps` before this runs, so the dot
             // goes with it.
             let smallOpen = Set(self.apps.compactMap { app -> String? in
-                guard let view = app.view,
-                      let decorated = view.lc_windowController() as? DecoratedAppSceneViewController,
+                guard app.view != nil,
+                      let decorated = app.decorated,
                       !decorated.isMaximized, decorated.snapSlot == 0,
                       !decorated.lc_isDead else { return nil }
                 return app.appUUID
@@ -1353,7 +1397,7 @@ class AppInfoProvider {
             MainActor.assumeIsolated {
                 HomeIconDotStore.shared.noteSmallWindowsOpen(smallOpen)
             }
-            self.updateKeepScreenAwakeIfChanged()
+            self.updateKeepScreenAwake()
         }
     }
 
@@ -1506,7 +1550,7 @@ class AppInfoProvider {
             let app = apps[index]
             frontUUID = app.appUUID
             if let info = app.appInfo, info.statusBarFix,
-               let vc = app.view?.lc_windowController() as? DecoratedAppSceneViewController {
+               let vc = app.decorated {
                 hide = vc.isMaximized
             }
         }
@@ -1517,62 +1561,15 @@ class AppInfoProvider {
            LCStatusBarManager.lc_setOverridingStatusBarHidden(hide) {
             statusBarFixApplied = hide
         }
-        updateKeepScreenAwakeIfChanged()
+        // This door is called at landing points (minimize,
+        // restore, bring, zoom settle): visibility just
+        // changed, so the next keep-awake ask recomputes.
+        keepScreenAwakeDirty = true
+        updateKeepScreenAwake()
     }
 
-    /// The keep-awake recompute behind a fingerprint of
-    /// everything it reads: the windows standing, their
-    /// visibility, order, form and occlusion inputs, the
-    /// cards, a presented screen, the guest requests, the
-    /// per-app modes, the host's activity. Unchanged, the
-    /// standing answer is the answer, and the whole scan --
-    /// observers ensured, controllers resolved, occlusion
-    /// walked, app infos looked up -- does not run again
-    /// for the same round's second, third and fourth ask:
-    /// present, dismiss (twice), a minimize's status-bar
-    /// ask and a restore each asked it whole, in the
-    /// animation's own breath. Every door that changes an
-    /// input changes the fingerprint with it -- a mode
-    /// changed on the shared model, a guest request the
-    /// notify handler just recorded, the cards standing or
-    /// going -- so the public ask itself is gated, and
-    /// only the host-lifecycle door, whose word the
-    /// application state cannot yet say, recomputes past
-    /// the gate. A window with no observer token yet also
-    /// bypasses it, so a failed registration keeps its
-    /// retry on the next ask, as before.
-    private func keepScreenAwakeFingerprintNow() -> String {
-        let orders = appViewZOrders()
-        var fingerprint = "\(HomeAppSwitcher.cardsStanding)|\(presentedScreenCount)|\(UIApplication.shared.applicationState.rawValue)"
-        for app in apps {
-            let view = app.view
-            let decorated = view?.lc_windowController()
-                as? DecoratedAppSceneViewController
-            let order = view.map { orders[ObjectIdentifier($0)] ?? -1 } ?? -1
-            let inPiP = decorated.map {
-                PiPManager.sharedIfCreated?.isPiP(withDecoratedVC: $0)
-            } == true
-            // The mode off the same info the recompute reads
-            // (the provider's table, then the window's own),
-            // so a setting changed in App Settings moves
-            // the fingerprint and the answer with it.
-            let mode = (AppInfoProvider.shared.cachedInfo(dataUUID: app.appUUID)
-                ?? app.appInfo)?.screenAwakeMode.rawValue ?? -1
-            fingerprint += "|\(app.appUUID):\(view?.isHidden == true ? 1 : 0):\((view?.alpha ?? 0) >= 0.1 ? 1 : 0):\(view?.window != nil ? 1 : 0):\(order):\(guestKeepScreenAwakeRequests[app.appUUID] == true ? 1 : 0):\(decorated?.isMaximized == true ? 1 : 0):\(decorated?.isZoomPresented == true ? 1 : 0):\(decorated?.lc_isDead == true ? 1 : 0):\(inPiP ? 1 : 0):\(mode)"
-        }
-        return fingerprint
-    }
-
-    private func updateKeepScreenAwakeIfChanged() {
-        if apps.contains(where: { keepScreenAwakeTokens[$0.appUUID] == nil }) {
-            updateKeepScreenAwake(hostActive: nil)
-            return
-        }
-        let fingerprint = keepScreenAwakeFingerprintNow()
-        guard fingerprint != keepScreenAwakeFingerprint else { return }
-        keepScreenAwakeFingerprint = fingerprint
-        updateKeepScreenAwake(hostActive: nil)
-    }
+    /// Repeated asks in one round check the dirty flag
+    /// only; the recompute below runs once per real change.
 
     // MARK: - Screen keep-awake
 
@@ -1587,6 +1584,7 @@ class AppInfoProvider {
         // willResignActive lands while applicationState still
         // reads active, so the notification itself says which
         // side of the line this is.
+        keepScreenAwakeDirty = false
         updateKeepScreenAwake(
             hostActive: notification.name
                 == UIApplication.didBecomeActiveNotification)
@@ -1609,40 +1607,45 @@ class AppInfoProvider {
         // handler records every change and recomputes
         // there, so re-reading the state on every ask --
         // every window, every recompute -- bought nothing.
-        guard keepScreenAwakeTokens[appUUID] == nil else { return }
+        guard let record = guestRecord(uuid: appUUID),
+              record.keepAwakeToken == nil else { return }
         var token: Int32 = Int32(NOTIFY_TOKEN_INVALID)
         let name = Self.guestKeepScreenAwakePrefix + appUUID
         let status = notify_register_dispatch(name, &token, .main) {
             [weak self] _ in
             guard let self,
-                  self.keepScreenAwakeTokens[appUUID] != nil else {
+                  self.guestRecord(uuid: appUUID)?.keepAwakeToken != nil else {
                 return
             }
             self.readGuestKeepScreenAwakeRequest(appUUID: appUUID)
             self.updateKeepScreenAwake()
         }
         guard status == NOTIFY_STATUS_OK else {
-            guestKeepScreenAwakeRequests[appUUID] = false
+            record.guestKeepAwakeRequest = false
             if keepScreenAwakeRegistrationFailures.insert(appUUID).inserted {
                 LCNavLog("[LCNav] keep-awake: observer registration failed uuid=%@ status=%u, automatic reads no request",
                          appUUID, status)
             }
             return
         }
-        keepScreenAwakeTokens[appUUID] = token
+        record.keepAwakeToken = token
         keepScreenAwakeRegistrationFailures.remove(appUUID)
         readGuestKeepScreenAwakeRequest(appUUID: appUUID)
     }
 
     private func readGuestKeepScreenAwakeRequest(appUUID: String) {
-        guard let token = keepScreenAwakeTokens[appUUID] else {
-            guestKeepScreenAwakeRequests[appUUID] = false
+        guard let record = guestRecord(uuid: appUUID) else { return }
+        guard let token = record.keepAwakeToken else {
+            record.guestKeepAwakeRequest = false
             return
         }
         var state: UInt64 = 0
-        guestKeepScreenAwakeRequests[appUUID] =
-            notify_get_state(token, &state) == NOTIFY_STATUS_OK
+        let asks = notify_get_state(token, &state) == NOTIFY_STATUS_OK
             && state == 1
+        if asks != record.guestKeepAwakeRequest {
+            record.guestKeepAwakeRequest = asks
+            keepScreenAwakeDirty = true
+        }
     }
 
     private func unregisterKeepScreenAwakeObserver(appUUID: String) {
@@ -1652,10 +1655,12 @@ class AppInfoProvider {
             }
             return
         }
-        if let token = keepScreenAwakeTokens.removeValue(forKey: appUUID) {
+        if let record = guestRecord(uuid: appUUID),
+           let token = record.keepAwakeToken {
             notify_cancel(token)
+            record.keepAwakeToken = nil
+            record.guestKeepAwakeRequest = false
         }
-        guestKeepScreenAwakeRequests.removeValue(forKey: appUUID)
         keepScreenAwakeRegistrationFailures.remove(appUUID)
     }
 
@@ -1690,8 +1695,7 @@ class AppInfoProvider {
                 viewVisible: false, inPiP: false, zOrder: -1)
         }
         let zOrder = zOrders[ObjectIdentifier(view)] ?? -1
-        let decorated = view.lc_windowController()
-            as? DecoratedAppSceneViewController
+        let decorated = app.decorated
         if let decorated, decorated.lc_isDead {
             return KeepScreenAwakeWindow(
                 app: app, decorated: decorated,
@@ -1790,14 +1794,18 @@ class AppInfoProvider {
     /// polling, no timer. The idle timer is written only when
     /// the answer changes.
     @objc public func updateKeepScreenAwake() {
-        // Gated by the fingerprint above, which names
-        // every input the recompute reads; the lifecycle
-        // door alone recomputes past it.
         if !Thread.isMainThread {
             DispatchQueue.main.async { self.updateKeepScreenAwake() }
             return
         }
-        updateKeepScreenAwakeIfChanged()
+        // Dirty-flag gate: change points mark, asks check.
+        // A record with no observer token yet also asks, so
+        // a failed registration keeps its retry.
+        guard keepScreenAwakeDirty
+                || apps.contains(where: { $0.keepAwakeToken == nil })
+        else { return }
+        keepScreenAwakeDirty = false
+        updateKeepScreenAwake(hostActive: nil)
     }
 
     private func updateKeepScreenAwake(hostActive: Bool?) {
@@ -1807,18 +1815,10 @@ class AppInfoProvider {
             }
             return
         }
-        // Observers follow the registry whole: every standing
-        // window's is ensured (a failed registration retries
-        // here), and one whose window left by a door that did
-        // not unregister it (the dead-window removal) is
-        // cancelled rather than left listening for a container
-        // nobody stands.
-        let registered = Set(apps.map { $0.appUUID })
-        for appUUID in Array(keepScreenAwakeTokens.keys)
-        where !registered.contains(appUUID) {
-            unregisterKeepScreenAwakeObserver(appUUID: appUUID)
-        }
-        for app in apps {
+        // Observers live on the records: ensured at entry,
+        // cancelled at removal. A failed registration is
+        // retried here, the one ask that already runs.
+        for app in apps where app.keepAwakeToken == nil {
             ensureKeepScreenAwakeObserver(appUUID: app.appUUID)
         }
 
@@ -1843,20 +1843,15 @@ class AppInfoProvider {
                 let app = window.app
                 // Raw values, not case names: LCScreenAwakeMode
                 // is an ObjC NS_ENUM (automatic 0, keepAwake 1,
-                // allowSleep 2) and its Swift case spelling is
-                // the importer's to choose. The provider first:
-                // it reads the shared model, where a setting
-                // just changed in App Settings already stands,
-                // while the window's own LCAppInfo is the
-                // instance it was registered with and can still
-                // carry the old mode. The window's own is the
-                // fallback for an app the provider cannot find.
-                let info = AppInfoProvider.shared.findAppInfo(
-                        appName: app.appName, dataUUID: app.appUUID)
+                // allowSleep 2). The cached shared info first
+                // (a mode just changed in App Settings stands
+                // there), the record's own as fallback; no
+                // scan, no disk, on this path.
+                let info = AppInfoProvider.shared.cachedInfo(
+                        dataUUID: app.appUUID)
                     ?? app.appInfo
                 let mode = info?.screenAwakeMode.rawValue ?? 0
-                let guestAsks =
-                    guestKeepScreenAwakeRequests[app.appUUID] == true
+                let guestAsks = app.guestKeepAwakeRequest
                 let contributes = mode == 1 || (mode == 0 && guestAsks)
                 if contributes {
                     contributors.append(

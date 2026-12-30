@@ -179,7 +179,7 @@ public class LCAppModel: NSObject, ObservableObject {
             // If this app is visible in multitask right now, the
             // host idle timer follows the new value immediately.
             if #available(iOS 16.0, *) {
-                MultitaskDockManager.shared.updateKeepScreenAwake()
+                MultitaskDockManager.shared.noteKeepAwakeInputsChanged()
             }
         }
     }

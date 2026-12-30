@@ -189,12 +189,7 @@ enum HomeAppSwitcher {
         if !builtIns.isEmpty || !terminatedGuests.isEmpty {
             return true
         }
-        return MultitaskDockManager.shared.apps.contains { app in
-            guard let decorated = app.view?.lc_windowController()
-                as? DecoratedAppSceneViewController
-            else { return false }
-            return !decorated.lc_isDead
-        }
+        return !MultitaskDockManager.shared.liveApps.isEmpty
     }
 
     // MARK: Built-in cards (Settings, Sources)
@@ -214,17 +209,6 @@ enum HomeAppSwitcher {
     /// any door here saw it) falls back to its `lastLaunched`,
     /// which is its launch and no more.
     static var lastOpened: [String: Date] = [:]
-
-    /// When each guest was last actually in hand, by container,
-    /// memory only. The background cap reads this, never
-    /// `lastOpened` alone: a guest opened long ago, used for an
-    /// hour and only just sent home is the most recently used
-    /// background guest, not the oldest. Stamped at the open
-    /// doors below and at the leaving doors through
-    /// `noteGuestUsed` (edge home, yellow minimize, hide in
-    /// dock); card order keeps reading `lastOpened`, so this
-    /// changes eviction only, not the stack.
-    static var lastUsed: [String: Date] = [:]
 
     static func guestKey(_ uuid: String) -> String { "guest:" + uuid }
     static func builtInKey(_ id: String) -> String { "builtIn:" + id }
@@ -257,7 +241,7 @@ enum HomeAppSwitcher {
         // relaunched it -- icon, dock, banner or its own card.
         forgetTerminatedGuest(uuid: uuid)
         lastOpened[guestKey(uuid)] = Date()
-        lastUsed[guestKey(uuid)] = Date()
+        MultitaskDockManager.shared.guestRecord(uuid: uuid)?.lastUsed = Date()
         registerMemoryWarningObserverIfNeeded()
         scheduleGuestCapEnforcement(justOpened: uuid)
     }
@@ -269,7 +253,7 @@ enum HomeAppSwitcher {
     static func noteCardOpened(guestUUID: String?, builtInID: String?) {
         if let guestUUID {
             lastOpened[guestKey(guestUUID)] = Date()
-            lastUsed[guestKey(guestUUID)] = Date()
+            MultitaskDockManager.shared.guestRecord(uuid: guestUUID)?.lastUsed = Date()
         }
         if let builtInID { lastOpened[builtInKey(builtInID)] = Date() }
     }
@@ -288,7 +272,7 @@ enum HomeAppSwitcher {
     /// one taken.
     static func noteGuestUsed(uuid: String) {
         let stamp = {
-            lastUsed[guestKey(uuid)] = Date()
+            MultitaskDockManager.shared.guestRecord(uuid: uuid)?.lastUsed = Date()
             scheduleGuestCapEnforcement(justOpened: nil)
         }
         if Thread.isMainThread {
@@ -545,7 +529,6 @@ enum HomeAppSwitcher {
     static func forgetTerminatedGuest(uuid: String) {
         guard terminatedGuests.contains(where: { $0.uuid == uuid }) else { return }
         terminatedGuests.removeAll { $0.uuid == uuid }
-        lastUsed[guestKey(uuid)] = nil
         LCNavLog("[LCNav] switcher terminated guest forgotten: uuid=%@ tombstones=%d",
                  uuid, terminatedGuests.count)
     }
@@ -562,12 +545,9 @@ enum HomeAppSwitcher {
         where terminatedGuests[index].uuid == uuid {
             terminatedGuests[index].picture = nil
         }
-        var seen = Set<ObjectIdentifier>()
         for app in MultitaskDockManager.shared.apps {
-            guard let decorated = app.view?.lc_windowController()
-                    as? DecoratedAppSceneViewController,
-                  app.appUUID == uuid || decorated.dataUUID == uuid,
-                  seen.insert(ObjectIdentifier(decorated)).inserted
+            guard let decorated = app.decorated,
+                  app.appUUID == uuid || decorated.dataUUID == uuid
             else { continue }
             decorated.lc_wipeCachedPictures()
         }
@@ -702,15 +682,11 @@ enum HomeAppSwitcher {
         // per-app window resolution below -- every round,
         // every open -- is work for an answer already known.
         guard MultitaskDockManager.shared.apps.count > limit else { return }
-        var seen = Set<String>()
         var background: [(app: DockAppModel,
                           decorated: DecoratedAppSceneViewController,
                           used: Date)] = []
-        for app in MultitaskDockManager.shared.apps
-        where seen.insert(app.appUUID).inserted {
-            guard let decorated = app.view?.lc_windowController()
-                    as? DecoratedAppSceneViewController,
-                  !decorated.lc_isDead else { continue }
+        for app in MultitaskDockManager.shared.liveApps {
+            guard let decorated = app.decorated else { continue }
             // The counted class, whole: hidden, maximized, no
             // split slot, not under a zoom presentation and
             // not standing in picture in picture. Anything
@@ -723,7 +699,7 @@ enum HomeAppSwitcher {
                   let view = app.view ?? decorated.view,
                   view.isHidden || view.alpha < 0.1 else { continue }
             background.append((app, decorated,
-                               lastUsed[guestKey(app.appUUID)]
+                               app.lastUsed
                                    ?? lastOpened[guestKey(app.appUUID)]
                                    ?? app.appInfo?.lastLaunched
                                    ?? .distantPast))
@@ -818,15 +794,11 @@ enum HomeAppSwitcher {
     /// purpose. A shed guest's next card stands the plain
     /// dark ground until its next capture.
     static func handleMemoryWarning() {
-        var seen = Set<String>()
         var guests: [(uuid: String,
                       decorated: DecoratedAppSceneViewController,
                       used: Date)] = []
-        for app in MultitaskDockManager.shared.apps
-        where seen.insert(app.appUUID).inserted {
-            guard let decorated = app.view?.lc_windowController()
-                    as? DecoratedAppSceneViewController,
-                  !decorated.lc_isDead else { continue }
+        for app in MultitaskDockManager.shared.liveApps {
+            guard let decorated = app.decorated else { continue }
             // Visible (or under its zoom cover) is excluded
             // whole: its picture is on the glass, the drop
             // would refuse it anyway, and counting it in the
@@ -836,7 +808,7 @@ enum HomeAppSwitcher {
                   !decorated.isZoomPresented,
                   view.isHidden || view.alpha < 0.1 else { continue }
             guests.append((app.appUUID, decorated,
-                           lastUsed[guestKey(app.appUUID)]
+                           app.lastUsed
                                ?? lastOpened[guestKey(app.appUUID)]
                                ?? app.appInfo?.lastLaunched
                                ?? .distantPast))
@@ -847,9 +819,9 @@ enum HomeAppSwitcher {
             if guest.decorated.lc_dropCachedPictures() { dropped += 1 }
         }
         let keptTombstones = Set(terminatedGuests
-            .sorted { (lastUsed[guestKey($0.uuid)]
+            .sorted { (MultitaskDockManager.shared.guestRecord(uuid: $0.uuid)?.lastUsed
                         ?? lastOpened[guestKey($0.uuid)] ?? .distantPast)
-                        > (lastUsed[guestKey($1.uuid)]
+                        > (MultitaskDockManager.shared.guestRecord(uuid: $1.uuid)?.lastUsed
                         ?? lastOpened[guestKey($1.uuid)] ?? .distantPast) }
             .prefix(memoryWarningKeepPictures)
             .map { $0.uuid })
@@ -939,12 +911,10 @@ enum HomeAppSwitcher {
     /// bringing a corpse back is the failure `lc_isDead` exists to
     /// stop.
     static func runningEntries() -> [HomeAppSwitcherViewController.Entry] {
-        var seen = Set<String>()
         var running = Set<String>()
         var dated: [(entry: HomeAppSwitcherViewController.Entry, opened: Date)] = []
-        for app in MultitaskDockManager.shared.apps where seen.insert(app.appUUID).inserted {
-            guard let decorated = app.view?.lc_windowController() as? DecoratedAppSceneViewController,
-                  !decorated.lc_isDead else { continue }
+        for app in MultitaskDockManager.shared.liveApps {
+            guard let decorated = app.decorated else { continue }
             running.insert(app.appUUID)
             dated.append((.init(kind: .guest(app: app, decorated: decorated)),
                           lastOpened[guestKey(app.appUUID)]
@@ -1003,7 +973,7 @@ enum HomeAppSwitcher {
         // The cards stand now, not a peek: the guest is no
         // longer being watched, so keep-awake hands the screen
         // back to system auto-lock.
-        MultitaskDockManager.shared.updateKeepScreenAwake()
+        MultitaskDockManager.shared.noteKeepAwakeInputsChanged()
         return true
     }
 
@@ -1436,7 +1406,7 @@ enum HomeAppSwitcher {
         // Cards standing hand the screen back to auto-lock; a
         // peek does not (cardsStanding tells them apart), so
         // this same call holds keep-awake through a peek.
-        MultitaskDockManager.shared.updateKeepScreenAwake()
+        MultitaskDockManager.shared.noteKeepAwakeInputsChanged()
         return true
     }
 
@@ -1457,7 +1427,7 @@ enum HomeAppSwitcher {
                         then: (() -> Void)? = nil) {
         guard let window = self.window, let controller = self.controller else {
             then?()
-            MultitaskDockManager.shared.updateKeepScreenAwake()
+            MultitaskDockManager.shared.noteKeepAwakeInputsChanged()
             return
         }
         self.window = nil
@@ -1467,7 +1437,7 @@ enum HomeAppSwitcher {
         // already in hand, a small window beside the desktop)
         // holds keep-awake again; the teardown below asks once
         // more when visibility has settled.
-        MultitaskDockManager.shared.updateKeepScreenAwake()
+        MultitaskDockManager.shared.noteKeepAwakeInputsChanged()
         // Nothing lands on it while it fades: a card tapped
         // mid-fade would bring its window forward over a
         // switcher already leaving.
@@ -1492,7 +1462,7 @@ enum HomeAppSwitcher {
             window.isHidden = true
             window.rootViewController = nil
             then?()
-            MultitaskDockManager.shared.updateKeepScreenAwake()
+            MultitaskDockManager.shared.noteKeepAwakeInputsChanged()
             // A cap ask deferred while these cards stood is
             // answered now the cards are down, on this event
             // rather than a timer: after `then`, so a card

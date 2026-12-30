@@ -8,6 +8,7 @@
 #include "AppSceneViewController.h"
 #include "DecoratedAppSceneViewController.h"
 #include "../LiveContainer/utils.h"
+#import "LiveContainerSwiftUI-Swift.h"
 
 API_AVAILABLE(ios(16.0))
 @interface PiPManager()
@@ -158,10 +159,13 @@ static PiPManager* sharedInstance = nil;
 
 
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
-    
+    // PiP standing changes the keep-awake answer; no
+    // other door said so before.
+    [[MultitaskDockManager shared] noteKeepAwakeInputsChanged];
 }
 
 - (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
+    [[MultitaskDockManager shared] noteKeepAwakeInputsChanged];
     self.displayingVC.shouldIgnoreSceneUpdates = NO;
     [self.displayingDecoratedVC unminimizeWindowPiP];
 }
@@ -189,6 +193,7 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController failedToStartPictureInPictureWithError:(NSError *)error {
+    [[MultitaskDockManager shared] noteKeepAwakeInputsChanged];
     self.pendingVC = nil;
     [self stopObservingBounds];
     // Undo willStart when it ran: without this the window stays

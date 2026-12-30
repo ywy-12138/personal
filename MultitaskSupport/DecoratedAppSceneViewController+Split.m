@@ -661,12 +661,14 @@
         [self lc_restoreHostOrientationIfForced:@"window left full screen"];
     }
     [[MultitaskDockManager shared] refreshWindowVisibility];
+    [[MultitaskDockManager shared] noteKeepAwakeInputsChanged];
 }
 
 - (void)setSnapSlot:(NSInteger)snapSlot {
     if (_snapSlot == snapSlot) return;
     _snapSlot = snapSlot;
     [[MultitaskDockManager shared] refreshWindowVisibility];
+    [[MultitaskDockManager shared] noteKeepAwakeInputsChanged];
 }
 
 
