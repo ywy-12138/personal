@@ -32,6 +32,10 @@
 // for this file alone), so a device test can be read back from Settings
 // instead of needing a console nobody has attached.
 + (NSString *)navLogPath;
+// Diagnostic lines are off unless the user turns them on in
+// Settings > Advanced: a round of opening and going home
+// must not pay for formatting dozens of lines nobody reads.
++ (BOOL)diagnosticLogEnabled;
 // One timestamped (millisecond), pid-stamped line appended
 // with a single O_APPEND write on a serial utility queue
 // (no synchronous NSLog), so host and guest lines never
@@ -45,4 +49,8 @@
 @end
 
 // NSLog-shaped entry to appendNavLogLine: for the host's Objective-C.
-void LCNavLogF(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+// A macro, so a disabled log evaluates none of its arguments.
+void LCNavLogFImpl(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+#define LCNavLogF(...) do { \
+    if ([LCSharedUtils diagnosticLogEnabled]) LCNavLogFImpl(__VA_ARGS__); \
+} while (0)

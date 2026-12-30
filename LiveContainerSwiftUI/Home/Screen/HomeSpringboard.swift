@@ -195,7 +195,6 @@ struct HomeSpringboard: View {
             }
             LCNavLog("[LCNav] built-in card open id=%@ unanimated=%@",
                      id, unanimated ? "yes" : "no")
-            LC35CDebugLog.log("opener id=\(id) unanimated=\(unanimated) state=\(model.presentedScreen?.id ?? "nil")")
             // The same kept screen the icon opens; this only
             // names the door in its log.
             HomeBuiltInScreenKeepAlive.noteEntry("card")
@@ -203,7 +202,6 @@ struct HomeSpringboard: View {
                 screen, item: item,
                 unanimated: unanimated
                     || UIAccessibility.isReduceMotionEnabled)
-            LC35CDebugLog.log("opener verdict id=\(id) accepted=\(accepted)")
             return accepted
         }
         HomeAppSwitcher.builtInOpener = { id, unanimated in

@@ -675,9 +675,6 @@ final class HomeNativeZoomMirror {
             driver.acceptsWindowEdges = entranceInProgress
         }
         isInstalledFlag = false
-        if strips.isEmpty {
-            LCCardLog.log("mirror reset for new presentation label=\(diagnosticLabel) previous=\(type(of: previous)) next=\(type(of: next)) residuals: \(residuals)")
-        }
     }
 
     @discardableResult
@@ -1053,9 +1050,6 @@ final class HomeNativeZoomMirror {
         for pair in pairs { Self.claimedDismissals.add(pair.target) }
         claimedPinch = source
         claimedGeneration = presentationGeneration
-        if strips.isEmpty {
-            LCCardLog.log("mirror driver installed label=\(diagnosticLabel) pinch=\(NSStringFromClass(type(of: source))) presented=\(presentedController.map { "\(type(of: $0))" } ?? "none")")
-        }
         installedWindow = window
         isInstalledFlag = true
         attemptDeferredUntilTouchEnds = false

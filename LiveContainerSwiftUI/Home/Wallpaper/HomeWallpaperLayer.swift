@@ -358,10 +358,12 @@ final class HomeWallpaperLayer {
             if desktopBlurView.superview !== window {
                 window.addSubview(desktopBlurView)
                 moved = true
-            } else {
+            } else if window.subviews.last !== desktopBlurView {
                 window.bringSubviewToFront(desktopBlurView)
             }
-            desktopBlurView.frame = window.bounds
+            if desktopBlurView.frame != window.bounds {
+                desktopBlurView.frame = window.bounds
+            }
         } else if let root, let host = root.superview {
             let placed = desktopBlurView.superview === host
                 && (host.subviews.firstIndex(where: { $0 === desktopBlurView }) ?? -1)

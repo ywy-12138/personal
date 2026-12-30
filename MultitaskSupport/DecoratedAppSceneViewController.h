@@ -255,13 +255,16 @@ typedef NS_ENUM(NSInteger, LCSwitcherStillContainerState) {
 /// signature (the capture could not sample) is sampled
 /// here instead. A uuid that names no standing container
 /// folder -- or is no folder name at all -- keeps nothing.
-+ (void)lc_persistStillImage:(UIImage * _Nonnull)image
-                 forDataUUID:(NSString * _Nonnull)dataUUID
-         containerFolderPath:(NSString * _Nullable)containerFolderPath
-              containerState:(LCSwitcherStillContainerState)containerState
-       expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier
-             sampleSignature:(NSString * _Nullable)sampleSignature
-              persistAllowed:(BOOL)persistAllowed;
++ (void)lc_persistCapturedImage:(UIImage * _Nonnull)image
+                     boundsSize:(CGSize)boundsSize
+                    targetScale:(CGFloat)targetScale
+                    forDataUUID:(NSString * _Nonnull)dataUUID
+            containerFolderPath:(NSString * _Nullable)containerFolderPath
+                 containerState:(LCSwitcherStillContainerState)containerState
+          expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier
+                sampleSignature:(NSString * _Nullable)sampleSignature
+                 persistAllowed:(BOOL)persistAllowed
+                     completion:(void (^ _Nullable)(UIImage * _Nullable cloneImage))completion;
 /// The still kept for `dataUUID`, decoded off the main queue,
 /// or nil where none stands or the file will not decode.
 /// Whatever picture was kept stands as kept: the black-frame

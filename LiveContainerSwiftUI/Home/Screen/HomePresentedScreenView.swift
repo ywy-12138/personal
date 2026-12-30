@@ -143,10 +143,8 @@ struct HomePresentedScreenView: View {
                     // newer ask to take down: the poll simply
                     // drops, and the cover the state names is
                     // the newer ask's own.
-                    LCCardLog.log("closeCover stale generation id=\(screen.id) poll=\(generation) current=\(session?.presentationGeneration ?? -1) sessionCurrent=\(session?.isCurrent == true) state=\(model?.presentedScreen?.id ?? "nil"): dropped, state kept")
                     return
                 }
-                LCCardLog.log("closeCover accepted: id=\(screen.id) generation=\(generation) state=\(model.presentedScreen?.id ?? "nil")")
                 // Only this screen, and only while it still stands:
                 // a teardown landing after the person already left
                 // must not close whatever opened next. The id is
@@ -365,7 +363,6 @@ final class HomeBuiltInCardSession {
     static func advancePresentationGeneration(id: String, reason: String) {
         let generation = (generationByID[id] ?? 0) + 1
         generationByID[id] = generation
-        LCCardLog.log("presentation generation id=\(id) advanced to \(generation): \(reason)")
     }
 
     /// The newest hold armed for each id, by the generation
@@ -407,11 +404,9 @@ final class HomeBuiltInCardSession {
         // presentation beside the cover; with one slot there
         // is no second presentation to steal currency from.)
         if bornGeneration != presentationGeneration {
-            LCCardLog.log("screen session didAppear re-stamped id=\(id) born=\(bornGeneration) generation=\(presentationGeneration)")
             bornGeneration = presentationGeneration
         }
         noteCurrent()
-        LC35CDebugLog.log("screen session didAppear id=\(id) gone=\(isGone) pending=\(switcherPending) born=\(bornGeneration) generation=\(presentationGeneration)")
         // No teardown from an appearance report: appearing is
         // not proof a cancelled dismissal landed, and tearing
         // down here would arm the desktop shrink while the
@@ -430,7 +425,6 @@ final class HomeBuiltInCardSession {
     }
 
     func screenDidDisappear() {
-        LC35CDebugLog.log("screen session didDisappear id=\(id) pending=\(switcherPending) born=\(bornGeneration) generation=\(presentationGeneration) current=\(isCurrent)")
         // Cards take touches only once the cover-gone poll
         // proves this cover out of its window (or its deadline
         // lands), never on this report alone.
@@ -449,7 +443,6 @@ final class HomeBuiltInCardSession {
         // before, and that was the other half of the road
         // back to the desktop.
         guard bornGeneration == presentationGeneration, isCurrent else {
-            LCCardLog.log("screen session didDisappear IGNORED stale id=\(id) born=\(bornGeneration) generation=\(presentationGeneration) current=\(isCurrent)")
             return
         }
         // Off the glass, said through the switcher's own door:
@@ -773,7 +766,6 @@ final class HomeBuiltInCardSession {
             // (`closeCover`), so the stage release this
             // teardown owes is still paid.
             guard !self.pollSuperseded(by: generation) else {
-                LCCardLog.log("settle poll dropped: superseded id=\(self.id) poll=\(generation) current=\(self.presentationGeneration)")
                 return
             }
             let settled = self.controller == nil
@@ -783,7 +775,6 @@ final class HomeBuiltInCardSession {
                 LCNavLog("[LCNav] built-in hold settle id=%@ settled=%@ deadline=%@ generation=%d",
                          self.id, settled ? "yes" : "no",
                          Date() >= deadline ? "hit" : "no", generation)
-                LCCardLog.log("settle poll landing id=\(self.id) poll=\(generation) current=\(self.presentationGeneration) born=\(self.bornGeneration) settled=\(settled) switcherShown=\(HomeAppSwitcher.isShown)")
                 HomeAppSwitcher.coverTeardownStarting()
                 self.closeCover?(generation)
                 self.pollForCoverGone(deadline: Date().addingTimeInterval(0.6),
@@ -807,14 +798,12 @@ final class HomeBuiltInCardSession {
             // quarantine early on a deadline the old cover
             // set.
             guard !self.pollSuperseded(by: generation) else {
-                LCCardLog.log("cover-gone poll dropped: superseded id=\(self.id) poll=\(generation) current=\(self.presentationGeneration)")
                 return
             }
             let gone = self.controller?.viewIfLoaded?.window == nil
             if gone || Date() >= deadline {
                 LCNavLog("[LCNav] built-in hold teardown id=%@ coverGone=%@; cards live",
                          self.id, gone ? "yes" : "no")
-                LCCardLog.log("cover-gone poll landing id=\(self.id) poll=\(generation) current=\(self.presentationGeneration) gone=\(gone) switcherShown=\(HomeAppSwitcher.isShown); enableInteraction")
                 HomeAppSwitcher.enableInteraction()
             } else {
                 self.pollForCoverGone(deadline: deadline, generation: generation)

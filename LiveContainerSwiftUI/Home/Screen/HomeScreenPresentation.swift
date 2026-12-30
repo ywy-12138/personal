@@ -6,32 +6,6 @@
 import SwiftUI
 import UIKit
 
-/// Built-in card open diagnostics, in one place on purpose:
-/// every line this investigation adds goes through here
-/// under the one [LCCard] prefix, and this one switch
-/// silences the whole set -- the card tap, the opener, the
-/// cover, the session's appearance reports, the settle
-/// polls, the waiter and the handoff alike, so one device
-/// log read top to bottom names the exact door a tapped
-/// card left by. Once the card open is proven on device,
-/// flip `enabled` off here -- or delete this enum and its
-/// call sites, which the prefix finds in one search.
-/// Nothing else in the app may log through it.
-enum LCCardLog {
-    static let enabled = false
-
-    static func log(_ message: String) {
-        guard enabled else { return }
-        LCNavLog("[LCCard] %@", message)
-    }
-}
-
-/// The same log under its earlier name: the call sites that
-/// already said `LC35CDebugLog` are this investigation's,
-/// and the alias keeps them on the one switch and prefix
-/// above instead of a second set beside it.
-typealias LC35CDebugLog = LCCardLog
-
 /// Opens Settings or an app's settings over the Home Screen. On iOS 18 and
 /// later the screen zooms out of its icon and covers the Home Screen, the way
 /// an app opens, and swiping down closes it again. iOS 17 opens it as a sheet
@@ -58,7 +32,6 @@ struct HomeScreenPresentation: ViewModifier {
         Binding(
             get: { model.presentedScreen },
             set: { newValue in
-                LCCardLog.log("cover binding write: write=\(newValue?.id ?? "nil") state=\(model.presentedScreen?.id ?? "nil")")
                 model.presentedScreen = newValue
             })
     }

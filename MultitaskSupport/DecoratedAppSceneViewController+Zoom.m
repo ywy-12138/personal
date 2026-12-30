@@ -517,6 +517,48 @@ static void LCSwitcherStillInvalidateLocked(NSString *uuid) {
     }
 }
 
+
+/// The captured frame at card resolution, drawn with Core
+/// Graphics on the store's queue: the capture breath used to
+/// redraw the whole scene at @2x on the main thread, inside
+/// the leaving animation. Opaque on black, as the card's
+/// own ground; already at or under the cap, the frame stands
+/// wrapped at the target scale.
+static UIImage *lc_downscaledStillImage(UIImage *image, CGSize bounds,
+                                        CGFloat targetScale) {
+    CGImageRef source = image.CGImage;
+    if (!source || bounds.width < 1 || bounds.height < 1) return image;
+    if (!(targetScale > 0) || !isfinite(targetScale)) targetScale = 2;
+    size_t targetWidth = (size_t)lround(bounds.width * targetScale);
+    size_t targetHeight = (size_t)lround(bounds.height * targetScale);
+    if (targetWidth < 1 || targetHeight < 1) return image;
+    if (targetWidth >= CGImageGetWidth(source)
+            && targetHeight >= CGImageGetHeight(source)) {
+        return [UIImage imageWithCGImage:source scale:targetScale
+                             orientation:UIImageOrientationUp] ?: image;
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = space
+        ? CGBitmapContextCreate(NULL, targetWidth, targetHeight, 8,
+                                targetWidth * 4, space,
+                                kCGImageAlphaNoneSkipLast)
+        : NULL;
+    if (space) CGColorSpaceRelease(space);
+    if (!context) return image;
+    CGContextSetRGBFillColor(context, 0, 0, 0, 1);
+    CGContextFillRect(context, CGRectMake(0, 0, targetWidth, targetHeight));
+    CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+    CGContextDrawImage(context, CGRectMake(0, 0, targetWidth, targetHeight),
+                       source);
+    CGImageRef drawn = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    if (!drawn) return image;
+    UIImage *clone = [UIImage imageWithCGImage:drawn scale:targetScale
+                                   orientation:UIImageOrientationUp];
+    CGImageRelease(drawn);
+    return clone ?: image;
+}
+
 @implementation LCSwitcherStillStore
 
 + (void)initialize {
@@ -528,17 +570,21 @@ static void LCSwitcherStillInvalidateLocked(NSString *uuid) {
     }
 }
 
-+ (void)lc_persistStillImage:(UIImage *)image
-                 forDataUUID:(NSString *)dataUUID
-         containerFolderPath:(NSString *)containerFolderPath
-              containerState:(LCSwitcherStillContainerState)containerState
-       expectedAppIdentifier:(NSString *)expectedAppIdentifier
-             sampleSignature:(NSString *)sampleSignature
-              persistAllowed:(BOOL)persistAllowed {
++ (void)lc_persistCapturedImage:(UIImage *)image
+                     boundsSize:(CGSize)boundsSize
+                    targetScale:(CGFloat)targetScale
+                    forDataUUID:(NSString *)dataUUID
+            containerFolderPath:(NSString *)containerFolderPath
+                 containerState:(LCSwitcherStillContainerState)containerState
+          expectedAppIdentifier:(NSString *)expectedAppIdentifier
+                sampleSignature:(NSString *)sampleSignature
+                 persistAllowed:(BOOL)persistAllowed
+                     completion:(void (^)(UIImage * _Nullable))completion {
     if (!LCSwitcherStillUUIDIsFolderName(dataUUID)
         || image.size.width < 1 || image.size.height < 1) {
         LCNavLogF(@"[LCNav] switcher still persist refused uuid=%@ image=%@",
                   dataUUID, image ? @"unusable" : @"none");
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
         return;
     }
     if (!persistAllowed) {
@@ -547,6 +593,7 @@ static void LCSwitcherStillInvalidateLocked(NSString *uuid) {
         // still a tombstone card will read. The same frame
         // in memory still stands transiently as captured --
         // display is not this gate's to refuse.
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
         return;
     }
     NSString *uuid = [dataUUID copy];
@@ -556,20 +603,14 @@ static void LCSwitcherStillInvalidateLocked(NSString *uuid) {
     NSUInteger sequence = 0;
     NSUInteger generation = 0;
     @synchronized (self) {
-        if (signature
-                && [LCSwitcherStillSignatures[uuid]
-                        isEqualToString:signature]) {
-            // The frame on disk is this frame, by its whole
-            // sample: no encode, no write, no queue entry.
-            return;
-        }
         sequence = ++LCSwitcherStillNextSequence;
         generation = LCSwitcherStillGenerationLocked(uuid);
         // The latest image stands in the table; any block queued
         // for an earlier one finds its sequence superseded and
         // encodes nothing.
         LCSwitcherStillPending[uuid] =
-            @[image, @(sequence), @(generation)];
+            @[image, @(sequence), @(generation),
+              completion ? [completion copy] : NSNull.null];
     }
     dispatch_async(LCSwitcherStillQueue(), ^{
         UIImage *standing = nil;
@@ -587,7 +628,16 @@ static void LCSwitcherStillInvalidateLocked(NSString *uuid) {
             // Coalesced into a newer persist, or invalidated by
             // a delete/sweep behind it: that newer word owns
             // what stands on disk, and this one writes nothing.
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
             return;
+        }
+        // Downscale here, on the store queue, never in the
+        // leaving animation; the clone answers the window
+        // before any encode or write below.
+        UIImage *clone = lc_downscaledStillImage(standing, boundsSize,
+                                                 targetScale);
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(clone); });
         }
         // Sampled here only where the capture could not
         // sample (no signature handed over): the same
@@ -602,12 +652,19 @@ static void LCSwitcherStillInvalidateLocked(NSString *uuid) {
                 return;
             }
             standingSignature =
-                lc_pictureSampleSignature(sample, standing.size);
+                lc_pictureSampleSignature(sample, boundsSize);
             @synchronized (self) {
                 if ([LCSwitcherStillSignatures[uuid]
                         isEqualToString:standingSignature]) {
                     return;
                 }
+            }
+        }
+        @synchronized (self) {
+            if (standingSignature
+                    && [LCSwitcherStillSignatures[uuid]
+                            isEqualToString:standingSignature]) {
+                return;
             }
         }
         NSString *folder = LCSwitcherStillFolderFor(uuid, namedFolder,
@@ -623,7 +680,7 @@ static void LCSwitcherStillInvalidateLocked(NSString *uuid) {
         // encoder's to composite on black, the card's own
         // ground -- the extra full-bitmap redraw bought
         // nothing the JPEG did not already decide.
-        NSData *jpeg = UIImageJPEGRepresentation(standing, 0.85);
+        NSData *jpeg = UIImageJPEGRepresentation(clone, 0.85);
         if (!jpeg.length) {
             LCNavLogF(@"[LCNav] switcher still persist failed uuid=%@ reason=encode",
                       uuid);
@@ -1352,61 +1409,6 @@ static void LCSwitcherStillInvalidateLocked(NSString *uuid) {
 - (void)lc_applyLeftEdgeStripVisibility {
     if (self.zoomEdgeStrips.count != 2 || self.zoomInteractionInFlight) return;
     self.zoomEdgeStrips.firstObject.hidden = ![self lc_guestLeftEdgeShouldGoHome];
-}
-
-/// The switcher's clone at card resolution: the same bounds (the
-/// card layout scales by transform alone, so the bounds are the
-/// scene's), redrawn at no more than @2x. A maximized clone kept
-/// at @3x is a full-screen bitmap retained for every background
-/// guest, for pixels no card shows -- the card stands at about
-/// @2x of the scene, and only the growth back to full screen
-/// goes slightly soft, for its half second; the zoom's own
-/// picture stays full resolution, as the entrance grown to the
-/// glass. Any failure -- contents that are not a CGImage, a
-/// redraw that comes back empty -- hands the raw clone back: a
-/// card that had a picture never blanks for the saving.
-static UIView *lc_downscaledSwitcherPicture(UIView *clone) {
-    id contents = clone.layer.contents;
-    if (!contents || CFGetTypeID((__bridge CFTypeRef)contents) != CGImageGetTypeID()) {
-        return clone;
-    }
-    CGImageRef image = (__bridge CGImageRef)contents;
-    CGSize bounds = clone.bounds.size;
-    CGFloat targetScale = MIN(2.0, UIScreen.mainScreen.scale);
-    size_t targetWidth = (size_t)lround(bounds.width * targetScale);
-    size_t targetHeight = (size_t)lround(bounds.height * targetScale);
-    if (targetWidth < 1 || targetHeight < 1
-        || (targetWidth >= CGImageGetWidth(image)
-            && targetHeight >= CGImageGetHeight(image))) {
-        // Already at or under the cap (a small window, a @2x
-        // screen): the clone stands as captured.
-        return clone;
-    }
-    UIGraphicsImageRendererFormat *format =
-        [UIGraphicsImageRendererFormat preferredFormat];
-    format.scale = targetScale;
-    // Opaque redraw: the scene is full-bleed on an opaque
-    // ground, and where the guest drew nothing black is the
-    // card's own ground. An opaque clone also ends the
-    // store's flatten redraw whole -- the JPEG takes it as
-    // it stands.
-    format.opaque = YES;
-    UIGraphicsImageRenderer *renderer =
-        [[UIGraphicsImageRenderer alloc] initWithSize:bounds format:format];
-    UIImage *source = [UIImage imageWithCGImage:image];
-    UIImage *redrawn = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        [source drawInRect:CGRectMake(0, 0, bounds.width, bounds.height)];
-    }];
-    if (!redrawn || redrawn.size.width < 1 || redrawn.size.height < 1) {
-        return clone;
-    }
-    UIImageView *picture = [[UIImageView alloc] initWithFrame:clone.frame];
-    picture.image = redrawn;
-    picture.contentMode = UIViewContentModeScaleToFill;
-    picture.backgroundColor = clone.backgroundColor;
-    picture.opaque = YES;
-    picture.autoresizingMask = UIViewAutoresizingNone;
-    return picture;
 }
 
 /// The switcher clone as an image, for the disk tier: the
@@ -2453,63 +2455,66 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     // A fresh still stands; the launch picture's cache goes
     // with it (a cover showing it holds its own copy).
     lc_dropLaunchScreenPicture(self);
-    // The switcher's clone, of this same bitmap (shared, no
-    // second remote snapshot), never put in any hierarchy.
-    // Only a usable one replaces the last, so a failed clone
-    // cannot blank a card that had one.
-    UIView *clone = lc_copyOfPicture(snapshot);
-    if (lc_pictureIsUsable(clone)) {
-        clone.autoresizingMask = UIViewAutoresizingNone;
-        // Retained at card resolution, not the glass's (see
-        // lc_downscaledSwitcherPicture); the full-resolution
-        // snapshot above is not retained beside it.
-        UIView *picture = lc_downscaledSwitcherPicture(clone);
-        self.lc_switcherPictureView = picture;
-        if (self.lastZoomSnapshotView != snapshot) {
-            // The clone answers every later door; the zoom
-            // picture tier lets go of whatever full-size
-            // frame it held. A cover already showing that
-            // view keeps its own reference until it goes.
-            self.lastZoomSnapshotView = nil;
-        }
-        // The same clone, kept on disk under the memory tier
-        // (LCSwitcherStillStore), for the tombstone card,
-        // with this capture's sample verdict and signature.
-        UIImage *still = lc_imageFromSwitcherPicture(picture);
-        if (still) {
-            NSString *containerFolder = nil;
-            NSString *expectedAppIdentifier = nil;
-            LCSwitcherStillContainerState containerState =
-                [self lc_switcherStillContainerState:&containerFolder
-                               expectedAppIdentifier:&expectedAppIdentifier];
-            [LCSwitcherStillStore lc_persistStillImage:still
-                                         forDataUUID:self.dataUUID
-                                 containerFolderPath:containerFolder
-                                      containerState:containerState
-                               expectedAppIdentifier:expectedAppIdentifier
-                                     sampleSignature:lc_pictureSampleSignature(
-                                         sample, scene.bounds.size)
-                                      persistAllowed:!blankExtreme];
-        }
-    } else {
-        // No clone could be made: the snapshot itself is
-        // the one standing tier, kept whole rather than
-        // leaving the card and the reopen pictureless.
+    UIImage *still = lc_imageFromSwitcherPicture(snapshot);
+    if (!still) {
+        self.lc_switcherPictureView = nil;
         self.lastZoomSnapshotView = snapshot;
+        return snapshot;
     }
+    // The full frame stands as the pending tier until the
+    // store queue hands back the @2x clone: downscale,
+    // encode and write all run there, after this breath,
+    // never inside the leaving animation. The old clone
+    // goes now, so no door reads last round's picture
+    // while the new one is on its way.
+    self.lc_switcherPictureView = nil;
+    self.lastZoomSnapshotView = snapshot;
+    NSUInteger captureSequence = ++self.lc_captureSequence;
+    CGRect snapshotFrame = snapshot.frame;
+    UIColor *snapshotGround = snapshot.backgroundColor;
+    NSString *containerFolder = nil;
+    NSString *expectedAppIdentifier = nil;
+    LCSwitcherStillContainerState containerState =
+        [self lc_switcherStillContainerState:&containerFolder
+                       expectedAppIdentifier:&expectedAppIdentifier];
+    __weak typeof(self) weakSelf = self;
+    __weak UIView *weakSnapshot = snapshot;
+    [LCSwitcherStillStore lc_persistCapturedImage:still
+                                       boundsSize:scene.bounds.size
+                                      targetScale:MIN(2.0, UIScreen.mainScreen.scale)
+                                      forDataUUID:self.dataUUID
+                              containerFolderPath:containerFolder
+                                   containerState:containerState
+                            expectedAppIdentifier:expectedAppIdentifier
+                                  sampleSignature:lc_pictureSampleSignature(
+                                      sample, scene.bounds.size)
+                                   persistAllowed:!blankExtreme
+                                       completion:^(UIImage *cloneImage) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf || !cloneImage
+                || strongSelf.lc_captureSequence != captureSequence
+                || [strongSelf lc_pictureWipeBlocked]) return;
+        UIImageView *picture =
+            [[UIImageView alloc] initWithFrame:snapshotFrame];
+        picture.image = cloneImage;
+        picture.contentMode = UIViewContentModeScaleToFill;
+        picture.backgroundColor = snapshotGround;
+        picture.opaque = YES;
+        picture.autoresizingMask = UIViewAutoresizingNone;
+        strongSelf.lc_switcherPictureView = picture;
+        if (strongSelf.lastZoomSnapshotView == weakSnapshot) {
+            strongSelf.lastZoomSnapshotView = nil;
+        }
+    }];
     return snapshot;
 }
 
-/// Whether the live scene's frame has arrived under the
-/// entrance picture: one snapshot of the scene, sampled. A
-/// pictured frame with any variation is the guest's. A
-/// uniform black/white frame may be the host's opaque ground
-/// before the first frame or a flat guest interface; the
-/// caller bounds how long it waits on that ambiguity, so a
-/// flat interface is covered only briefly, never for good,
-/// and a missing frame never shows as black/white ground.
-/// The ancestor guard stands here too: a scene under a
-/// hidden host pictures nothing, whatever its own flags say.
+/// Whether the live scene's frame has arrived under a cold
+/// entrance's launch picture: one snapshot, sampled. Only
+/// the cold door asks -- a resident guest's remote layer
+/// never left the hierarchy, so its frame stands already
+/// and sampling it every reopen was five remote snapshots
+/// a round for an answer known in advance.
 - (BOOL)lc_liveFrameStands {
     UIView *scene = self.appSceneVC.view;
     if (!lc_sceneCanBePictured(scene)) return NO;
@@ -2524,66 +2529,63 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         && !sample.uniformBlack && !sample.uniformWhite;
 }
 
-/// The entrance picture stays over the live window after the
-/// zoom lands -- sinking it under the live window's opaque
-/// ground at the finish exposed black in dark mode and white
-/// in light for exactly the frames the picture exists to
-/// cover. It sinks only once the guest's real frame stands
-/// under it, checked at once and then at widening intervals
-/// with a hard cap (about 0.75s), so a flat interface or a
-/// guest that never frames cannot keep a stale picture for
-/// good. Where the picture is the guest's own resigned
-/// interface (its privacy mask), the sink also waits for
-/// the become-active ack: the guest takes its mask down in
-/// that handler, and sinking before it would show the mask
-/// live, then clear -- the cover stands until the ack and
-/// the frame under it is the unmasked one, bounded by the
-/// same cap. One chain per cover, and a cover whose
-/// picture already sank is never re-asked by the finish:
-/// the cover-in-window chain succeeding used to clear its
-/// flag and the finish started a second chain of scene
-/// snapshots for the same answer, every reopen.
+/// The entrance picture sinks at the finish, once. A
+/// resident reopen waits only for the become-active ack
+/// (the guest takes its own privacy mask down there) and
+/// one frame past it; a cold open under its launch picture
+/// keeps a short bounded sample, because its first frame
+/// may land after the finish and the opaque ground must
+/// not show as black or white meanwhile.
 - (void)lc_sinkCoverPictureWhenLiveFrameStands:(LCZoomSnapshotViewController *)cover {
-    if (self.lc_sinkDoneCover == cover) return;
-    if (self.lc_sinkChainRunning && self.lc_sinkCover == cover) return;
-    self.lc_sinkCover = cover;
-    self.lc_sinkChainRunning = YES;
-    [self lc_sinkCoverPicture:cover attempt:0];
-}
-
-- (void)lc_sinkCoverPicture:(LCZoomSnapshotViewController *)cover
-                    attempt:(NSUInteger)attempt {
     if (!cover || self.zoomSnapshotVC != cover
             || self.zoomInteractionInFlight || self.view.hidden
             || cover.isSnapshotHidden || cover.snapshotIsGroundUnderLive) {
-        // Stopped at a guard, not sunk: the finish may ask
-        // once more where the entrance landed under a
-        // gesture. A sunk cover is marked done below and
-        // is never asked again.
-        if (self.lc_sinkCover == cover) self.lc_sinkChainRunning = NO;
-        if (cover.snapshotIsGroundUnderLive) {
-            self.lc_sinkDoneCover = cover;
-        }
-        return;
-    }
-    static const NSTimeInterval delays[] = {0.05, 0.1, 0.2, 0.4};
-    BOOL becomeActiveAcked = self.lc_becomeActiveSequence == 0
-        || [self lc_guestLifecycleAckSequence]
-            >= self.lc_becomeActiveSequence;
-    if (attempt > 3
-            || (becomeActiveAcked && [self lc_liveFrameStands])) {
-        if (self.lc_sinkCover == cover) self.lc_sinkChainRunning = NO;
-        self.lc_sinkDoneCover = cover;
-        [cover hideSnapshotAfterLiveRestore];
         return;
     }
     __weak typeof(self) weakSelf = self;
     __weak LCZoomSnapshotViewController *weakCover = cover;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-        (int64_t)(delays[attempt] * NSEC_PER_SEC)),
-        dispatch_get_main_queue(), ^{
-        [weakSelf lc_sinkCoverPicture:weakCover attempt:attempt + 1];
-    });
+    if (!cover.snapshotIsLaunchScreen) {
+        [self lc_waitGuestLifecycleAck:self.lc_becomeActiveSequence
+                            completion:^{
+            typeof(self) strongSelf = weakSelf;
+            LCZoomSnapshotViewController *standing = weakCover;
+            if (!strongSelf || !standing
+                    || strongSelf.zoomSnapshotVC != standing
+                    || strongSelf.zoomInteractionInFlight
+                    || strongSelf.view.hidden
+                    || standing.isSnapshotHidden
+                    || standing.snapshotIsGroundUnderLive) return;
+            [standing hideSnapshotAfterLiveRestore];
+        }];
+        return;
+    }
+    __block NSUInteger attempt = 0;
+    __block void (^check)(void);
+    check = ^{
+        typeof(self) strongSelf = weakSelf;
+        LCZoomSnapshotViewController *standing = weakCover;
+        if (!strongSelf || !standing
+                || strongSelf.zoomSnapshotVC != standing
+                || strongSelf.zoomInteractionInFlight
+                || strongSelf.view.hidden
+                || standing.isSnapshotHidden
+                || standing.snapshotIsGroundUnderLive) {
+            check = nil;
+            return;
+        }
+        if (attempt > 3 || [strongSelf lc_liveFrameStands]) {
+            [standing hideSnapshotAfterLiveRestore];
+            check = nil;
+            return;
+        }
+        static const NSTimeInterval delays[] = {0.1, 0.2, 0.4};
+        NSTimeInterval delay = delays[MIN(attempt, (NSUInteger)2)];
+        attempt++;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)(delay * NSEC_PER_SEC)),
+            dispatch_get_main_queue(), check);
+    };
+    check();
 }
 
 /// The app switcher's picture of this window: what comes
@@ -2609,34 +2611,11 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 /// window never pictured -- and the card stands its plain
 /// ground, no icon in the middle.
 - (UIView *)lc_takeSwitcherPicture {
-    if ([self lc_pictureWipeBlocked]) {
-        // The wiped state pictures nothing for a card, fresh
-        // or cached; the card stands plain until relaunch.
-        return nil;
-    }
-    UIView *scene = self.appSceneVC.view;
-    if (!self.lc_commitStanding && lc_sceneCanBePictured(scene)) {
-        UIView *snapshot = [scene snapshotViewAfterScreenUpdates:NO];
-        if (lc_pictureIsUsable(snapshot)) {
-            id contents = snapshot.layer.contents;
-            LCPictureSample sample = (contents
-                && CFGetTypeID((__bridge CFTypeRef)contents) == CGImageGetTypeID())
-                ? lc_sampleCGImage((__bridge CGImageRef)contents)
-                : (LCPictureSample){0};
-            BOOL blankExtreme = sample.sampled
-                && (!sample.hasRealPicture || sample.uniformBlack
-                    || sample.uniformWhite);
-            BOOL standingTier = lc_pictureIsUsable(self.lc_switcherPictureView)
-                || lc_pictureIsUsable(self.lastZoomSnapshotView);
-            if ((!blankExtreme && sample.sampled) || !standingTier) {
-                snapshot.autoresizingMask = UIViewAutoresizingNone;
-                return snapshot;
-            }
-        }
-        // A blank or unsampled fresh frame with a standing
-        // picture below: the standing picture beats a
-        // black card.
-    }
+    if ([self lc_pictureWipeBlocked]) return nil;
+    // Standing first, always: building every card used to
+    // fresh-snapshot every small window on the switcher's
+    // first frame. The front app was refreshed at its
+    // commit; the rest answer with the picture they have.
     UIView *own = lc_copyOfPicture(self.lc_switcherPictureView);
     if (own) return own;
     UIView *cached = lc_copyOfPicture(self.lastZoomSnapshotView);
@@ -2646,11 +2625,16 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         UIView *copy = lc_copyOfPicture(genie);
         if (copy) return copy;
     }
-    LCNavLogF(@"[LCNav] switcher picture MISSING uuid=%@ clone=%@ cached=%@ genie=%@",
-              self.dataUUID,
-              self.lc_switcherPictureView ? @"unusable" : @"none",
-              self.lastZoomSnapshotView ? @"unusable" : @"none",
-              genie ? @"unusable" : @"none");
+    // Nothing standing and the scene on stage (a small
+    // window never pictured): one fresh capture, transient.
+    UIView *scene = self.appSceneVC.view;
+    if (!self.lc_commitStanding && lc_sceneCanBePictured(scene)) {
+        UIView *snapshot = [scene snapshotViewAfterScreenUpdates:NO];
+        if (lc_pictureIsUsable(snapshot)) {
+            snapshot.autoresizingMask = UIViewAutoresizingNone;
+            return snapshot;
+        }
+    }
     return nil;
 }
 
@@ -2693,6 +2677,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     // A disk still load standing meanwhile loses its right to
     // put a picture back behind the shed, cached or not.
     self.lc_coverStillLoadGeneration++;
+    self.lc_captureSequence++;
     if (!hasCached) return NO;
     self.lc_switcherPictureView = nil;
     self.lastZoomSnapshotView = nil;
@@ -2717,6 +2702,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 - (void)lc_wipeCachedPictures {
     [self lc_setPictureWipeBlocked];
     self.lc_coverStillLoadGeneration++;
+    self.lc_captureSequence++;
     LCZoomSnapshotViewController *cover = self.zoomSnapshotVC;
     // A picture standing as ground under the live window is
     // not showing: replacing it with the launch picture
@@ -3313,7 +3299,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
             [cover updateSnapshot:picture isLaunchScreen:YES];
         };
     }
-    UIView *snapshot = liveSwap ? nil : [self lc_captureZoomSnapshot];
+    UIView *snapshot = liveSwap ? nil : [self lc_cachedCoverPicture];
     self.lc_deferLaunchPictureRender = NO;
     self.lc_launchPictureLateBlock = nil;
 
@@ -3348,11 +3334,6 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         strongSelf.view.hidden = NO;
         strongSelf.view.alpha = 1;
         [weakVC keepLiveWindowUnderSnapshot:strongSelf.view];
-        // The picture sinks as soon as the guest's frame stands
-        // under it, mid-zoom included: the first frame is not
-        // held behind the cover's landing chain. The finish
-        // asks again for a frame slower than this chain's cap.
-        [strongSelf lc_sinkCoverPictureWhenLiveFrameStands:weakVC];
     };
     // No still-did-hide report to answer: the picture stands
     // over the live window until its real frame is read under

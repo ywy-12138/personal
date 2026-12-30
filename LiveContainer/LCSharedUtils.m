@@ -697,6 +697,14 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     return result;
 }
 
++ (BOOL)diagnosticLogEnabled {
+    NSString *group = [self appGroupID];
+    NSUserDefaults *defaults = group.length
+        ? [[NSUserDefaults alloc] initWithSuiteName:group]
+        : NSUserDefaults.standardUserDefaults;
+    return [defaults boolForKey:@"LCDiagnosticLogEnabled"];
+}
+
 + (NSString *)navLogPath {
     const char *home = getenv("LC_HOME_PATH");
     NSString *base = (home && home[0]) ? @(home) : NSHomeDirectory();
@@ -805,7 +813,7 @@ static const off_t LCNavLogMaxBytes = 2 * 1024 * 1024;
 }
 @end
 
-void LCNavLogF(NSString *format, ...) {
+void LCNavLogFImpl(NSString *format, ...) {
     va_list args;
     va_start(args, format);
     NSString *line = [[NSString alloc] initWithFormat:format arguments:args];

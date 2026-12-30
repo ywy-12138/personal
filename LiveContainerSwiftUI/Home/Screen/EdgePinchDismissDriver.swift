@@ -235,6 +235,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// formatted here, where its numbers stand, and only
     /// the write moves a runloop on, as began's already did.
     func logAsync(_ format: String, _ args: CVarArg...) {
+        guard LCSharedUtils.diagnosticLogEnabled() else { return }
         let line = String(format: format, arguments: args)
         DispatchQueue.main.async { LCNavLog("%@", line) }
     }
@@ -307,7 +308,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
 
     @inline(never)
     func diagRecordGetter(_ kind: String, view: UIView?) {
-        guard hasBegun, diagGetters.count < 8 else { return }
+        guard LCSharedUtils.diagnosticLogEnabled(), hasBegun, diagGetters.count < 8 else { return }
         // Return addresses only, resolved at flush: `callStackSymbols`
         // symbolicates the whole stack here, mid-gesture. Two frames
         // up is the getter's caller on one path and the getter itself
@@ -1205,7 +1206,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     func recordDiagFrame(point: CGPoint, rawPoint: CGPoint,
                          coalescedIndex: Int, coalescedCount: Int,
                          rejected: Bool, travel: CGFloat) {
-        guard diagFrames.count < 12 else { return }
+        guard LCSharedUtils.diagnosticLogEnabled(), diagFrames.count < 12 else { return }
         diagFrames.append(DiagFrame(
             index: diagFrames.count, state: state.rawValue,
             scale: currentScale, translation: currentTranslation,

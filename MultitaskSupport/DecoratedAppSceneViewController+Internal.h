@@ -572,12 +572,10 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// The cover whose picture-sink check chain is running, so the
 /// cover-in-window and finish doors do not run two chains (two
 /// remote snapshots per attempt) over the same cover.
-@property(nonatomic, weak) LCZoomSnapshotViewController *lc_sinkCover;
-@property(nonatomic) BOOL lc_sinkChainRunning;
-/// The cover whose picture already sank (or whose bounded
-/// chain ran out): the finish asking again over it would
-/// snapshot the scene a second chain for the same answer.
-@property(nonatomic, weak) LCZoomSnapshotViewController *lc_sinkDoneCover;
+/// Which capture's background clone may still install: a
+/// newer capture, a shed or a wipe retires the older job's
+/// right to put its picture back.
+@property(nonatomic) NSUInteger lc_captureSequence;
 /// This leaving's commit already landed whole -- still
 /// captured once, persisted at most once, minimized word
 /// posted. A second commit door (cleanup behind the
@@ -696,7 +694,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_removeZoomEdgeStrips;
 - (void)lc_restoreLiveParts;
 - (void)lc_sinkCoverPictureWhenLiveFrameStands:(LCZoomSnapshotViewController *)cover;
-- (void)lc_sinkCoverPicture:(LCZoomSnapshotViewController *)cover attempt:(NSUInteger)attempt;
 - (void)lc_buildTrafficLightsIfNeeded;
 - (void)lc_beginZoomInteraction;
 - (void)lc_finishCloseWindow;

@@ -1182,7 +1182,6 @@
     }
     if (self.topStripView) {
         self.topStripView.hidden = self.isMaximized;
-        [self.view bringSubviewToFront:self.topStripView];
     }
     if (self.appSceneVC) {
         // Only a floating window adds the drag strip to the
@@ -1200,9 +1199,7 @@
     // The tap-outside scrim, while up, stays over the strip (its
     // tap collapses the dock instead of dragging the window) and
     // under the controls.
-    if (self.tapOutsideScrim) {
-        [self.view bringSubviewToFront:self.tapOutsideScrim];
-    }
+
     if (!self.lightsView) return;
     if (suppressed) {
         // Down whole, in this pass: no first-open timer left to
@@ -1214,14 +1211,32 @@
         [self setLightsExpanded:NO animated:NO];
         self.lightsView.hidden = YES;
         self.lightsView.userInteractionEnabled = NO;
-        [self.view bringSubviewToFront:self.resizeHandle];
+        if (self.resizeHandle && self.view.subviews.lastObject != self.resizeHandle) {
+            [self.view bringSubviewToFront:self.resizeHandle];
+        }
         return;
     }
     self.lightsView.hidden = NO;
     self.lightsView.alpha = 1;
     self.lightsView.userInteractionEnabled = YES;
-    [self.view bringSubviewToFront:self.lightsView];
-    [self.view bringSubviewToFront:self.resizeHandle];
+    // Reorder only where the standing order is wrong: this
+    // runs on every landing, and four unconditional
+    // bringSubviewToFront calls re-laid the shell each round.
+    NSArray<UIView *> *order = self.view.subviews;
+    NSUInteger stripIndex = self.topStripView
+        ? [order indexOfObject:self.topStripView] : 0;
+    NSUInteger scrimIndex = self.tapOutsideScrim
+        ? [order indexOfObject:self.tapOutsideScrim] : stripIndex;
+    NSUInteger lightsIndex = [order indexOfObject:self.lightsView];
+    NSUInteger handleIndex = self.resizeHandle
+        ? [order indexOfObject:self.resizeHandle] : lightsIndex;
+    if (!(stripIndex <= scrimIndex && scrimIndex <= lightsIndex
+            && lightsIndex <= handleIndex)) {
+        if (self.topStripView) [self.view bringSubviewToFront:self.topStripView];
+        if (self.tapOutsideScrim) [self.view bringSubviewToFront:self.tapOutsideScrim];
+        [self.view bringSubviewToFront:self.lightsView];
+        if (self.resizeHandle) [self.view bringSubviewToFront:self.resizeHandle];
+    }
     [self layoutTrafficLightsAnimated:NO];
 }
 

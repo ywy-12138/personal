@@ -11,5 +11,6 @@
 import Foundation
 
 func LCNavLog(_ format: String, _ arguments: CVarArg...) {
+    guard LCSharedUtils.diagnosticLogEnabled() else { return }
     LCSharedUtils.appendNavLogLine(String(format: format, arguments: arguments))
 }

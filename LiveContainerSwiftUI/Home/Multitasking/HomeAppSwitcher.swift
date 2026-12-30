@@ -342,7 +342,6 @@ enum HomeAppSwitcher {
     /// open is waiting on exactly the appearance to come.
     static func beginBuiltInOpen(id: String) {
         let stale = builtInOnScreen.remove(id) != nil
-        LC35CDebugLog.log("beginBuiltInOpen id=\(id) staleOnScreen=\(stale) waiters=\(builtInOpenWaiters[id]?.count ?? 0) generation=\(HomeBuiltInCardSession.currentGeneration(id: id))")
     }
 
     /// A built-in's screen appeared: on the glass, and every
@@ -351,7 +350,6 @@ enum HomeAppSwitcher {
     /// SwiftUI appearance, which reports only for the
     /// presentation it was born under.
     static func noteBuiltInOnScreen(id: String, source: String = "unspecified") {
-        LC35CDebugLog.log("noteBuiltInOnScreen id=\(id) source=\(source) already=\(builtInOnScreen.contains(id)) waiters=\(builtInOpenWaiters[id]?.count ?? 0) generation=\(HomeBuiltInCardSession.currentGeneration(id: id))")
         builtInOnScreen.insert(id)
         let waiters = builtInOpenWaiters.removeValue(forKey: id) ?? [:]
         if !waiters.isEmpty {
@@ -369,7 +367,6 @@ enum HomeAppSwitcher {
     /// guess. A disappearance after the appearance finds no
     /// waiter (the appearance took it) and says nothing.
     static func noteBuiltInOffScreen(id: String, source: String = "unspecified") {
-        LC35CDebugLog.log("noteBuiltInOffScreen id=\(id) source=\(source) wasOnScreen=\(builtInOnScreen.contains(id)) waiters=\(builtInOpenWaiters[id]?.count ?? 0) generation=\(HomeBuiltInCardSession.currentGeneration(id: id))")
         // A disappearance is only ever said by the session
         // that owns the standing presentation (its own
         // generation and currency guards), or by the card
@@ -401,7 +398,6 @@ enum HomeAppSwitcher {
     /// (`presentFromCard`).
     static func waitForBuiltInOpen(id: String,
                                    _ waiter: @escaping (Bool, String) -> Void) -> () -> Void {
-        LC35CDebugLog.log("waitForBuiltInOpen id=\(id) onScreen=\(builtInOnScreen.contains(id)) generation=\(HomeBuiltInCardSession.currentGeneration(id: id))")
         let token = UUID()
         builtInOpenWaiters[id, default: [:]][token] = waiter
         return {

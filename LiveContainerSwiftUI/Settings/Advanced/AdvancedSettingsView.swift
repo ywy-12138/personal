@@ -32,6 +32,7 @@ struct AdvancedSettingsView: View {
     // lcUserDefaults), the way LCShowHomeButtonInApps is read. A multitask
     // window never shows the sidebar, so LiveProcess has no use for it.
     @AppStorage("LCShowSidebarInApps") private var showsSidebarInApps = false
+    @AppStorage("LCDiagnosticLogEnabled", store: LCUtils.appGroupUserDefault) private var diagnosticLogEnabled = false
     @State private var navLogMessage: String?
 
     /// The JIT row's value, read from this page's own @AppStorage so choosing
@@ -138,6 +139,7 @@ struct AdvancedSettingsView: View {
 
                 // 手势/场景诊断日志（Documents/LCNav.log，宿主与 guest 同一份）。
                 // 中文硬编码，不进本地化：这是给真机测试回传日志用的临时诊断入口。
+                Toggle("记录手势诊断日志", isOn: $diagnosticLogEnabled)
                 Button("复制手势诊断日志") { copyNavLog() }
                 Button("清空手势诊断日志", role: .destructive) { clearNavLog() }
                 if let navLogMessage {

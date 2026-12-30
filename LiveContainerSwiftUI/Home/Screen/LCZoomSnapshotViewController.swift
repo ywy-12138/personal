@@ -745,13 +745,11 @@ final class LCZoomSnapshotViewController: UIViewController {
         // that scale, which are the switcher's to match.
         var sourceRect: CGRect? = lastHeldRect
         lastHeldRect = nil
-        var rectOrigin = "driver-math"
         if sourceRect == nil, let window = viewIfLoaded?.window {
             // No armed frame recorded (a pause committed through
             // a reset with no moved frame after it): the driver's
             // scale about the centre is at least the size the hand
             // held — never the full-screen model.
-            rectOrigin = "driver-scale-centred"
             let scale = min(max(driverScale, 0.15), 1)
             let size = CGSize(width: window.bounds.width * scale,
                               height: window.bounds.height * scale)
@@ -759,8 +757,6 @@ final class LCZoomSnapshotViewController: UIViewController {
                                 y: window.bounds.midY - size.height / 2,
                                 width: size.width, height: size.height)
         }
-        let shownRect = sourceRect ?? .zero
-                 shownRect.height, driverScale, rectOrigin)
         // The guard before the cards, not after: putting a window
         // up can report appearances, and none of them may settle
         // this gesture while the switcher is rising.

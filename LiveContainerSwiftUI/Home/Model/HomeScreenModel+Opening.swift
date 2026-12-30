@@ -384,7 +384,6 @@ extension HomeScreenModel {
                   !HomeAppSwitcher.builtInOnScreen.contains(screen.id)
             else { return }
             LCNavLog("[LCNav] built-in card open id=%@ never appeared: rolling the state back", screen.id)
-            LCCardLog.log("card open never appeared id=\(screen.id) generation=\(generation): state rolled back, waiter told NO")
             presentedScreen = nil
             presentedScreenDidClose()
             HomeAppSwitcher.noteBuiltInOffScreen(

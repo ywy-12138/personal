@@ -1262,8 +1262,10 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
               let root = window.rootViewController?.view else {
             return quarantined.contains { !$0.isCoverBranch }
         }
-        let signature = container.subviews.map(ObjectIdentifier.init)
-        if signature == quarantineSignature, cover.isHidden,
+        let unchanged = container.subviews.count == quarantineSignature.count
+            && zip(container.subviews, quarantineSignature)
+                .allSatisfy { ObjectIdentifier($0.0) == $0.1 }
+        if unchanged, cover.isHidden,
            quarantined.allSatisfy({ $0.view.view?.isHidden != false }) {
             return quarantineHidSibling
         }
@@ -1281,7 +1283,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             sub.isHidden = true
         }
         cover.isHidden = true
-        quarantineSignature = signature
+        quarantineSignature = container.subviews.map(ObjectIdentifier.init)
         quarantineHidSibling = quarantined.contains { !$0.isCoverBranch }
         return quarantineHidSibling
     }
@@ -2513,7 +2515,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             let zoomWindow = DecoratedAppSceneViewController.lc_zoomPresentedWindow()
             LCNavLog("[LCNav] switcher ground tapped: zoom window behind=%@",
                      zoomWindow != nil ? "yes, closing it home" : "no, desktop already")
-            LCCardLog.log("ground tapped zoomWindow=\(zoomWindow != nil) coverStanding=\(self?.coverStillStanding == true)")
             HomeAppSwitcher.dismiss(animated: true) {
                 zoomWindow?.lc_closeFullScreenWithZoom(animated: true, completion: {})
             }
@@ -2551,7 +2552,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         if let id = card.builtInID {
             LCNavLog("[LCNav] switcher built-in card tapped: %@ opener=%@",
                      id, HomeAppSwitcher.builtInOpener != nil ? "set" : "MISSING")
-            LC35CDebugLog.log("built-in card tapped id=\(id) opener=\(HomeAppSwitcher.builtInOpener != nil) coverStanding=\(coverStillStanding) picture=\(card.picture != nil) generation=\(HomeBuiltInCardSession.currentGeneration(id: id))")
             // Before any waiter registers inside the growth:
             // a previous session's on-screen entry must not
             // answer this tap standing at registration.
@@ -2580,7 +2580,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // again and no failure ever shown.
             commitToStage("built-in card open, no growth") { [weak self] in
                 let accepted = HomeAppSwitcher.builtInOpener?(id, false) ?? false
-                LC35CDebugLog.log("built-in no-growth open id=\(id) accepted=\(accepted)")
                 if accepted {
                     HomeAppSwitcher.dismiss(animated: false)
                 } else {
@@ -2775,7 +2774,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             LCNavLog("[LCNav] switcher card grow refused: reduceMotion=%@ picture=%@",
                      UIAccessibility.isReduceMotionEnabled ? "yes" : "no",
                      card.picture == nil ? "none" : "wrong shape")
-            LC35CDebugLog.log("grow refused builtIn=\(card.builtInID ?? "no") reduceMotion=\(UIAccessibility.isReduceMotionEnabled) picture=\(card.picture == nil ? "none" : "wrong shape")")
             return false
         }
         let start = card.pictureRect(in: view)
@@ -2817,7 +2815,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // no ground stands, `askHandoff` below waits for the
         // growth's landing, the old order whole.
         let groundStood = standGroundForCardOpen()
-        LC35CDebugLog.log("grow accepted builtIn=\(card.builtInID ?? "no") groundStood=\(groundStood) coverStanding=\(coverStillStanding)")
         // The bar back while the card grows, on the growth's own
         // 0.46, as iOS brings it in over the app arriving -- not
         // at the handoff, where it would land whole on a screen
@@ -3091,7 +3088,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         var dissolveStill: (String, TimeInterval) -> Void = { _, _ in }
         dissolveStill = { [weak self] reason, duration in
             guard let self else { return }
-            LC35CDebugLog.log("dissolveStill builtIn=\(card.builtInID ?? "no") reason=\(reason) alreadyStarted=\(dissolveStarted) opening=\(self.isOpeningCard)")
             guard !dissolveStarted, self.isOpeningCard else { return }
             dissolveStarted = true
             self.handoffDissolveStarted = true
@@ -3344,7 +3340,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // now -- not at a deadline that also retried an open
         // whose refusal was already known. Once.
         func onFailed(_ reason: String) {
-            LC35CDebugLog.log("handoff FAILED builtIn=\(card.builtInID ?? "no") reason=\(reason) handled=\(outcomeHandled) opening=\(self.isOpeningCard)")
             guard !outcomeHandled, self.isOpeningCard else { return }
             outcomeHandled = true
             cancelSettled?()
@@ -3415,11 +3410,9 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             }
         }
         cancelSettled = registerSettled { standing, reason in
-            LC35CDebugLog.log("handoff settled signal builtIn=\(card.builtInID ?? "no") standing=\(standing) reason=\(reason)")
             onOutcome(standing: standing, reason: reason)
         }
         let accepted = openReal()
-        LC35CDebugLog.log("handoff openReal builtIn=\(card.builtInID ?? "no") accepted=\(accepted) pending=\(pendingOutcome.map { "\($0.standing)/\($0.reason)" } ?? "none")")
         openRealReturned = true
         if let pending = pendingOutcome {
             pendingOutcome = nil

@@ -339,11 +339,17 @@ class AppInfoProvider {
             rootView.addSubview(windowHostingView)
             lc_restoreSceneDelegates()
         }
-        windowHostingView.frame = rootView.bounds
-        windowHostingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        windowHostingView.isHidden = false
-        windowHostingView.alpha = 1
-        rootView.bringSubviewToFront(windowHostingView)
+        if windowHostingView.frame != rootView.bounds {
+            windowHostingView.frame = rootView.bounds
+        }
+        if windowHostingView.autoresizingMask != [.flexibleWidth, .flexibleHeight] {
+            windowHostingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
+        if windowHostingView.isHidden { windowHostingView.isHidden = false }
+        if windowHostingView.alpha != 1 { windowHostingView.alpha = 1 }
+        if rootView.subviews.last !== windowHostingView {
+            rootView.bringSubviewToFront(windowHostingView)
+        }
     }
 
     internal var hostingController: UIHostingController<AnyView>?
@@ -923,7 +929,6 @@ class AppInfoProvider {
             LCNavLog("[LCNav] bring refused uuid=%@: no window scene", uuid)
             return false
         }
-                 windowHostingView.window === MainWindow.window ? "yes" : "NO")
 
         for window in windowScene.windows {
             if let targetView = findMultitaskView(in: window, withUUID: uuid) {
@@ -1292,7 +1297,7 @@ class AppInfoProvider {
             MainActor.assumeIsolated {
                 HomeIconDotStore.shared.noteSmallWindowsOpen(smallOpen)
             }
-            self.updateKeepScreenAwake()
+            self.updateKeepScreenAwakeIfChanged()
         }
     }
 
