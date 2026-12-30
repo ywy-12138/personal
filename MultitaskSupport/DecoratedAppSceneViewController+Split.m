@@ -105,9 +105,9 @@
     // window returning with it still off shows square,
     // unclipped corners while it grows.
     self.view.layer.masksToBounds = YES;
-    // A window coming back from home carries a background hold;
-    // it comes off here, before the entrance, whatever slot the
-    // window returns to.
+    // A window coming back from home may carry a minimize;
+    // it comes off here, before the entrance, whatever slot
+    // the window returns to.
     [self lc_clearSceneHoldForReopen];
     if (self.snapSlot == 0) return;
     [self restoreSplitLinkagePartnerToSlot:3 - self.snapSlot];

@@ -83,60 +83,6 @@ enum MultitaskMode : Int {
         return usingMultitaskContainers.count > 0
     }
 
-    /// Whether the installed app answering to this relative bundle
-    /// path (`<Name>.app` -- what a window's `bundleId` actually
-    /// holds, not a CFBundleIdentifier) declares the audio
-    /// background mode in its own Info.plist. nil = unknown: no
-    /// installed app answers to it (a bundleIdOverride launch, a
-    /// since-removed app), or a private copy and a shared copy
-    /// answer to the same relative path and disagree -- the
-    /// first match must not lend its declaration to the other
-    /// copy's window. The caller treats unknown as not allowed
-    /// and may ask again next transition; a caller that knows
-    /// the window's actual bundle path asks the overload below
-    /// and is never ambiguous. arm32EmuApps is searched too, for
-    /// completeness, though those run classic-mode and never get a
-    /// zoom cover to be held under.
-    @objc class func guestAllowsBackgroundAudio(relativeBundlePath: String) -> NSNumber? {
-        let model = DataManager.shared.model
-        let matches = (model.apps + model.hiddenApps + model.arm32EmuApps)
-            .filter { $0.appInfo.relativeBundlePath == relativeBundlePath }
-        guard let first = matches.first else { return nil }
-        let declared = first.appInfo.allowsBackgroundAudio
-        guard matches.allSatisfy({ $0.appInfo.allowsBackgroundAudio == declared })
-        else { return nil }
-        return NSNumber(value: declared)
-    }
-
-    /// The same declaration, resolved by the guest bundle's
-    /// actual path: a private copy and a shared copy of one
-    /// relative path are different bundles on disk, and only
-    /// the one the window launched from may answer for it.
-    /// Both sides standardized and symlink-resolved before
-    /// comparison, so `/private` spellings and linked
-    /// folders name the same bundle. nil where no installed
-    /// app's bundle stands at that path, or several do and
-    /// disagree -- the caller then falls back to the
-    /// relative door, which is likewise nil on disagreement.
-    @objc class func guestAllowsBackgroundAudio(bundlePath: String) -> NSNumber? {
-        func canonical(_ path: String) -> String {
-            URL(fileURLWithPath: path).standardizedFileURL
-                .resolvingSymlinksInPath().path
-        }
-        let wanted = canonical(bundlePath)
-        let model = DataManager.shared.model
-        let matches = (model.apps + model.hiddenApps + model.arm32EmuApps)
-            .filter { app in
-                guard let path = app.appInfo.bundlePath() else { return false }
-                return canonical(path) == wanted
-            }
-        guard let first = matches.first else { return nil }
-        let declared = first.appInfo.allowsBackgroundAudio
-        guard matches.allSatisfy({ $0.appInfo.allowsBackgroundAudio == declared })
-        else { return nil }
-        return NSNumber(value: declared)
-    }
-
     // MARK: - Split screen
 
     /// The half the next window to open should fill, asked for by the

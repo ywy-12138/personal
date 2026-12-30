@@ -11,13 +11,10 @@ struct MultitaskAppInfo {
     var displayName: String
     var dataUUID: String
     var bundleId: String
-    var spawnGate: LCGuestSpawnGate?
-
-    init(displayName: String, dataUUID: String, bundleId: String, spawnGate: LCGuestSpawnGate? = nil) {
+    init(displayName: String, dataUUID: String, bundleId: String) {
         self.displayName = displayName
         self.dataUUID = dataUUID
         self.bundleId = bundleId
-        self.spawnGate = spawnGate
     }
 }
 
@@ -26,10 +23,10 @@ struct MultitaskAppInfo {
     @Environment(\.openWindow) static var openWindow
     static var appDict: [String: MultitaskAppInfo] = [:]
     
-    @objc class func openAppWindow(displayName: String, dataUUID: String, bundleId: String, spawnGate: LCGuestSpawnGate?, pidCallback: ((NSNumber, Error?) -> Void)?) {
+    @objc class func openAppWindow(displayName: String, dataUUID: String, bundleId: String, pidCallback: ((NSNumber, Error?) -> Void)?) {
         DataManager.shared.model.enableMultipleWindow = true
         DataManager.shared.model.pidCallback = pidCallback
-        appDict[dataUUID] = MultitaskAppInfo(displayName: displayName, dataUUID: dataUUID, bundleId: bundleId, spawnGate: spawnGate)
+        appDict[dataUUID] = MultitaskAppInfo(displayName: displayName, dataUUID: dataUUID, bundleId: bundleId)
         openWindow(id: "appView", value: dataUUID)
     }
     
@@ -49,7 +46,6 @@ struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
     @Binding var show: Bool
     let bundleId: String
     let dataUUID: String
-    let spawnGate: LCGuestSpawnGate?
     let initSize: CGSize
     let onAppInitialize: (Int32, Error?) -> Void
     
@@ -109,7 +105,7 @@ struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
     }
     
     func makeUIViewController(context: Context) -> UIViewController {
-        return AppSceneViewController(bundleId: bundleId, dataUUID: dataUUID, delegate: context.coordinator, spawnGate: spawnGate)
+        return AppSceneViewController(bundleId: bundleId, dataUUID: dataUUID, delegate: context.coordinator)
     }
     
     func updateUIViewController(_ vc: UIViewController, context _: Context) {
@@ -145,7 +141,7 @@ struct MultitaskAppWindow: View {
         let isVirtualWindowMode = multitaskMode == .virtualWindow
         if show, let appInfo {
             GeometryReader { geometry in
-                AppSceneViewSwiftUI(show: $show, bundleId: appInfo.bundleId, dataUUID: appInfo.dataUUID, spawnGate: appInfo.spawnGate, initSize: geometry.size,
+                AppSceneViewSwiftUI(show: $show, bundleId: appInfo.bundleId, dataUUID: appInfo.dataUUID, initSize: geometry.size,
                                     onAppInitialize: { pid, error in
                     DispatchQueue.main.async {
                         if error == nil {
@@ -157,9 +153,9 @@ struct MultitaskAppWindow: View {
                         DataManager.shared.model.pidCallback = nil
                     }
                 })
-                // No synthesised ground while the guest
-                // renders: only its own picture shows.
-                .background(Color.clear)
+                // The official opaque ground while the guest
+                // renders; its first frame lands over it.
+                .background(Color(UIColor.systemBackground))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .ignoresSafeArea(.all, edges: .all)

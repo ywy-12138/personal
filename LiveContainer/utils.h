@@ -34,79 +34,49 @@
 #define LC_GUEST_ORIENTATION_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestOrientationState."
 
 /// The Darwin notification whose *state* the host keeps up to date with
-/// whether a maximized guest is being taken away -- an edge gesture
-/// has the finger, then the app switcher or the desktop if it
-/// commits -- followed by the folder name of its container, the
-/// guestNavState pattern in the other direction. State 1 is held:
-/// the guest truly pauses (its players, its audio session), because
-/// the scene settings alone never reach a player that keeps its own
-/// time, and the deactivated half of them cannot be written at all
-/// until real deactivation reasons have been observed on that
-/// scene -- video and sound played on under the first edge finger,
-/// under the cards and at the desktop. State 2 is held inactive,
-/// the edge gesture alone before any real deactivation reasons
-/// have been observed on that scene: the scene settings stay
-/// foreground (a background hold under the finger froze the last
-/// playing frame with no paused UI drawn over it, and the
-/// background/foreground cycle flashed on the spring-back), so
-/// the guest pauses as in state 1 and is also told it resigns
-/// active, in the public lifecycle words, so its own UI pauses
-/// with it; clearing to 0 tells it it becomes active again, and
-/// committing to 1 retires that resign with no become-active in
-/// between, the real background transition following it. State 0
-/// is coming back (a spring-back, a reopen): whatever the hold
-/// paused resumes, on becoming active. Only a maximized window
-/// ever posts 1 or 2; a small or split window keeps playing
-/// wherever it goes, and no post is made for it. The state (not
-/// just the post) is what lets a guest that missed the post --
-/// relaunched, or playing only after the commit -- read the hold
-/// standing and obey it, and what it syncs from on becoming
-/// active so a clear already posted is never answered with a
-/// re-pause on the landing. The audio-allowed bit below narrows
-/// what a hold may stop for a guest whose own bundle declares
-/// the audio background mode: the hold is then lifecycle only --
-/// the guest resigns / backgrounds as above, but must not stop
-/// its sound, its players or its audio session. Without the bit
-/// the hold is forced exactly as it always was: players paused,
-/// session deactivated, nothing playing on at the desktop.
-#define LC_GUEST_BACKGROUND_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestBackgroundState."
-#define LC_GUEST_BACKGROUND_STATE_FOREGROUND 0
-#define LC_GUEST_BACKGROUND_STATE_HELD 1
-#define LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE 2
-/// Bit above the base state: the guest's own Info.plist declares
-/// the audio background mode, so a hold pauses its picture and
-/// resigns it as before but must not stop its sound (see the
-/// guest hooks). Set by the host on every post, foreground
-/// included, so the standing state always carries the tier; a
-/// standing state without it (posted before this bit existed)
-/// reads as not allowed. The host's and LiveProcess's own audio
-/// declarations never set it -- only the guest bundle's does.
-#define LC_GUEST_BACKGROUND_STATE_AUDIO_ALLOWED (1ULL << 2)
-#define LC_GUEST_BACKGROUND_STATE_BASE_MASK 0x3ULL
-
-static inline uint64_t lc_guest_background_base_state(uint64_t state) {
-    return state & LC_GUEST_BACKGROUND_STATE_BASE_MASK;
-}
-static inline bool lc_guest_background_audio_allowed(uint64_t state) {
-    return (state & LC_GUEST_BACKGROUND_STATE_AUDIO_ALLOWED) != 0;
-}
+/// whether a maximized guest stands minimized, followed by the folder
+/// name of its container, the guestNavState pattern in the other
+/// direction. Minimizing is visual only: the window hides, its scene
+/// stays foreground, and the guest process keeps running exactly as
+/// it stood -- no lifecycle word is sent to it and nothing about it
+/// is paused whole. State 1 is minimized: the one thing that stops
+/// is video (a player standing in an AVPlayerLayer; see the guest
+/// hooks), paused at the commit and remembered, because a picture
+/// nobody can see should not keep decoding. Audio -- an
+/// AVAudioPlayer, or an AVPlayer with no layer -- is never touched:
+/// it keeps playing at the desktop, and a play asked for while
+/// minimized is let through, which is the door a Control Center
+/// restart comes in by. State 0 is back on the glass (a reopen, a
+/// spring-back after a commit the system took back): the video the
+/// minimize paused resumes at its rate. Only a maximized window
+/// ever posts 1; a small, split or picture-in-picture window keeps
+/// playing wherever it goes, and no post is made for it. The state
+/// (not just the post) is what lets a guest that missed the post --
+/// relaunched minimized, or starting a video only after the commit
+/// -- read the minimize standing and obey it, and what it syncs
+/// from on becoming active so a clear already posted is never
+/// answered with a re-pause on the landing.
+#define LC_GUEST_MINIMIZED_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestMinimizedState."
+#define LC_GUEST_MINIMIZED_STATE_FOREGROUND 0
+#define LC_GUEST_MINIMIZED_STATE_MINIMIZED 1
 
 /// The Darwin notification whose *state* a LiveProcess guest keeps up to
 /// date with whether its audio is actually playing,
 /// followed by the folder name of its container, the guestNavState
-/// pattern. State 1 while a player is turning. State 2 while
-/// nothing turns but an audio-allowed guest stands held with a
-/// wanted or hold-paused player -- the paused video the user
-/// may restart from Control Center. State 0 otherwise. The
-/// host reads the standing state when it enforces its background
-/// cap: a guest making sound (1) is never the one taken away,
-/// and a resumable one (2) is taken only after every silent
-/// guest past the limit; the state is the whole channel -- the
-/// guest sets it as playback starts and stops, and no post is
-/// needed for a reader that only asks at enforcement time.
-/// Nothing here freezes a background guest either way, so the
-/// Control Center restart is answered by the live guest
-/// exactly as the audio tier promises.
+/// pattern. State 1 while audio is turning -- an AVAudioPlayer, or
+/// an AVPlayer with no layer: sound actually being made, minimized
+/// or not. State 2 while no audio turns but a video player stands
+/// paused by a minimize with its resume owed -- the picture the
+/// reopen (or a restart the app itself answers) brings back.
+/// State 0 otherwise. The host reads the standing state when it
+/// enforces its background cap: a guest making sound (1) is never
+/// the one taken away, and a minimized-video one (2) is taken only
+/// after every silent guest past the limit; the state is the whole
+/// channel -- the guest sets it as playback starts and stops, and
+/// no post is needed for a reader that only asks at enforcement
+/// time. Nothing here freezes a minimized guest either way, so a
+/// Control Center restart is answered by the live guest exactly as
+/// the minimize promises.
 #define LC_GUEST_AUDIO_PLAYING_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestAudioPlaying."
 
 /// The Darwin notification whose *state* a LiveProcess guest keeps up to

@@ -89,19 +89,17 @@
             // whole -- cover down, dock entry out, open
             // settled NO, all through the exit report the
             // cleanup earns -- and the launch waiting on the
-            // pid is told the error itself, once. Signing's
-            // error, the spawn's, or the gate's cancelled
-            // where the hand closed the window first: the
-            // launch layer reports it, so no alert stands
-            // here over a cover that is going down. Only a
-            // launch nobody waits on alerts, as before.
+            // pid is told the error itself, once: the launch
+            // layer reports it, so no alert stands here over
+            // a cover that is going down. Only a launch
+            // nobody waits on alerts, as before.
             _isAppTerminationRequested = true;
             void (^handler)(NSNumber *, NSError *) = self.pidAvailableHandler;
             self.pidAvailableHandler = nil;
             [vc appTerminationCleanUp];
             if (handler) {
                 handler(nil, error);
-            } else if (![error.domain isEqualToString:LCGuestSpawnGateErrorDomain]) {
+            } else {
                 UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"lc.common.error".loc message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
                 [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.ok".loc style:UIAlertActionStyleCancel handler:nil]];
                 [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.copy".loc style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
@@ -274,17 +272,12 @@
 }
 
 - (void)appSceneVC:(AppSceneViewController*)vc didUpdateFromSettings:(UIMutableApplicationSceneSettings *)baseSettings transitionContext:(id)newContext lifecycleActionType:(uint32_t)actionType {
-    // A background-held guest is not poked at all: this update
-    // writes foreground=YES with its frame, and answering a
-    // settings diff that arrived while the window is home — the
-    // hosting controller's return propagation above all — is one
-    // of the doors that set a held app playing again. The hold
-    // alone, not mere hiddenness: willActivate and the zoom cover
-    // legitimately run this with the live view hidden, and small
-    // or split windows carry no background hold, so nothing on
-    // stage changes. A reopen clears the hold before it shows the
-    // window, and the frame syncs then.
-    if (LCSceneIsBackgroundHeld(vc.presenter.scene)) return;
+    // No minimize guard here: a minimized guest's scene stands
+    // foreground under its resident hold, so answering a
+    // settings diff with foreground and its frame agrees with
+    // the state it already stands in, and its video stays
+    // paused by the guest's own minimized word, not by any
+    // scene state this update could undo.
     // Hear the guest's own orientation ask from the first diff
     // on, so a player going landscape in a small window is
     // remembered for the maximize. Once that channel has spoken

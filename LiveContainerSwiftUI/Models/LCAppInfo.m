@@ -159,22 +159,6 @@ typedef void (^LCHomeScreenIconDrawCompletion)(void);
     return nil;
 }
 
-- (BOOL)allowsBackgroundAudio {
-    // Type-checked like urlSchemes: a malformed value in a guest's
-    // plist must not crash the host, and anything but the declared
-    // "audio" mode is not allowed.
-    id modes = _infoPlist[@"UIBackgroundModes"];
-    if (![modes isKindOfClass:NSArray.class]) {
-        return NO;
-    }
-    for (id mode in modes) {
-        if ([mode isKindOfClass:NSString.class] && [mode isEqualToString:@"audio"]) {
-            return YES;
-        }
-    }
-    return NO;
-}
-
 - (NSString*)bundleIdentifier {
     NSString* ans = nil;
     if([self doUseLCBundleId]) {

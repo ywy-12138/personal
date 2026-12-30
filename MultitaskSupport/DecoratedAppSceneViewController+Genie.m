@@ -78,8 +78,8 @@
     // the close itself, not whenever the process is heard from.
     [[MultitaskDockManager shared] refreshWindowVisibility];
     if ([_appSceneVC isAppRunning]) {
-        // No wake before SIGTERM: nothing freezes a held
-        // guest, so terminate's SIGTERM is answered at once;
+        // No wake before SIGTERM: nothing freezes a
+        // minimized guest, so terminate's SIGTERM is answered at once;
         // the SIGKILL behind it still stands for a guest
         // that does not go.
         [_appSceneVC terminate];
@@ -173,15 +173,16 @@
         [hostView addSubview:flyer];
     }
     // Full screen with no cover up (the zoom never landed, or was
-    // refused): the yellow dot still goes home, so it still gets the
-    // background hold the cover path takes in cleanup — this branch
-    // used to hide the window and leave the guest foreground active,
-    // video playing on at the Home Screen. After the picture, so the
-    // flyer is of the screen as it was; a small or split window into
-    // the dock keeps playing exactly as it always has, and a reopen
-    // clears the hold (restoreFromDock, the open path).
+    // refused): the yellow dot still goes home, so the minimize
+    // commit still lands -- still, word, resident hold -- and the
+    // scene parks, exactly as the cover path's cleanup leaves it.
+    // After the picture, so the flyer is of the screen as it was;
+    // a small or split window into the dock keeps playing exactly
+    // as it always has, and a reopen clears the minimize
+    // (restoreFromDock, the open path).
     if (self.isMaximized) {
-        LCSceneHoldBackground(self.appSceneVC.presenter.scene);
+        [self lc_commitGuestMinimized];
+        [self lc_parkSceneVC];
     }
     [self hideInDock];
     if (!flyer) return;
@@ -195,8 +196,8 @@
     // window pictured inside one would land as a sliver at a
     // proportional offset inside the icon, never as the icon, and
     // putting the one guest cover up would also take the full-screen
-    // state machine (siblings, edge strips, the scene background
-    // hold a small window must not get) with it.
+    // state machine (siblings, edge strips, the minimize a
+    // small window must never get) with it.
     if (genie) {
         // Into the Home Screen icon as a Mac window goes into the
         // Dock. The window is already hidden and untouched, exactly
@@ -508,9 +509,9 @@
 }
 
 - (void)restoreFromDock {
-    // Back on stage is back in the foreground: a background hold
-    // left by a trip home (a maximized window shrunk since, say)
-    // comes off before the window shows.
+    // Back on stage: a minimize left by a trip home (a
+    // maximized window shrunk since, say) comes off before
+    // the window shows.
     [self lc_clearSceneHoldForReopen];
     // Already pouring back out of its icon, the window still hidden
     // under the sheet: a second tap leaves that trip to land.
@@ -798,16 +799,15 @@
 /// the setting's form, synchronously and unseen, before
 /// whichever door asked (icon, card, dock, banner) decides how
 /// it comes forward, so the cover, the card growth and the
-/// held signal all read the form it will actually stand in.
+/// minimized signal all read the form it will actually stand in.
 /// Exceptions stand whole: a split member keeps its half, a
 /// PiP window keeps its picture, a window under its zoom
 /// presentation or frame transition is mid-flight, and a
 /// window already visible on stage is the user's to look at,
 /// not ours to reshape under them -- only a background
 /// (hidden) window is re-formed. The scene is told its new
-/// size in the same breath; a held guest reads
-/// the diff when the reopen's clear lands, before its
-/// first frame at the new size.
+/// size in the same breath, foreground as it stood the
+/// whole minimize.
 - (void)lc_applyLaunchFormSettingForReopenFrom:(NSString *)source {
     BOOL settingMaximized = [NSUserDefaults.lcUserDefaults
         boolForKey:@"LCLaunchMultitaskMaximized"];

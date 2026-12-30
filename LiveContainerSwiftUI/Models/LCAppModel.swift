@@ -420,15 +420,12 @@ public class LCAppModel: NSObject, ObservableObject {
 #if targetEnvironment(simulator)
         jitNeeded = false
 #endif
-        // A multitasking launch's window and zoom entrance
-        // stand at once on the tap, as ZContainer's black
-        // zoom and official LiveContainer's direct first
-        // frame do: signing runs beside the animation and
-        // only the guest's spawn waits for it, held on the
-        // gate. The classic launch still signs first --
-        // this process turns into the guest, so there is no
-        // window to stand meanwhile -- and so does a JIT
-        // launch with no multitasking window to stand.
+        // Signing first, then opening, as official
+        // LiveContainer does: no window stands beside the
+        // signing and no spawn waits on a gate. The entrance
+        // that follows overlaps the guest's first frame
+        // instead (the cover adopts the live window the
+        // moment it reaches a window).
         let multitaskLaunch: Bool = {
             guard multitask else { return false }
             if jitNeeded {
@@ -438,98 +435,52 @@ public class LCAppModel: NSObject, ObservableObject {
             if #available(iOS 16.0, *) { return true }
             return false
         }()
-        if multitaskLaunch {
-            if let bundleIdOverride {
-                UserDefaults.standard.set(bundleIdOverride, forKey: "selected")
-            } else {
-                UserDefaults.standard.set(self.appInfo.relativeBundlePath, forKey: "selected")
-            }
-            if let urlStr {
-                UserDefaults.standard.setValue(urlStr, forKey: "launchAppUrlScheme")
-            }
-            UserDefaults.standard.set(uiSelectedContainer?.folderName, forKey: "selectedContainer")
+        try await signApp(force: false)
 
-            let spawnGate = LCGuestSpawnGate()
-            // Signing beside the entrance animation; its
-            // answer releases the spawn, its error is the
-            // launch's error and the guest never spawns.
-            // The new / updated dot goes once signing has
-            // succeeded, as it did when signing came first
-            // (a launch that fails to sign keeps its dot).
-            let signTask = Task<Void, Error> {
-                do {
-                    try await self.signApp(force: false)
-                } catch {
-                    spawnGate.lcOpen(withError: error as NSError)
-                    throw error
+        // The app is opening: its new / updated dot goes for good
+        // (HomeIconDots). Here, in the one launch funnel every
+        // entry takes — desktop, dock, folder, search, small
+        // window, split, launch links, schemes — after signing
+        // has succeeded (a launch that fails to sign keeps its
+        // dot) and before the branches below, because the classic
+        // one quits this process into the guest and nothing after
+        // it is promised a run.
+        await MainActor.run {
+            HomeIconDotStore.shared.clearMark(for: self)
+        }
+
+        if let bundleIdOverride {
+            UserDefaults.standard.set(bundleIdOverride, forKey: "selected")
+        } else {
+            UserDefaults.standard.set(self.appInfo.relativeBundlePath, forKey: "selected")
+        }
+        if let urlStr {
+            UserDefaults.standard.setValue(urlStr, forKey: "launchAppUrlScheme")
+        }
+        UserDefaults.standard.set(uiSelectedContainer?.folderName, forKey: "selectedContainer")
+
+        if multitaskLaunch {
+            let pid = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int, Error>) in
+                LCUtils.launchMultitaskGuestApp(appInfo.displayName(), sourceRect: sourceRect ?? .zero) { pidNumber, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                        return
+                    }
+                    guard let pidNumber = pidNumber else {
+                        continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
+                        return
+                    }
+                    continuation.resume(returning: pidNumber.intValue)
                 }
-                await MainActor.run {
-                    HomeIconDotStore.shared.clearMark(for: self)
-                }
-                spawnGate.lcOpen(withError: nil)
             }
-            do {
-                let pid = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int, Error>) in
-                    LCUtils.launchMultitaskGuestApp(appInfo.displayName(), sourceRect: sourceRect ?? .zero, spawnGate: spawnGate) { pidNumber, error in
-                        if let error {
-                            spawnGate.cancel()
-                            continuation.resume(throwing: error)
-                            return
-                        }
-                        guard let pidNumber = pidNumber else {
-                            spawnGate.cancel()
-                            continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
-                            return
-                        }
-                        continuation.resume(returning: pidNumber.intValue)
-                    }
+            if jitNeeded {
+                if let scriptData = self.jitLaunchScriptJs, !scriptData.isEmpty {
+                    await self.delegate?.jitLaunch(withPID: pid, withScript: scriptData, appName: self.appInfo.displayName())
+                } else {
+                    await self.delegate?.jitLaunch(withPID: pid, withScript: nil, appName: self.appInfo.displayName())
                 }
-                try await signTask.value
-                if jitNeeded {
-                    if let scriptData = self.jitLaunchScriptJs, !scriptData.isEmpty {
-                        await self.delegate?.jitLaunch(withPID: pid, withScript: scriptData, appName: self.appInfo.displayName())
-                    } else {
-                        await self.delegate?.jitLaunch(withPID: pid, withScript: nil, appName: self.appInfo.displayName())
-                    }
-                }
-            } catch {
-                let failure = error as NSError
-                if failure.domain == LCGuestSpawnGateErrorDomain,
-                   failure.code == LCGuestSpawnGateError.cancelled.rawValue {
-                    // The hand closed the window while signing
-                    // ran beside its entrance: the guest never
-                    // spawned, and that is the user's answer,
-                    // not an error to report.
-                    _ = try? await signTask.value
-                    return
-                }
-                throw error
             }
         } else {
-            try await signApp(force: false)
-
-            // The app is opening: its new / updated dot goes for good
-            // (HomeIconDots). Here, in the one launch funnel every
-            // entry takes — desktop, dock, folder, search, small
-            // window, split, launch links, schemes — after signing
-            // has succeeded (a launch that fails to sign keeps its
-            // dot) and before the branches below, because the classic
-            // one quits this process into the guest and nothing after
-            // it is promised a run.
-            await MainActor.run {
-                HomeIconDotStore.shared.clearMark(for: self)
-            }
-
-            if let bundleIdOverride {
-                UserDefaults.standard.set(bundleIdOverride, forKey: "selected")
-            } else {
-                UserDefaults.standard.set(self.appInfo.relativeBundlePath, forKey: "selected")
-            }
-            if let urlStr {
-                UserDefaults.standard.setValue(urlStr, forKey: "launchAppUrlScheme")
-            }
-            UserDefaults.standard.set(uiSelectedContainer?.folderName, forKey: "selectedContainer")
-
             if jitNeeded {
                 if let scriptData = jitLaunchScriptJs, !scriptData.isEmpty {
                     await delegate?.jitLaunch(withScript: scriptData, appName: self.appInfo.displayName(), classicMode: classicMode)

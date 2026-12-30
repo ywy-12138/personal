@@ -741,21 +741,13 @@ enum HomeAppSwitcher {
             guard backgroundCount > limit else { break }
             let app = candidate.app
             let decorated = candidate.decorated
-            // Exact bundle identity where the dock model
-            // carries it; the relative door only where exact
-            // answers unknown (it is nil on disagreement).
-            let audioAllowed = app.appInfo?.bundlePath().flatMap {
-                    MultitaskManager.guestAllowsBackgroundAudio(bundlePath: $0)
-                } ?? app.appInfo?.relativeBundlePath.flatMap {
-                    MultitaskManager.guestAllowsBackgroundAudio(relativeBundlePath: $0)
-                }
             // The picture before the close, never after: the
             // close hides the scene and takes the presenter
             // down, and a capture asked then returns a stale
             // still or none. Taken by the host from the
             // window as it stands, it is the tombstone's --
             // the card keeps showing the app's last interface
-            // (a privacy mask included, as captured), and the
+            // clear, as captured, and the
             // persisted still under it stands as its disk
             // tier. No picture anywhere stands the plain card
             // face with its header, never a centred icon.
@@ -766,10 +758,9 @@ enum HomeAppSwitcher {
             noteTerminatedGuest(TerminatedGuest(
                 uuid: app.appUUID, title: app.appName, icon: icon,
                 picture: picture))
-            LCNavLog("[LCNav] guest cap terminated: uuid=%@ title=%@ reason=background-cap background=%d limit=%d cardKept=yes picture=%@ audioAllowed=%@ audioPlaying=no audioResumable=%@",
+            LCNavLog("[LCNav] guest cap terminated: uuid=%@ title=%@ reason=background-cap background=%d limit=%d cardKept=yes picture=%@ audioPlaying=no audioResumable=%@",
                      app.appUUID, app.appName, backgroundCount, limit,
                      picture != nil ? "yes" : "no",
-                     audioAllowed.map { $0.boolValue ? "yes" : "no" } ?? "unknown",
                      decorated.lc_guestAudioResumable() ? "yes" : "no")
             // The red dot's own close for the process:
             // SIGTERM, SIGKILL behind it, the dock entry

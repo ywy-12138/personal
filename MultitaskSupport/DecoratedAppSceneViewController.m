@@ -371,10 +371,6 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     return window.zoomSnapshotVC ? window : nil;
 }
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
-    return [self initWindowName:windowName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC spawnGate:nil];
-}
-
-- (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC spawnGate:(LCGuestSpawnGate *)spawnGate {
     self = [super initWithNibName:nil bundle:nil];
     self.view = [[LCWindowView alloc] initWithFrame:self.view.frame];
     [self.view lc_registerWindowController:self];
@@ -416,7 +412,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         _isOpeningIntoSplitSlot = YES;
     }
     [self listenForGuestTouches];
-    _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self spawnGate:spawnGate];
+    _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
     self.title = windowName;
     [self setupDecoratedView];
 
@@ -1260,14 +1256,15 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     }
 
     self.view.axis = UILayoutConstraintAxisVertical;
-    // Clear, for the window's whole life: no synthesised
-    // white or system-background ground stands in for the
-    // guest while its first frame is coming or where it is
-    // transparent -- only the guest's own launch picture
-    // (on the zoom cover) or its live scene shows, and
-    // where neither exists yet, the desktop through the
-    // window, as iOS leaves an app with no launch screen.
-    self.view.backgroundColor = UIColor.clearColor;
+    // The official ground, opaque systemBackground, for the
+    // window's whole life: the guest's own launch picture
+    // (on the zoom cover) or its live scene stands over it,
+    // and where neither exists yet this ground -- never the
+    // desktop through a clear frame, never black -- is what
+    // shows until the first frame arrives. It is not a
+    // launch picture; a guest with none gets none.
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.view.opaque = YES;
     self.view.layer.cornerRadius = _isMaximized ? LCMaximizedCornerRadius() : LCWindowCornerRadius;
     self.view.layer.cornerCurve = kCACornerCurveContinuous;
     self.view.layer.masksToBounds = YES;
@@ -1313,7 +1310,8 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [self.view insertSubview:_appSceneVC.view atIndex:0];
     [_appSceneVC didMoveToParentViewController:self];
     _appSceneVC.view.translatesAutoresizingMaskIntoConstraints = NO;
-    _appSceneVC.view.backgroundColor = UIColor.clearColor;
+    _appSceneVC.view.backgroundColor = UIColor.systemBackgroundColor;
+    _appSceneVC.view.opaque = YES;
 
     // The drag strip: a transparent view over the content's whole
     // top edge, above the guest scene and below the capsule (added

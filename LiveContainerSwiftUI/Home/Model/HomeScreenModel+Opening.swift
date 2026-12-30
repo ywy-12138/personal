@@ -28,6 +28,20 @@ extension HomeScreenModel {
             openFolder(id)
             return true
         }
+        // A screen zooming out of an icon in the open folder
+        // shrinks the root, folder backdrop included: its
+        // overscan, retired at the folder's settle, stands
+        // restored in this same breath, before the cover is
+        // asked for, so the shrunken desktop and the
+        // wallpaper round it stay under the one material.
+        if isFolderShown {
+            folderBackdropOverscanRestored = true
+        }
+        // Folder and edit mode hide the status bar on the
+        // desktop: the cover keeps it hidden until settled.
+        if isEditing || isFolderShown {
+            LCZoomCoverState.shared.noteNextCoverStatusBarHidden()
+        }
         guard !isEditing else {
             LCNavLog("[LCNav] home open refused: editing")
             return false

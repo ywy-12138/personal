@@ -64,11 +64,11 @@ API_AVAILABLE(ios(16.0))
 /// away. NO where nothing is published or the read fails -- and
 /// NO is not proof of silence, only of no published playback.
 - (BOOL)lc_guestAudioPlaying;
-/// Whether the guest stands held in the audio tier over a
-/// wanted or hold-paused player -- the paused video Control
-/// Center can restart -- read off the same standing state,
-/// for the background cap, which takes such a guest only
-/// after every silent one past the limit.
+/// Whether the guest stands minimized over a video player
+/// paused by that minimize with its resume owed -- read off
+/// the same standing state, for the background cap, which
+/// takes such a guest only after every silent one past the
+/// limit.
 - (BOOL)lc_guestAudioResumable;
 /// Told once how an open settled: standing YES where the live
 /// window stands on the glass (a zoom presentation finished, a
@@ -112,24 +112,22 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) BOOL lc_nextZoomOpenFromCard;
 - (void)lc_openFullScreenWithZoomFromRect:(CGRect)rect NS_SWIFT_NAME(lc_openFullScreenWithZoom(fromRect:));
 /// Closes it the same way, shrinking into the icon. The window hides when
-/// the picture is gone; the guest is left exactly as a minimized window
-/// leaves it — running, foreground settings untouched.
+/// the picture is gone; the guest is left minimized and running,
+/// its scene foreground, only its video paused.
 - (void)lc_closeFullScreenWithZoomAnimated:(BOOL)animated completion:(void (^)(void))completion NS_SWIFT_NAME(lc_closeFullScreenWithZoom(animated:completion:));
-/// The cards accepted this window: its gesture pause becomes the
-/// background hold now, before the driver is cancelled, so the
-/// spring-back's activation is suppressed instead of replaying
-/// the guest under the cards.
-- (void)lc_holdGuestBackgroundForSwitcher;
+/// The cards (or a cross-page close) accepted this window:
+/// the maximized commit lands now, before the driver is
+/// cancelled -- still captured, minimized word posted, scene
+/// parked -- so the spring-back under the cards is an
+/// appearance of an empty shell and the guest, still running
+/// true-background, is never told it came back.
+- (void)lc_minimizeGuestForSwitcher;
 /// The container the window's app runs in.
 @property(nonatomic, readonly) NSString *dataUUID;
 /// Which half of the screen the window is snapped to: 0 floating,
 /// 1 first half (top in portrait, left in landscape), 2 second half.
 @property(nonatomic, readonly) NSInteger snapSlot;
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC;
-/// Same, with the guest's spawn held on `spawnGate`: the
-/// window and its zoom entrance stand at once, the guest
-/// process starts when the gate releases.
-- (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC spawnGate:(LCGuestSpawnGate * _Nullable)spawnGate;
 - (void)closeWindow;
 - (void)maximizeWindow;
 /// A background window about to be reopened takes the launch

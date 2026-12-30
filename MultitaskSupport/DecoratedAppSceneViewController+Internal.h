@@ -434,8 +434,11 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) NSArray<UIView *> *zoomHiddenSiblings;
 @property(nonatomic, weak) UIViewController *zoomStageParent;
 @property(nonatomic) NSUInteger zoomForegroundHoldGeneration;
-@property(nonatomic) NSUInteger zoomPauseHoldGeneration;
-@property(nonatomic) BOOL zoomPauseHoldIsBackground;
+/// The resident foreground hold a minimized maximized guest
+/// stands under, generation-checked like the swap hold above
+/// but released only on reopen (or a spring-back that takes a
+/// commit back), never on a timer.
+@property(nonatomic) NSUInteger zoomMinimizedHoldGeneration;
 @property(nonatomic) BOOL zoomFinishPending;
 @property(nonatomic) UIGestureRecognizer *topStripGesture;
 @property(nonatomic) NSInteger dragOriginSlot;
@@ -666,10 +669,14 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_scheduleSceneForegroundHoldReleaseAfter:(NSTimeInterval)delay;
 - (void)lc_scheduleSceneForegroundHoldReleaseGeneration:(NSUInteger)generation after:(NSTimeInterval)delay;
 - (void)lc_clearSceneHoldForReopen;
-- (void)lc_pauseGuestForZoomInteraction;
-- (void)lc_resumeGuestAfterZoomInteraction;
+/// The maximized commit, whole: still captured, minimized word
+/// posted (video stops in the guest, audio and the process
+/// keep running), resident foreground hold taken, use noted.
+/// No hiding or parking: the caller owns the visual leaving.
+- (UIView * _Nullable)lc_commitGuestMinimized;
+- (void)lc_clearGuestMinimizedForStaying;
 - (uint64_t)lc_guestAudioPlayingState;
-- (void)lc_signalGuestBackgroundHeld:(BOOL)held;
+- (void)lc_signalGuestMinimized:(BOOL)minimized;
 - (void)lc_parkSceneVC;
 - (void)lc_unparkSceneVC;
 - (void)showSplitPickerForOtherHalf;

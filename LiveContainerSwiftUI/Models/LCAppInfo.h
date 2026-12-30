@@ -101,13 +101,6 @@ typedef NS_ENUM(NSInteger, LCScreenAwakeMode){
 // itself stands still. Unlike -version it never falls back, so a
 // missing build cannot be mistaken for one.
 - (nullable NSString*)buildVersion;
-// Whether the guest's own Info.plist declares the audio background
-// mode (UIBackgroundModes contains "audio"): the one declaration
-// that lets a background hold leave its sound playing. Read off
-// the plist cached at scan time, never the host's own declaration,
-// which declares audio for every guest alike. Missing, malformed
-// or unreadable reads as not allowed.
-@property (nonatomic, readonly) BOOL allowsBackgroundAudio;
 - (NSMutableArray<NSString *>*)urlSchemes;
 - (instancetype)initWithBundlePath:(NSString*)bundlePath;
 - (UIImage *)generateLiveContainerWrappedIconWithStyle:(GeneratedIconStyle)style;

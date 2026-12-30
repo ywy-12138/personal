@@ -90,6 +90,7 @@ struct HomeScreenPresentation: ViewModifier {
                 LCZoomCoverState.shared.handleCoverOnDismiss()
             }) { cover in
                 LCZoomCoverView(controller: cover.controller)
+                    .preferredColorScheme(LCZoomSnapshotViewController.hostColorScheme)
                     .ignoresSafeArea()
                     .navigationTransition(.zoom(sourceID: cover.sourceID, in: zoomNamespace))
                     .presentationBackground(.clear)

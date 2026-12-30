@@ -68,6 +68,15 @@ final class HomeWallpaperLayer {
     /// instant, in whichever of the two places the surface
     /// above it needs it to stand.
     private var folderBlurShown = false
+    /// A cover stands settled full-screen over the folder:
+    /// the folder material's effect is nil and its dim
+    /// clear, so no backdrop pass stands under a screen
+    /// nobody can see through. The fraction is remembered
+    /// whole; the edge swipe's intent (the warm door), a
+    /// code dismissal and the cards' scrub each put the
+    /// effect back in their own first breath, before the
+    /// root shows again.
+    private var folderBlurCovered = false
     private var folderBlurFraction: CGFloat = 0
     private var folderBlurAnimator: UIViewPropertyAnimator?
     private var folderBlurTravel: (from: CGFloat, to: CGFloat,
@@ -459,6 +468,11 @@ final class HomeWallpaperLayer {
     /// bounded clock, so a pause haptic a beat later finds it
     /// in place and its effect can actually travel.
     func warmDesktopBlur() {
+        // An edge swipe's first move: the root is about to
+        // show round the shrinking cover, folder blur and
+        // all, so a covered folder material stands back up
+        // in this breath, before anything shrinks.
+        setFolderBlurCovered(false)
         guard !desktopBlurWanted else { return }
         desktopBlurWarmed = true
         placeDesktopBlur()
@@ -659,6 +673,7 @@ final class HomeWallpaperLayer {
         folderBlurView = nil
         folderBlurDimView = nil
         folderBlurShown = false
+        folderBlurCovered = false
         folderBlurTravel = nil
         folderBlurFraction = 0
         stopBlurLinkIfIdle()
@@ -681,6 +696,15 @@ final class HomeWallpaperLayer {
             travelFolderBlur(to: shown ? Self.desktopBlurHeldFraction : 0,
                              duration: 0.42)
         }
+    }
+
+    /// A cover settled over the folder, or leaving it: the
+    /// effect nil while covered, restored at the standing
+    /// fraction the moment it is not.
+    func setFolderBlurCovered(_ covered: Bool) {
+        guard covered != folderBlurCovered else { return }
+        folderBlurCovered = covered
+        applyFolderBlurFraction()
     }
 
     /// The folder's share walked to `target`, the same way the
@@ -726,6 +750,13 @@ final class HomeWallpaperLayer {
     /// clear, no backdrop pass standing over the desktop.
     private func applyFolderBlurFraction() {
         guard let view = folderBlurView else { return }
+        if folderBlurCovered {
+            folderBlurAnimator?.stopAnimation(true)
+            folderBlurAnimator = nil
+            view.effect = nil
+            folderBlurDimView?.alpha = 0
+            return
+        }
         folderBlurDimView?.alpha = HomeDesign.folderDim
             * min(folderBlurFraction / Self.desktopBlurHeldFraction, 1)
         guard folderBlurFraction > 0 else {
@@ -940,6 +971,9 @@ final class HomeWallpaperLayer {
     /// material; the commit pins this same layer and fades
     /// the remainder, a cancel asks it down as before.
     func scrubDesktopBlur(progress: CGFloat) {
+        // The peek stands over the folder whole; its share
+        // sync below needs the folder material standing.
+        setFolderBlurCovered(false)
         // The peek stands over the folder whole, panel
         // included, so unlike a zoom door it raises this layer
         // over a standing folder too; the folder's share
@@ -1174,6 +1208,10 @@ final class HomeWallpaperLayer {
         MainActor.assumeIsolated { [shared.container, shared.desktopBlurView] }
     }
 
+    nonisolated static func setFolderBlurCovered(_ covered: Bool) {
+        MainActor.assumeIsolated { shared.setFolderBlurCovered(covered) }
+    }
+
     nonisolated static func warmDesktopBlur() {
         MainActor.assumeIsolated { shared.warmDesktopBlur() }
     }
@@ -1276,6 +1314,7 @@ final class HomeWallpaperLayer {
         folderBlurAnimator?.stopAnimation(true)
         folderBlurAnimator = nil
         folderBlurShown = false
+        folderBlurCovered = false
         folderBlurTravel = nil
         folderBlurFraction = 0
         dimmingView.alpha = 0
