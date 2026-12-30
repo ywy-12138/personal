@@ -1664,7 +1664,9 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         let backToFront: [HomeAppSwitcherCard] = Array(cards.reversed())
         for card in backToFront {
             card.onTap = { [weak self] card in self?.open(card) }
-            card.onSwipeAway = { [weak self] card in self?.swipeAway(card) }
+            card.onSwipeAway = { [weak self] card, velocity in
+                self?.swipeAway(card, velocity: velocity)
+            }
             if tiled { tileScrollView.addSubview(card) } else { stackView.addSubview(card) }
         }
         // Whole at once, never faded up: from an edge pause the
@@ -2609,6 +2611,16 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         guard !cards.isEmpty else { drag = 0; return }
         let raw = (drag + velocity * 0.12) / Self.dragPerCard
         let index = min(max(Int(raw.rounded()), 0), cards.count - 1)
+        // The spring leaves at the throw's own speed, read in
+        // drag points, the space the finger was moving the
+        // stack through -- less the rubber band's share where
+        // the drag stands past either end, where the stack
+        // itself was already moving slower than the finger.
+        let excess = drag < 0 ? -drag : max(drag - maxDrag, 0)
+        let band = 1 + excess / 120
+        let stackVelocity = velocity / (band * band)
+        let throwVelocity = springVelocity(
+            throw: stackVelocity, over: CGFloat(index) * Self.dragPerCard - drag)
         drag = CGFloat(index) * Self.dragPerCard
         materializeNearCards()
         if UIAccessibility.isReduceMotionEnabled {
@@ -2616,7 +2628,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             return
         }
         UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.85,
-                       initialSpringVelocity: 0,
+                       initialSpringVelocity: throwVelocity,
                        options: [.allowUserInteraction, .beginFromCurrentState]) {
             self.layoutStack()
         }
@@ -3575,7 +3587,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// guest terminating under its own picture cannot blank the
     /// card mid-flight. The last card gone is the switcher gone,
     /// as on iOS.
-    func swipeAway(_ card: HomeAppSwitcherCard) {
+    func swipeAway(_ card: HomeAppSwitcherCard, velocity: CGFloat) {
         guard !isOpeningCard, !handCommitted,
               let index = cards.firstIndex(where: { $0 === card }) else { return }
         let centred = min(max(Int((drag / Self.dragPerCard).rounded()), 0), cards.count - 1)
@@ -3599,19 +3611,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // where the layout put them — the frame of a transformed
         // view is nobody's promise.
         let flownY = -(card.center.y + card.bounds.height / 2 + 48)
-        UIView.animate(withDuration: reduceMotion ? 0.18 : 0.28, delay: 0,
-                       options: [.curveEaseIn, .beginFromCurrentState]) {
-            if !reduceMotion {
-                // Off the top at full strength, never faded out
-                // on the way; only Reduce Motion, which flies
-                // nothing anywhere, takes the card down by alpha.
-                card.swipeY = flownY
-                card.applyCardTransform()
-            } else {
-                card.alpha = 0
-            }
-            if self.tiled { self.positionCards() } else { self.layoutStack() }
-        } completion: { [weak self] _ in
+        let flown: (Bool) -> Void = { [weak self] _ in
             guard let self, let gone = self.departing.firstIndex(where: { $0 === card }) else { return }
             self.departing.remove(at: gone)
             card.dropPicture()
@@ -3632,5 +3632,34 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 if last { HomeAppSwitcher.dismiss(animated: true) }
             }
         }
+        if reduceMotion {
+            // Reduce Motion flies nothing anywhere: the card
+            // goes down by alpha, the stack settles beside it.
+            UIView.animate(withDuration: 0.18, delay: 0,
+                           options: [.curveEaseIn, .beginFromCurrentState]) {
+                card.alpha = 0
+                if self.tiled { self.positionCards() } else { self.layoutStack() }
+            } completion: flown
+            return
+        }
+        // The neighbours settle as they always have; the
+        // thrown card alone carries the finger's speed, on a
+        // spring of the same length -- one animation for both
+        // would feed the throw's velocity to cards the finger
+        // never moved. Damping whole, so the flight off the
+        // top never overshoots back into sight.
+        UIView.animate(withDuration: 0.28, delay: 0,
+                       options: [.curveEaseIn, .beginFromCurrentState]) {
+            if self.tiled { self.positionCards() } else { self.layoutStack() }
+        }
+        UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 1.0,
+                       initialSpringVelocity: springVelocity(
+                           throw: velocity, over: flownY - card.swipeY),
+                       options: [.beginFromCurrentState]) {
+            // Off the top at full strength, never faded out
+            // on the way.
+            card.swipeY = flownY
+            card.applyCardTransform()
+        } completion: flown
     }
 }

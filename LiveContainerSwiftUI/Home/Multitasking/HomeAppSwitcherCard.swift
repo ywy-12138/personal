@@ -105,6 +105,22 @@ import UIKit
 /// Nothing resident: two fields, set for the length of one
 /// handoff and cleared as the window goes down.
 
+/// A finger's release velocity as a spring's
+/// `initialSpringVelocity`, in UIKit's own units: the whole
+/// animation distance travelled per second, so the throw's
+/// points-per-second over the signed distance still to travel.
+/// A throw headed away from the target reads negative and is
+/// fed as zero -- the spring starts from rest rather than
+/// first running the wrong way -- and a hard flick over a
+/// short remainder is clamped at twice the distance per
+/// second, past which the spring only overshoots further
+/// instead of leaving any faster. Under a point of travel
+/// there is nothing to carry the velocity into.
+func springVelocity(throw velocity: CGFloat, over distance: CGFloat) -> CGFloat {
+    guard abs(distance) >= 1 else { return 0 }
+    return min(max(velocity / distance, 0), 2)
+}
+
 /// One running window as a card: its icon and name over its picture, the
 /// picture rounded as iOS rounds it, its shadow constant round it.
 final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
@@ -172,7 +188,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         }
     }
     var onTap: ((HomeAppSwitcherCard) -> Void)?
-    var onSwipeAway: ((HomeAppSwitcherCard) -> Void)?
+    /// Swiped up past closing, with the finger's release
+    /// velocity (points per second, up negative) so the
+    /// flight off screen starts at the throw's own speed.
+    var onSwipeAway: ((HomeAppSwitcherCard, CGFloat) -> Void)?
     /// The swipe up, gated to a mostly vertical finger so the
     /// stack's sideways pan and this never want the same touch.
     let swipeGesture = UIPanGestureRecognizer()
@@ -733,18 +752,23 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         case .ended:
             let velocity = gesture.velocity(in: self).y
             if translation.y < -110 || (velocity < -800 && translation.y < -24) {
-                onSwipeAway?(self)
+                onSwipeAway?(self, velocity)
             } else {
-                settle()
+                settle(velocity: velocity)
             }
         case .cancelled, .failed:
-            settle()
+            settle(velocity: 0)
         default:
             break
         }
     }
 
-    func settle() {
+    func settle(velocity: CGFloat) {
+        // The spring starts at the speed the card itself was
+        // moving: whole above its place, the rubber band's
+        // share below it, where the finger outran the card.
+        let throwVelocity = springVelocity(
+            throw: swipeY > 0 ? velocity * 0.28 : velocity, over: -swipeY)
         swipeY = 0
         if UIAccessibility.isReduceMotionEnabled {
             applyCardTransform()
@@ -752,7 +776,8 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             return
         }
         UIView.animate(withDuration: 0.38, delay: 0, usingSpringWithDamping: 0.82,
-                       initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                       initialSpringVelocity: throwVelocity,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
             self.applyCardTransform()
             self.alpha = 1
         }

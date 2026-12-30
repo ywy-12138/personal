@@ -524,13 +524,19 @@
 }
 
 /// Tucks the window into a side, as iPadOS tucks away a Stage Manager window.
-- (void)stashIntoLeftSide:(BOOL)left {
+/// The spring leaves at the throw's own speed where the hand
+/// flung it there; a window let go past half way with the
+/// finger already travelling back reads zero and settles in
+/// from rest (LCSpringVelocityForThrow).
+- (void)stashIntoLeftSide:(BOOL)left velocity:(CGPoint)velocity {
     self.isStashed = YES;
     self.stashesLeft = left;
     [self showStashTab];
     CGRect frame = [self stashedFrameIntoLeftSide:left fromFrame:self.view.frame];
+    CGPoint displacement = CGPointMake(frame.origin.x - self.view.frame.origin.x,
+                                       frame.origin.y - self.view.frame.origin.y);
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
-    [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+    [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:LCSpringVelocityForThrow(velocity, displacement) options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         self.view.frame = frame;
         self.stashTab.alpha = 1;
         self.resizeHandle.alpha = 0;
@@ -588,8 +594,28 @@
 /// The handle over the sliver of a tucked-away window left on screen: glass,
 /// with a chevron pointing back onto the screen.
 - (void)showStashTab {
+    // The style Settings > Appearance picked (`LCSplitPreviewStyle`,
+    // shared with the split-screen snap preview): the thin dark
+    // material it always was, or system glass where iOS 26 offers
+    // it, falling back to the old material on older systems. Read
+    // on every show, as the preview reads it at every drag start,
+    // so a changed setting lands on the next tuck; the tab itself
+    // is cached between tucks and only its effect is swapped,
+    // while it still stands faded out.
+    UIVisualEffect *effect;
+    if (@available(iOS 26.0, *)) {
+        BOOL systemGlass = [[NSUserDefaults.standardUserDefaults stringForKey:@"LCSplitPreviewStyle"] isEqualToString:@"systemGlass"];
+        effect = systemGlass ? [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular]
+                             : [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
+    } else {
+        effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
+    }
     if (!self.stashTab) {
-        UIVisualEffectView *tab = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
+        UIVisualEffectView *tab = [[UIVisualEffectView alloc] initWithEffect:effect];
+        // A dark handle in either appearance, as the old dark
+        // material always was, so the white chevron stays
+        // readable on the glass over a bright desktop too.
+        tab.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         tab.clipsToBounds = YES;
         tab.layer.cornerRadius = LCWindowCornerRadius;
         tab.layer.cornerCurve = kCACornerCurveContinuous;
@@ -615,6 +641,12 @@
         self.stashTab = tab;
     }
     UIVisualEffectView *tab = self.stashTab;
+    // Swapped only when the picked kind changed: a fresh effect
+    // of the same kind would reset the standing material for
+    // nothing, mid-fade if a tuck follows a pull straight back.
+    if (![NSStringFromClass(tab.effect.class) isEqualToString:NSStringFromClass(effect.class)]) {
+        tab.effect = effect;
+    }
     BOOL left = self.stashesLeft;
     CGRect bounds = self.view.bounds;
     // Over the part left on screen, rounded on that side as the window is.
@@ -786,7 +818,7 @@
                 // windows swap halves instead of one floating.
                 self.snapSlot = self.dragOriginSlot;
             }
-            [self snapToSlot:slot showPicker:YES];
+            [self snapToSlot:slot showPicker:YES velocity:velocity];
             if (!CGRectIsEmpty(floatingFrame)) {
                 self.frameBeforeSnap = floatingFrame;
             }
@@ -795,9 +827,9 @@
             // Ncontainer. Otherwise it settles wholly back on screen.
             NSInteger side = [self stashSideForVelocity:velocity flung:isFlungSideways];
             if (side != 0) {
-                [self stashIntoLeftSide:side < 0];
+                [self stashIntoLeftSide:side < 0 velocity:velocity];
             } else {
-                [self lc_settleFloatingWindowAfterDrag];
+                [self lc_settleFloatingWindowAfterDragWithVelocity:velocity];
             }
         }
         self.dragOriginSlot = 0;
@@ -810,7 +842,9 @@
         self.isDraggingFloatingWindow = NO;
         [self lc_bakeDragTranslation];
         [(ResizeHandleView *)self.resizeHandle setLuminanceSamplingSuspended:NO];
-        [self lc_settleFloatingWindowAfterDrag];
+        // A cancelled drag hands over no throw: the window
+        // settles back inside from rest.
+        [self lc_settleFloatingWindowAfterDragWithVelocity:CGPointZero];
         self.dragOriginSlot = 0;
         self.dragSnapSlot = -1;
     }
@@ -880,16 +914,21 @@
 /// have been pulled partly off screen, so it settles
 /// wholly back inside over 0.25s, and only then is its
 /// remembered frame updated and the capsule re-placed
-/// (layout skipped both while the drag ran).
-- (void)lc_settleFloatingWindowAfterDrag {
+/// (layout skipped both while the drag ran). The stash's
+/// own spring, fed the throw's speed where the hand was
+/// already travelling back inside; a window still headed
+/// out reads zero and starts from rest against the edge.
+- (void)lc_settleFloatingWindowAfterDragWithVelocity:(CGPoint)velocity {
     CGRect settled = [self lc_clampedFloatingFrame:self.view.frame];
     if (CGRectEqualToRect(settled, self.view.frame)) {
         [self updateOriginalFrame];
         [self layoutTrafficLightsAnimated:NO];
         return;
     }
+    CGPoint displacement = CGPointMake(settled.origin.x - self.view.frame.origin.x,
+                                       settled.origin.y - self.view.frame.origin.y);
     self.isWindowFrameTransitioning = YES;
-    [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+    [UIView animateWithDuration:0.25 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:LCSpringVelocityForThrow(velocity, displacement) options:UIViewAnimationOptionBeginFromCurrentState animations:^{
         self.view.frame = settled;
     } completion:^(BOOL finished) {
         self.isWindowFrameTransitioning = NO;

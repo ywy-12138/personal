@@ -33836,56 +33836,152 @@
         }
       }
     },
-    "nc.settings.appearance.splitPreviewStyle": {
-      "comment": "Settings > Appearance: picker for how the split-screen snap preview is drawn while dragging a small window to an edge.",
+    "nc.settings.appearance.searchBackdropStyle": {
+      "comment": "Settings > Appearance: picker for how the desktop blurs behind search on iPhone.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Split Preview Style"
+            "value": "Search Background"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "分屏预览样式"
+            "value": "搜索背景"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "分屏預覽樣式"
+            "value": "搜尋背景"
           }
         }
       }
     },
-    "nc.settings.appearance.splitPreviewUltraThin": {
-      "comment": "Settings > Appearance: split preview drawn with the ultra-thin blur.",
+    "nc.settings.appearance.searchBackdropPageBlur": {
+      "comment": "Settings > Appearance: search backdrop drawn by blurring the whole pages.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ultra-Thin Blur"
+            "value": "Whole-Page Blur"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "超薄模糊"
+            "value": "整页模糊"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "超薄模糊"
+            "value": "整頁模糊"
           }
         }
       }
     },
-    "nc.settings.appearance.splitPreviewSystemGlass": {
-      "comment": "Settings > Appearance: split preview drawn with system glass.",
+    "nc.settings.appearance.searchBackdropSystemMaterial": {
+      "comment": "Settings > Appearance: search backdrop drawn with one system material over the desktop.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Material"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统材质"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統材質"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.searchBackdropFooter": {
+      "comment": "Settings > Appearance: footer under the search background picker.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How the desktop blurs behind search as you pull down. Whole-Page Blur is how it has always looked; System Material covers the desktop with the system material instead, which may feel smoother while pulling. Compare which feels smoother and looks better."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下拉打开搜索时，桌面背景怎么变模糊。整页模糊是原来的样子；系统材质是盖一层系统材质来模糊，下拉时可能更流畅。可以对比哪个更流畅、更好看。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下拉開啟搜尋時，桌面背景怎麼變模糊。整頁模糊是原來的樣子；系統材質是蓋一層系統材質來模糊，下拉時可能更流暢。可以對比哪個更流暢、更好看。"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.windowStyle": {
+      "comment": "Settings > Appearance: picker for how the split-screen snap preview and the tucked-away window's edge tab are drawn, one choice for both.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split Preview & Edge Tab Style"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分屏预览和贴边标签样式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分屏預覽和貼邊標籤樣式"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.windowStyleOldMaterial": {
+      "comment": "Settings > Appearance: split preview and edge tab drawn with the old material.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Old Material"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旧材质"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "舊材質"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.windowStyleSystemGlass": {
+      "comment": "Settings > Appearance: split preview and edge tab drawn with system glass.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -33908,26 +34004,26 @@
         }
       }
     },
-    "nc.settings.appearance.splitPreviewFooter": {
-      "comment": "Settings > Appearance: footer under the split preview style picker.",
+    "nc.settings.appearance.windowStyleFooter": {
+      "comment": "Settings > Appearance: footer under the split preview and edge tab style picker.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The outline shown while you drag a small window to the top or bottom for split screen. Ultra-Thin Blur is how it has always looked; System Glass uses the system glass material on iOS 26 and falls back to the ultra-thin blur on older systems. Compare which feels smoother and looks better."
+            "value": "The outline shown while you drag a small window into split screen, and the small tab left when a window is tucked against the screen's edge. Old Material is how they have always looked; System Glass uses the system glass material on iOS 26 and falls back to the old material on older systems. Compare which feels smoother and looks better."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "把小窗拖到屏幕上边或下边分屏时，显示的那块落点轮廓。超薄模糊是原来的样子；系统玻璃在 iOS 26 上用系统玻璃材质，旧系统自动用回超薄模糊。可以对比哪个更流畅、更好看。"
+            "value": "拖小窗分屏时显示的落点轮廓，和小窗贴到屏幕边上后留下的小标签，都用这个样式。旧材质是原来的样子；系统玻璃在 iOS 26 上用系统玻璃，旧系统自动用回旧材质。可以对比哪个更流畅、更好看。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "把小窗拖到螢幕上邊或下邊分屏時，顯示的那塊落點輪廓。超薄模糊是原來的樣子；系統玻璃在 iOS 26 上用系統玻璃材質，舊系統自動用回超薄模糊。可以對比哪個更流暢、更好看。"
+            "value": "拖小窗分屏時顯示的落點輪廓，和小窗貼到螢幕邊上後留下的小標籤，都用這個樣式。舊材質是原來的樣子；系統玻璃在 iOS 26 上用系統玻璃，舊系統自動用回舊材質。可以對比哪個更流暢、更好看。"
           }
         }
       }

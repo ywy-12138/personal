@@ -194,6 +194,27 @@ static const CGFloat LCStashTabWidth = 30.0;
 static const CGFloat LCStashFlingVelocity = 1100.0;
 static const CGFloat LCStashOffscreenShare = 0.5;
 static const CGFloat LCStashReturnMargin = 6.0;
+// A finger's release velocity as a spring's
+// initialSpringVelocity, in UIKit's own units: the whole
+// animation distance travelled per second, so the throw's
+// points-per-second projected on the displacement still to
+// travel, over that displacement's length -- in one axis
+// simply velocity over signed distance. A throw headed away
+// from the target reads negative and is fed as zero: the
+// spring starts from rest rather than first running the
+// wrong way. A hard flick over a short remainder is clamped
+// at twice the distance per second, past which the spring
+// only overshoots further instead of leaving any faster.
+// Under a point of travel there is nothing to carry the
+// velocity into.
+static inline CGFloat LCSpringVelocityForThrow(CGPoint velocity, CGPoint displacement) {
+    CGFloat lengthSquared = displacement.x * displacement.x
+        + displacement.y * displacement.y;
+    if (lengthSquared < 1) return 0;
+    CGFloat ratio = (velocity.x * displacement.x
+        + velocity.y * displacement.y) / lengthSquared;
+    return MAX(0, MIN(2, ratio));
+}
 // Going into / coming out of the multitask dock: the window's picture
 // travels to/from its icon in the dock (nc's flyer animation).
 static const NSTimeInterval LCDockAnimationDuration = 0.45;
@@ -690,7 +711,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (NSArray<UIMenuElement *> *)windowMenuElements;
 - (void)applyWindowedInsetsToSettings:(UIMutableApplicationSceneSettings *)settings;
 - (void)refreshSplitDivider;
-- (void)raiseWindowForTouch;
 - (DecoratedAppSceneViewController *)windowInSnapSlot:(NSInteger)slot;
 - (void)relayoutSplitFrameAnimated:(BOOL)animated updateInsets:(BOOL)updateInsets;
 - (void)promoteSplitPartnerToFullScreenCanReturn:(BOOL)canReturn;
@@ -723,7 +743,8 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (CGRect)lc_originalFrameForFloatingFrame:(CGRect)frame;
 - (CGRect)lc_floatingFrameFromOriginalFrame;
 - (void)lc_ensureSnapPreviewView;
-- (void)lc_settleFloatingWindowAfterDrag;
+- (void)lc_settleFloatingWindowAfterDragWithVelocity:(CGPoint)velocity;
+- (void)snapToSlot:(NSInteger)slot showPicker:(BOOL)showPicker velocity:(CGPoint)velocity;
 - (UIEdgeInsets)updateMaximizedSafeAreaWithSettings:(UIMutableApplicationSceneSettings *)settings;
 - (void)updateMaximizedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings;
 - (void)updateWindowedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings;
@@ -739,7 +760,7 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (NSInteger)stashSideForVelocity:(CGPoint)velocity flung:(BOOL)flung;
 - (CGRect)stashedFrameIntoLeftSide:(BOOL)left fromFrame:(CGRect)frame;
 - (CGRect)frameOutOfStash:(CGRect)frame;
-- (void)stashIntoLeftSide:(BOOL)left;
+- (void)stashIntoLeftSide:(BOOL)left velocity:(CGPoint)velocity;
 - (void)unstashAnimated:(BOOL)animated;
 - (void)leaveStashForDrag;
 - (void)stashTabTapped;

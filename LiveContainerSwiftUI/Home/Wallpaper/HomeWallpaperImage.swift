@@ -21,6 +21,14 @@ struct HomeWallpaperOverlay: View {
     @Environment(WallpaperStore.self) private var wallpaper
     @Environment(SystemAppearance.self) private var system
     @Environment(HomeScreenModel.self) private var model
+    /// How the desktop blurs behind search, as Settings >
+    /// Appearance picks: the blurred copy below is the
+    /// whole-page style's wallpaper share, and in the
+    /// system-material style the one material blurs the
+    /// wallpaper with the desktop, so the copy stays away
+    /// rather than blur the wallpaper twice.
+    @AppStorage(HomeSearchBackdropStyle.settingKey)
+    private var searchBackdropStyle = HomeSearchBackdropStyle.pageBlur
 
     var body: some View {
         let isDimmed = wallpaper.isCustom && wallpaper.dimsInDarkMode && system.isDark
@@ -33,7 +41,7 @@ struct HomeWallpaperOverlay: View {
                         .scaledToFill()
                 }
 
-                if let blurred = wallpaper.blurredImage {
+                if searchBackdropStyle == .pageBlur, let blurred = wallpaper.blurredImage {
                     Image(uiImage: blurred)
                         .resizable()
                         .scaledToFill()

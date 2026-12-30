@@ -28,6 +28,10 @@ API_AVAILABLE(ios(16.0))
 // Whether willStart minimized the window, so a failed start only
 // undoes what willStart actually did.
 @property(nonatomic) BOOL didMinimizeForPiP;
+// Whether this stop began as a restore tap, which already
+// unminimized and raised the window for the system's return
+// animation, so willStop must not unminimize it a second time.
+@property(nonatomic) BOOL didRestoreForPiPStop;
 @property(nonatomic) BOOL audioSessionActivated;
 @end
 
@@ -64,6 +68,9 @@ static PiPManager* sharedInstance = nil;
 
 - (void)startPiPWithVC:(AppSceneViewController*)vc {
     if (!vc) return;
+    // No PiP on this device: create no controller, and do not
+    // touch the audio session for a window that can never stand.
+    if (![AVPictureInPictureController isPictureInPictureSupported]) return;
     // PiP needs the playback audio session, and activating it stops other apps' audio,
     // so it is set up when PiP first starts rather than when PiPManager.shared is first used
     if(!self.audioSessionActivated) {
@@ -133,6 +140,7 @@ static PiPManager* sharedInstance = nil;
 // PIP delegate
 - (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     self.didMinimizeForPiP = YES;
+    self.didRestoreForPiPStop = NO;
     [self.displayingDecoratedVC minimizeWindowPiP];
     if(self.displayingVC.usesHostingControllerAPI) {
         self.pipVideoCallContentView.frame = CGRectMake(0, 0, self.displayingVC.view.bounds.size.width, self.displayingVC.view.bounds.size.height);
@@ -164,15 +172,50 @@ static PiPManager* sharedInstance = nil;
     [[MultitaskDockManager shared] noteKeepAwakeInputsChanged];
 }
 
+- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL restored))completionHandler {
+    // The person tapped PiP's restore control: the window
+    // itself has to stand again, frontmost, before the system
+    // animates the picture back into it. willStop's unminimize
+    // runs too late for that -- its target would still be a
+    // hidden window behind the others -- so the restore does
+    // the unminimize and the raise here, through the same
+    // doors every other return uses, and willStop then leaves
+    // the landing alone (didRestoreForPiPStop).
+    DecoratedAppSceneViewController *decoratedVC = self.displayingDecoratedVC;
+    if (!decoratedVC || !decoratedVC.view.superview) {
+        // The window is gone (closed under PiP): nothing to
+        // restore into, said plainly so the system just ends
+        // PiP instead of animating into a window that is not
+        // there.
+        completionHandler(NO);
+        return;
+    }
+    self.didRestoreForPiPStop = YES;
+    [decoratedVC unminimizeWindowPiP];
+    // After unminimize: its animation block unhides the view
+    // synchronously, and raiseWindowForTouch rightly refuses
+    // a hidden window.
+    [decoratedVC raiseWindowForTouch];
+    completionHandler(YES);
+}
+
 - (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     [[MultitaskDockManager shared] noteKeepAwakeInputsChanged];
     self.displayingVC.shouldIgnoreSceneUpdates = NO;
-    [self.displayingDecoratedVC unminimizeWindowPiP];
+    // A restore tap already unminimized and raised the window;
+    // unminimizing again here would re-run its landing (split
+    // divider, zoom sync, open-settled report) a second time.
+    // A plain stop -- PiP's close control, stopPiP -- never
+    // restored, so it still unminimizes here as before.
+    if (!self.didRestoreForPiPStop) {
+        [self.displayingDecoratedVC unminimizeWindowPiP];
+    }
 }
 
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     [self stopObservingBounds];
     self.didMinimizeForPiP = NO;
+    self.didRestoreForPiPStop = NO;
     [self.displayingVC.view insertSubview:self.displayingVC.contentView atIndex:0];
     [self.displayingVC setBackgroundNotificationEnabled:true];
     // resize if needed (eg orientation differs)

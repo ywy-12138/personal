@@ -4,6 +4,19 @@
 //
 
 import SwiftUI
+import UIKit
+
+/// How the desktop blurs behind search on iPhone, as Settings >
+/// Appearance picks: the whole pages blurred by SwiftUI, as they
+/// always were, or one system material standing over the desktop
+/// (`HomeSearchMaterialBackdrop`), so no frame of a pull redraws
+/// the page blur. Page blur until changed.
+enum HomeSearchBackdropStyle: String {
+    case pageBlur
+    case systemMaterial
+
+    static let settingKey = "LCSearchBackdropStyle"
+}
 
 /// Search over the Home Screen, which finds apps by name the way Spotlight does.
 extension HomeScreenModel {
@@ -111,5 +124,125 @@ extension HomeScreenModel {
             return
         }
         openSearchResult(first)
+    }
+}
+
+/// Search's backdrop in the system-material style: one live
+/// material over the whole desktop, under search itself, in
+/// place of the pages' own SwiftUI blur. The folder backdrop's
+/// routine (`HomeFolderBackdrop`): dark in either appearance,
+/// the ultra-thin material held at the same share the folder
+/// and desktop blurs hold, shown by a paused animator whose
+/// fraction is the truth. A pull walks that fraction with the
+/// finger, so the blur deepens as search comes in and no page
+/// redraws; search opening or closing on its own clock fades
+/// the whole material's alpha instead, from whatever share the
+/// pull left, on the mode change's own length. At rest the
+/// effect is nil, so no backdrop pass stands over the desktop,
+/// and the view can simply stand there between searches.
+@MainActor
+struct HomeSearchMaterialBackdrop: UIViewRepresentable {
+    /// How far search has come in, 0 to 1, as
+    /// `searchBackdropPresence` reads: the pull's share while
+    /// pulling, whole while search stands open.
+    let presence: Double
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let view = UIVisualEffectView(effect: nil)
+        view.overrideUserInterfaceStyle = .dark
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        return view
+    }
+
+    func updateUIView(_ view: UIVisualEffectView, context: Context) {
+        context.coordinator.show(presence, on: view,
+                                 animated: context.transaction.animation != nil)
+    }
+
+    static func dismantleUIView(_ view: UIVisualEffectView, coordinator: Coordinator) {
+        coordinator.teardown(view)
+    }
+
+    @MainActor
+    final class Coordinator {
+        /// The share of the material search holds open, the
+        /// same held share as the folder and desktop blurs.
+        private static let heldFraction: CGFloat = 0.78
+
+        /// The paused animator showing the material at a
+        /// fraction, built from a clear effect as the folder
+        /// backdrop's is; nil while search is away.
+        private var animator: UIViewPropertyAnimator?
+        /// The presence last shown, so an opening or closing
+        /// fade starts from the share already on screen, and a
+        /// repeated update at the same presence changes nothing.
+        private var lastPresence: Double = 0
+
+        func show(_ presence: Double, on view: UIVisualEffectView, animated: Bool) {
+            let presence = min(max(presence, 0), 1)
+            guard presence != lastPresence else { return }
+            let shownBefore = lastPresence
+            lastPresence = presence
+            if animated, presence == 0, animator == nil {
+                // Closing, but the material never stood (the
+                // style was picked while search was away):
+                // nothing to fade.
+                return
+            }
+            if animated {
+                // Opening or closing on search's own clock: the
+                // whole material at its held fraction, faded by
+                // alpha from the share the pull (or rest, or
+                // open) left, over the mode change's length.
+                ensureAnimator(on: view)
+                animator?.fractionComplete = Self.heldFraction
+                view.alpha = CGFloat(shownBefore)
+                UIView.animate(withDuration: 0.3, delay: 0,
+                               usingSpringWithDamping: 1, initialSpringVelocity: 0,
+                               options: [.beginFromCurrentState]) {
+                    view.alpha = CGFloat(presence)
+                } completion: { [weak self, weak view] _ in
+                    guard let self, let view, lastPresence == 0 else { return }
+                    teardown(view)
+                }
+            } else if presence > 0 {
+                // The finger is pulling: the fraction follows it
+                // directly, alpha whole. Any fade still running
+                // is the closing search's, and the pull takes
+                // over from where the material stands.
+                view.layer.removeAllAnimations()
+                view.alpha = 1
+                ensureAnimator(on: view)
+                animator?.fractionComplete = Self.heldFraction * CGFloat(presence)
+            } else {
+                teardown(view)
+            }
+        }
+
+        /// The material gone whole: no effect, no animator, no
+        /// backdrop pass left standing over the desktop.
+        func teardown(_ view: UIVisualEffectView) {
+            animator?.stopAnimation(true)
+            animator = nil
+            view.effect = nil
+            view.alpha = 1
+        }
+
+        /// The paused animator, built fresh from a clear effect
+        /// the way the folder backdrop builds its own: the one
+        /// public way to hold a material short of whole.
+        private func ensureAnimator(on view: UIVisualEffectView) {
+            guard animator == nil else { return }
+            view.effect = nil
+            let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [weak view] in
+                view?.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+            }
+            animator.pausesOnCompletion = true
+            animator.pauseAnimation()
+            self.animator = animator
+        }
     }
 }

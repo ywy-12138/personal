@@ -32,16 +32,25 @@ struct HomeSpringboard: View {
     /// feature itself.
     @AppStorage(NCSourceStore.builtInSettingKey) private var sourcesAddOnEnabled = true
     @AppStorage(NCSourceStore.masterSettingKey) private var addOnsEnabled = true
+    /// How the desktop blurs behind search, as Settings >
+    /// Appearance picks: in the system-material style the pages
+    /// themselves stay sharp under the one material
+    /// (`HomeSearchMaterialBackdrop`), so no pull redraws a
+    /// whole-page blur frame by frame.
+    @AppStorage(HomeSearchBackdropStyle.settingKey)
+    private var searchBackdropStyle = HomeSearchBackdropStyle.pageBlur
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Group {
                 // On iPhone the pages sink back and blur as search comes in,
                 // as far as a pull down has brought it. iPad's search leaves
-                // them as they are.
+                // them as they are. In the system-material style they only
+                // sink: the material over them does the blurring.
                 HomePagesView(metrics: metrics, zoomNamespace: zoomNamespace)
                     .scaleEffect(1 - (1 - HomeDesign.searchScale) * model.searchBackdropPresence)
-                    .blur(radius: HomeDesign.searchBlur * model.searchBackdropPresence)
+                    .blur(radius: searchBackdropStyle == .pageBlur
+                          ? HomeDesign.searchBlur * model.searchBackdropPresence : 0)
 
                 // The dock only fades away as search comes in on iPhone, as on
                 // iOS. Blurring or shrinking glass makes it redraw unevenly

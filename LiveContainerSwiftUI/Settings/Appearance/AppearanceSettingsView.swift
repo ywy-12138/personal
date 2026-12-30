@@ -39,12 +39,22 @@ struct AppearanceSettingsView: View {
     /// off; off, the wallpaper does not move at all.
     @AppStorage(HomeWallpaperLayer.wallpaperZoomKey) private var wallpaperZoom = true
 
-    /// How the split-screen snap preview is drawn while a small
-    /// window is dragged to an edge: the ultra-thin blur it has
+    /// How the desktop blurs behind search as it is pulled
+    /// down on iPhone: the whole pages blurred, as they always
+    /// were, or one system material over the desktop. Whole
+    /// page until changed.
+    @AppStorage(HomeSearchBackdropStyle.settingKey)
+    private var searchBackdropStyle = HomeSearchBackdropStyle.pageBlur
+
+    /// How a small window's split-screen snap preview and the
+    /// tab a tucked-away window leaves at the screen's edge are
+    /// drawn, one choice for both: the old material each has
     /// always used, or system glass where iOS 26 offers it.
-    /// Ultra-thin until changed; the window code reads the same
-    /// key (`LCSplitPreviewStyle`) when a drag starts.
-    @AppStorage("LCSplitPreviewStyle") private var splitPreviewStyle = "ultraThin"
+    /// Old material until changed; the window code reads the
+    /// same key (`LCSplitPreviewStyle`, named for the preview
+    /// it first styled, kept so a choice already made carries
+    /// over) when a drag starts and when a window tucks away.
+    @AppStorage("LCSplitPreviewStyle") private var windowStyle = "ultraThin"
 
     /// Multitask card style: the overlapping stack, or tiled
     /// cards in a system scroll view. Stack until changed.
@@ -92,6 +102,22 @@ struct AppearanceSettingsView: View {
                 Text("nc.settings.appearance.wallpaperZoomFooter".loc)
             }
 
+            // Search leaves the iPad's desktop sharp either way,
+            // so the choice stands on iPhone only.
+            if SharedModel.isPhone {
+                Section {
+                    Picker("nc.settings.appearance.searchBackdropStyle".loc,
+                           selection: $searchBackdropStyle) {
+                        Text("nc.settings.appearance.searchBackdropPageBlur".loc)
+                            .tag(HomeSearchBackdropStyle.pageBlur)
+                        Text("nc.settings.appearance.searchBackdropSystemMaterial".loc)
+                            .tag(HomeSearchBackdropStyle.systemMaterial)
+                    }
+                } footer: {
+                    Text("nc.settings.appearance.searchBackdropFooter".loc)
+                }
+            }
+
             Section {
                 Picker("nc.settings.appearance.cardStyle".loc,
                        selection: $cardStyle) {
@@ -105,15 +131,15 @@ struct AppearanceSettingsView: View {
             }
 
             Section {
-                Picker("nc.settings.appearance.splitPreviewStyle".loc,
-                       selection: $splitPreviewStyle) {
-                    Text("nc.settings.appearance.splitPreviewUltraThin".loc)
+                Picker("nc.settings.appearance.windowStyle".loc,
+                       selection: $windowStyle) {
+                    Text("nc.settings.appearance.windowStyleOldMaterial".loc)
                         .tag("ultraThin")
-                    Text("nc.settings.appearance.splitPreviewSystemGlass".loc)
+                    Text("nc.settings.appearance.windowStyleSystemGlass".loc)
                         .tag("systemGlass")
                 }
             } footer: {
-                Text("nc.settings.appearance.splitPreviewFooter".loc)
+                Text("nc.settings.appearance.windowStyleFooter".loc)
             }
 
             if !SharedModel.isPhone {

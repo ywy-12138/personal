@@ -148,6 +148,11 @@ API_AVAILABLE(ios(16.0))
 - (void)restoreFromDock;
 - (void)minimizeWindowPiP;
 - (void)unminimizeWindowPiP;
+/// Brings the window to the front among its siblings, keeping
+/// the split divider above both halves; a hidden window is
+/// refused, so unhide first. Declared here because PiPManager
+/// raises the window on a PiP restore tap.
+- (void)raiseWindowForTouch;
 - (void)updateVerticalConstraints;
 - (void)updateVerticalConstraintsAnimated:(BOOL)animated;
 /// Snaps the window into a half (1 or 2). With `showPicker`, the other

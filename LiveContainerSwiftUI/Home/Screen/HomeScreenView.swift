@@ -20,6 +20,11 @@ struct HomeScreenView: View {
     /// Customize's large-icons, no-labels switch: the names go and the
     /// icons, folders and widgets grow by 76/64 where they stand.
     @AppStorage(HomeIconStyleChoice.hideLabelsKey, store: LCUtils.appGroupUserDefault) private var hideIconLabels = false
+    /// How the desktop blurs behind search, as Settings >
+    /// Appearance picks; the system-material style stands its
+    /// one material here, over the desktop and under search.
+    @AppStorage(HomeSearchBackdropStyle.settingKey)
+    private var searchBackdropStyle = HomeSearchBackdropStyle.pageBlur
     /// Whether the photo is up in the window under the Home Screen, which it
     /// is drawn here in full until.
     @State private var isBackdropUp = false
@@ -106,6 +111,21 @@ struct HomeScreenView: View {
             // Search covers the Home Screen for touches and for VoiceOver alike.
             .allowsHitTesting(!model.isSearching)
             .accessibilityHidden(model.isSearching)
+
+            // Search's backdrop in the system-material style: the
+            // one material over the desktop, its fraction walked
+            // by the pull, standing here between the desktop and
+            // search's dimming. It stands between searches too,
+            // effect nil, so opening and closing fade the same
+            // layer the pull walks. On iPad its presence is
+            // always nothing, as search leaves the desktop sharp.
+            if searchBackdropStyle == .systemMaterial {
+                HomeSearchMaterialBackdrop(presence: model.searchBackdropPresence)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
 
             // Search's dimming covers the whole screen and only fades, so
             // it has no edge as search slides in. iPad has none.

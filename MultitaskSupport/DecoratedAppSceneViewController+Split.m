@@ -355,6 +355,15 @@
 // offers the installed apps to open beside this one, unless a
 // window already fills it.
 - (void)snapToSlot:(NSInteger)slot showPicker:(BOOL)showPicker {
+    [self snapToSlot:slot showPicker:showPicker velocity:CGPointZero];
+}
+
+/// As above, with the dragging finger's release velocity
+/// where a drag is what snapped it: the spring into the
+/// half leaves at the throw's own speed. Every other door
+/// -- the capsule menu, the picker -- throws nothing and
+/// comes in from rest, as it always has.
+- (void)snapToSlot:(NSInteger)slot showPicker:(BOOL)showPicker velocity:(CGPoint)velocity {
     if (slot != 1 && slot != 2) return;
     if (self.zoomSnapshotVC) {
         // Out of full screen first, app still running, then the half as usual:
@@ -362,7 +371,7 @@
         // and source for a state that has no edges to swipe.
         __weak typeof(self) weakSelf = self;
         [self lc_dismissZoomAnimated:NO goesHome:NO completion:^{
-            [weakSelf snapToSlot:slot showPicker:showPicker];
+            [weakSelf snapToSlot:slot showPicker:showPicker velocity:velocity];
         }];
         return;
     }
@@ -421,8 +430,16 @@
     }
     [self.view.superview bringSubviewToFront:self.view];
     CGRect frame = [self snapFrameForSlot:slot];
+    // Read off the centres: the half also resizes the
+    // window, and the throw only ever moved its middle.
+    CGPoint displacement = CGPointMake(CGRectGetMidX(frame) - CGRectGetMidX(self.view.frame),
+                                       CGRectGetMidY(frame) - CGRectGetMidY(self.view.frame));
     self.isWindowFrameTransitioning = YES;
-    [UIView animateWithDuration:LCWindowTransitionDuration delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+    // Damping whole on the transition's own clock: the
+    // landing still overshoots nothing at rest, and a
+    // thrown window carries its speed into the half
+    // instead of stopping dead at the finger's lift.
+    [UIView animateWithDuration:LCWindowTransitionDuration delay:0 usingSpringWithDamping:1.0 initialSpringVelocity:LCSpringVelocityForThrow(velocity, displacement) options:UIViewAnimationOptionBeginFromCurrentState animations:^{
         self.view.frame = frame;
         self.view.layer.borderWidth = 1;
         self.resizeHandle.alpha = 0;
