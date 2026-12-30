@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <objc/runtime.h>
+#include <objc/message.h>
 #include <stdbool.h>
 #include <string.h>
 #include <unistd.h>
@@ -21,7 +22,7 @@
 static BOOL LCAddOnDiagnosticLogEnabled(void) {
     Class sharedUtils = NSClassFromString(@"LCSharedUtils");
     return [sharedUtils respondsToSelector:@selector(diagnosticLogEnabled)]
-        && [sharedUtils diagnosticLogEnabled];
+        && ((BOOL (*)(id, SEL))objc_msgSend)(sharedUtils, @selector(diagnosticLogEnabled));
 }
 static void LCAddOnLogImpl(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 static void LCAddOnLogImpl(NSString *format, ...) {
