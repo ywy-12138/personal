@@ -48,10 +48,10 @@ final class NCSourceStore {
     /// other add-on: master off, App Sources is off with them,
     /// whatever its own switch says, and comes back exactly as
     /// its own switch left it when the master returns.
-    static let masterSettingKey = "LCAddOnsEnabled"
+    nonisolated static let masterSettingKey = "LCAddOnsEnabled"
 
     /// Whether add-ons are enabled at all, the master switch.
-    static var isMasterEnabled: Bool {
+    nonisolated static var isMasterEnabled: Bool {
         UserDefaults.standard.object(forKey: masterSettingKey) as? Bool ?? true
     }
 
