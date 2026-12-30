@@ -42,9 +42,10 @@
 //
 //  What a card shows is a still picture, never the live guest: a remote
 //  scene cannot be scaled into a card without resizing the app itself, and
-//  iOS's own switcher shows snapshots for the same reason. On stage the
-//  picture is captured fresh; out of sight it is the window's
-//  switcher clone, copied for the card
+//  iOS's own switcher shows snapshots for the same reason. The
+//  picture is the standing still from the last slow slide into
+//  the cards -- the only capture any leaving makes -- copied
+//  for the card
 //  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
 //  the copy is the card's own, the clone stays with the
 //  window for the next raise). Where memory has no picture
@@ -743,14 +744,10 @@ enum HomeAppSwitcher {
             guard backgroundCount > limit else { break }
             let app = candidate.app
             let decorated = candidate.decorated
-            // The picture before the close, never after: the
-            // close hides the scene and takes the presenter
-            // down, and a capture asked then returns a stale
-            // still or none. Taken by the host from the
-            // window as it stands, it is the tombstone's --
-            // the card keeps showing the app's last interface
-            // clear, as captured, and the
-            // persisted still under it stands as its disk
+            // The standing picture, read before the close:
+            // the still the last slow slide into the cards
+            // left, never a fresh capture for the tombstone.
+            // The persisted still under it stands as its disk
             // tier. No picture anywhere stands the plain card
             // face with its header, never a centred icon.
             let picture = decorated.lc_takeSwitcherPicture()

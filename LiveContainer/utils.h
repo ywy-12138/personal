@@ -34,25 +34,14 @@
 #define LC_GUEST_ORIENTATION_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestOrientationState."
 
 /// The Darwin notification whose *state* the host keeps up to date with
-/// where a maximized guest stands in its leaving, followed by the folder
-/// name of its container, the guestNavState pattern in the other
-/// direction. The low byte is the word; the sequence above it names
-/// this saying of it, so the guest's acknowledgement (below) can be
-/// told from an earlier word's. Minimizing is true background: the
-/// window hides, its scene stays foreground, and the guest process
-/// keeps running exactly as it stood -- nothing is suspended, frozen
-/// or held, and the audio session is never touched.
+/// where a maximized guest stands, followed by the folder name of its
+/// container, the guestNavState pattern in the other direction.
+/// Minimizing is true background: the window hides, its scene stays
+/// foreground, and the guest process keeps running exactly as it
+/// stood -- nothing is suspended, frozen or held, and the audio
+/// session is never touched. The host sends no resign or
+/// become-active word of its own: those are the system's alone.
 ///
-/// State 2 is resign/inactive alone, said when a maximized window
-/// starts leaving (an edge swipe's began, or a code close before
-/// anything is captured or hidden): the guest hooks deliver the
-/// public resign words (scene/app delegate and notifications, never
-/// both delegates), so an app that covers itself on resigning -- a
-/// privacy mask -- has its own cover standing before the host
-/// captures the card still. Nothing else stops: video keeps playing
-/// under the finger, audio untouched. A spring-back answers it with
-/// state 0, the matching become-active, and nothing was paused by
-/// the host to undo.
 /// State 1 is minimized, at the commit that takes the window away:
 /// the one thing that stops is video (a player standing in an
 /// AVPlayerLayer; see the guest hooks), paused and remembered,
@@ -62,29 +51,17 @@
 /// while minimized is let through, which is the door a Control
 /// Center restart comes in by.
 /// State 0 is back on the glass (a reopen, a spring-back): the
-/// become-active answering a standing resign is delivered first,
-/// and only then does the video the minimize paused resume at its
-/// rate. Only a maximized window ever posts 2 or 1; a small, split
-/// or picture-in-picture window keeps playing wherever it goes and
-/// no word is made for it. The state (not just the post) is what
-/// lets a guest that missed the post -- relaunched minimized, or
-/// starting a video only after the commit -- read the word standing
-/// and obey it, and what it syncs from on becoming active so a
-/// clear already posted is never answered with a re-pause.
+/// video the minimize paused resumes at its rate. Only a maximized
+/// window ever posts 1; a small, split or picture-in-picture window
+/// keeps playing wherever it goes and no word is made for it. The
+/// state (not just the post) is what lets a guest that missed the
+/// post -- relaunched minimized, or starting a video only after the
+/// commit -- read the word standing and obey it, and what it syncs
+/// from on becoming active so a clear already posted is never
+/// answered with a re-pause.
 #define LC_GUEST_MINIMIZED_STATE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestMinimizedState."
 #define LC_GUEST_MINIMIZED_STATE_FOREGROUND 0
 #define LC_GUEST_MINIMIZED_STATE_MINIMIZED 1
-#define LC_GUEST_MINIMIZED_STATE_RESIGNED 2
-
-/// The guest's acknowledgement of the host word above, as the
-/// *state* of a Darwin notification named for the container: the
-/// sequence of the last word the guest hooks applied (resign
-/// delivered, become-active delivered, minimize applied). A code
-/// close waits for the resign's ack -- bounded, then proceeds --
-/// before capturing or hiding, so the capture reads the guest's
-/// own resigned interface (its privacy mask where it has one)
-/// instead of racing it in the same breath.
-#define LC_GUEST_LIFECYCLE_ACK_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestLifecycleAck."
 
 /// The Darwin notification whose *state* a LiveProcess guest keeps up to
 /// date with whether its audio is actually playing,

@@ -1,20 +1,46 @@
 #import "DecoratedAppSceneViewController+Internal.h"
 
+/// A copy of the standing picture, where one stands in this
+/// window's own shape: the temporary picture a close or
+/// minimize animation flies. Nothing is captured for it --
+/// the one capture is the slow slide into the cards -- and
+/// a standing picture of another shape (a full-screen still
+/// over a small window) answers nil rather than stretching,
+/// so the leaving simply has no picture.
+static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
+    UIView *picture = [window lc_standingPictureCopy];
+    if (!picture) return nil;
+    CGSize standing = picture.bounds.size;
+    CGSize shape = window.view.bounds.size;
+    if (standing.width < 8 || standing.height < 8
+            || shape.width < 8 || shape.height < 8) return nil;
+    CGFloat standingAspect = standing.width / standing.height;
+    CGFloat shapeAspect = shape.width / shape.height;
+    if (fabs(standingAspect - shapeAspect) / shapeAspect > 0.10) {
+        return nil;
+    }
+    picture.userInteractionEnabled = NO;
+    return picture;
+}
+
 @implementation DecoratedAppSceneViewController (Genie)
 
 #pragma mark - Close / minimize / maximize
 
 - (void)closeWindow {
     // Ncontainer 2.0's red dot: the window fades out shrinking a
-    // touch, full screen and small alike. A picture of it, in the
-    // window on top of everything, does the fading while the real
-    // close below runs exactly as it always did and at once -- no
-    // termination delayed behind an animation, no zoom teardown
-    // raced, and the desktop is simply revealed as the picture
-    // goes. Reduce Motion, or nothing to picture, closes plain.
+    // touch, full screen and small alike. A copy of the
+    // standing picture, where one stands in this window's
+    // shape, does the fading in the window on top of
+    // everything while the real close below runs exactly as
+    // it always did and at once -- no termination delayed
+    // behind an animation, no zoom teardown raced, and the
+    // desktop is simply revealed as the picture goes.
+    // Nothing is captured for the fade: Reduce Motion, or no
+    // standing picture, closes plain.
     if (!_isAppTerminationRequested && !self.view.hidden
         && !UIAccessibilityIsReduceMotionEnabled() && self.view.window) {
-        UIView *picture = [self pictureOfWindow];
+        UIView *picture = lc_standingFlyer(self);
         if (picture) {
             UIWindow *window = self.view.window;
             picture.frame = [self.view.superview convertRect:self.view.frame toView:window];
@@ -114,45 +140,29 @@
         [self lc_closeFullScreenWithZoomAnimated:YES completion:nil];
         return;
     }
-    if (self.isMaximized && !self.lc_commitStanding
-            && !self.lc_resignStanding) {
-        // Full screen with no cover up is still a code
-        // leaving: resign first, the guest's ack and the
-        // frame its handler drew, and only then the
-        // commit's capture and the hide -- never the
-        // interface it was about to cover. A small or
-        // split window sends neither word and goes now.
-        NSUInteger sequence = [self lc_signalGuestResigned];
-        if (sequence > 0) {
-            __weak typeof(self) weakSelf = self;
-            [self lc_waitGuestLifecycleAck:sequence completion:^{
-                [weakSelf lc_minimizeWindowNow];
-            }];
-            return;
-        }
-    }
     [self lc_minimizeWindowNow];
 }
 
 - (void)lc_minimizeWindowNow {
     if (self.view.hidden || self.isMinimizing) return;
     self.isOpeningIntoSplitSlot = NO;
-    // The window's one picture, taken while it still shows.
-    // Full screen with no cover up commits here -- the one
-    // capture is the card's, the disk's and the flyer's
-    // alike, and the minimized word pauses the video. A
-    // small or split window captures for its card alone and
-    // is never committed: it keeps playing, video included,
-    // wherever it goes. Hidden, the guest cannot be
-    // pictured again, so neither may hide on a stale tier.
-    UIView *standingPicture = self.isMaximized
-        ? [self lc_commitGuestMinimized]
-        : [self lc_captureZoomSnapshot];
+    // Full screen with no cover up commits here: the
+    // minimized word pauses the video, and nothing is
+    // captured, sampled, encoded or written -- the yellow
+    // dot is a trip home, not the slow slide into the
+    // cards. A small or split window is never committed
+    // and captures nothing either: it keeps playing, video
+    // included, wherever it goes, and its card reads the
+    // last slow slide's still, the disk, or plain ground.
+    if (self.isMaximized) {
+        [self lc_commitGuestMinimizedCaptureStill:NO];
+    }
     // Minimizing one half: the other takes the whole screen until this
     // window comes back to its half.
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
-    // nc's minimize: a picture of the window goes into the dock in its
-    // place, and the window itself hides at once, untouched — nothing that
+    // nc's minimize: the standing picture copy, where one
+    // stands, goes into the dock in the window's place, and
+    // the window itself hides at once, untouched — nothing that
     // moves or resizes the window meanwhile can throw the animation off, and
     // the app isn't scaled on the way.
     [self.view.layer removeAllAnimations];
@@ -183,24 +193,17 @@
     BOOL genie = hostView && !self.isMaximized && !reduceMotion
         && !CGRectIsNull(icon)
         && ![MultitaskDockManager shared].isQuickBarEnabled;
-    // One snapshot picture either way -- the flyer's own. The genie
-    // deforms that one quad (lc_animateGeniePicture:); it takes no
-    // second capture, and nothing synchronous stands between the
-    // tap and the first frame but the snapshot the flyer always took.
-    // The maximized flyer is the commit's own picture --
-    // the scene full-bleed, no second window snapshot for
-    // the same leaving. A small window's flyer keeps the
-    // window picture, traffic lights and corners included,
-    // which the scene capture deliberately leaves out.
-    UIView *flyer = hostView
-        ? (self.isMaximized && standingPicture
-            ? standingPicture : [self pictureOfWindow])
-        : nil;
-    if (flyer == standingPicture) flyer.frame = windowRect;
+    // The flyer is a copy of the standing picture in this
+    // window's shape, or there is none and the window simply
+    // hides: nothing is captured for the trip, maximized or
+    // small. The genie deforms that one quad
+    // (lc_animateGeniePicture:).
+    UIView *flyer = hostView ? lc_standingFlyer(self) : nil;
+    if (flyer) flyer.frame = windowRect;
     genie = genie && flyer != nil;
     if (genie) {
-        // Kept for the way back out: hidden, the guest scene cannot
-        // be pictured again (lc_geniePicture).
+        // Kept for the way back out (lc_geniePicture): the
+        // return trip flies the same standing copy.
         self.lc_geniePicture = flyer;
     }
     if (flyer) {
@@ -267,42 +270,6 @@
     [UIView animateWithDuration:LCDockAnimationDuration * LCDockFadeShare delay:LCDockAnimationDuration * (1 - LCDockFadeShare) options:UIViewAnimationOptionCurveEaseIn animations:^{
         flyer.alpha = 0;
     } completion:nil];
-}
-
-/// A picture of the window where it is, with its corners and shadow, to go
-/// into the dock in its place. Nil when there's nothing to picture.
-- (UIView *)pictureOfWindow {
-    if (CGRectIsEmpty(self.view.bounds)) return nil;
-    UIView *picture = [self.view snapshotViewAfterScreenUpdates:NO];
-    if (!picture) return nil;
-    UIView *flyer = [[UIView alloc] initWithFrame:self.view.frame];
-    flyer.userInteractionEnabled = NO;
-    picture.frame = flyer.bounds;
-    // The window's own corners, on the picture itself: a snapshot of
-    // a remote guest scene comes back square whatever the window
-    // masked, and the red dot's fade -- shrinking in plain sight --
-    // showed every square corner of it. Radius, continuous curve and
-    // which corners (a split half rounds only its inner two) read
-    // off the window as it stands. Full screen the window's radius
-    // is 0 and its visible corners are the screen's, so the screen's
-    // radius is what the picture shrinks with, as iOS's own does.
-    // Clipped here, never on the flyer, whose shadow clipping would
-    // take whole.
-    CALayer *windowLayer = self.view.layer;
-    CGFloat cornerRadius = windowLayer.cornerRadius;
-    if (cornerRadius <= 0 && self.isMaximized) cornerRadius = LCDisplayCornerRadius();
-    picture.layer.cornerRadius = cornerRadius;
-    picture.layer.cornerCurve = kCACornerCurveContinuous;
-    picture.layer.maskedCorners = windowLayer.maskedCorners;
-    picture.clipsToBounds = YES;
-    [flyer addSubview:picture];
-    // The picture stops at the window's edges, so its shadow goes around it.
-    flyer.layer.shadowColor = windowLayer.shadowColor;
-    flyer.layer.shadowOpacity = windowLayer.shadowOpacity;
-    flyer.layer.shadowRadius = windowLayer.shadowRadius;
-    flyer.layer.shadowOffset = windowLayer.shadowOffset;
-    flyer.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:flyer.bounds cornerRadius:cornerRadius].CGPath;
-    return flyer;
 }
 
 #pragma mark - The genie into the Home Screen icon (quick bar off)

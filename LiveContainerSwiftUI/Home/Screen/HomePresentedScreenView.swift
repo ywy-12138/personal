@@ -302,6 +302,11 @@ final class HomeBuiltInCardSession {
     /// under them. Never cleared on the way through — this session
     /// dies with its screen — only when the switcher refuses.
     private var switcherPending = false
+    /// The last picture noted for this screen's card -- the
+    /// settled capture, or the slow slide's. A cross-page
+    /// close shrinks this standing picture; it captures
+    /// nothing of its own.
+    private var standingPicture: UIImage?
 
     init?(screen: HomePresentedScreen) {
         guard SharedModel.isPhone else { return nil }
@@ -477,8 +482,8 @@ final class HomeBuiltInCardSession {
     /// capture, at twice rather than the panel's three times — a
     /// card is 0.70 of the width, and the third scale is memory
     /// and draw time for pixels no card shows. The synchronous
-    /// door, for the hold and the cross-page close, where the
-    /// picture is owed in this breath; the settled capture
+    /// door, for the hold alone, where the picture is owed
+    /// in this breath; the settled capture
     /// below takes the cheaper road. Timed in the log either
     /// way: this draw on the main thread is the hitch a fast
     /// second-level tap used to meet.
@@ -529,6 +534,7 @@ final class HomeBuiltInCardSession {
     }
 
     private func noteCard(picture: UIImage?) {
+        if let picture { standingPicture = picture }
         HomeAppSwitcher.noteBuiltIn(id: id, title: title, icon: icon, picture: picture)
     }
 
@@ -717,30 +723,29 @@ final class HomeBuiltInCardSession {
     }
 
     /// Home to a page this screen's icon is not on, the guest's
-    /// close in this cover's terms: the screen pictured as the
-    /// hand left it (and noted for its card in the same breath),
+    /// close in this cover's terms: the standing picture
     /// shrunk to the middle of the glass a third down and faded
     /// (`HomeCrossPageClose`), the cover hidden in the same
     /// transaction and taken down by the pause's own settle poll
-    /// underneath. False, nothing touched, when the icon is here
-    /// or nobody can swear it is not, or with no picture: the
-    /// system close then runs exactly as accepted.
+    /// underneath. Nothing is captured for it. False, nothing
+    /// touched, when the icon is here or nobody can swear it
+    /// is not, or with no standing picture: the system close
+    /// then runs exactly as accepted.
     func crossPageClose(from rect: CGRect?) -> Bool {
         guard !switcherPending, !isGone, !HomeAppSwitcher.isShown,
               let rect, rect.width > 8, rect.height > 8,
               let controller,
               let window = controller.viewIfLoaded?.window ?? hostWindow,
               HomeCrossPageClose.isCrossPage(id),
-              let image = capture("cross-page")
+              let image = standingPicture
         else { return false }
-        noteCard(picture: image)
         switcherPending = true
         controller.viewIfLoaded?.isHidden = true
         let picture = UIImageView(image: image)
         picture.contentMode = .scaleToFill
         HomeCrossPageClose.animate(picture: picture, from: rect, in: window,
                                    hidingCover: controller.viewIfLoaded)
-        LCNavLog("[LCNav] built-in cross-page close id=%@: picture shrinking to the middle, cover hidden", id)
+        LCNavLog("[LCNav] built-in cross-page close id=%@: standing picture shrinking to the middle, cover hidden", id)
         pollForSettle(deadline: Date().addingTimeInterval(0.9),
                       generation: captureHoldGeneration())
         return true

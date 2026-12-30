@@ -215,15 +215,14 @@ static const CGFloat LCDockFadeShare = 0.35;
 // to decompose) in one transaction. No layout ran per frame and
 // the guest itself was hidden; the sheet alone was the load.
 //
-// So the shape is carried by a single quad instead: the same one
-// snapshot picture the dock flyer already animates smoothly
-// (pictureOfWindow), its leading edge setting off first, stretching
+// So the shape is carried by a single quad instead: a copy
+// of the standing picture, its leading edge setting off first, stretching
 // to the icon and standing there icon-narrow as the neck while the
 // far edge still stands wide, then the far edge accelerating in --
 // a trapezoid with the genie's stretch, neck and suck, if not its
 // curved funnel. One layer tree, three keyframe animations, a few
-// dozen values, no capture beyond the snapshot the flyer takes:
-// smooth first, Mac-like as far as one quad goes.
+// dozen values, and no capture at all: smooth first,
+// Mac-like as far as one quad goes.
 static const NSTimeInterval LCGenieDuration = 0.55;
 // Shape samples handed to the one layer as keyframes. The easings
 // below are smoothsteps, so linear steps between 17 samples over
@@ -486,12 +485,11 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) UIVisualEffectView *stashTab;
 /// The picture of the window while it flies into the multitask dock.
 @property(nonatomic, weak) UIView *dockFlyer;
-/// The window's one picture from the last genie into its Home
-/// Screen icon (the quick bar off), kept so the way back out is the
-/// same trip in reverse. Kept rather than retaken: the window is
-/// hidden by then, and a snapshot of a hidden guest scene can come
-/// back blank (lc_captureZoomSnapshot keeps its last picture for
-/// the same reason). Dropped once the window is back.
+/// The standing picture copy a genie into its Home Screen
+/// icon flew (the quick bar off), kept so the way back out is
+/// the same trip in reverse. Never retaken: no leaving but
+/// the slow slide into the cards captures. Dropped once the
+/// window is back.
 @property(nonatomic) UIView *lc_geniePicture;
 /// A genie back out of the icon is in flight: the window itself is
 /// still hidden under it, so a second icon tap must not start the
@@ -521,8 +519,9 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// The two edge sensors inside this container, above the guest scene, for
 /// exactly as long as the zoom presentation lives.
 @property(nonatomic) NSArray<UIView *> *zoomEdgeStrips;
-/// The one cached picture of the scene: retaken before every close, grown back
-/// out of the icon on a reopen. Nil until the guest has shown a frame.
+/// The one cached picture of the scene: taken only at the
+/// slow slide into the cards, grown back out of the icon on
+/// a reopen. Nil until such a still stands.
 @property(nonatomic, strong) UIView *lastZoomSnapshotView;
 /// The app switcher's own copy of that picture, cloned at the same
 /// instant and never installed anywhere: the zoom's copy lives in
@@ -576,28 +575,14 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// newer capture, a shed or a wipe retires the older job's
 /// right to put its picture back.
 @property(nonatomic) NSUInteger lc_captureSequence;
-/// This leaving's commit already landed whole -- still
-/// captured once, persisted at most once, minimized word
-/// posted. A second commit door (cleanup behind the
-/// release, a card teardown behind the cards) reuses the
-/// standing picture and captures nothing. Cleared when
-/// the window stands again (reopen, spring-back, staying).
+/// This leaving's commit already landed whole -- minimized
+/// word posted, use noted, and (only where the slow slide
+/// into the cards asked) the still captured once. A second
+/// commit door (cleanup behind the release, a card teardown
+/// behind the cards) captures nothing and posts nothing.
+/// Cleared when the window stands again (reopen, spring-back,
+/// staying).
 @property(nonatomic) BOOL lc_commitStanding;
-/// The resign/inactive word stands over this maximized
-/// window (an edge began, or a code close on its way), and
-/// the sequence of the last lifecycle word said, which the
-/// guest's ack names back. The become-active sequence is
-/// kept apart so the entrance picture's sink can wait for
-/// the guest to have taken its own cover down.
-@property(nonatomic) BOOL lc_resignStanding;
-@property(nonatomic) NSUInteger lc_lifecycleSequence;
-@property(nonatomic) NSUInteger lc_becomeActiveSequence;
-@property(nonatomic) int guestLifecycleAckNotifyToken;
-@property(nonatomic) BOOL hasGuestLifecycleAckNotifyToken;
-/// A code dismissal waiting on the resign ack, and the
-/// completions queued behind that one wait.
-@property(nonatomic) BOOL lc_dismissWaitingForResignAck;
-@property(nonatomic, strong) NSMutableArray<void (^)(void)> *lc_dismissPendingCompletions;
 /// The owning container folder as first resolved for this
 /// window, cached whole: a container does not move roots
 /// under a standing window, and re-probing every capture
@@ -693,7 +678,7 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_installZoomEdgeStrips;
 - (void)lc_removeZoomEdgeStrips;
 - (void)lc_restoreLiveParts;
-- (void)lc_sinkCoverPictureWhenLiveFrameStands:(LCZoomSnapshotViewController *)cover;
+- (void)lc_sinkCoverPictureAtZoomFinish:(LCZoomSnapshotViewController *)cover;
 - (void)lc_buildTrafficLightsIfNeeded;
 - (void)lc_beginZoomInteraction;
 - (void)lc_finishCloseWindow;
@@ -704,30 +689,21 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_applyLeftEdgeStripVisibility;
 - (void)lc_finishZoomPresentation:(LCZoomSnapshotViewController *)vc;
 - (void)lc_clearGuestMinimizedForReopen;
-/// The maximized commit, whole: still captured, minimized word
-/// posted (video stops in the guest, audio and the process
-/// keep running), use noted. No hiding and no detaching: the
-/// scene controller stays in the shell and the caller owns
-/// the visual leaving.
-- (UIView * _Nullable)lc_commitGuestMinimized;
+/// The maximized commit, whole: minimized word posted
+/// (video stops in the guest, audio and the process keep
+/// running), use noted. `captureStill` is YES only from the
+/// slow slide into the cards (`lc_minimizeGuestForSwitcher`):
+/// that one leaving captures the card still. Every other
+/// leaving -- home, yellow dot, code close, cleanup, another
+/// app opening, cross-page -- passes NO and captures,
+/// samples, encodes and writes nothing. No hiding and no
+/// detaching: the scene controller stays in the shell and
+/// the caller owns the visual leaving. Answers the captured
+/// picture where one was taken, else nil.
+- (UIView * _Nullable)lc_commitGuestMinimizedCaptureStill:(BOOL)captureStill;
 - (void)lc_clearGuestMinimizedForStaying;
 - (uint64_t)lc_guestAudioPlayingState;
 - (void)lc_signalGuestMinimized:(BOOL)minimized;
-/// The resign/inactive word alone, for a maximized window
-/// starting to leave: the guest covers itself (its own
-/// privacy mask where it has one) before any capture.
-/// Answers the word's sequence, for the ack wait; 0 where
-/// no word was said (not maximized, already resigned or
-/// minimized, no container).
-- (NSUInteger)lc_signalGuestResigned;
-/// Waits, bounded, for the guest to ack lifecycle sequence
-/// `sequence` (then one frame for its redraw to stand),
-/// and runs `completion` on the main queue either way.
-- (void)lc_waitGuestLifecycleAck:(NSUInteger)sequence
-                      completion:(void (^)(void))completion;
-/// The last lifecycle sequence the guest acked, read
-/// standing; 0 where no ack channel answers.
-- (NSUInteger)lc_guestLifecycleAckSequence;
 /// A copy of the standing still (clone first, then the
 /// zoom picture) for a borrower to own -- the genie flyer
 /// flies this instead of capturing the window a second
@@ -776,7 +752,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (UIEdgeInsets)updateMaximizedSafeAreaWithSettings:(UIMutableApplicationSceneSettings *)settings;
 - (void)updateMaximizedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings;
 - (void)updateWindowedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings;
-- (UIView *)pictureOfWindow;
 - (void)hideInDock;
 - (void)restoreFromDock;
 - (CGRect)lc_desktopIconRectInHost:(UIView *)hostView;

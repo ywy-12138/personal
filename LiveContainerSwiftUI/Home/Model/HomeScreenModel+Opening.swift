@@ -317,9 +317,6 @@ extension HomeScreenModel {
         // The one live blur layer stood before the state moves,
         // while the desktop is on the glass (HomeWallpaperLayer).
         HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
-        if HomeScreenPresentation.coversHomeScreen {
-            isCoveredByScreen = true
-        }
         presentedScreen = screen
     }
 
@@ -361,9 +358,6 @@ extension HomeScreenModel {
             id: screen.id, reason: "card present asked")
         let generation = HomeBuiltInCardSession.currentGeneration(id: screen.id)
         HomeWallpaperLayer.shared.prepareDesktopBlurForCover()
-        if HomeScreenPresentation.coversHomeScreen {
-            isCoveredByScreen = true
-        }
         if unanimated {
             // Under a card already grown to the full screen:
             // the icon zoom would be a second entrance
@@ -399,8 +393,9 @@ extension HomeScreenModel {
         // Make sure the presented screen's single-finger zoom-dismiss driver
         // is gone before the Home Screen takes touches again.
         HomeNativeZoomMirror.tearDownActive()
-        isCoveredByScreen = false
-        zoomsFromRecent = nil
+        if zoomsFromRecent != nil {
+            zoomsFromRecent = nil
+        }
         // Settings and app settings cover the Home Screen full screen, which
         // takes it off the window until now.
         if #available(iOS 16.0, *), MultitaskDockManager.hasWindows {

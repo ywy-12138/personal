@@ -24,7 +24,9 @@ struct MultitaskAppInfo {
     static var appDict: [String: MultitaskAppInfo] = [:]
     
     @objc class func openAppWindow(displayName: String, dataUUID: String, bundleId: String, pidCallback: ((NSNumber, Error?) -> Void)?) {
-        DataManager.shared.model.enableMultipleWindow = true
+        if !DataManager.shared.model.enableMultipleWindow {
+            DataManager.shared.model.enableMultipleWindow = true
+        }
         DataManager.shared.model.pidCallback = pidCallback
         appDict[dataUUID] = MultitaskAppInfo(displayName: displayName, dataUUID: dataUUID, bundleId: bundleId)
         openWindow(id: "appView", value: dataUUID)

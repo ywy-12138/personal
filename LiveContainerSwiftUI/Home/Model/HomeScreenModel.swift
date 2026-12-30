@@ -171,11 +171,6 @@ final class HomeScreenModel {
             LCUITweakHelper.setHostSurface(surface)
         }
     }
-    /// Whether a screen covers the Home Screen completely, from the moment it
-    /// opens until it has closed. The status bar then follows that screen's
-    /// appearance instead of the Home Screen's dark one.
-    var isCoveredByScreen = false
-
     /// The app the person asked to remove, while the question shows.
     var pendingRemoval: LCAppModel?
     /// The widget the person asked to remove, while the question shows.

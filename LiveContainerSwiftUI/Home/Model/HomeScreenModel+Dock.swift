@@ -95,7 +95,10 @@ extension HomeScreenModel {
         }
         var recents = dockRecentsStore
         recents.noteOpened(item, isShowable: isShowableRecent)
-        guard recents != dockRecentsStore else {
+        // Order unchanged -- the same apps in the same
+        // places, only an opened date moved: no assignment,
+        // no animation, no write, every round.
+        guard recents.items != dockRecentsStore.items else {
             return
         }
         withAnimation(HomeDesign.padDockRecentsChange) {

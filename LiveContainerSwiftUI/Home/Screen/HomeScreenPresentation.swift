@@ -102,14 +102,4 @@ struct HomeScreenPresentation: ViewModifier {
         }
     }
 
-    /// Whether a screen opened over the Home Screen covers it completely,
-    /// which it does from iOS 18, and on iPad on iOS 17. The status bar then
-    /// follows the screen while it's open.
-    static var coversHomeScreen: Bool {
-        if #available(iOS 18.0, *) {
-            true
-        } else {
-            !SharedModel.isPhone
-        }
-    }
 }

@@ -14,9 +14,9 @@
 //  only shown once the entrance has finished. A close gesture is the
 //  opposite: the live scene stays standing in the cover and the system
 //  scales it whole under the finger, springing back with no swap at all;
-//  a still is captured only at a commit -- into the switcher's card, or
-//  home in the window's cleanup -- never swapped in at intent, which was
-//  the flash on sliding in and back out.
+//  a still is captured only at the slow slide into the switcher's
+//  cards -- a trip home captures nothing -- and never swapped in at
+//  intent, which was the flash on sliding in and back out.
 //
 //  A touch that starts on the guest scene goes straight to the guest process,
 //  so a window-level gesture alone never sees an app's edges (which is exactly
@@ -299,9 +299,11 @@ struct LCZoomCoverView: UIViewControllerRepresentable {
 
 @objc(LCZoomSnapshotViewController)
 final class LCZoomSnapshotViewController: UIViewController {
-    /// The picture the system scales. Exactly one at a time: the window
-    /// replaces it with a fresh capture before every close, and hands back the
-    /// last one on a reopen, so it is never blank or from an earlier screen.
+    /// The picture the system scales on the entrance. Exactly
+    /// one at a time: the standing still from the last slow
+    /// slide into the cards, or the guest's own launch
+    /// picture, handed back on a reopen. A close captures
+    /// nothing and swaps nothing in: the live window shrinks.
     private var snapshot: UIView?
     /// The entrance has landed once; later appearances are a close gesture
     /// springing back.
@@ -702,20 +704,15 @@ final class LCZoomSnapshotViewController: UIViewController {
             LCNavLog("[LCNav] guest hold refused: no window under the cover")
             return false
         }
-        // The commit first, whole: the guest resigned at
-        // the swipe's began and stands covered where it
-        // covers itself, so this one capture is its own
-        // resigned interface -- the card's picture, the
-        // clone and the disk tier from the same frame.
-        // The card's copy then reads the clone; nothing is
-        // pictured fresh a second time, and nothing under
-        // the cards' quarantine pictures black over it.
-        // The entrance picture copied is only the fallback
-        // where no tier stands, so a card never stands
-        // picture-less where a picture was on the glass.
+        // The commit first, whole: this slow slide is the
+        // one leaving that captures -- the card's picture,
+        // the clone and the disk tier from the same frame.
+        // The card's copy then reads the standing tier;
+        // nothing is pictured fresh a second time, and
+        // nothing under the cards' quarantine pictures black
+        // over it. No standing tier, the card stands plain.
         decorated.lc_minimizeGuestForSwitcher()
         let picture = decorated.lc_takeSwitcherPicture()
-            ?? snapshot?.snapshotView(afterScreenUpdates: false)
         let cardPicture = (picture?.bounds.width ?? 0) >= 8 && (picture?.bounds.height ?? 0) >= 8
             ? picture : nil
         // This instant whole, cover mid-swipe and desktop around
@@ -766,7 +763,7 @@ final class LCZoomSnapshotViewController: UIViewController {
             switcherTeardownPending = false
             // The cards refused after the commit: the window
             // stands after all, so the leaving is taken back
-            // whole -- become-active, video resumed.
+            // whole -- video resumed.
             decorated.lc_clearGuestMinimizedForStaying()
             LCNavLog("[LCNav] guest hold refused: switcher would not show")
             return false
@@ -793,17 +790,18 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// Home to a page this app's icon is not on: the picture
     /// shrinks to the middle of the glass, a third down, and
     /// fades (`HomeCrossPageClose`), never flown across to the
-    /// other page. The pause's order whole — the commit's one
-    /// capture where the hand left it, its clone copy the
-    /// shrinking picture, the cover hidden in the same
-    /// transaction, the driver then cancelled at rest by its
-    /// caller, the same settle poll taking the window home
-    /// unanimated underneath (its `enableInteraction` is a
-    /// no-op with no cards standing). False, nothing touched,
-    /// whenever the icon is here or nobody can swear it is not
-    /// or mid-entrance: the system close then runs exactly as
-    /// accepted. With no picture to shrink after the commit,
-    /// the leaving is taken back whole the same way.
+    /// other page. Nothing is captured for it: the shrinking
+    /// picture is a copy of the standing still from the last
+    /// slow slide into the cards, and with none standing this
+    /// answers false and the system close runs exactly as
+    /// accepted. The commit -- minimized word, no still --
+    /// lands only once a picture stands to shrink, the cover
+    /// hidden in the same transaction, the driver then
+    /// cancelled at rest by its caller, the same settle poll
+    /// taking the window home unanimated underneath (its
+    /// `enableInteraction` is a no-op with no cards standing).
+    /// False, nothing touched, whenever the icon is here or
+    /// nobody can swear it is not or mid-entrance.
     private func crossPageClose(from rect: CGRect?) -> Bool {
         guard !switcherTeardownPending, didPresent,
               let rect, rect.width > 8, rect.height > 8,
@@ -811,20 +809,11 @@ final class LCZoomSnapshotViewController: UIViewController {
               LCZoomCoverState.shared.cover?.controller === self,
               LCZoomCoverState.shared.cover?.landingCrossPage == true,
               let decorated = children.compactMap({ $0 as? DecoratedAppSceneViewController }).first
-                ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow()
-        else { return false }
-        // The commit first (see the cards' door): one
-        // capture of the resigned interface, the clone
-        // copy shrinking; the entrance picture copied only
-        // where no tier stands.
-        decorated.lc_minimizeGuestForSwitcher()
-        guard let picture = decorated.lc_takeSwitcherPicture()
-                ?? snapshot?.snapshotView(afterScreenUpdates: false),
+                ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow(),
+              let picture = decorated.lc_takeSwitcherPicture(),
               picture.bounds.width >= 8, picture.bounds.height >= 8
-        else {
-            decorated.lc_clearGuestMinimizedForStaying()
-            return false
-        }
+        else { return false }
+        decorated.lc_minimizeGuestHomeWithoutStill()
         interactionCommittedToClose = true
         switcherTeardownPending = true
         coverAncestor.viewIfLoaded?.isHidden = true
@@ -1057,14 +1046,12 @@ final class LCZoomSnapshotViewController: UIViewController {
         standSnapshot(picture)
         // Order by entrance. Reopen/cold: over the live
         // window rendering under it -- the picture is the
-        // screen the zoom grows, and it sinks under the live
-        // window only once the guest's real frame stands
-        // there (`hideSnapshotAfterLiveRestore`). Live swap: under
-        // it -- the entrance itself installs no picture, so a
-        // picture standing here is a later door's (a code
-        // dismissal's capture), and it waits under the live
-        // window until that door hides the window for its
-        // shrink. Either way the picture takes no touches.
+        // screen the zoom grows, and the zoom finish sinks
+        // it directly (`hideSnapshotAfterLiveRestore`). Live
+        // swap: under it -- the entrance itself installs no
+        // picture, so a picture standing here is a later
+        // door's, and it waits under the live window. Either
+        // way the picture takes no touches.
         snapshotIsGroundUnderLive = false
         if entranceWasLiveSwap {
             view.insertSubview(picture, at: 0)
@@ -1089,14 +1076,13 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
     }
 
-    /// Replaces the picture with a fresh capture, dropping the old one: one
+    /// Replaces the entrance picture, dropping the old one: one
     /// snapshot exists at a time, and nil is no picture at all -- the
-    /// old one leaves whole rather than standing in for a capture
-    /// that found no still and no launch picture of the guest's
-    /// own, and the cover's systemBackground ground stands in
-    /// its place (see `viewDidLoad`). Entrance and code
-    /// dismissals only -- an edge swipe never swaps one in
-    /// (see `interactionArmed`).
+    /// old one leaves whole rather than standing in where no
+    /// still and no launch picture of the guest's own stands,
+    /// and the cover's systemBackground ground stands in
+    /// its place (see `viewDidLoad`). Entrances only -- a
+    /// leaving never swaps one in.
     @objc func updateSnapshot(_ picture: UIView?) {
         updateSnapshot(picture, isLaunchScreen: false)
     }
@@ -1139,7 +1125,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// showing through its transparent regions -- and after
     /// a plain edge tap at rest, for the same reason.
     /// `updateSnapshot` shows a picture again for an
-    /// entrance or a code dismissal.
+    /// entrance.
     @objc func setSnapshotHidden(_ hidden: Bool) {
         if hidden {
             snapshot?.isHidden = true
@@ -1148,16 +1134,12 @@ final class LCZoomSnapshotViewController: UIViewController {
         }
     }
 
-    /// The guest's real frame stands under the entrance
-    /// picture (the window checked, bounded -- see
-    /// `lc_sinkCoverPictureWhenLiveFrameStands`): the picture
-    /// sinks to ground under the live window and stays there
-    /// until a door with a reason takes it -- an edge swipe's
-    /// intent hides it, a dismissal capture replaces it, the
-    /// cover going down takes it with it. Sinking it at the
-    /// landing instead exposed the live window's opaque
-    /// ground, black in dark mode and white in light, for
-    /// exactly the frames the picture exists to cover.
+    /// The zoom finish sinks the entrance picture directly
+    /// (`lc_sinkCoverPictureAtZoomFinish`): no ack waited on,
+    /// no frame probed. It sinks to ground under the live
+    /// window and stays there until a door with a reason
+    /// takes it -- an edge swipe's intent hides it, the
+    /// cover going down takes it with it.
     @objc func hideSnapshotAfterLiveRestore() {
         guard let snapshot, !snapshot.isHidden, isViewLoaded,
               snapshot.superview === view else { return }
@@ -1395,10 +1377,10 @@ final class LCZoomSnapshotViewController: UIViewController {
 
     /// This swipe is closing, said once and remembered, so the
     /// teardown that follows closes instead of springing back.
-    /// The minimize commit lands in this breath -- still
-    /// captured, video stopped in the guest -- while the live
-    /// layer still shrinks whole; hiding the shell waits for
-    /// cleanup. Once per gesture:
+    /// The minimize commit lands in this breath -- word
+    /// posted, nothing captured, video stopped in the guest
+    /// -- while the live layer still shrinks whole; hiding
+    /// the shell waits for cleanup. Once per gesture:
     /// a second commit word finds the first standing.
     private func noteCommittedToClose() {
         guard !interactionCommittedToClose else { return }
