@@ -111,18 +111,38 @@ static const void *LCGuestMinimizedSignalKey =
                                   reason:@"zoom presentation finished, dismissal attached"];
     };
     LCNavLogF(@"[LCNav] card-gate settled deferred: dismissal not yet attached");
+    [self lc_scheduleCoverLandingScanForCover:vc];
+}
+
+/// The one landing scan every open arms, a beat after the
+/// finish: the pan cache and pinch targets asked for again
+/// with no finger anywhere, so the first swipe does not pay
+/// cold scans inside the began the system anchors on, and --
+/// where a card gate's settled report still waits on the
+/// dismissal attaching -- that report sent as it stands, so
+/// the handoff cannot stick on an attach that never comes.
+/// One scan point for both: a card gate that attaches inside
+/// the beat still gets its prewarm here, and an ordinary
+/// open's scan finds no deferral standing and reports
+/// nothing. Guarded whole by cover identity: a gesture, a
+/// dismissal or another cover meanwhile and the scan half
+/// does nothing; a deferral still standing reports either
+/// way, read off the glass as it stands.
+- (void)lc_scheduleCoverLandingScanForCover:(LCZoomSnapshotViewController *)vc {
+    __weak typeof(self) weakSelf = self;
+    __weak LCZoomSnapshotViewController *weakVC = vc;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         typeof(self) strongSelf = weakSelf;
         LCZoomSnapshotViewController *cover = weakVC;
-        if (!strongSelf || !cover || strongSelf.zoomSnapshotVC != cover
-            || !strongSelf.lc_openSettledDeferredForDismissal) return;
-        if (cover.view.window && !strongSelf.zoomPresenting) {
+        if (!strongSelf || !cover || strongSelf.zoomSnapshotVC != cover) return;
+        if (cover.view.window && !strongSelf.zoomPresenting
+            && !strongSelf.zoomInteractionInFlight && !strongSelf.view.hidden) {
             [cover prewarmInteraction];
         }
         if (!strongSelf.lc_openSettledDeferredForDismissal) return;
-        LCNavLogF(@"[LCNav] card-gate settled reported at prewarm final scan, dismissal unattached");
+        LCNavLogF(@"[LCNav] card-gate settled reported at landing scan, dismissal unattached");
         [strongSelf lc_reportOpenStandingOrFailed:
-            @"zoom presentation finished, dismissal unattached at prewarm"];
+            @"zoom presentation finished, dismissal unattached at landing scan"];
     });
 }
 
@@ -2059,34 +2079,11 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     // that lands it says so too. No clock stands here.
     [self lc_reportCardGateSettledForCover:vc
                                     reason:@"zoom presentation finished"];
-    // Prewarm, a beat on, with no finger anywhere: the pan cache
-    // and pinch targets asked for again, so the first swipe after
-    // opening does not pay for cold scans inside the began the
-    // system anchors on. No picture is captured or installed: an
-    // edge swipe scales the live scene itself now, and the still
-    // is only taken at the slow slide into the cards, so there
-    // is no snapshot path left to warm and no
-    // stale frame standing under the guest. What cannot be
-    // prewarmed is the system's own first dismissal anchor — a
-    // synthetic pinch would start a real dismissal — so that much
-    // stays the system's. Guarded whole: a gesture, a dismissal or
-    // another cover meanwhile and this does nothing. A deferred
-    // card gate already armed its own beat at the same delay
-    // (`lc_reportCardGateSettledForCover`), which prewarms and
-    // then reports as it stands: one timer owns that scan, not
-    // two racing to the same 0.12.
-    if (self.lc_openSettledDeferredForDismissal) return;
-    __weak typeof(self) weakSelf = self;
-    __weak LCZoomSnapshotViewController *weakVC = vc;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        typeof(self) strongSelf = weakSelf;
-        LCZoomSnapshotViewController *cover = weakVC;
-        if (!strongSelf || !cover || strongSelf.zoomSnapshotVC != cover
-            || strongSelf.zoomPresenting) return;
-        if (!strongSelf.zoomInteractionInFlight && !strongSelf.view.hidden) {
-            [cover prewarmInteraction];
-        }
-    });
+    // The one landing scan, armed here for every open that
+    // did not already arm it at the card gate above.
+    if (!self.lc_openSettledDeferredForDismissal) {
+        [self lc_scheduleCoverLandingScanForCover:vc];
+    }
 }
 
 - (void)lc_hideSiblingsForZoom {

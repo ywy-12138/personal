@@ -560,9 +560,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// it; every other door renders where it stands.
 @property(nonatomic) BOOL lc_deferLaunchPictureRender;
 @property(nonatomic, copy) void (^lc_launchPictureLateBlock)(UIView *picture);
-/// The cover whose picture-sink check chain is running, so the
-/// cover-in-window and finish doors do not run two chains (two
-/// remote snapshots per attempt) over the same cover.
 /// This leaving's commit already landed whole -- minimized
 /// word posted, use noted, and (only where the slow slide
 /// into the cards asked) the still captured once. A second
@@ -665,6 +662,7 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_restoreSiblingsAfterZoom;
 - (void)lc_applyLeftEdgeStripVisibility;
 - (void)lc_finishZoomPresentation:(LCZoomSnapshotViewController *)vc;
+- (void)lc_scheduleCoverLandingScanForCover:(LCZoomSnapshotViewController *)vc;
 - (void)lc_clearGuestMinimizedForReopen;
 /// The maximized commit, whole: minimized word posted
 /// (video stops in the guest, audio and the process keep

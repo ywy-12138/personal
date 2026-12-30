@@ -311,18 +311,9 @@ final class HomeNativeZoomMirror {
         guard let window, !strips.isEmpty else { return }
         bindZoomEdgePans()
         attempt(in: window)
-        if !isInstalledFlag, !didSettledAsyncRetry {
-            // One more ask a runloop on, no ladder: the dismissal
-            // interaction can land a beat after the settled report,
-            // and the next signal after that is a finger. Once per
-            // cover, however many times settled reports.
-            didSettledAsyncRetry = true
-            DispatchQueue.main.async { [weak self, weak window] in
-                guard let self, let window, !self.isInstalledFlag else { return }
-                self.bindZoomEdgePans()
-                self.attempt(in: window)
-            }
-        }
+        // No runloop re-ask behind this: the cover's one
+        // landing scan asks again a beat on, and a finger
+        // landing before that scans at its own touch-down.
     }
     /// The mirror installed on a window. The presented screen tears it down as
     /// it goes away so the single-finger edge driver can never linger on the
@@ -352,8 +343,6 @@ final class HomeNativeZoomMirror {
     /// The install-time transition completion is armed once per
     /// presentation; install itself can be asked twice.
     var didArmTransitionCompletion = false
-    /// The settled report's one async re-ask has been spent.
-    var didSettledAsyncRetry = false
     /// An attempt found a finger already tracking and stood
     /// down; the touch's own end (or abandonment) asks again.
     var attemptDeferredUntilTouchEnds = false
@@ -655,7 +644,6 @@ final class HomeNativeZoomMirror {
         }
         didLogRefusedStalePinch = false
         didArmTransitionCompletion = false
-        didSettledAsyncRetry = false
         attemptDeferredUntilTouchEnds = false
         if let driver {
             driver.cancelDwell()
@@ -828,7 +816,11 @@ final class HomeNativeZoomMirror {
         // prewarm / 触摸这些已有信号，不再按时间点轮询。
         if !strips.isEmpty { bindZoomEdgePans() }
         attempt(in: window)
-        if !isInstalledFlag, !didArmTransitionCompletion,
+        // Built-in screens only: a guest cover's settled
+        // report and landing scan are its retry signals, so
+        // arming the transition completion too only scanned
+        // the same hierarchy a third time.
+        if strips.isEmpty, !isInstalledFlag, !didArmTransitionCompletion,
            let coordinator = presentedController?.transitionCoordinator {
             // The entrance's own end, the moment the dismissal
             // interaction is installed by construction. Armed
@@ -1095,7 +1087,6 @@ final class HomeNativeZoomMirror {
         entranceInProgress = false
         didLogRefusedStalePinch = false
         didArmTransitionCompletion = false
-        didSettledAsyncRetry = false
         attemptDeferredUntilTouchEnds = false
         // The driver always goes, teardown or window change alike: it is
         // on a window and may carry that presentation's pinch targets, so

@@ -371,6 +371,15 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// deferred until the dismissal stood.
     @objc var onDismissalAttached: (() -> Void)?
     private let mirror = HomeNativeZoomMirror()
+    /// The window the mirror was last installed against
+    /// during the entrance: probe, willAppear and
+    /// didAppear all ask, and the same window asked again
+    /// before the entrance lands only re-runs the scan.
+    private weak var mirrorInstalledWindow: UIWindow?
+    /// The mirror's settled scan has run: the finish and
+    /// a gesture's flush both report it, and the second
+    /// report only re-scanned the same hierarchy.
+    private var mirrorSettledReported = false
     private var isDismissing = false
     /// A close gesture ran and its outcome is not settled yet: the live
     /// scene stands in the cover being scaled until the system either
@@ -921,6 +930,14 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// the working path when they do not (safe-area sizing of the
     /// representable, a hosting view the system has re-framed).
     private func installMirror(in window: UIWindow, from label: String) {
+        // Entrance asks dedupe on the window: the probe
+        // installs first in the ordinary open, and the
+        // willAppear/didAppear asks behind it found the
+        // same window and scanned again. After the
+        // entrance lands an ask is a sheet returning over
+        // this cover, and that scan is wanted.
+        if !didPresent, mirrorInstalledWindow === window { return }
+        mirrorInstalledWindow = window
         let presented = coverAncestor
         mirror.install(in: window, presentedController: presented)
     }
@@ -1365,8 +1382,9 @@ final class LCZoomSnapshotViewController: UIViewController {
         // at `viewDidAppear` where that landed) -- a third
         // ask in this breath only re-ran the same scan.
         // The settled bind/attempt below is this report's
-        // own work, once.
-        mirror.presentationSettled(in: viewIfLoaded?.window)
+        // own work, once -- a gesture flush behind this
+        // report finds the flag and does not scan again.
+        reportMirrorSettledOnce()
     }
 
     // MARK: - How a close gesture settled
@@ -1563,12 +1581,20 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// The entrance landed under a gesture that has now sprung back:
     /// the settled report it deferred, over the finished hierarchy
     /// the cancel just restored (the window's deferred finish may
-    /// already have run it through `notePresentationSettled`; running
-    /// it again is a cached scan and a guarded attempt).
+    /// already have run it through `notePresentationSettled`; the
+    /// once flag keeps the second report from scanning again).
     private func flushSettledReportIfNeeded() {
         guard settledReportPending || gestureBeganDuringEntrance else { return }
         settledReportPending = false
         gestureBeganDuringEntrance = false
+        reportMirrorSettledOnce()
+    }
+
+    /// The mirror's settled scan, once per cover whichever
+    /// door reports the landing first.
+    private func reportMirrorSettledOnce() {
+        guard !mirrorSettledReported else { return }
+        mirrorSettledReported = true
         mirror.presentationSettled(in: viewIfLoaded?.window)
     }
 
@@ -1658,6 +1684,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         onPresented = nil
         onDismissalAttached = nil
         leftEdgeShouldClaim = nil
+        mirrorInstalledWindow = nil
         switcherSettlePoll?.cancel()
         switcherSettlePoll = nil
         switcherDecorated = nil
