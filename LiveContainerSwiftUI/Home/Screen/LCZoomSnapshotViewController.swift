@@ -207,7 +207,18 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         awaitingDismiss.removeAll { $0.controller.dismissalReported }
         // Before the cover state, while the desktop is still
         // on the glass (HomeWallpaperLayer.prepareDesktopBlurForCover).
-        HomeWallpaperLayer.prepareDesktopBlurForCover()
+        // A live swap excepted: its live window stands full
+        // screen in the root the blur is placed over, so
+        // raising the blur now would soften the running guest
+        // itself for the runloops before adoption moves it
+        // into the cover -- a step of blur over the picture
+        // that never left the glass. Its blur rises at the
+        // finish instead (`notePresentationSettled`), over
+        // the root behind the settled cover, where it stands
+        // for the dismissal exactly as an entrance's does.
+        if !controller.entranceWasLiveSwap {
+            HomeWallpaperLayer.prepareDesktopBlurForCover()
+        }
         controller.zoomSourceID = sourceID
         nextGeneration += 1
         let generation = nextGeneration
@@ -389,12 +400,14 @@ final class LCZoomSnapshotViewController: UIViewController {
     @objc private(set) var snapshotIsLaunchScreen = false
     /// The entrance was a live swap: the live window never
     /// left the glass (green-dot maximize landing, promoted
-    /// partner), so the still stands under it, as it did
-    /// before the reopen-black fix. Over it, a refused
-    /// capture's picture -- the guest's own launch screen
-    /// where it has one -- would stand over a running guest
-    /// for the hide gate's whole count.
-    private let entranceWasLiveSwap: Bool
+    /// partner), so this cover carries no picture and stands
+    /// transparent over it until the finish adopts it --
+    /// a still, a launch screen or the black ground over a
+    /// running guest for those runloops was the flash on
+    /// maximizing again. Read by the window too: a disk
+    /// still arriving mid-entrance is cached, never swapped
+    /// onto a cover whose live scene is showing through it.
+    @objc private(set) var entranceWasLiveSwap: Bool
     @objc var isSnapshotHidden: Bool { snapshot?.isHidden ?? true }
     /// The standing gesture was let go past the commit line: it is
     /// closing, whatever the system makes of it. From the decision
@@ -924,8 +937,14 @@ final class LCZoomSnapshotViewController: UIViewController {
         // standing the ground is clear, as it always was:
         // the picture is the opaque thing, and a ground
         // flip under the live window at the landing was a
-        // second visible step.
-        view.backgroundColor = snapshot == nil ? .black : .clear
+        // second visible step. A live swap stands clear
+        // with no picture at all: the live window is on
+        // the glass behind this cover, showing through it
+        // is the whole point, and a black ground here was
+        // a black frame over a running guest until the
+        // adoption landed.
+        view.backgroundColor = snapshot == nil && !entranceWasLiveSwap
+            ? .black : .clear
         if let snapshot { install(snapshot) }
         let probe = WindowProbeView(frame: .zero)
         probe.isUserInteractionEnabled = false
@@ -1040,11 +1059,12 @@ final class LCZoomSnapshotViewController: UIViewController {
         // window -- under it, the hide gate's whole count
         // was pictured by the guest's opaque black first
         // frame, the reopen black screen on device. Live
-        // swap: under it, as before that fix -- the live
-        // window never left the glass, and a refused
-        // capture's picture over it -- the guest's own
-        // launch screen where it has one -- would stand
-        // over a running guest until the gate ceiling. Either
+        // swap: under it -- the entrance itself installs
+        // no picture (the live window shows through the
+        // transparent cover), so a picture standing here
+        // is a later door's (a code dismissal's capture),
+        // and it waits under the live window until that
+        // door hides the window for its shrink. Either
         // way the picture takes no touches and hidden at
         // rest it is out of the render tree.
         if entranceWasLiveSwap {
@@ -1073,7 +1093,20 @@ final class LCZoomSnapshotViewController: UIViewController {
             snapshot?.removeFromSuperview()
             snapshot = nil
             snapshotIsLaunchScreen = false
-            if isViewLoaded { view.backgroundColor = .black }
+            // Black is the entrance/dismissal container
+            // ground where no picture stands -- except
+            // while a live swap's entrance still stands:
+            // the live window is showing through this
+            // cover, and blackening the ground under it
+            // (a wipe landing in those runloops, say) is
+            // the black frame the transparent cover exists
+            // to not show. Once presented, the live window
+            // stands inside the cover and a pictureless
+            // dismissal takes the black ground as before.
+            if isViewLoaded {
+                view.backgroundColor = entranceWasLiveSwap && !didPresent
+                    ? .clear : .black
+            }
             return
         }
         if isViewLoaded { view.backgroundColor = .clear }
@@ -1156,6 +1189,15 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// live scene under the finger, and a still left
     /// standing over it would freeze that picture whole.
     @objc func hideSnapshotAfterLiveRestore() {
+        // A live swap with no picture standing is a no-op
+        // whole: the live scene never left the glass, there
+        // is no still to retire, and counting frames while
+        // sampling the guest for a real picture (the gate
+        // below) only spent remote reads on the landing
+        // breath. A picture installed later on this cover
+        // (a code dismissal's capture) still takes the gate
+        // as any other cover's does.
+        if entranceWasLiveSwap, snapshot == nil { return }
         snapshotHideGeneration += 1
         cancelSnapshotHide()
         guard let snapshot, !snapshot.isHidden else { return }
@@ -1392,6 +1434,16 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// here — the caller is that report's own work.
     @objc func notePresentationSettled() {
         didPresent = true
+        // The finish adopted the live window into this cover
+        // before saying so, so a live swap's desktop blur
+        // rises now -- over the root behind the settled
+        // cover, never over the guest that stood in that
+        // root until this breath (see LCZoomCoverState.present).
+        // Standing from here, it is the ground an edge
+        // dismissal reveals, as an entrance's blur is.
+        if entranceWasLiveSwap {
+            HomeWallpaperLayer.prepareDesktopBlurForCover()
+        }
         // Install first, for the same reason viewDidAppear does: this
         // report exists for the cover whose appearance never landed,
         // which is exactly the one whose mirror may never have been

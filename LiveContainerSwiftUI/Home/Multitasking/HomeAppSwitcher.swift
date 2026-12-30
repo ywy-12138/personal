@@ -50,8 +50,8 @@
 //  window for the next raise). The still persisted on disk
 //  (`LCSwitcherStillStore`) is asked for either way and
 //  cross-faded in where it is newer than memory's picture
-//  -- memory's can be a black decoder frame, the guest's
-//  later self-capture on disk the real interface -- or
+//  -- memory's can be a black decoder frame, a masked
+//  recapture on disk the frame that must stand -- or
 //  where memory has shed its clone altogether; the icon
 //  alone stands only where no still exists anywhere.
 //
@@ -487,9 +487,13 @@ enum HomeAppSwitcher {
 
     /// Maximized background guests kept at most (see
     /// `enforceGuestCap`): hidden maximized windows past this
-    /// are terminated least-recently-used first, their cards
-    /// kept above. Small and split windows are not counted
-    /// and never squeeze a maximized guest out.
+    /// are closed least-recently-used first, card and all.
+    /// Inside the limit nothing is downgraded, warned or
+    /// frozen as the spell lengthens, so a card opens onto
+    /// the live app as it was left; past it the oldest goes
+    /// whole, the Android way, rather than every guest
+    /// standing degraded. Small and split windows are not
+    /// counted and never squeeze a maximized guest out.
     static let backgroundGuestLimit = 6
 
     /// Hidden guests whose cached pictures a memory warning
@@ -629,32 +633,45 @@ enum HomeAppSwitcher {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
-    /// Bounds the maximized background guests, iOS's jetsam
-    /// in miniature: hidden maximized windows past `limit`
-    /// are terminated least-recently-used first (`lastUsed`,
-    /// so a guest used for an hour and just sent home is the
-    /// newest, not the first taken), each keeping its card
-    /// as a `TerminatedGuest`. The count is that class only:
-    /// a small or split window (those keep playing by design
-    /// and publish no signal to ask), a visible window, one
-    /// under its zoom presentation and one standing in
-    /// picture in picture are neither counted nor taken, so
-    /// none of them can squeeze a maximized guest out. Of
-    /// the counted class, exempt from being taken: the
-    /// just-opened guest and any used in the last ten seconds
-    /// (a hand still moving between apps is not background
-    /// yet), and a guest publishing that its audio is
-    /// playing (`lc_guestAudioPlaying`) -- those still count
+    /// Bounds the maximized background guests: at most
+    /// `limit` hidden maximized windows stand, and past it
+    /// the least recently used (`lastUsed`, so a guest used
+    /// for an hour and just sent home is the newest, not
+    /// the first taken) are closed whole -- the red dot's
+    /// own close path, card removed with the guest, no
+    /// tombstone left standing for a process that is gone.
+    /// Inside the limit there is no ladder at all: no
+    /// downgrade, no synthetic memory warning, no freeze,
+    /// however long the spell, so a card tap opens onto a
+    /// guest that runs in that breath. The count is that
+    /// class only: a small or split window (those keep
+    /// playing by design and publish no signal to ask), a
+    /// visible window, one under its zoom presentation and
+    /// one standing in picture in picture are neither
+    /// counted nor taken, so none of them can squeeze a
+    /// maximized guest out. Of the counted class, exempt
+    /// from being taken: the just-opened guest and any used
+    /// in the last ten seconds (a hand still moving between
+    /// apps is not background yet), and a guest publishing
+    /// that its audio is playing (`lc_guestAudioPlaying`)
+    /// -- music does not stop for the cap. A guest standing
+    /// over a paused, Control-Center-resumable player
+    /// (`lc_guestAudioResumable`) is taken only after every
+    /// silent guest past the limit, oldest first among its
+    /// own kind, so a paused video keeps its restart as
+    /// long as the bound allows. Exempt guests still count
     /// toward the limit they are exempt from, or the bound
-    /// would mean nothing beside them.
+    /// would mean nothing beside them; where exemptions
+    /// alone stand past it, the cap logs itself unmet and
+    /// takes nobody it promised to spare.
     ///
     /// Audio, said plainly: a maximized hidden guest allowed
     /// background audio may be playing music, and the
-    /// playing signal is its only exemption -- allowed but
-    /// not playing is a candidate like any other, and its
-    /// state goes the way a jetsammed app's goes on iOS.
-    /// The signal is the guest's own publish and only as
-    /// complete as its player hooks, so no signal is not
+    /// playing signal is its exemption; allowed but silent
+    /// and not resumable is a candidate like any other, and
+    /// its state goes the way a killed background app's
+    /// goes. The signal is the guest's own publish and only
+    /// as complete as its player hooks, so no signal is not
     /// proof of silence; the termination log names the
     /// allowance beside the signal so a device log can tell
     /// a silent kill from a musical one.
@@ -662,9 +679,10 @@ enum HomeAppSwitcher {
     /// Nothing is taken while the cards stand: every card
     /// already holds a copy of its window's picture, so a
     /// guest killed under its own card would leave a
-    /// tombstone with no still and a standing card tapping
-    /// into a corpse. The ask is remembered and re-asked at
-    /// the switcher's teardown (`dismiss`).
+    /// standing card tapping into a corpse. The ask is
+    /// remembered and re-asked at the switcher's teardown
+    /// (`dismiss`), where the card goes with the guest in
+    /// the same breath.
     static func enforceGuestCap(limit: Int, justOpened: String? = nil) {
         guard !isShown else {
             capDeferredWhileCards = .some(justOpened)
@@ -700,38 +718,27 @@ enum HomeAppSwitcher {
         }
         var backgroundCount = background.count
         guard backgroundCount > limit else { return }
-        // The measurement sample at the enforcement that is
-        // about to take someone: every counted guest's CPU and
-        // footprint on the record, so an eviction can be read
-        // against what the survivors were holding. Only where
-        // the cap actually bites -- an enforcement that finds
-        // room logs nothing and samples nobody.
-        for guest in background {
-            guest.decorated.lc_logGuestResourceSample("cap-check")
-        }
         let recentlyUsed = Date().addingTimeInterval(-10)
+        // Silent first, resumable last, oldest first inside
+        // each kind; playing never.
         let candidates = background
             .filter { guest in
                 guest.app.appUUID != justOpened
                     && guest.used < recentlyUsed
                     && !guest.decorated.lc_guestAudioPlaying()
             }
-            .sorted { $0.used < $1.used }
+            .sorted { lhs, rhs in
+                let lhsResumable = lhs.decorated.lc_guestAudioResumable()
+                let rhsResumable = rhs.decorated.lc_guestAudioResumable()
+                if lhsResumable != rhsResumable {
+                    return !lhsResumable
+                }
+                return lhs.used < rhs.used
+            }
         for candidate in candidates {
             guard backgroundCount > limit else { break }
             let app = candidate.app
             let decorated = candidate.decorated
-            // The picture before the close, never after: the
-            // close hides the scene and takes the presenter
-            // down, and a capture asked then returns a stale
-            // still or none. Taken, it is the tombstone's.
-            let picture = decorated.lc_takeSwitcherPicture()
-            let icon = MultitaskDockManager.shared.cachedIconImage(
-                    forAppUUID: app.appUUID, appName: app.appName)
-                ?? app.appInfo?.cachedHomeScreenIconIsDarkIcon(LCAppearance.isDarkIcon)
-            noteTerminatedGuest(TerminatedGuest(
-                uuid: app.appUUID, title: app.appName, icon: icon,
-                picture: picture))
             // Exact bundle identity where the dock model
             // carries it; the relative door only where exact
             // answers unknown (it is nil on disagreement).
@@ -740,12 +747,19 @@ enum HomeAppSwitcher {
                 } ?? app.appInfo?.relativeBundlePath.flatMap {
                     MultitaskManager.guestAllowsBackgroundAudio(relativeBundlePath: $0)
                 }
-            LCNavLog("[LCNav] guest cap terminated: uuid=%@ title=%@ reason=background-cap background=%d limit=%d picture=%@ audioAllowed=%@ audioPlaying=no",
+            LCNavLog("[LCNav] guest cap terminated: uuid=%@ title=%@ reason=background-cap background=%d limit=%d cardRemoved=yes audioAllowed=%@ audioPlaying=no audioResumable=%@",
                      app.appUUID, app.appName, backgroundCount, limit,
-                     picture != nil ? "yes" : "no",
-                     audioAllowed.map { $0.boolValue ? "yes" : "no" } ?? "unknown")
-            // The red dot's own close: SIGTERM, SIGKILL behind
-            // it, the dock entry dropped by the exit report.
+                     audioAllowed.map { $0.boolValue ? "yes" : "no" } ?? "unknown",
+                     decorated.lc_guestAudioResumable() ? "yes" : "no")
+            // The card goes with the guest, in this breath:
+            // no tombstone noted, any standing record
+            // forgotten, the persisted still deleted, the
+            // cap's own stamp dropped. Then the red dot's
+            // own close: SIGTERM, SIGKILL behind it, the
+            // dock entry dropped by the exit report.
+            forgetTerminatedGuest(uuid: app.appUUID)
+            LCSwitcherStillStore.lc_deleteStill(forDataUUID: app.appUUID)
+            lastUsed[guestKey(app.appUUID)] = nil
             decorated.closeWindow()
             backgroundCount -= 1
         }

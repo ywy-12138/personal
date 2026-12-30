@@ -717,15 +717,13 @@ private enum LCAddOnImporter {
                 installed.append((destination: destination, saved: saved))
                 try fm.moveItem(at: candidate.sourceURL, to: destination)
             }
-            // Import signing follows the add-on auto-sign
-            // switch; off means patch only, as the tweaks
-            // page import does under its own switch.
-            if (UserDefaults.standard.object(forKey: "NCAutoSignAddOns") as? Bool) ?? true {
-                for candidate in candidates {
-                    try await LCUtils.signTweaks(
-                        tweakFolderUrl: root.appendingPathComponent(candidate.name),
-                        force: true)
-                }
+            // Signed on import, as the tweaks page signs its
+            // imports: an add-on is not signed again before it
+            // loads into Ncontainer.
+            for candidate in candidates {
+                try await LCUtils.signTweaks(
+                    tweakFolderUrl: root.appendingPathComponent(candidate.name),
+                    force: true)
             }
         } catch {
             for (destination, saved) in installed.reversed() {

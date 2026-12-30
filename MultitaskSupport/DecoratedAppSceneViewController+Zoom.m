@@ -1,7 +1,5 @@
 #import "DecoratedAppSceneViewController+Internal.h"
 #import <ImageIO/ImageIO.h>
-#import <errno.h>
-#import <mach/mach.h>
 #import <sys/stat.h>
 
 /// The one timed backstop a zoom presentation keeps: seconds
@@ -175,9 +173,11 @@ static NSString *lc_pictureSampleDescription(LCPictureSample sample) {
 
 /// When each memory tier's picture was captured, wall-clock
 /// seconds since 1970 on the window, so either compares
-/// directly with the disk still's modification time -- the
-/// guest writes that file itself, and freshness between the
-/// tiers is a time comparison, not a tier order. The clone
+/// directly with the disk still's modification time:
+/// freshness between the tiers is a time comparison, not a
+/// tier order, so a stale file never displaces a fresh
+/// capture and a masked recapture always displaces the
+/// clear frame it answers. The clone
 /// and the zoom picture keep separate stamps: they are taken
 /// at different doors, and either may be the fresher.
 static const void *LCCloneCaptureTimeKey = &LCCloneCaptureTimeKey;
@@ -213,14 +213,14 @@ static void lc_setLastZoomCaptureTime(
         time > 0 ? @(time) : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-/// Queued persists, uuid -> [image, sequence, generation,
-/// capturedAt]: the sequence says which persist is the latest
-/// for its uuid (an earlier block that finds a later sequence
-/// standing knows it was coalesced away), the generation says
-/// whether a delete or sweep has since invalidated it, and
-/// capturedAt is when the picture was taken, arbitrated
-/// against the standing file's modification time at the write
-/// (the guest writes the same file with its own still).
+/// Queued persists, uuid -> [image, sequence, generation]:
+/// the sequence says which persist is the latest for its
+/// uuid (an earlier block that finds a later sequence
+/// standing knows it was coalesced away), and the generation
+/// says whether a delete or sweep has since invalidated it.
+/// The host is the still's only writer, so queue order and
+/// sequence are the whole arbitration: the latest capture
+/// asked for is the one that lands.
 static NSMutableDictionary<NSString *, NSArray *> *LCSwitcherStillPending;
 /// Per-uuid invalidation count, bumped by every delete and by a
 /// sweep that does not keep the uuid. A persist encodes and
@@ -291,8 +291,7 @@ static NSArray<NSString *> *LCSwitcherStillContainerRoots(void) {
 /// host writes containers into -- is the folder's identity
 /// for the still. `LCContainerInfo.plist` is not: containers
 /// imported, migrated or made before that file was written
-/// have none, and the guest writes its still into $HOME
-/// whether the plist stands or not, so requiring it here
+/// have none, so requiring it here
 /// refused the read of a file that was sitting whole on
 /// disk -- the black card with every capture succeeding.
 static BOOL LCSwitcherStillFolderIsRealDirectory(NSString *folder) {
@@ -331,10 +330,9 @@ static BOOL LCSwitcherStillStatIsPlausible(NSString *path,
 
 /// Which of several same-named folders is this container's:
 /// the one whose plist names the expected app, else the one
-/// holding the newest plausible still -- the guest writes
-/// into its real $HOME, so a still landing fresh is the
-/// owner announcing itself, and a stale duplicate left by a
-/// move between roots holds an older file or none -- else
+/// holding the newest plausible still -- the folder the
+/// host last pictured into, where a stale duplicate left by
+/// a move between roots holds an older file or none -- else
 /// the first in probe order. Duplicates used to answer nil
 /// whole, which lost the still to a folder nobody reads.
 static NSString *LCSwitcherStillChooseFolder(
@@ -454,7 +452,7 @@ static NSString *LCSwitcherStillFolderFor(NSString *uuid,
 }
 
 /// Readback validation, in order, before any decode: the
-/// file is guest-writable, so it is trusted exactly as
+/// file stands in a guest-visible folder, so it is trusted exactly as
 /// far as it proves itself. First the stat alone -- a
 /// regular file, not a symlink, no larger than a @2x
 /// screen JPEG can honestly be -- and only a file that
@@ -594,20 +592,6 @@ static UIImage *LCSwitcherStillFlattenedImage(UIImage *image) {
          containerFolderPath:(NSString *)containerFolderPath
               containerState:(LCSwitcherStillContainerState)containerState
        expectedAppIdentifier:(NSString *)expectedAppIdentifier {
-    [self lc_persistStillImage:image
-                   forDataUUID:dataUUID
-           containerFolderPath:containerFolderPath
-                containerState:containerState
-         expectedAppIdentifier:expectedAppIdentifier
-                    capturedAt:nil];
-}
-
-+ (void)lc_persistStillImage:(UIImage *)image
-                 forDataUUID:(NSString *)dataUUID
-         containerFolderPath:(NSString *)containerFolderPath
-              containerState:(LCSwitcherStillContainerState)containerState
-       expectedAppIdentifier:(NSString *)expectedAppIdentifier
-                  capturedAt:(NSDate *)capturedAt {
     if (!LCSwitcherStillUUIDIsFolderName(dataUUID)
         || image.size.width < 1 || image.size.height < 1) {
         LCNavLogF(@"[LCNav] switcher still persist refused uuid=%@ image=%@",
@@ -617,10 +601,6 @@ static UIImage *LCSwitcherStillFlattenedImage(UIImage *image) {
     NSString *uuid = [dataUUID copy];
     NSString *namedFolder = [containerFolderPath copy];
     NSString *expected = [expectedAppIdentifier copy];
-    // No capture moment named is the call itself: the legacy
-    // doors picture and persist in one breath, so arbitration
-    // against the standing file still reads honestly.
-    NSDate *captured = capturedAt ?: [NSDate date];
     NSUInteger sequence = 0;
     NSUInteger generation = 0;
     @synchronized (self) {
@@ -630,11 +610,10 @@ static UIImage *LCSwitcherStillFlattenedImage(UIImage *image) {
         // for an earlier one finds its sequence superseded and
         // encodes nothing.
         LCSwitcherStillPending[uuid] =
-            @[image, @(sequence), @(generation), captured];
+            @[image, @(sequence), @(generation)];
     }
     dispatch_async(LCSwitcherStillQueue(), ^{
         UIImage *standing = nil;
-        NSDate *standingCapturedAt = nil;
         @synchronized (self) {
             NSArray *pending = LCSwitcherStillPending[uuid];
             if (pending
@@ -642,7 +621,6 @@ static UIImage *LCSwitcherStillFlattenedImage(UIImage *image) {
                 && [pending[2] unsignedIntegerValue] == generation
                 && LCSwitcherStillGenerationLocked(uuid) == generation) {
                 standing = pending[0];
-                standingCapturedAt = pending[3];
                 [LCSwitcherStillPending removeObjectForKey:uuid];
             }
         }
@@ -674,22 +652,6 @@ static UIImage *LCSwitcherStillFlattenedImage(UIImage *image) {
             return;
         }
         NSString *path = [folder stringByAppendingPathComponent:LCSwitcherStillFileName];
-        // Freshness arbitration, before the encode and again
-        // at the write: the guest writes this same file with a
-        // still pictured before it resigns, which can land
-        // while this persist queues or encodes. A standing
-        // file no older than this capture is that guest still
-        // (or a host still already as fresh), and overwriting
-        // it with an older frame is exactly how a good picture
-        // was lost to a black one.
-        NSTimeInterval standingMtime = 0;
-        if (LCSwitcherStillStatIsPlausible(path, &standingMtime)
-            && standingMtime >= standingCapturedAt.timeIntervalSince1970) {
-            LCNavLogF(@"[LCNav] switcher still persist skipped uuid=%@ reason=guest-still-newer mtimeAgeSec=%.1f capturedAgeSec=%.1f",
-                      uuid, [NSDate date].timeIntervalSince1970 - standingMtime,
-                      -standingCapturedAt.timeIntervalSinceNow);
-            return;
-        }
         NSData *jpeg = UIImageJPEGRepresentation(
             LCSwitcherStillFlattenedImage(standing), 0.85);
         if (!jpeg.length) {
@@ -699,23 +661,13 @@ static UIImage *LCSwitcherStillFlattenedImage(UIImage *image) {
         }
         // Asked again at the write: a delete that landed while
         // this encoded invalidated the generation, and the file
-        // must not come back behind it; and a guest still that
-        // landed meanwhile is no older than this capture, by
-        // the same arbitration as above.
+        // must not come back behind it.
         @synchronized (self) {
             if (LCSwitcherStillGenerationLocked(uuid) != generation) {
                 LCNavLogF(@"[LCNav] switcher still persist invalidated uuid=%@",
                           uuid);
                 return;
             }
-        }
-        standingMtime = 0;
-        if (LCSwitcherStillStatIsPlausible(path, &standingMtime)
-            && standingMtime >= standingCapturedAt.timeIntervalSince1970) {
-            LCNavLogF(@"[LCNav] switcher still persist skipped uuid=%@ reason=guest-still-newer mtimeAgeSec=%.1f capturedAgeSec=%.1f",
-                      uuid, [NSDate date].timeIntervalSince1970 - standingMtime,
-                      -standingCapturedAt.timeIntervalSinceNow);
-            return;
         }
         NSURL *fileURL = [NSURL fileURLWithPath:path];
         NSError *error = nil;
@@ -749,9 +701,8 @@ static UIImage *LCSwitcherStillFlattenedImage(UIImage *image) {
             LCNavLogF(@"[LCNav] switcher still persist backup-exclusion failed uuid=%@ error=%@",
                       uuid, backupError);
         }
-        LCNavLogF(@"[LCNav] switcher still persisted uuid=%@ bytes=%lu capturedAgeSec=%.1f stats=%@",
+        LCNavLogF(@"[LCNav] switcher still persisted uuid=%@ bytes=%lu stats=%@",
                   uuid, (unsigned long)jpeg.length,
-                  -standingCapturedAt.timeIntervalSinceNow,
                   lc_pictureSampleDescription(sample));
     });
 }
@@ -876,7 +827,7 @@ static UIImage *LCSwitcherStillFlattenedImage(UIImage *image) {
                 // of a black card that blocks both. The file
                 // is left where it stands -- the next verified
                 // capture overwrites it whole, and deleting
-                // here would race a guest still landing beside
+                // here would race a persist landing beside
                 // this load.
                 LCPictureSample sample = lc_sampleUIImage(decoded);
                 if (!sample.hasRealPicture) {
@@ -1074,55 +1025,6 @@ static UIImage *LCSwitcherStillFlattenedImage(UIImage *image) {
 }
 
 @end
-
-/// The downgrade standing on this window, and the generation
-/// of the grace timer that may set it: shared keys, because
-/// the signal below reads the flag on every post while the
-/// schedule/cancel doors write it from elsewhere in the file.
-static const void *LCGuestDowngradedKey = &LCGuestDowngradedKey;
-static const void *LCGuestSuspendedKey = &LCGuestSuspendedKey;
-static const void *LCGuestDowngradeGenerationKey =
-    &LCGuestDowngradeGenerationKey;
-
-/// proc_pid_rusage's v4 record, declared here because the iOS
-/// SDK headers this target builds against do not hand it over
-/// (the same reason the repo carries its own libproc.h for
-/// proc_pidinfo). Only the fields read below are named past
-/// the prefix the kernel fills whole; the record is sized as
-/// the kernel's, so a shorter declaration cannot truncate the
-/// write. Times stand in mach absolute units, converted at
-/// the log line.
-typedef struct {
-    uint8_t ri_uuid[16];
-    uint64_t ri_user_time;
-    uint64_t ri_system_time;
-    uint64_t ri_pkg_idle_wkups;
-    uint64_t ri_interrupt_wkups;
-    uint64_t ri_pageins;
-    uint64_t ri_wired_size;
-    uint64_t ri_resident_size;
-    uint64_t ri_phys_footprint;
-    uint64_t ri_proc_start_abstime;
-    uint64_t ri_proc_exit_abstime;
-    uint64_t ri_child_user_time;
-    uint64_t ri_child_system_time;
-    uint64_t ri_child_pkg_idle_wkups;
-    uint64_t ri_child_interrupt_wkups;
-    uint64_t ri_child_pageins;
-    uint64_t ri_child_elapsed_abstime;
-    uint64_t ri_diskio_bytesread;
-    uint64_t ri_diskio_byteswritten;
-    uint64_t ri_cpu_time_qos_default;
-    uint64_t ri_cpu_time_qos_maintenance;
-    uint64_t ri_cpu_time_qos_background;
-    uint64_t ri_cpu_time_qos_utility;
-    uint64_t ri_cpu_time_qos_legacy;
-    uint64_t ri_cpu_time_qos_user_initiated;
-    uint64_t ri_cpu_time_qos_user_interactive;
-    uint64_t ri_billed_system_time;
-    uint64_t ri_serviced_system_time;
-} LCRusageInfoV4;
-extern int proc_pid_rusage(int pid, int flavor, void *buffer);
 
 @implementation DecoratedAppSceneViewController (Zoom)
 
@@ -1646,6 +1548,90 @@ static UIView *lc_copyOfPicture(UIView *picture,
     return copy;
 }
 
+/// The rendered launch picture, cached across windows: what a
+/// guest declared does not change between one window closing
+/// and the next opening, so re-instantiating its storyboard,
+/// re-resolving its colours and re-rendering at full size on
+/// every cold open was pure repeat cost on the open path. The
+/// cache holds the rendered result alone -- a scale-1 bitmap
+/// and its ground colour, a ground colour alone where the
+/// declaration is only a colour, or the absence where the
+/// guest declared nothing usable (a declaration that failed
+/// to render caches as the absence/fallback it answered, so
+/// the failure is not retried on every open either) -- keyed
+/// by bundle path, the bundle's and its Info.plist's mtimes
+/// (a replaced guest is a new key), size, appearance and
+/// idiom. Each ask vends a fresh view over the shared bitmap,
+/// so no window steals another's picture out of its hierarchy.
+/// Bounded (a handful of scale-1 full-screen bitmaps) and
+/// shed whole on a memory warning; the per-window reference
+/// below is only the vended copy, dropped as before wherever
+/// a real still stands.
+static NSCache<NSString *, NSDictionary *> *lc_launchPictureCache(void) {
+    static NSCache<NSString *, NSDictionary *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [NSCache new];
+        cache.countLimit = 6;
+        cache.totalCostLimit = 12 << 20;
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:UIApplicationDidReceiveMemoryWarningNotification
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification *note) {
+                        [cache removeAllObjects];
+                    }];
+    });
+    return cache;
+}
+
+static NSString *lc_launchPictureCacheKey(NSBundle *bundle, CGSize size,
+                                          NSInteger style,
+                                          UIUserInterfaceIdiom idiom) {
+    if (!bundle.bundlePath.length) return nil;
+    struct stat bundleStat = {0};
+    struct stat plistStat = {0};
+    stat(bundle.bundlePath.fileSystemRepresentation, &bundleStat);
+    stat([bundle.bundlePath stringByAppendingPathComponent:@"Info.plist"]
+             .fileSystemRepresentation, &plistStat);
+    return [NSString stringWithFormat:@"%@|%lld.%ld|%lld.%ld|%.0fx%.0f|%ld|%ld",
+            bundle.bundlePath,
+            (long long)bundleStat.st_mtimespec.tv_sec,
+            bundleStat.st_mtimespec.tv_nsec,
+            (long long)plistStat.st_mtimespec.tv_sec,
+            plistStat.st_mtimespec.tv_nsec,
+            size.width, size.height, (long)style, (long)idiom];
+}
+
+/// A fresh view standing the cached entry at `size`, or nil
+/// where the entry is the cached absence.
+static UIView *lc_vendLaunchPicture(NSDictionary *entry, CGSize size) {
+    UIImage *image = entry[@"image"];
+    UIColor *ground = entry[@"ground"];
+    UIView *picture;
+    if ([image isKindOfClass:UIImage.class]) {
+        UIImageView *imageView = [[UIImageView alloc]
+            initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+        imageView.image = image;
+        imageView.contentMode = UIViewContentModeScaleToFill;
+        imageView.backgroundColor = ground;
+        imageView.opaque = YES;
+        picture = imageView;
+    } else if ([ground isKindOfClass:UIColor.class]) {
+        picture = [[UIView alloc]
+            initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+        picture.backgroundColor = ground;
+        picture.opaque = YES;
+    } else {
+        return nil;
+    }
+    picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
+        | UIViewAutoresizingFlexibleHeight;
+    picture.userInteractionEnabled = NO;
+    picture.clipsToBounds = YES;
+    return picture;
+}
+
 /// The launch picture is a stand-in for a still that does not
 /// exist yet, never a second standing tier beside one: wherever
 /// a real still arrives (a fresh capture, the disk tier) or the
@@ -1745,15 +1731,15 @@ static NSDictionary *lc_launchDefaultDefinition(
 /// or legacy render that samples near-wholly transparent
 /// pictured nothing -- a custom class the host cannot
 /// stand, a resource that would not load -- and is a
-/// failure, not a picture: the chain falls through for
-/// this call and nothing is cached, neither the failure
-/// nor whatever answered behind it, so the next ask tries
-/// the declaration again rather than standing on a
-/// transparent frame or a cached absence. Every
-/// guest-supplied name and value is type-checked, and the
-/// storyboard is instantiated under @try. Looked up once
-/// per size and appearance otherwise -- the absence cached
-/// beside the picture -- and kept on the window only until
+/// failure, not a picture: the chain falls through, and
+/// whatever then answers (a fallback picture, or the
+/// absence) is what stands, cached across windows as the
+/// rendered result (see lc_launchPictureCache) so neither
+/// the render nor the failure is paid again on the next
+/// open; a replaced bundle is a new cache key and is
+/// resolved afresh. Every guest-supplied name and value is
+/// type-checked, and the storyboard is instantiated under
+/// @try. The vended copy is kept on the window only until
 /// a real still stands in its place (a fresh capture, the
 /// disk tier) or the cached pictures are shed.
 - (UIView * _Nullable)lc_launchScreenPicture {
@@ -1775,13 +1761,19 @@ static NSDictionary *lc_launchDefaultDefinition(
     }
 
     NSBundle *bundle = [self lc_guestBundle];
-    NSDictionary *info = bundle.infoDictionary;
     UIView *picture = nil;
     NSString *source = nil;
     // A declared storyboard or legacy image that rendered
-    // near-wholly transparent: this call falls through the
-    // chain, but the result is not cached (see the header).
+    // near-wholly transparent: the chain falls through, and
+    // the answer is cached as it stands (see the header).
     BOOL renderFailed = NO;
+    // What the cross-window cache keeps of this resolution:
+    // the rendered bitmap and/or its ground, set beside
+    // `picture` at each door below. A picture with neither
+    // (a render that would not produce a bitmap at all) is
+    // vended for this call and not cached.
+    UIImage *cacheImage = nil;
+    UIColor *cacheGround = nil;
     // The device-suffixed keys are the ones iOS itself reads
     // for this idiom; the bare key answers only where the
     // guest declared no suffixed one.
@@ -1791,6 +1783,24 @@ static NSDictionary *lc_launchDefaultDefinition(
     }
     NSString *idiomSuffix = idiom == UIUserInterfaceIdiomPad ? @"~ipad"
         : idiom == UIUserInterfaceIdiomPhone ? @"~iphone" : nil;
+
+    // The cross-window cache first: a hit is a fresh view over
+    // the shared bitmap (or the cached absence) with no
+    // storyboard, no colour or image resolution and no log
+    // line on the open path. A missing bundle is not cached:
+    // installing the guest must answer on the next open.
+    NSString *cacheKey = lc_launchPictureCacheKey(bundle, size, style, idiom);
+    NSDictionary *cached = cacheKey
+        ? [lc_launchPictureCache() objectForKey:cacheKey] : nil;
+    if (cached) {
+        UIView *vended = lc_vendLaunchPicture(cached, size);
+        self.lc_launchScreenPictureSize = size;
+        self.lc_launchScreenPictureStyle = style;
+        self.lc_launchScreenPictureView = vended;
+        self.lc_launchScreenPictureAbsent = vended == nil;
+        return vended;
+    }
+    NSDictionary *info = bundle.infoDictionary;
 
     // The storyboard first, singular then the plural key's
     // default definition: where a storyboard is declared,
@@ -1868,7 +1878,11 @@ static NSDictionary *lc_launchDefaultDefinition(
                         : UIColor.blackColor;
                     UIGraphicsImageRendererFormat *format =
                         [UIGraphicsImageRendererFormat preferredFormat];
-                    format.scale = MIN(2.0, UIScreen.mainScreen.scale);
+                    // Scale 1: the picture stands only until the
+                    // guest's first frame, and a scale-2/3 render
+                    // of a full screen was the open path's
+                    // single biggest bitmap for that moment.
+                    format.scale = 1.0;
                     format.opaque = NO;
                     UIGraphicsImageRenderer *renderer =
                         [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
@@ -1890,6 +1904,8 @@ static NSDictionary *lc_launchDefaultDefinition(
                         imageView.backgroundColor = groundColor;
                         imageView.opaque = YES;
                         picture = imageView;
+                        cacheImage = rendered;
+                        cacheGround = groundColor;
                         source = @"launch storyboard";
                     } else {
                         renderFailed = YES;
@@ -1985,7 +2001,41 @@ static NSDictionary *lc_launchDefaultDefinition(
                         guide ? guide.heightAnchor : ground.heightAnchor],
                 ]];
             }
-            picture = ground;
+            if (image) {
+                // Rendered once at scale 1 and cached as a
+                // bitmap, as the storyboard is: the live
+                // constraint-held view could not be shared
+                // between windows, and re-resolving the
+                // colour and image on every open was the
+                // repeat cost. The ground is opaque in the
+                // render, exactly as it stood.
+                [ground layoutIfNeeded];
+                UIGraphicsImageRendererFormat *format =
+                    [UIGraphicsImageRendererFormat preferredFormat];
+                format.scale = 1.0;
+                format.opaque = YES;
+                UIGraphicsImageRenderer *renderer =
+                    [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+                UIImage *rendered = [renderer imageWithActions:
+                    ^(UIGraphicsImageRendererContext *context) {
+                        [ground drawViewHierarchyInRect:
+                            CGRectMake(0, 0, size.width, size.height)
+                                 afterScreenUpdates:YES];
+                    }];
+                if (rendered) {
+                    cacheImage = rendered;
+                    cacheGround = groundColor;
+                    picture = lc_vendLaunchPicture(
+                        @{@"image": rendered, @"ground": groundColor}, size);
+                } else {
+                    picture = ground;
+                }
+            } else {
+                // A colour alone: no bitmap at all, the cached
+                // ground vends as a plain opaque view.
+                cacheGround = groundColor;
+                picture = ground;
+            }
             source = declaredColor ? @"UILaunchScreen colour"
                 : image ? @"UILaunchScreen" : @"UILaunchScreen empty";
         }
@@ -2034,14 +2084,27 @@ static NSDictionary *lc_launchDefaultDefinition(
             if (best) {
                 LCPictureSample sample = lc_sampleUIImage(best);
                 if (sample.sampled && sample.alphaMean > 8) {
-                    UIImageView *imageView =
-                        [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
-                    imageView.image = best;
-                    imageView.contentMode = UIViewContentModeScaleToFill;
-                    imageView.clipsToBounds = YES;
-                    imageView.backgroundColor = UIColor.blackColor;
-                    imageView.opaque = YES;
-                    picture = imageView;
+                    // Downscaled to the window at scale 1 once,
+                    // over the black ground it always stood on:
+                    // the asset's own full-resolution bitmap is
+                    // neither retained in the cache nor scaled
+                    // by the compositor on every open.
+                    UIGraphicsImageRendererFormat *format =
+                        [UIGraphicsImageRendererFormat preferredFormat];
+                    format.scale = 1.0;
+                    format.opaque = YES;
+                    UIGraphicsImageRenderer *renderer =
+                        [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+                    UIImage *rendered = [renderer imageWithActions:
+                        ^(UIGraphicsImageRendererContext *context) {
+                            [UIColor.blackColor setFill];
+                            UIRectFill(CGRectMake(0, 0, size.width, size.height));
+                            [best drawInRect:CGRectMake(0, 0, size.width, size.height)];
+                        }];
+                    cacheImage = rendered ?: best;
+                    cacheGround = UIColor.blackColor;
+                    picture = lc_vendLaunchPicture(
+                        @{@"image": cacheImage, @"ground": cacheGround}, size);
                     source = @"launch image";
                 } else {
                     renderFailed = YES;
@@ -2053,34 +2116,33 @@ static NSDictionary *lc_launchDefaultDefinition(
         }
     }
 
-    if (renderFailed) {
-        // A declared launch screen that would not render:
-        // whatever answered behind it stands for this call
-        // alone, and no cache -- picture or absence -- is
-        // written over the declaration, so the next ask
-        // tries it again.
-        lc_dropLaunchScreenPicture(self);
-        if (picture) {
-            picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
-                | UIViewAutoresizingFlexibleHeight;
-            picture.userInteractionEnabled = NO;
-        }
-        LCNavLogF(@"[LCNav] cover launch picture uuid=%@ source=%@ cached=no reason=render-failed",
-                  self.dataUUID, source ?: @"none");
-        return picture;
+    // The answer stands cached across windows, failure
+    // included: a declaration that would not render caches
+    // as whatever answered behind it, the absence where
+    // nothing did, so the next open pays neither the render
+    // nor the retry. Only a picture with no bitmap or ground
+    // to keep, and a missing bundle (installing the guest
+    // must answer next open), stay uncached.
+    BOOL cacheable = cacheKey && (!picture || cacheImage || cacheGround);
+    if (cacheable) {
+        NSMutableDictionary *entry = [NSMutableDictionary new];
+        if (cacheImage) entry[@"image"] = cacheImage;
+        if (cacheGround) entry[@"ground"] = cacheGround;
+        NSUInteger cost = cacheImage
+            ? (NSUInteger)(size.width * size.height * 4) : 0;
+        [lc_launchPictureCache() setObject:entry forKey:cacheKey cost:cost];
     }
     self.lc_launchScreenPictureSize = size;
     self.lc_launchScreenPictureStyle = style;
     if (!picture) {
         // No launch declaration of the guest's own: none
-        // stands, and none is synthesised. The absence is
-        // cached at this size and appearance (see the
-        // header) so the lookup is not retried on every
-        // capture that comes back empty.
+        // stands, and none is synthesised.
         self.lc_launchScreenPictureView = nil;
         self.lc_launchScreenPictureAbsent = YES;
-        LCNavLogF(@"[LCNav] cover launch picture uuid=%@ source=none bundle=%@",
-                  self.dataUUID, bundle ? @"found" : @"missing");
+        LCNavLogF(@"[LCNav] cover launch picture uuid=%@ source=none bundle=%@ cached=%@ reason=%@",
+                  self.dataUUID, bundle ? @"found" : @"missing",
+                  cacheable ? @"yes" : @"no",
+                  renderFailed ? @"render-failed" : @"no-declaration");
         return nil;
     }
     picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
@@ -2088,8 +2150,10 @@ static NSDictionary *lc_launchDefaultDefinition(
     picture.userInteractionEnabled = NO;
     self.lc_launchScreenPictureView = picture;
     self.lc_launchScreenPictureAbsent = NO;
-    LCNavLogF(@"[LCNav] cover launch picture uuid=%@ source=%@ bundle=%@",
-              self.dataUUID, source, bundle ? @"found" : @"missing");
+    LCNavLogF(@"[LCNav] cover launch picture uuid=%@ source=%@ bundle=%@ cached=%@%@",
+              self.dataUUID, source, bundle ? @"found" : @"missing",
+              cacheable ? @"yes" : @"no",
+              renderFailed ? @" reason=render-failed-fallback" : @"");
     return picture;
 }
 
@@ -2103,7 +2167,7 @@ static NSDictionary *lc_launchDefaultDefinition(
 /// one naming the guest's original bundle id while the
 /// running bundle carries the host's, is still this
 /// window's container, and refusing it lost every still
-/// the guest wrote into it. None standing under a running
+/// kept in it. None standing under a running
 /// window is external-unknown: a bookmark container stands
 /// under none of these roots, the launch layer owns that
 /// path and does not hand it to this window, and the still
@@ -2196,7 +2260,7 @@ static NSDictionary *lc_launchDefaultDefinition(
 /// header): each tier counts only where its picture stands
 /// and verifies real, so a black frame's fresh stamp cannot
 /// outrank an older good disk still in a caller's freshness
-/// comparison -- that comparison is the guest still's way
+/// comparison -- that comparison is the disk still's way
 /// back onto a card or cover a black memory frame took.
 - (NSTimeInterval)lc_memoryPictureCaptureTime {
     NSTimeInterval newest = 0;
@@ -2234,10 +2298,10 @@ static NSDictionary *lc_launchDefaultDefinition(
 /// The disk still for the cover, asked for off the main queue
 /// (the store decodes and verifies there) and installed on
 /// arrival where it is fresher than every real picture in
-/// memory: the guest pictures itself before it resigns and
-/// writes this same file, so the disk tier can hold a newer
-/// frame than the clone or zoom picture the host captured --
-/// and where memory holds only a black frame, the disk still
+/// memory: a privacy-masked recapture persists after the
+/// clear tiers were taken, and a shed memory tier leaves
+/// the file the only frame standing -- and where memory
+/// holds only a black frame, the disk still
 /// is the picture that takes the cover back. Freshness is
 /// the file's modification time against the memory tiers'
 /// capture moments, never bounds: the old guard, a usable
@@ -2310,9 +2374,15 @@ static NSDictionary *lc_launchDefaultDefinition(
         // launch picture of its own, standing on the
         // cover's black container ground, and this still
         // is the picture that entrance
-        // should grow.
+        // should grow. A live swap's entrance is the one
+        // exception: its cover stands transparent over the
+        // live window on the glass, and swapping this still
+        // onto it would cover that window with an older
+        // frame until adoption -- cached above is where it
+        // belongs, for the next entrance that needs it.
         if (cover && (!cover.isSnapshotHidden
-                      || strongSelf.zoomPresenting)) {
+                      || (strongSelf.zoomPresenting
+                          && !cover.entranceWasLiveSwap))) {
             // The swap is no longer launch-picture-only. The
             // install above already proved this still fresher
             // than every real memory picture, and the cover's
@@ -2355,11 +2425,11 @@ static NSDictionary *lc_launchDefaultDefinition(
 /// window's memory tiers in the same breath: the clone and
 /// the zoom picture both, as two image views over the one
 /// shared bitmap, stamped at the file's own moment. The
-/// card alone holding the still was not enough -- the
-/// guest's privacy-masked recapture landed on the card
-/// while the clear pre-resign frame still stood in clone
-/// and lastZoom, and the next card or cover raised from
-/// memory covered the mask with the clear picture again.
+/// card alone holding the still was not enough -- a
+/// masked still persisted while the clear pre-resign
+/// frame still stood in clone and lastZoom would let the
+/// next card or cover raised from memory cover the mask
+/// with the clear picture again.
 /// Adopted whole, every tier answers the same frame the
 /// disk does. Only where the file is newer than every real
 /// memory picture (the card arbitrated against its own
@@ -2420,8 +2490,9 @@ static NSDictionary *lc_launchDefaultDefinition(
 /// later verified capture replaces it, but never handed out
 /// and never allowed to block the tiers behind it. The disk
 /// load is asked for on every path, real picture or not,
-/// because the guest's own still on disk may be fresher than
-/// the memory picture being handed out; the load installs
+/// because the still on disk may be fresher than
+/// the memory picture being handed out (a masked
+/// recapture persisted past it); the load installs
 /// only where its modification time proves that. Where no
 /// tier answers and the guest declared no launch picture of
 /// its own, nil: no picture stands, and the cover's own
@@ -2455,7 +2526,7 @@ static NSDictionary *lc_launchDefaultDefinition(
         self.lastZoomSnapshotView = copy;
         // The copy is the clone's frame, so it carries the
         // clone's capture moment, not this breath's: stamping
-        // it now would outrank a guest still pictured after
+        // it now would outrank a still persisted after
         // the clone but before this cover.
         lc_setLastZoomCaptureTime(self, lc_cloneCaptureTime(self));
         [self lc_loadDiskStillForCoverIfNeeded];
@@ -2556,7 +2627,7 @@ static NSDictionary *lc_launchDefaultDefinition(
         // times over (the cards' commit, a code dismissal,
         // cleanup) and the reopen stood on black with a logo.
         // Where it does take the slot, it takes no stamp, so
-        // a guest still on disk, whenever it was written,
+        // a still on disk, whenever it was written,
         // still outranks it and swaps in on arrival.
         BOOL slotUpdated = NO;
         if (!lc_samplePictureView(self.lc_switcherPictureView)
@@ -2599,7 +2670,7 @@ static NSDictionary *lc_launchDefaultDefinition(
 /// really was stored -- a capture that stood on the last
 /// picture writes nothing, so the file is always the last
 /// scene actually pictured, never a re-encode of a standing
-/// still. Handed over as an image with its capture moment,
+/// still. Handed over as an image
 /// and encoded on the store's queue; this breath pays the
 /// wrapping (or, where wrapping cannot answer, the render
 /// fallback) alone. NO where no verified clone could be
@@ -2646,9 +2717,7 @@ static NSDictionary *lc_launchDefaultDefinition(
                                  forDataUUID:self.dataUUID
                          containerFolderPath:containerFolder
                               containerState:containerState
-                       expectedAppIdentifier:expectedAppIdentifier
-                                  capturedAt:[NSDate
-        dateWithTimeIntervalSince1970:capturedAt]];
+                       expectedAppIdentifier:expectedAppIdentifier];
     LCNavLogF(@"[LCNav] capture door=%@ uuid=%@ gateStats=%@ storedStats=%@ action=stored",
               door, self.dataUUID, gateStats ?: @"(none)",
               lc_pictureSampleDescription(storedSample));
@@ -2721,6 +2790,215 @@ static NSDictionary *lc_launchDefaultDefinition(
         objc_setAssociatedObject(self, stillCaptureKey, @(now),
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+}
+
+/// The guest covered itself with a privacy mask on
+/// resigning (its word, see
+/// LC_GUEST_PRIVACY_MASKED_NOTIFICATION_PREFIX in utils.h):
+/// the clear still captured before the hold must not stand
+/// on the card, or the mask was for nothing. The host --
+/// the still's only capturer -- answers in this breath:
+/// recapture the masked scene over the clone and its disk
+/// still where the scene can still be pictured, and where
+/// it cannot (parked, hidden, or a flat opaque mask the
+/// sampler rightly refuses as no real picture) replace
+/// every tier with a blurred rendering of the standing
+/// picture, persisted the same way, so no tier -- clone,
+/// zoom picture, disk, a later tombstone -- can hand the
+/// clear interface back. The masked flag stands beside
+/// that for the card's own blur, which covers the race a
+/// card already standing clear when the word lands. One
+/// answer per spell: the flag is the record, and the
+/// clear (or the guest's own 0) takes it down.
+static const void *LCGuestPrivacyMaskedKey =
+    &LCGuestPrivacyMaskedKey;
+static const void *LCGuestPrivacyListenerKey =
+    &LCGuestPrivacyListenerKey;
+
+- (BOOL)lc_guestPrivacyMasked {
+    return [objc_getAssociatedObject(self,
+        LCGuestPrivacyMaskedKey) boolValue];
+}
+
+- (void)lc_setGuestPrivacyMasked:(BOOL)masked {
+    objc_setAssociatedObject(self, LCGuestPrivacyMaskedKey,
+        masked ? @YES : nil,
+        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+/// The listener, stood once per window before the first
+/// held word (lc_signalGuestBackgroundState) and read
+/// standing at registration, so a mask word posted before
+/// this window existed -- a guest relaunched into a hold,
+/// say -- is still answered. Main queue, like every
+/// capture door it may call.
+- (void)lc_ensureGuestPrivacyMaskListener {
+    if (!self.dataUUID.length
+        || objc_getAssociatedObject(self,
+               LCGuestPrivacyListenerKey)) {
+        return;
+    }
+    NSString *name = [NSString stringWithFormat:@"%s%@",
+        LC_GUEST_PRIVACY_MASKED_NOTIFICATION_PREFIX,
+        self.dataUUID];
+    __weak typeof(self) weakSelf = self;
+    int token = 0;
+    if (notify_register_dispatch(name.UTF8String, &token,
+            dispatch_get_main_queue(), ^(int receivedToken) {
+        uint64_t state = 0;
+        if (notify_get_state(receivedToken, &state)
+                == NOTIFY_STATUS_OK) {
+            [weakSelf lc_guestPrivacyMaskWord:state != 0];
+        }
+    }) != NOTIFY_STATUS_OK) {
+        LCNavLogF(@"[LCNav] guest privacy listener failed uuid=%@",
+                  self.dataUUID);
+        return;
+    }
+    objc_setAssociatedObject(self, LCGuestPrivacyListenerKey,
+        @(token), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    uint64_t state = 0;
+    if (notify_get_state(token, &state) == NOTIFY_STATUS_OK
+        && state != 0) {
+        [self lc_guestPrivacyMaskWord:YES];
+    }
+}
+
+- (void)lc_guestPrivacyMaskWord:(BOOL)masked {
+    if (!masked) {
+        [self lc_setGuestPrivacyMasked:NO];
+        return;
+    }
+    if ([self lc_guestPrivacyMasked]) return;
+    [self lc_setGuestPrivacyMasked:YES];
+    LCNavLogF(@"[LCNav] guest privacy masked uuid=%@ bundle=%@",
+              self.dataUUID, self.appSceneVC.bundleId);
+    [self lc_recaptureSwitcherStillForPrivacyMask];
+}
+
+/// A picture blurred past reading: shrunk to a thumbnail
+/// and drawn back up with interpolation, which destroys
+/// text and detail whole without a filter pipeline on the
+/// capture breath. Same size and scale as it came in, so
+/// every tier lays it out as it laid out the clear frame.
+- (UIImage *)lc_blurredPrivacyImage:(UIImage *)image {
+    CGSize size = image.size;
+    if (size.width < 8 || size.height < 8) return nil;
+    CGSize small = CGSizeMake(MAX(8, size.width / 24),
+                              MAX(8, size.height / 24));
+    UIGraphicsImageRendererFormat *smallFormat =
+        [UIGraphicsImageRendererFormat preferredFormat];
+    smallFormat.scale = 1;
+    smallFormat.opaque = YES;
+    UIImage *thumbnail = [[[UIGraphicsImageRenderer alloc]
+        initWithSize:small format:smallFormat]
+        imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [UIColor.blackColor setFill];
+            UIRectFill(CGRectMake(0, 0, small.width, small.height));
+            [image drawInRect:CGRectMake(0, 0,
+                                         small.width, small.height)];
+        }];
+    if (!thumbnail) return nil;
+    UIGraphicsImageRendererFormat *format =
+        [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = image.scale > 0 ? image.scale : 1;
+    format.opaque = YES;
+    return [[[UIGraphicsImageRenderer alloc]
+        initWithSize:size format:format]
+        imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            CGContextSetInterpolationQuality(context.CGContext,
+                                             kCGInterpolationHigh);
+            [thumbnail drawInRect:CGRectMake(0, 0,
+                                             size.width, size.height)];
+        }];
+}
+
+- (void)lc_recaptureSwitcherStillForPrivacyMask {
+    if ([self lc_pictureWipeBlocked]) return;
+    UIView *scene = self.appSceneVC.view;
+    // The masked scene itself first, while it can still be
+    // pictured: the mask the app stood is the honest card,
+    // blur, logo and all. The store verifies the bitmap it
+    // would keep, so a flat opaque cover answers NO here
+    // and the blurred tier below stands instead -- never
+    // the clear frame either way.
+    if (scene && !self.view.hidden && !scene.hidden
+        && scene.bounds.size.width >= 8
+        && scene.bounds.size.height >= 8
+        && [self lc_storeSwitcherCloneFromScene:scene
+                                           door:@"privacyMask"
+                                      gateStats:nil]) {
+        // The zoom tier answers the same masked frame, so
+        // a cover raised from memory cannot show clear
+        // over the masked card.
+        UIView *copy = lc_copyOfPicture(
+            self.lc_switcherPictureView, NULL);
+        if (copy) {
+            self.lastZoomSnapshotView = copy;
+            lc_setLastZoomCaptureTime(self,
+                lc_cloneCaptureTime(self));
+        }
+        LCNavLogF(@"[LCNav] guest privacy recaptured uuid=%@ source=scene",
+                  self.dataUUID);
+        return;
+    }
+    UIImage *standing = lc_imageFromSwitcherPicture(
+        self.lc_switcherPictureView)
+        ?: lc_imageFromSwitcherPicture(
+               self.lastZoomSnapshotView);
+    UIImage *blurred = standing
+        ? [self lc_blurredPrivacyImage:standing] : nil;
+    if (!blurred) {
+        // Nothing to blur and no scene to picture: the
+        // tiers go whole rather than stand clear, and the
+        // disk still with them. The card stands its dark
+        // ground under its blur, which leaks nothing.
+        self.lc_switcherPictureView = nil;
+        self.lastZoomSnapshotView = nil;
+        lc_setCloneCaptureTime(self, 0);
+        lc_setLastZoomCaptureTime(self, 0);
+        NSString *containerFolder = nil;
+        NSString *expectedAppIdentifier = nil;
+        LCSwitcherStillContainerState containerState =
+            [self lc_switcherStillContainerState:&containerFolder
+                           expectedAppIdentifier:&expectedAppIdentifier];
+        [LCSwitcherStillStore lc_deleteStillForDataUUID:self.dataUUID
+                                    containerFolderPath:containerFolder
+                                         containerState:containerState
+                                  expectedAppIdentifier:expectedAppIdentifier];
+        LCNavLogF(@"[LCNav] guest privacy recaptured uuid=%@ source=none tiers=dropped",
+                  self.dataUUID);
+        return;
+    }
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    for (int tier = 0; tier < 2; tier++) {
+        UIImageView *picture = [[UIImageView alloc]
+            initWithFrame:CGRectMake(0, 0, blurred.size.width,
+                                     blurred.size.height)];
+        picture.image = blurred;
+        picture.contentMode = UIViewContentModeScaleToFill;
+        picture.autoresizingMask = UIViewAutoresizingNone;
+        if (tier == 0) {
+            self.lc_switcherPictureView = picture;
+            lc_setCloneCaptureTime(self, now);
+        } else {
+            self.lastZoomSnapshotView = picture;
+            lc_setLastZoomCaptureTime(self, now);
+        }
+    }
+    lc_dropLaunchScreenPicture(self);
+    NSString *containerFolder = nil;
+    NSString *expectedAppIdentifier = nil;
+    LCSwitcherStillContainerState containerState =
+        [self lc_switcherStillContainerState:&containerFolder
+                       expectedAppIdentifier:&expectedAppIdentifier];
+    [LCSwitcherStillStore lc_persistStillImage:blurred
+                                 forDataUUID:self.dataUUID
+                         containerFolderPath:containerFolder
+                              containerState:containerState
+                       expectedAppIdentifier:expectedAppIdentifier];
+    LCNavLogF(@"[LCNav] guest privacy recaptured uuid=%@ source=blurred-standing",
+              self.dataUUID);
 }
 
 /// The live scene's content read, sampled once for both
@@ -3111,52 +3389,6 @@ static NSDictionary *lc_launchDefaultDefinition(
     return resolved.boolValue;
 }
 
-/// One resource sample of this window's guest, at a transition
-/// the caller names: the commit home, the downgrade, the
-/// reopen, the cap's enforcement. Event-driven only -- the
-/// question is what a guest burned while it stood in the
-/// background, and the difference between its held and
-/// foreground lines answers it; nothing polls, so the
-/// measuring itself costs no wakeups. Read from the host by
-/// pid where the sandbox allows it; where it does not (the
-/// guest is another process, and proc_pid_rusage may answer
-/// EPERM for it), the failure is logged with its errno and
-/// the guest's own sample lines -- same event names, from
-/// inside the process -- carry the numbers instead. Either
-/// way the event itself is on the record.
-- (void)lc_logGuestResourceSample:(NSString *)event {
-    int pid = self.appSceneVC.pid;
-    if (pid <= 0) {
-        LCNavLogF(@"[LCNav] guest resource sample event=%@ uuid=%@ bundle=%@ pid=%d result=no-pid",
-                  event, self.dataUUID, self.appSceneVC.bundleId, pid);
-        return;
-    }
-    LCRusageInfoV4 info;
-    memset(&info, 0, sizeof(info));
-    errno = 0;
-    // RUSAGE_INFO_V4.
-    int result = proc_pid_rusage(pid, 4, &info);
-    if (result != 0) {
-        LCNavLogF(@"[LCNav] guest resource sample event=%@ uuid=%@ bundle=%@ pid=%d result=failed errno=%d",
-                  event, self.dataUUID, self.appSceneVC.bundleId,
-                  pid, errno);
-        return;
-    }
-    mach_timebase_info_data_t timebase;
-    double secondsPerUnit = 1e-9;
-    if (mach_timebase_info(&timebase) == KERN_SUCCESS
-        && timebase.denom != 0) {
-        secondsPerUnit = (double)timebase.numer
-            / (double)timebase.denom * 1e-9;
-    }
-    LCNavLogF(@"[LCNav] guest resource sample event=%@ uuid=%@ bundle=%@ pid=%d cpuUserSec=%.3f cpuSysSec=%.3f footprintMB=%.1f residentMB=%.1f",
-              event, self.dataUUID, self.appSceneVC.bundleId, pid,
-              (double)info.ri_user_time * secondsPerUnit,
-              (double)info.ri_system_time * secondsPerUnit,
-              (double)info.ri_phys_footprint / (1024.0 * 1024.0),
-              (double)info.ri_resident_size / (1024.0 * 1024.0));
-}
-
 /// The guest told, in so many words, that a maximized window is
 /// being taken away (held: an edge gesture has the finger, then
 /// the cards or the desktop if it commits; held inactive: that
@@ -3185,31 +3417,29 @@ static NSDictionary *lc_launchDefaultDefinition(
 - (void)lc_signalGuestBackgroundState:(uint64_t)state {
     if (state != LC_GUEST_BACKGROUND_STATE_FOREGROUND && !self.isMaximized) return;
     if (!self.dataUUID.length) return;
-    // Coming back cancels the whole stand-down ladder -- grace
-    // timer, downgrade and suspend alike -- before the wire
-    // state is composed, so the clear never carries either bit
-    // and the guest restores priority and threads on the same
-    // word that resumes its players. Held-inactive cancels
-    // too: a finger on the window is not background, whatever
-    // an earlier commit left standing.
-    if (state != LC_GUEST_BACKGROUND_STATE_HELD) {
-        [self lc_cancelGuestBackgroundStandDown];
+    // The privacy-mask listener stands before any held word
+    // goes out, so the guest's mask word -- said in answer
+    // to this very resign -- is never posted to nobody. On
+    // the clear the masked flag comes down here too, beside
+    // the guest's own 0, so a guest that died masked cannot
+    // leave this window blurring its next spell.
+    if (state == LC_GUEST_BACKGROUND_STATE_FOREGROUND) {
+        [self lc_setGuestPrivacyMasked:NO];
+    } else {
+        [self lc_ensureGuestPrivacyMaskListener];
     }
     // The tier rides every post, foreground included, so the
     // standing state always carries it and a guest that only ever
     // reads that state still learns its tier; callers keep passing
     // the base state, and the wire state is what dedupes, posts
-    // and stands. The downgrade and suspend bits ride only the
-    // plain held base they were earned under.
+    // and stands. That is the whole wire: base state and tier,
+    // nothing that downgrades, warns or freezes the guest as
+    // the spell lengthens -- a background guest inside the cap
+    // stands exactly as it was left, so its card opens onto a
+    // live app, not a wake-up backlog.
     BOOL audioAllowed = [self lc_guestAudioBackgroundAllowed];
-    BOOL downgraded = state == LC_GUEST_BACKGROUND_STATE_HELD
-        && [objc_getAssociatedObject(self, LCGuestDowngradedKey) boolValue];
-    BOOL suspended = state == LC_GUEST_BACKGROUND_STATE_HELD
-        && [objc_getAssociatedObject(self, LCGuestSuspendedKey) boolValue];
     uint64_t wireState = state
-        | (audioAllowed ? LC_GUEST_BACKGROUND_STATE_AUDIO_ALLOWED : 0)
-        | (downgraded ? LC_GUEST_BACKGROUND_STATE_DOWNGRADED : 0)
-        | (suspended ? LC_GUEST_BACKGROUND_STATE_SUSPENDED : 0);
+        | (audioAllowed ? LC_GUEST_BACKGROUND_STATE_AUDIO_ALLOWED : 0);
     NSNumber *standing =
         objc_getAssociatedObject(self, LCGuestBackgroundSignalKey);
     if (standing && standing.unsignedLongLongValue == wireState) return;
@@ -3234,177 +3464,17 @@ static NSDictionary *lc_launchDefaultDefinition(
                              @(wireState),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [LC37ALog log:[NSString stringWithFormat:
-        @"guest background signal held=%@ audioAllowed=%@ downgraded=%@ suspended=%@ bundle=%@ uuid=%@",
+        @"guest background signal held=%@ audioAllowed=%@ bundle=%@ uuid=%@",
         state == LC_GUEST_BACKGROUND_STATE_HELD ? @"yes"
             : state == LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE ? @"inactive"
             : @"no", audioAllowed ? @"yes" : @"no",
-        downgraded ? @"yes" : @"no", suspended ? @"yes" : @"no",
         self.appSceneVC.bundleId, self.dataUUID]];
-    // The measurement sample rides the transition itself: held
-    // is the background spell's opening balance, foreground
-    // its closing one, and a downgrade/suspend re-post of the
-    // same base is a mid-spell reading. Held-inactive is a
-    // finger, not a spell, and samples nothing.
-    if (state == LC_GUEST_BACKGROUND_STATE_HELD
-        || state == LC_GUEST_BACKGROUND_STATE_FOREGROUND) {
-        [self lc_logGuestResourceSample:
-            suspended ? @"suspend"
-            : downgraded ? @"downgrade"
-            : state == LC_GUEST_BACKGROUND_STATE_HELD ? @"held"
-            : @"foreground"];
-    }
 }
 
 - (void)lc_signalGuestBackgroundHeld:(BOOL)held {
     [self lc_signalGuestBackgroundState:held
         ? LC_GUEST_BACKGROUND_STATE_HELD
         : LC_GUEST_BACKGROUND_STATE_FOREGROUND];
-}
-
-/// Whether this window still stands in the one shape the
-/// stand-down ladder may touch: maximized, hidden, no split
-/// slot, not under its zoom presentation, not in picture in
-/// picture. Read fresh at every rung, never remembered from
-/// the commit: a guest brought back, shrunk to a small window
-/// or put in PiP inside the grace is simply not background
-/// any more, whatever the timer was armed for. The clear
-/// signal cancels the ladder on the ordinary way back; this
-/// read is the second opinion for the doors that change the
-/// window's shape without a clear (a down-swap, PiP).
-- (BOOL)lc_guestStandsBackgroundHeldForStandDown {
-    return self.isMaximized && self.snapSlot == 0
-        && !self.isZoomPresented
-        && (self.view.hidden || self.view.alpha < 0.1)
-        && [PiPManager.sharedIfCreated
-               isPiPWithDecoratedVC:self] != YES;
-}
-
-- (BOOL)lc_guestBackgroundSuspended {
-    return [objc_getAssociatedObject(self, LCGuestSuspendedKey)
-        boolValue];
-}
-
-/// The ladder cancelled whole: generation moved so any timer
-/// already queued answers nothing, flags down so the next
-/// wire state carries neither bit. The clear that usually
-/// calls this is the guest's restore word; cancelling here
-/// only stops the host asking for more.
-- (void)lc_cancelGuestBackgroundStandDown {
-    NSNumber *generation = objc_getAssociatedObject(
-        self, LCGuestDowngradeGenerationKey);
-    objc_setAssociatedObject(self, LCGuestDowngradeGenerationKey,
-        @((generation.unsignedIntegerValue + 1) ?: 1),
-        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(self, LCGuestDowngradedKey, @NO,
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(self, LCGuestSuspendedKey, @NO,
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
-/// The stand-down ladder, armed at a maximized commit home:
-/// about twenty seconds of grace -- most switches back land
-/// inside it and cost nothing -- then the downgrade, then at
-/// about seventy seconds in total the suspend. Each rung
-/// re-reads the window's shape and the guest's published
-/// audio word before it asks for anything: playing audio is
-/// never downgraded or suspended (the rung re-arms instead,
-/// so a song that ends in the background still stands down
-/// after it), and a remote-resumable paused player is
-/// downgraded but never suspended, because a frozen guest
-/// cannot answer the Control Center play the user was
-/// promised. The suspend rung also reads the user's
-/// LCBackgroundSuspendEnabled switch (default on): off, the
-/// ladder ends at the downgrade. Generation-guarded
-/// throughout, the foreground-hold pattern: a reopen, a
-/// shape change or a newer commit moves the generation and
-/// every queued rung of the old spell answers nothing.
-- (void)lc_scheduleGuestBackgroundStandDown {
-    if (!self.isMaximized) return;
-    NSNumber *standing = objc_getAssociatedObject(
-        self, LCGuestDowngradeGenerationKey);
-    NSUInteger generation = (standing.unsignedIntegerValue + 1) ?: 1;
-    objc_setAssociatedObject(self, LCGuestDowngradeGenerationKey,
-        @(generation), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                                 (int64_t)(20 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        [weakSelf lc_guestBackgroundStandDownRung:generation
-                                          suspend:NO];
-    });
-}
-
-- (void)lc_guestBackgroundStandDownRung:(NSUInteger)generation
-                                suspend:(BOOL)suspend {
-    NSNumber *standing = objc_getAssociatedObject(
-        self, LCGuestDowngradeGenerationKey);
-    if (standing.unsignedIntegerValue != generation) return;
-    if (![self lc_guestStandsBackgroundHeldForStandDown]) {
-        LCNavLogF(@"[LCNav] guest stand-down skipped rung=%@ uuid=%@ reason=not-background-held",
-                  suspend ? @"suspend" : @"downgrade", self.dataUUID);
-        return;
-    }
-    uint64_t audioState = [self lc_guestAudioPlayingState];
-    if (audioState == 1) {
-        // Sound actually playing: neither rung lands, and the
-        // same rung asks again after another grace, so the
-        // stand-down follows the music ending instead of
-        // never arriving. Bounded by the spell itself -- the
-        // clear moves the generation and the re-arm dies.
-        LCNavLogF(@"[LCNav] guest stand-down deferred rung=%@ uuid=%@ reason=audio-playing",
-                  suspend ? @"suspend" : @"downgrade", self.dataUUID);
-        __weak typeof(self) weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                                     (int64_t)(20 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            [weakSelf lc_guestBackgroundStandDownRung:generation
-                                              suspend:suspend];
-        });
-        return;
-    }
-    if (!suspend) {
-        objc_setAssociatedObject(self, LCGuestDowngradedKey, @YES,
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        LCNavLogF(@"[LCNav] guest stand-down downgrade uuid=%@ bundle=%@",
-                  self.dataUUID, self.appSceneVC.bundleId);
-        [self lc_signalGuestBackgroundHeld:YES];
-        __weak typeof(self) weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                                     (int64_t)(50 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            [weakSelf lc_guestBackgroundStandDownRung:generation
-                                              suspend:YES];
-        });
-        return;
-    }
-    NSNumber *suspendEnabled = [NSUserDefaults.lcSharedDefaults
-        objectForKey:@"LCBackgroundSuspendEnabled"];
-    if (suspendEnabled && !suspendEnabled.boolValue) {
-        LCNavLogF(@"[LCNav] guest stand-down suspend skipped uuid=%@ reason=switch-off",
-                  self.dataUUID);
-        return;
-    }
-    if (audioState == 2) {
-        // The paused video the Control Center can restart:
-        // downgraded it stands, frozen it could not answer.
-        // Asked again after a minute, in case the player ends
-        // or the user takes it back meanwhile.
-        LCNavLogF(@"[LCNav] guest stand-down suspend deferred uuid=%@ reason=remote-resumable",
-                  self.dataUUID);
-        __weak typeof(self) weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                                     (int64_t)(60 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            [weakSelf lc_guestBackgroundStandDownRung:generation
-                                              suspend:YES];
-        });
-        return;
-    }
-    objc_setAssociatedObject(self, LCGuestSuspendedKey, @YES,
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    LCNavLogF(@"[LCNav] guest stand-down suspend uuid=%@ bundle=%@",
-              self.dataUUID, self.appSceneVC.bundleId);
-    [self lc_signalGuestBackgroundHeld:YES];
 }
 
 /// The guest's published playing state, read standing (see the
@@ -3435,10 +3505,16 @@ static NSDictionary *lc_launchDefaultDefinition(
 }
 
 - (BOOL)lc_guestAudioPlaying {
-    // State 1 alone is sound actually made; state 2, the
-    // remote-resumable paused player, is the suspend rung's
-    // exemption and deliberately not the cap's.
+    // State 1 alone is sound actually made.
     return [self lc_guestAudioPlayingState] == 1;
+}
+
+- (BOOL)lc_guestAudioResumable {
+    // State 2: nothing turning, but an audio-tier hold
+    // stands over a wanted or hold-paused player -- the
+    // paused video Control Center can restart. The cap
+    // takes such a guest last, never before a silent one.
+    return [self lc_guestAudioPlayingState] == 2;
 }
 
 /// The live window's own parts back on: scene, background, controls. The
@@ -3722,20 +3798,19 @@ static NSDictionary *lc_launchDefaultDefinition(
 /// window merely unhidden may earn no diff of its own. No hold, no
 /// write: a small window out of the dock keeps its old path exactly.
 ///
-/// This is the one reopen wake funnel. Every door back on stage
+/// This is the one reopen door. Every door back on stage
 /// passes here before its entrance -- the zoom door
 /// (lc_openFullScreenWithZoomAnimated, which icon, dock, card,
 /// banner, URL and live-swap opens all reach), restoreFromDock
 /// and prepareToReturnToStage (small, split, Reduce Motion and
-/// PiP returns) -- so the clear that wakes a stand-down-suspended
-/// guest is sent here and nowhere else on a reopen. A suspended
-/// guest by construction has no cover up (the ladder's shape
-/// check), so the guard below never refuses its wake. The only
-/// other clear senders are the gesture pause's resume
-/// (lc_resumeGuestAfterZoomInteraction, a visible window that
-/// was never suspended) and the close path's wake before
-/// SIGTERM. A new reopen door must pass here; it must not send
-/// its own clear.
+/// PiP returns) -- so the clear that resumes a held guest is
+/// sent here and nowhere else on a reopen: one clear, in this
+/// breath, to a guest that was never downgraded or frozen, so
+/// nothing queued behind a wake stands between the card tap
+/// and the live app. The only other clear sender is the
+/// gesture pause's resume (lc_resumeGuestAfterZoomInteraction,
+/// a visible window answering its own finger). A new reopen
+/// door must pass here; it must not send its own clear.
 - (void)lc_clearSceneHoldForReopen {
     // Never under a cover up or on its way: the hold standing then
     // is the swap's own foreground one.
@@ -3763,15 +3838,12 @@ static NSDictionary *lc_launchDefaultDefinition(
     BOOL cleared = LCSceneClearHold(self.appSceneVC.presenter.scene);
     // Coming back, whichever door: what a maximized commit paused
     // in the guest resumes (on its becoming active; the guest
-    // holds the resume until then if this lands first). Read the
-    // suspended flag before the clear cancels the ladder, so the
-    // log names a wake for what it was.
-    BOOL wasSuspended = [self lc_guestBackgroundSuspended];
+    // holds the resume until then if this lands first).
     [self lc_signalGuestBackgroundHeld:NO];
     [self lc_unparkSceneVC];
     self.appSceneVC.view.hidden = NO;
-    LCNavLogF(@"[LCNav] reopen: holdCleared=%@ suspendedWake=%@ shellHidden=%@ inWindow=%@ bundleId=%@",
-              cleared ? @"yes" : @"no", wasSuspended ? @"yes" : @"no",
+    LCNavLogF(@"[LCNav] reopen: holdCleared=%@ shellHidden=%@ inWindow=%@ bundleId=%@",
+              cleared ? @"yes" : @"no",
               self.view.hidden ? @"yes" : @"no",
               self.view.window ? @"yes" : @"no", self.appSceneVC.bundleId);
     // No foreground pin on reopen: unparking and unhiding earn
@@ -3869,9 +3941,8 @@ static NSDictionary *lc_launchDefaultDefinition(
 /// and active in so many words — a merely unhidden scene may earn
 /// no diff of its own, and the pin writes only when the scene really
 /// stands deactivated or in the background. This clear answers
-/// the gesture pause only: the window stood visible throughout,
-/// so its guest was never stand-down-suspended. Reopen wakes
-/// belong to lc_clearSceneHoldForReopen alone.
+/// the gesture pause only: the window stood visible throughout.
+/// Reopen clears belong to lc_clearSceneHoldForReopen alone.
 - (void)lc_resumeGuestAfterZoomInteraction {
     // Staying, by spring-back or by a down-swap: no background
     // hold may outlive it in the guest either.
@@ -3957,10 +4028,6 @@ static NSDictionary *lc_launchDefaultDefinition(
     self.zoomPauseHoldGeneration = 0;
     self.zoomPauseHoldIsBackground = YES;
     LCSceneHoldBackground(scene);
-    // The stand-down ladder arms at the commit: grace, then
-    // downgrade, then suspend, each re-reading the window
-    // before it asks (lc_scheduleGuestBackgroundStandDown).
-    [self lc_scheduleGuestBackgroundStandDown];
     [LC37ALog log:@"maximized guest background-held for switcher; still card stands"];
     // And parked in the same breath (lc_parkSceneVC): the card
     // is already up over a copied picture and the cover is
@@ -4065,23 +4132,37 @@ static NSDictionary *lc_launchDefaultDefinition(
     self.zoomWindowSize = window.bounds.size;
 
     BOOL liveSwap = !animated && !self.view.hidden;
-    // What the system scales: the scene this instant when it is on screen, the
-    // last picture taken when reopening from home, and the guest's own
+    // What the system scales on an entrance: the last picture
+    // taken when reopening from home, and the guest's own
     // launch screen on a cold launch, as iOS shows it -- and
     // where the guest has none of those, no picture at all:
     // the cover's black container ground stands, never a
     // synthesised launch picture and never a clear frame
     // the desktop shows through.
-    // The live swap captures too: its cover goes up unanimated
-    // over the live window and stands there a runloop before
-    // the finish adopts the window above it, so a picture of
-    // this instant stands under the live window at the landing
-    // where one exists.
-    UIView *snapshot = [self lc_captureZoomSnapshot];
+    // A live swap is no entrance: the window already stands
+    // full screen on the glass (the maximize landing, a
+    // promoted partner), square at rest, and only the cover
+    // is coming up under it for the edge swipes. It captures
+    // nothing -- the capture's gate sample, snapshot and
+    // clone sample were three remote reads on the landing
+    // breath, and what they bought was a still (or, refused,
+    // an old still or the black ground) standing over the
+    // live window for the runloops before the finish adopted
+    // it: the flash on maximizing again after a spell small,
+    // a frame of picture that was not the live scene. The
+    // cover stands transparent with no picture (see
+    // LCZoomSnapshotViewController), the live window shows
+    // through it untouched until adoption moves it inside at
+    // the same full-screen frame, and no hide gate counts
+    // over a still that never stood. The cached tiers are
+    // left exactly as they were: a card or a trip home
+    // captures at its own commit, as it always has.
+    UIView *snapshot = liveSwap ? nil : [self lc_captureZoomSnapshot];
 
     LCZoomSnapshotViewController *vc = [[LCZoomSnapshotViewController alloc]
         initWithSnapshotView:snapshot
-              isLaunchScreen:self.lc_lastCoverPictureWasLaunchScreen
+              isLaunchScreen:liveSwap ? NO
+                                      : self.lc_lastCoverPictureWasLaunchScreen
                     liveSwap:liveSwap];
     __weak typeof(self) weakSelf = self;
     vc.liveSceneHasRealPicture = ^BOOL { return [weakSelf lc_liveSceneHasRealPicture]; };
@@ -4126,8 +4207,9 @@ static NSDictionary *lc_launchDefaultDefinition(
     // the window across runloops with its view hidden, and UIKit answered
     // with a background diff: the screen flashed and a playing video
     // paused. So the live window stays exactly where and as it is, the
-    // cover (carrying a picture of this instant) goes up over it
-    // unanimated, and lc_finishZoomPresentation adopts it in the same
+    // transparent cover goes up over it unanimated -- nothing of
+    // it covers the live scene, which never left the glass --
+    // and lc_finishZoomPresentation adopts it in the same
     // turn the cover reports itself up. Siblings stay too: a full-screen
     // cover takes the stage out of the window anyway, a close gesture
     // hides them itself, and the finish has nothing to restore. The
@@ -4178,7 +4260,7 @@ static NSDictionary *lc_launchDefaultDefinition(
     }
     if (liveSwap) {
         // The live window is waiting under (or, full-screen cover up,
-        // out of the window behind) a still picture, so its finish must
+        // out of the window behind) the transparent cover, so its finish must
         // not wait on a three-second timeout if only the appearance
         // report went missing: half a second on, a cover in the window
         // still presenting is finished here. lc_finishZoomPresentation
@@ -4913,13 +4995,6 @@ static NSDictionary *lc_launchDefaultDefinition(
         // window into the dock (hideInDock) does not, and keeps
         // playing exactly as it always has.
         LCSceneHoldBackground(self.appSceneVC.presenter.scene);
-        // The stand-down ladder arms at this commit home too
-        // (the cards' door arms its own; a spell that passed
-        // through both simply re-arms, generation moved, the
-        // grace read from the later commit).
-        if (self.isMaximized) {
-            [self lc_scheduleGuestBackgroundStandDown];
-        }
         // Hidden before the stage, window and scene alike: re-parenting
         // a visible window into the host is an appearance, and the
         // foreground diff it earns should never be provoked in the

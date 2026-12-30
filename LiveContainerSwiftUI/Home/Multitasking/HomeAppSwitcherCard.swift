@@ -50,8 +50,8 @@
 //  window for the next raise). The still persisted on disk
 //  (`LCSwitcherStillStore`) is asked for either way and
 //  cross-faded in where it is newer than memory's picture
-//  -- memory's can be a black decoder frame, the guest's
-//  later self-capture on disk the real interface -- or
+//  -- memory's can be a black decoder frame, a masked
+//  recapture on disk the frame that must stand -- or
 //  where memory has shed its clone altogether; the icon
 //  alone stands only where no still exists anywhere.
 //
@@ -367,6 +367,15 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// The black share that dims a back card, over the
     /// picture and under its bright edge.
     let dimView = UIView()
+    /// The privacy blur, over the picture whole while the
+    /// guest stands masked (its own cover on resigning):
+    /// the host recaptures or blurs its stills on that word,
+    /// and this stands over whatever picture this card
+    /// already holds -- clear copy included -- for as long
+    /// as the mask does, so no card ever shows the
+    /// interface the mask was stood to cover.
+    let privacyBlurView = UIVisualEffectView(
+        effect: UIBlurEffect(style: .systemMaterial))
     /// The card's thin bright rim, iOS's glass edge on the
     /// picture's own corners.
     let edgeView = UIView()
@@ -395,29 +404,29 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// guest's lent still, a built-in's noted image). The
     /// disk still replaces a standing picture only where
     /// its file is newer than this -- a memory picture can
-    /// be the decoder's black frame while the guest's own
-    /// self-capture on disk, written later, is the real
-    /// interface, and the old order (disk only where
-    /// memory had nothing) let that black frame stand.
+    /// be the decoder's black frame while a later capture
+    /// on disk is the real interface, and the old order
+    /// (disk only where memory had nothing) let that black
+    /// frame stand.
     private var pictureCaptureTime: TimeInterval = 0
     /// The mtime of the disk still already installed, so
     /// a later ask cannot reinstall the same
     /// file over itself.
     private var diskStillMTime: TimeInterval = 0
-    /// One disk load out at a time per card; a notified
-    /// ask that falls due while one is out is owed, not
-    /// doubled.
+    /// One disk load out at a time per card.
     private var diskLoadInFlight = false
-    private var diskRetryPending = false
-    /// The guest's still-written Darwin notification token,
-    /// registered once in init for a running guest's card
-    /// and cancelled in deinit: the guest posts after its
-    /// self-capture lands whole on disk, and the handler
-    /// asks the disk again through the same load and mtime
-    /// arbitration as the opening ask. No timer stands
-    /// behind it -- a missed post costs freshness only,
-    /// the next raise's opening ask reads the file anyway.
-    private var stillWrittenToken: Int32 = Int32(NOTIFY_TOKEN_INVALID)
+    /// The guest's privacy-masked Darwin notification
+    /// token, registered once in init for a running
+    /// guest's card and cancelled in deinit: the guest
+    /// posts when it covers itself on resigning, and the
+    /// handler stands this card's blur in that breath and
+    /// asks the disk again for the host's masked recapture
+    /// through the same load and mtime arbitration as the
+    /// opening ask. The standing state is read at init
+    /// beside it (the window's flag), so a mask already
+    /// standing when the card raises blurs from its first
+    /// frame. No timer stands behind either.
+    private var privacyMaskedToken: Int32 = Int32(NOTIFY_TOKEN_INVALID)
     /// The running guest's container folder, resolved once
     /// from its window at the first disk ask (never in
     /// `init`, under the finger): the card names that folder
@@ -502,6 +511,8 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         dimView.backgroundColor = .black
         dimView.alpha = 0
         dimView.isUserInteractionEnabled = false
+        privacyBlurView.isUserInteractionEnabled = false
+        privacyBlurView.isHidden = true
         edgeView.backgroundColor = .clear
         edgeView.layer.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
         edgeView.layer.borderWidth = 1 / max(UIScreen.main.scale, 1)
@@ -585,35 +596,35 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             self.picture = picture
         }
 
-        // Over the picture whole, dim under edge, whichever
-        // picture arrived above.
+        // Over the picture whole, dim under the privacy
+        // blur under edge, whichever picture arrived above.
+        // A guest already masked when this card raises
+        // blurs from the first frame.
         pictureView.addSubview(dimView)
+        pictureView.addSubview(privacyBlurView)
         pictureView.addSubview(edgeView)
+        if decorated?.lc_guestPrivacyMasked() == true {
+            privacyBlurView.isHidden = false
+        }
 
         // The disk still is asked for whether memory had a
         // picture or not. Memory's can be the decoder's
         // black frame -- captured on the way out, cloned
-        // whole into this card -- while the guest's own
-        // self-capture, written to disk after it, is the
-        // real interface; asked only where memory had
-        // nothing, the black frame stood and the good
-        // picture never landed (the black card, and the
-        // black card with its icon, on device). Freshness
-        // decides at install: no picture, or a file newer
-        // than the standing picture's capture, installs;
-        // anything older leaves memory standing. A
-        // built-in has no container and no file to ask
+        // whole into this card -- while a later capture on
+        // disk is the real interface; asked only where
+        // memory had nothing, the black frame stood and
+        // the good picture never landed (the black card,
+        // and the black card with its icon, on device).
+        // Freshness decides at install: no picture, or a
+        // file newer than the standing picture's capture,
+        // installs; anything older leaves memory standing.
+        // A built-in has no container and no file to ask
         // for. Kicked a runloop out, never in the raise's
         // own turn: the entrance's first frame stands
         // before any of this, the standing picture or icon
         // is the placeholder meanwhile, and the decode is
         // the store's background queue -- the main thread
-        // only installs. The guest writing its self-capture
-        // just after this card stood posts the still-written
-        // notification registered below, and that ask
-        // answers to the same generation; an ask falling
-        // due while a load is still out is owed, not
-        // doubled.
+        // only installs.
         LCNavLog("[LCNav] switcher card picture: source=%@ id=%@ dataUUID=%@ captureAge=%.2fs",
                  pictureSource,
                  builtInID ?? app?.appUUID ?? terminatedUUID ?? "-",
@@ -623,29 +634,42 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         if let uuid = app?.appUUID ?? terminatedUUID, !uuid.isEmpty {
             let generation = stillLoadGeneration
             DispatchQueue.main.async { [weak self] in
-                self?.requestDiskStill(uuid: uuid, generation: generation,
-                                       isRetry: false)
+                self?.requestDiskStill(uuid: uuid, generation: generation)
             }
             if app != nil {
                 // A running guest only: a terminated guest
-                // writes nothing, and a built-in has no
-                // container to write from. The name is the
+                // masks nothing, and a built-in has no
+                // container to mask from. The name is the
                 // prefix the guest posts under, suffixed
                 // with its container folder -- this uuid.
                 var token: Int32 = Int32(NOTIFY_TOKEN_INVALID)
-                let name = "com.kdt.ncontainer.guestStillWritten." + uuid
+                let name = "com.kdt.ncontainer.guestPrivacyMasked." + uuid
                 let status = notify_register_dispatch(name, &token, .main) {
-                    [weak self] _ in
+                    [weak self] receivedToken in
                     guard let self else { return }
-                    LCNavLog("[LCNav] guest still written heard uuid=%@", uuid)
-                    self.requestDiskStill(uuid: uuid,
-                                          generation: self.stillLoadGeneration,
-                                          isRetry: true)
+                    var state: UInt64 = 0
+                    guard notify_get_state(receivedToken, &state)
+                            == NOTIFY_STATUS_OK else { return }
+                    let masked = state != 0
+                    LCNavLog("[LCNav] guest privacy masked heard uuid=%@ masked=%@",
+                             uuid, masked ? "yes" : "no")
+                    self.privacyBlurView.isHidden = !masked
+                    if masked {
+                        // The host's masked recapture is
+                        // landing on disk in this same
+                        // breath; ask for it through the
+                        // ordinary load. The blur above
+                        // covers the card meanwhile, and
+                        // stands however the load answers.
+                        self.requestDiskStill(
+                            uuid: uuid,
+                            generation: self.stillLoadGeneration)
+                    }
                 }
                 if status == NOTIFY_STATUS_OK {
-                    stillWrittenToken = token
+                    privacyMaskedToken = token
                 } else {
-                    LCNavLog("[LCNav] guest still written observer failed uuid=%@ status=%u",
+                    LCNavLog("[LCNav] guest privacy masked observer failed uuid=%@ status=%u",
                              uuid, status)
                 }
             }
@@ -662,8 +686,8 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     deinit {
-        if stillWrittenToken != Int32(NOTIFY_TOKEN_INVALID) {
-            notify_cancel(stillWrittenToken)
+        if privacyMaskedToken != Int32(NOTIFY_TOKEN_INVALID) {
+            notify_cancel(privacyMaskedToken)
         }
     }
 
@@ -677,24 +701,16 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// by uuid alone. The completion carries the file's
     /// mtime beside the image, which is what freshness is
     /// read from at install.
-    private func requestDiskStill(uuid: String, generation: Int, isRetry: Bool) {
+    private func requestDiskStill(uuid: String, generation: Int) {
         guard stillLoadGeneration == generation else { return }
-        if diskLoadInFlight {
-            // A notified ask falling due over a load still
-            // out is owed once that load lands, not doubled
-            // beside it: the file the guest writes in
-            // between is read by the owed ask, not missed.
-            if isRetry { diskRetryPending = true }
-            return
-        }
+        if diskLoadInFlight { return }
         if !diskContainerFolderResolved {
             diskContainerFolderResolved = true
             diskContainerFolder =
                 decorated?.lc_switcherStillContainerFolderPath()
-            LCNavLog("[LCNav] switcher card disk ask: uuid=%@ folder=%@ retry=%@",
+            LCNavLog("[LCNav] switcher card disk ask: uuid=%@ folder=%@",
                      uuid,
-                     diskContainerFolder != nil ? "known" : "probe",
-                     isRetry ? "yes" : "no")
+                     diskContainerFolder != nil ? "known" : "probe")
         }
         diskLoadInFlight = true
         LCSwitcherStillStore.lc_loadStillImage(
@@ -707,11 +723,6 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             self.diskLoadInFlight = false
             self.installDiskStill(image, mtime: mtime, uuid: uuid,
                                   generation: generation)
-            if self.diskRetryPending {
-                self.diskRetryPending = false
-                self.requestDiskStill(uuid: uuid, generation: generation,
-                                      isRetry: true)
-            }
         }
     }
 
@@ -727,8 +738,8 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// newer than that picture's capture by a breath
     /// (0.05s, so the same capture persisted and cloned
     /// in one breath never swaps for itself): memory's
-    /// black decoder frame gives way to the guest's later
-    /// self-capture, and a fresh memory picture is never
+    /// black decoder frame gives way to a later capture,
+    /// and a fresh memory picture is never
     /// displaced by an older file. Refused where the card
     /// is no longer this load's to fill: torn down or
     /// closed since the ask (the generation moved), or
@@ -779,8 +790,8 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // The window adopts the same still into its clone
         // and zoom picture in this breath, so no clear
         // pre-resign frame standing in memory can cover a
-        // privacy-masked still again at the next card or
-        // cover. The window arbitrates freshness against
+        // masked still again at the next card or cover.
+        // The window arbitrates freshness against
         // its own tiers and refuses a wiped or stale
         // adoption whole.
         decorated?.lc_adoptCardDiskStill(image,
@@ -822,7 +833,6 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// loading is disowned with it.
     func dropPicture() {
         stillLoadGeneration += 1
-        diskRetryPending = false
         if let picture {
             picture.layer.removeAllAnimations()
             picture.transform = .identity
@@ -865,6 +875,7 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         pictureView.layer.cornerRadius = radius
         pictureView.layer.cornerCurve = .continuous
         dimView.frame = pictureView.bounds
+        privacyBlurView.frame = pictureView.bounds
         edgeView.frame = pictureView.bounds
         edgeView.layer.cornerRadius = radius
 

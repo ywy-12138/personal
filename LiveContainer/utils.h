@@ -82,35 +82,6 @@
 /// reads as not allowed. The host's and LiveProcess's own audio
 /// declarations never set it -- only the guest bundle's does.
 #define LC_GUEST_BACKGROUND_STATE_AUDIO_ALLOWED (1ULL << 2)
-/// Bit above the audio bit: the grace period after a maximized
-/// commit home has run out with the guest still hidden and not
-/// playing audio, so the guest should stand down further --
-/// lower its own process priority and take a synthetic memory
-/// warning, the closest this container gets to iOS leaving a
-/// background app alone until it is wanted again. Only ever set
-/// beside the plain held base state (never held-inactive, where
-/// the finger may still spring back, and never foreground: the
-/// clear that brings the guest back is also the word that
-/// restores its priority). It narrows nothing about the audio
-/// tier: a guest publishing that its audio is playing is never
-/// sent it, and the forced/audio split above decodes exactly as
-/// before, this bit masked out of both reads.
-#define LC_GUEST_BACKGROUND_STATE_DOWNGRADED (1ULL << 3)
-/// Bit above the downgrade bit: the guest has stood hidden and
-/// background-held past the longer grace (about seventy seconds
-/// in total) and should suspend its own threads, watcher aside,
-/// until the clear -- the container's closest approach to iOS
-/// freezing a background process, done from inside because no
-/// one here holds RunningBoard's privilege to freeze another
-/// process. Only ever set beside plain held and the downgrade
-/// bit, never for a guest publishing playing or
-/// remote-resumable audio (a frozen guest cannot answer the
-/// Control Center), and never where the user's
-/// LCBackgroundSuspendEnabled switch is off. The clear is the
-/// only word that resumes it, so the host sends it from one
-/// reopen funnel every door passes
-/// (lc_clearSceneHoldForReopen), never per door.
-#define LC_GUEST_BACKGROUND_STATE_SUSPENDED (1ULL << 4)
 #define LC_GUEST_BACKGROUND_STATE_BASE_MASK 0x3ULL
 
 static inline uint64_t lc_guest_background_base_state(uint64_t state) {
@@ -119,28 +90,23 @@ static inline uint64_t lc_guest_background_base_state(uint64_t state) {
 static inline bool lc_guest_background_audio_allowed(uint64_t state) {
     return (state & LC_GUEST_BACKGROUND_STATE_AUDIO_ALLOWED) != 0;
 }
-static inline bool lc_guest_background_downgraded(uint64_t state) {
-    return (state & LC_GUEST_BACKGROUND_STATE_DOWNGRADED) != 0;
-}
-static inline bool lc_guest_background_suspended(uint64_t state) {
-    return (state & LC_GUEST_BACKGROUND_STATE_SUSPENDED) != 0;
-}
 
-/// The Darwin notification whose *state* a LiveProcess guest keeps
-/// up to date with whether its audio is actually playing,
+/// The Darwin notification whose *state* a LiveProcess guest keeps up to
+/// date with whether its audio is actually playing,
 /// followed by the folder name of its container, the guestNavState
 /// pattern. State 1 while a player is turning. State 2 while
 /// nothing turns but an audio-allowed guest stands held with a
 /// wanted or hold-paused player -- the paused video the user
-/// may restart from the Control Center, which only a live
-/// guest can answer, so the suspend grace reads 2 as an
-/// exemption where the cap, which cares about sound actually
-/// made, does not. State 0 otherwise. The
+/// may restart from Control Center. State 0 otherwise. The
 /// host reads the standing state when it enforces its background
-/// cap, so a guest making sound is not the one taken away; the
-/// state is the whole channel -- the guest sets it as playback
-/// starts and stops, and no post is needed for a reader that only
-/// asks at enforcement time.
+/// cap: a guest making sound (1) is never the one taken away,
+/// and a resumable one (2) is taken only after every silent
+/// guest past the limit; the state is the whole channel -- the
+/// guest sets it as playback starts and stops, and no post is
+/// needed for a reader that only asks at enforcement time.
+/// Nothing here freezes a background guest either way, so the
+/// Control Center restart is answered by the live guest
+/// exactly as the audio tier promises.
 #define LC_GUEST_AUDIO_PLAYING_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestAudioPlaying."
 
 /// The Darwin notification whose *state* a LiveProcess guest keeps up to
@@ -164,17 +130,22 @@ static inline bool lc_guest_background_suspended(uint64_t state) {
 /// nothing.
 #define LC_GUEST_KEEP_SCREEN_AWAKE_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestKeepScreenAwake."
 
-/// The Darwin notification a LiveProcess guest posts after it has
-/// written its own switcher still (`LCSwitcherStill.jpg` in its
-/// container folder, the file the host's still store also keeps),
-/// followed by the folder name of its container, the pattern
-/// above. The guest pictures itself before it resigns, so its
-/// still can be fresher than anything the host captures after
-/// the background hold; the post is only the word that a newer
-/// file stands -- the file's modification time is what the host
-/// arbitrates by, so a missed post costs freshness, never
-/// correctness.
-#define LC_GUEST_STILL_WRITTEN_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestStillWritten."
+/// The Darwin notification whose *state* a LiveProcess guest keeps up to
+/// date with whether it has covered itself with a privacy mask on
+/// resigning -- a new full-screen blur or opaque cover standing over
+/// its window after the resign, against the baseline taken before
+/// it -- followed by the folder name of its container, the pattern
+/// above. State 1 while that mask stands over a background hold,
+/// state 0 otherwise (the clear, and the reset at hooks install, so
+/// a 1 a previous run left standing never blurs a fresh run). The
+/// guest only detects and says so: picturing the card is the host's
+/// alone, and on this word the host recaptures the masked scene
+/// over the clear pre-resign still it took at the edge -- or, where
+/// that recapture cannot stand, replaces its stills with a blurred
+/// one -- so no card ever shows the interface the mask was stood
+/// to cover. The post is the prompt word; the standing state is
+/// what a card raised later reads.
+#define LC_GUEST_PRIVACY_MASKED_NOTIFICATION_PREFIX "com.kdt.ncontainer.guestPrivacyMasked."
 
 const char **_CFGetProgname(void) __attribute__((weak_import));
 const char **_CFGetProcessPath(void) __attribute__((weak_import));

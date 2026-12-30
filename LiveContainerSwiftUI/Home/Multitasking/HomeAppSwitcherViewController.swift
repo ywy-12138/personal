@@ -63,8 +63,8 @@
 //  window for the next raise). The still persisted on disk
 //  (`LCSwitcherStillStore`) is asked for either way and
 //  cross-faded in where it is newer than memory's picture
-//  -- memory's can be a black decoder frame, the guest's
-//  later self-capture on disk the real interface -- or
+//  -- memory's can be a black decoder frame, a masked
+//  recapture on disk the frame that must stand -- or
 //  where memory has shed its clone altogether; the icon
 //  alone stands only where no still exists anywhere.
 //

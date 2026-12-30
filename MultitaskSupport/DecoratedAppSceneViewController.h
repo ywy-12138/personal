@@ -41,7 +41,7 @@ API_AVAILABLE(ios(16.0))
 /// stands. A tier whose bitmap is not a real picture -- uniform
 /// black/white, transparent, unverifiable -- does not count:
 /// a black frame in memory must never outrank an older good
-/// still on disk (the guest's own, say) merely for being newer.
+/// still on disk merely for being newer.
 - (NSTimeInterval)lc_memoryPictureCaptureTime;
 /// This window's container folder, where one stands under
 /// the probed roots, for the switcher card's disk-still
@@ -49,12 +49,6 @@ API_AVAILABLE(ios(16.0))
 /// uuid alone, so card and window resolve one folder.
 /// Nil where none stands (a bookmark container).
 - (nullable NSString *)lc_switcherStillContainerFolderPath;
-/// One resource sample of this window's guest, logged at a state
-/// transition the caller names (the background cap's enforcement):
-/// CPU time and footprint read from the host by pid where the
-/// sandbox allows it, the failure logged with its errno where it
-/// does not. Event-driven only -- nothing polls.
-- (void)lc_logGuestResourceSample:(NSString *)event;
 /// Drops the still pictures this window keeps cached for the
 /// switcher and the zoom (the switcher clone, the cached zoom
 /// picture, the genie picture), for a memory warning: the next
@@ -79,6 +73,19 @@ API_AVAILABLE(ios(16.0))
 /// away. NO where nothing is published or the read fails -- and
 /// NO is not proof of silence, only of no published playback.
 - (BOOL)lc_guestAudioPlaying;
+/// Whether the guest stands held in the audio tier over a
+/// wanted or hold-paused player -- the paused video Control
+/// Center can restart -- read off the same standing state,
+/// for the background cap, which takes such a guest only
+/// after every silent one past the limit.
+- (BOOL)lc_guestAudioResumable;
+/// Whether the guest has covered itself with a privacy mask
+/// for the standing hold, for the switcher card's blur: the
+/// host recaptures or blurs its stills on the guest's word,
+/// and the card blurs over whatever picture it already holds
+/// while this stands, so the clear pre-resign interface is
+/// never what a card shows.
+- (BOOL)lc_guestPrivacyMasked;
 /// Told once how an open settled: standing YES where the live
 /// window stands on the glass (a zoom presentation finished, a
 /// plain restore landed, a cover already up), NO where the open
@@ -258,7 +265,7 @@ API_AVAILABLE(ios(16.0))
 /// directory named for the container; its
 /// `LCContainerInfo.plist`, where one stands, is a
 /// preference signal only, never a gate (containers made
-/// or imported without one still hold the guest's still).
+/// or imported without one still hold the still).
 /// ExternalUnknown: the container stands outside the probed
 /// roots (a bookmark container) -- persist and load refuse
 /// rather than answer from a stranger's folder. NotFound:
@@ -293,18 +300,6 @@ typedef NS_ENUM(NSInteger, LCSwitcherStillContainerState) {
          containerFolderPath:(NSString * _Nullable)containerFolderPath
               containerState:(LCSwitcherStillContainerState)containerState
        expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier;
-/// The same, with the moment the picture was captured: the
-/// guest writes this same file with its own still, pictured
-/// before it resigns, so a host persist whose capture is no
-/// newer than the file already standing is skipped whole
-/// rather than overwriting the guest's fresher picture with
-/// an older host frame. A nil `capturedAt` is the call itself.
-+ (void)lc_persistStillImage:(UIImage * _Nonnull)image
-                 forDataUUID:(NSString * _Nonnull)dataUUID
-         containerFolderPath:(NSString * _Nullable)containerFolderPath
-              containerState:(LCSwitcherStillContainerState)containerState
-       expectedAppIdentifier:(NSString * _Nullable)expectedAppIdentifier
-                  capturedAt:(NSDate * _Nullable)capturedAt;
 /// The still kept for `dataUUID`, decoded off the main queue,
 /// or nil where none stands, the file will not decode, or
 /// what it decodes to is not a real picture (a black frame
@@ -317,8 +312,8 @@ typedef NS_ENUM(NSInteger, LCSwitcherStillContainerState) {
 /// The same, with the file's modification time handed back
 /// beside the image (nil where no image stands), so a caller
 /// holding a picture in memory can tell whether the disk
-/// still -- the guest's own, pictured before it resigned --
-/// is the fresher of the two. The two shorter doors above
+/// still -- a masked recapture persisted past the clear
+/// tiers, say -- is the fresher of the two. The two shorter doors above
 /// keep their shape and answer through this one.
 + (void)lc_loadStillImageForDataUUID:(NSString * _Nonnull)dataUUID
                  containerFolderPath:(NSString * _Nullable)containerFolderPath

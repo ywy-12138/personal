@@ -20,11 +20,9 @@ struct AdvancedSettingsView: View {
     @AppStorage("LCSelected32BitEmulator", store: LCUtils.appGroupUserDefault) private var selected32BitEmulator = ""
     @AppStorage("LCDontSignApp", store: LCUtils.appGroupUserDefault) private var dontSignApp = false
     // In Ncontainer's own (standard) defaults, on unless turned off:
-    // LCBootstrap reads the add-on one before TweakLoader loads the
-    // add-ons into the host, and signApp / the tweaks page read the
-    // module one. Neither is a guest's or the app group's to answer.
-    @AppStorage("NCAutoSignAddOns") private var autoSignAddOns = true
-    @AppStorage("NCAutoSignTweaks") private var autoSignTweaks = true
+    // read once at launch by LCUtils.scheduleAutoSignOnLaunchIfEnabled.
+    // Not a guest's or the app group's to answer.
+    @AppStorage("NCAutoSignOnLaunch") private var autoSignOnLaunch = true
     // In the app group, where apps in multitasking windows read them too.
     @AppStorage("LCSwitchAppWithoutAsking", store: LCUtils.appGroupUserDefault) private var silentSwitchApp = false
     @AppStorage("LCOpenWebPageWithoutAsking", store: LCUtils.appGroupUserDefault) private var silentOpenWebPage = false
@@ -98,8 +96,7 @@ struct AdvancedSettingsView: View {
             }
 
             Section {
-                Toggle("nc.settings.advanced.autoSignAddOns".loc, isOn: $autoSignAddOns)
-                Toggle("nc.settings.advanced.autoSignTweaks".loc, isOn: $autoSignTweaks)
+                Toggle("nc.settings.advanced.autoSign".loc, isOn: $autoSignOnLaunch)
             } footer: {
                 Text("nc.settings.advanced.autoSignFooter".loc)
             }

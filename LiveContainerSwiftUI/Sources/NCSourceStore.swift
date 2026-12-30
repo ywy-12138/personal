@@ -109,6 +109,10 @@ final class NCSourceStore {
     /// waits for it.
     private static let autoRetryAfter: TimeInterval = 30 * 60
     private var autoAttemptedAt: [String: Date] = [:]
+    /// Bumped whenever the catalogue is loaded or stood down, so a
+    /// background decode of the cached copies that lands after a
+    /// switch-off (or a newer load) is dropped whole.
+    private var loadGeneration = 0
     private var isAutoRefreshing = false
     private var foregroundObserver: NSObjectProtocol?
     private var defaultsObserver: NSObjectProtocol?
@@ -185,6 +189,7 @@ final class NCSourceStore {
     /// before taking a copy, as it does for a source switched off
     /// in Manage Sources.
     private func deactivate() {
+        loadGeneration += 1
         if let foregroundObserver {
             NotificationCenter.default.removeObserver(foregroundObserver)
             self.foregroundObserver = nil
@@ -197,21 +202,72 @@ final class NCSourceStore {
 
     // MARK: Stored
 
-    /// Reads the addresses kept and the copy of each source held, so the page
-    /// shows the catalogue at once and refreshes in the background.
+    /// Reads the addresses kept, and the copy of each source held
+    /// behind them. The addresses, switches and fetch dates are
+    /// read here -- small, and the staleness check that follows
+    /// needs the dates -- but each cached catalogue's JSON is read
+    /// and decoded off the main actor: every source's whole
+    /// catalogue decoded synchronously was a hitch wherever the
+    /// store was first touched, the desktop's first frames
+    /// included before the root view's deferral, and a visible
+    /// stall a moment after them once it was deferred. Entries
+    /// stand with no copy for the decode's moment (the page reads
+    /// a source by its address until its copy lands, then the
+    /// revision bump re-sorts it), and a copy a fetch landed
+    /// meanwhile is never overwritten by the older cached one.
     private func loadStored() {
         let addresses = defaults.stringArray(forKey: Self.addressesKey) ?? []
         let disabled = Set(defaults.stringArray(forKey: Self.disabledKey) ?? [])
         entries = addresses.map { address in
             var entry = Entry(address: address)
             entry.isEnabled = !disabled.contains(address)
-            if let data = defaults.data(forKey: Self.cacheKey(address)),
-               let url = URL(string: address),
-               let source = try? AltStoreSourceLoader.decode(from: data, baseURL: url) {
-                entry.source = source
-                entry.fetchedAt = defaults.object(forKey: Self.cacheKey(address) + "-at") as? Date
-            }
+            entry.fetchedAt = defaults.object(forKey: Self.cacheKey(address) + "-at") as? Date
             return entry
+        }
+        guard !addresses.isEmpty else { return }
+        loadGeneration += 1
+        let generation = loadGeneration
+        let defaults = self.defaults
+        Task.detached(priority: .userInitiated) {
+            var decoded: [String: AltStoreSource] = [:]
+            for address in addresses {
+                if let data = defaults.data(forKey: Self.cacheKey(address)),
+                   let url = URL(string: address),
+                   let source = try? AltStoreSourceLoader.decode(from: data, baseURL: url) {
+                    decoded[address] = source
+                }
+            }
+            await MainActor.run { [weak self] in
+                guard let self, generation == self.loadGeneration,
+                      Self.isBuiltInEnabled else { return }
+                var landed = false
+                for address in addresses {
+                    guard let index = self.entries.firstIndex(where: { $0.address == address }),
+                          self.entries[index].source == nil else { continue }
+                    if let source = decoded[address] {
+                        self.entries[index].source = source
+                        landed = true
+                    } else if self.entries[index].fetchedAt != nil {
+                        // No copy decoded (none kept, or one that
+                        // would not read): its fetch date does not
+                        // stand over an empty entry, or the
+                        // staleness check would leave the source
+                        // empty until the date aged out. Cleared,
+                        // it is stale and fetched below, as it was
+                        // when the decode ran inline.
+                        self.entries[index].fetchedAt = nil
+                        landed = true
+                    }
+                }
+                guard landed else { return }
+                self.revision += 1
+                Task { await self.refreshIfStale() }
+                // The badge's first check may have run over the
+                // still-empty catalogue; where the monitor already
+                // stands it checks again over the copies just
+                // landed. It is not created here.
+                NCSourceUpdateMonitor.sharedIfCreated?.refresh()
+            }
         }
     }
 

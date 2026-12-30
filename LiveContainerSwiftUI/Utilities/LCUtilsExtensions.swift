@@ -135,6 +135,43 @@ extension LCUtils {
         })
     }
 
+    /// The one automatic-signing switch (Settings > Advanced,
+    /// Ncontainer's own defaults, on unless turned off). When on,
+    /// the first time the app becomes active after a cold start --
+    /// after the first frame, off the launch path -- the whole
+    /// Tweaks folder is signed in the background, UIAddOns included:
+    /// the Tweaks page root sign button, pressed once by itself,
+    /// except that files whose signature already passes are left
+    /// alone (the button force-re-signs everything; the end state
+    /// is the same, without rewriting every dylib each launch).
+    /// This prepares add-ons and modules dropped in by hand for
+    /// the next launch; it cannot help the launch already under
+    /// way, whose add-ons loaded before any of this ran. When off,
+    /// nothing here runs and signing is exactly official
+    /// LiveContainer's: on import, at a guest's launch for the
+    /// modules it loads, and by the sign button.
+    public static func scheduleAutoSignOnLaunchIfEnabled() {
+        guard (UserDefaults.standard.object(forKey: "NCAutoSignOnLaunch") as? Bool) ?? true else {
+            return
+        }
+        var observer: NSObjectProtocol?
+        observer = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil, queue: .main
+        ) { _ in
+            if let observer {
+                NotificationCenter.default.removeObserver(observer)
+            }
+            Task.detached(priority: .utility) {
+                do {
+                    try await signTweaks(tweakFolderUrl: LCPath.tweakPath, force: false)
+                } catch {
+                    NSLog("[LC] automatic signing after launch failed: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
     private static func authenticateUser(completion: @escaping (Bool, Error?) -> Void) {
         // Create a context for authentication
         let context = LAContext()

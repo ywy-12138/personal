@@ -15,11 +15,6 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
-    // The stand-down ladder's last rung (guest self-suspend
-    // after a long background spell): default on, and the one
-    // switch that turns it off whole if a guest misbehaves
-    // frozen -- the downgrade before it stands either way.
-    @AppStorage("LCBackgroundSuspendEnabled", store: LCUtils.appGroupUserDefault) var backgroundSuspendEnabled = true
     @AppStorage("LCMultitaskQuickBarEnabled", store: LCUtils.appGroupUserDefault) var quickBarEnabled = true
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 72
     @AppStorage("LCDockEarLength", store: LCUtils.appGroupUserDefault) var dockEarLength: Double = 96
@@ -38,6 +33,11 @@ struct LCMultitaskSettingView: View {
         let defaults = LCUtils.appGroupUserDefault
         if defaults.object(forKey: "LCMultitaskBottomWindowBar") != nil {
             defaults.removeObject(forKey: "LCMultitaskBottomWindowBar")
+        }
+        // The background-suspend switch is gone with the ladder it
+        // governed; drop its stale value the same way.
+        if defaults.object(forKey: "LCBackgroundSuspendEnabled") != nil {
+            defaults.removeObject(forKey: "LCBackgroundSuspendEnabled")
         }
     }
 
@@ -67,9 +67,6 @@ struct LCMultitaskSettingView: View {
                     }
                     Toggle(isOn: $autoEndPiP) {
                         Text("lc.settings.autoEndPiP".loc)
-                    }
-                    Toggle(isOn: $backgroundSuspendEnabled) {
-                        Text("lc.settings.backgroundSuspend".loc)
                     }
                     Toggle(isOn: $skipTerminatedScreen) {
                         Text("lc.settings.skipTerminatedScreen".loc)

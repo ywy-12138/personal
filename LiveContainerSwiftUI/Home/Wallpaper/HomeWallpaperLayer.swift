@@ -296,77 +296,133 @@ final class HomeWallpaperLayer {
     /// Home Screen's own view, and the system zoom shrinks that view a
     /// little as a screen opens out of an icon inside the folder, so a
     /// picture exactly one screen big would leave the sharp wallpaper
-    /// showing at all four edges. The desktop itself is drawn at its own
-    /// place in the middle of the canvas, aligned 1:1 with the icons it
-    /// covers; the overscan band beyond the screen is the wallpaper
-    /// carried outward, which is all that band can show. The blur is
-    /// lighter than the old double material + blur, like iOS 27's open
-    /// folder.
+    /// showing at all four edges.
+    ///
+    /// The overscan band is the desktop itself mirrored across each
+    /// screen edge, not wallpaper carried outward. The band the
+    /// wallpaper alone filled seamed twice over once the shrink
+    /// brought it onto the glass: its wallpaper was aspect-filled
+    /// over the whole canvas, a different scale and centre from
+    /// the wallpaper inside the desktop snapshot, so the two
+    /// mappings stepped at the screen's rectangle; and the icons
+    /// -- dock, labels, status bar -- simply ended at that
+    /// rectangle, a content boundary drawn round the shrunken
+    /// block however soft the blur. Mirrored, the desktop's own
+    /// pixels continue across every edge (value-continuous there,
+    /// which is all a blurred backdrop asks), and the one
+    /// gaussian over the whole canvas blurs centre and band at
+    /// the same radius in the same pass, so no rectangle stands
+    /// anywhere. The backdrop stays in the Home Screen's view:
+    /// moving it out of the root the zoom scales would put it
+    /// over the folder panel that lives in that root, or split
+    /// the folder's own UI across the zoom boundary, for a band
+    /// the mirror already covers. The wallpaper itself never
+    /// scales; this is a picture of the desktop, extended.
+    /// The blur is lighter than the old double material + blur,
+    /// like iOS 27's open folder.
     func prepareFolderBackdrop(excluding excluded: CGRect? = nil) {
         guard let window, window.bounds.width > 0, window.bounds.height > 0 else { return }
         let bounds = window.bounds
         let overscan = HomeDesign.folderBackdropOverscan
-        let canvas = bounds.insetBy(dx: -overscan, dy: -overscan)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         format.opaque = true
-        let renderer = UIGraphicsImageRenderer(bounds: canvas, format: format)
         let wallpaper = imageView.image
-        let snapshot = renderer.image { _ in
-            // The overscan band first: the wallpaper aspect-filled over
-            // the whole canvas, under the desktop drawn over it. With no
-            // photo the ground is the appearance colour, as the layer
-            // itself stands.
-            if let wallpaper, wallpaper.size.width > 0, wallpaper.size.height > 0 {
-                let scale = max(canvas.width / wallpaper.size.width,
-                                canvas.height / wallpaper.size.height)
-                let drawSize = CGSize(width: wallpaper.size.width * scale,
-                                      height: wallpaper.size.height * scale)
-                let origin = CGPoint(x: canvas.midX - drawSize.width / 2,
-                                     y: canvas.midY - drawSize.height / 2)
-                wallpaper.draw(in: CGRect(origin: origin, size: drawSize))
-                if isDimmed {
-                    UIColor.black.withAlphaComponent(HomeDesign.wallpaperDimming).setFill()
-                    UIRectFill(canvas)
-                }
-            } else {
-                UIColor.systemBackground.setFill()
-                UIRectFill(canvas)
-            }
-            guard let cg = UIGraphicsGetCurrentContext() else { return }
-            cg.saveGState()
-            cg.translateBy(x: overscan, y: overscan)
-            window.drawHierarchy(in: bounds, afterScreenUpdates: false)
-            // 打开文件夹时桌面上的那个文件夹图标/名字不应该出现在模糊背景里，
-            // 否则大文件夹、2x1、1x2 的模糊快照里还会看到一个桌面文件夹。
-            if let excluded, let wallpaper {
-                let clipped = excluded.intersection(bounds)
-                if !clipped.isNull, !clipped.isEmpty,
-                   wallpaper.size.width > 0, wallpaper.size.height > 0 {
-                    cg.saveGState()
-                    cg.clip(to: clipped)
-                    let scale = max(bounds.width / wallpaper.size.width,
-                                    bounds.height / wallpaper.size.height)
-                    let drawSize = CGSize(width: wallpaper.size.width * scale,
-                                          height: wallpaper.size.height * scale)
-                    let origin = CGPoint(x: (bounds.width - drawSize.width) / 2,
-                                         y: (bounds.height - drawSize.height) / 2)
-                    wallpaper.draw(in: CGRect(origin: origin, size: drawSize))
-                    if isDimmed {
-                        UIColor.black.withAlphaComponent(HomeDesign.wallpaperDimming).setFill()
-                        cg.fill(clipped)
+        // The desktop alone first, exactly one screen, aligned
+        // 1:1 with the icons it will cover. Everything past its
+        // edges is this picture mirrored, below.
+        let desktop = UIGraphicsImageRenderer(bounds: bounds, format: format)
+            .image { _ in
+                window.drawHierarchy(in: bounds, afterScreenUpdates: false)
+                // 打开文件夹时桌面上的那个文件夹图标/名字不应该出现在模糊背景里，
+                // 否则大文件夹、2x1、1x2 的模糊快照里还会看到一个桌面文件夹。
+                if let excluded, let wallpaper,
+                   let cg = UIGraphicsGetCurrentContext() {
+                    let clipped = excluded.intersection(bounds)
+                    if !clipped.isNull, !clipped.isEmpty,
+                       wallpaper.size.width > 0, wallpaper.size.height > 0 {
+                        cg.saveGState()
+                        cg.clip(to: clipped)
+                        // The wallpaper as the layer itself stands
+                        // it -- aspect-filled over the screen, not
+                        // over any larger canvas -- so the patch
+                        // meets the snapshot's own wallpaper with
+                        // no step at its edges.
+                        let scale = max(bounds.width / wallpaper.size.width,
+                                        bounds.height / wallpaper.size.height)
+                        let drawSize = CGSize(width: wallpaper.size.width * scale,
+                                              height: wallpaper.size.height * scale)
+                        let origin = CGPoint(x: (bounds.width - drawSize.width) / 2,
+                                             y: (bounds.height - drawSize.height) / 2)
+                        wallpaper.draw(in: CGRect(origin: origin, size: drawSize))
+                        if isDimmed {
+                            UIColor.black.withAlphaComponent(HomeDesign.wallpaperDimming).setFill()
+                            cg.fill(clipped)
+                        }
+                        cg.restoreGState()
                     }
-                    cg.restoreGState()
                 }
             }
-            cg.restoreGState()
-        }
-        guard let picture = snapshot.cgImage else { return }
+        guard let picture = desktop.cgImage else { return }
+        // Mirror-extend in Core Image, where the desktop's extent
+        // is (0, 0, W, H) with y up from the screen's bottom edge:
+        // each band is the desktop reflected across that edge,
+        // cropped to the band, the corners reflected across both.
+        // Composited, they cover the overscanned canvas exactly,
+        // centre unmoved; the blur then runs over the whole
+        // canvas at once, across the seams the mirror made
+        // continuous, at one radius everywhere.
+        let width = bounds.width
+        let height = bounds.height
+        let canvas = CGRect(x: -overscan, y: -overscan,
+                            width: width + overscan * 2,
+                            height: height + overscan * 2)
         let input = CIImage(cgImage: picture)
-        let blurred = input.clampedToExtent()
+        func mirrored(reflectX: Bool, reflectY: Bool,
+                      into band: CGRect) -> CIImage {
+            // Reflection across x = 0 / x = W (and y likewise):
+            // x' = -x at the near edge, x' = 2W - x at the far.
+            let transform = CGAffineTransform(
+                a: reflectX ? -1 : 1, b: 0,
+                c: 0, d: reflectY ? -1 : 1,
+                tx: reflectX && band.minX >= width ? 2 * width : 0,
+                ty: reflectY && band.minY >= height ? 2 * height : 0)
+            return input.transformed(by: transform).cropped(to: band)
+        }
+        let bands: [(reflectX: Bool, reflectY: Bool, band: CGRect)] = [
+            (true, false, CGRect(x: -overscan, y: 0,
+                                 width: overscan, height: height)),
+            (true, false, CGRect(x: width, y: 0,
+                                 width: overscan, height: height)),
+            (false, true, CGRect(x: 0, y: -overscan,
+                                 width: width, height: overscan)),
+            (false, true, CGRect(x: 0, y: height,
+                                 width: width, height: overscan)),
+            (true, true, CGRect(x: -overscan, y: -overscan,
+                                width: overscan, height: overscan)),
+            (true, true, CGRect(x: width, y: -overscan,
+                                width: overscan, height: overscan)),
+            (true, true, CGRect(x: -overscan, y: height,
+                                width: overscan, height: overscan)),
+            (true, true, CGRect(x: width, y: height,
+                                width: overscan, height: overscan)),
+        ]
+        var composed = input
+        for (reflectX, reflectY, band) in bands {
+            composed = mirrored(reflectX: reflectX, reflectY: reflectY,
+                                into: band)
+                .composited(over: composed)
+        }
+        // Shifted to a zero origin for the render: the picture
+        // the folder draws is the canvas whole, centre offset
+        // by the overscan on every side, as its frame expects.
+        let shifted = composed.transformed(
+            by: CGAffineTransform(translationX: overscan, y: overscan))
+        let renderRect = CGRect(origin: .zero, size: canvas.size)
+        let blurred = shifted.clampedToExtent()
             .applyingGaussianBlur(sigma: HomeDesign.folderBackdropBlurRadius)
-            .cropped(to: input.extent)
-        guard let output = blurContext.createCGImage(blurred, from: blurred.extent) else { return }
+            .cropped(to: renderRect)
+        guard let output = blurContext.createCGImage(blurred, from: renderRect) else { return }
         folderBackdropImage = UIImage(cgImage: output)
     }
 

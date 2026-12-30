@@ -16,8 +16,17 @@ struct HomeSourcesIcon: View {
     /// Marks the icon as the place Sources zooms out of.
     let zoomSource: HomeZoomSource
 
-    /// Newer versions waiting in the sources, shown as the red count badge.
-    @State private var updateMonitor = NCSourceUpdateMonitor.shared
+    /// Newer versions waiting in the sources, shown as the red count
+    /// badge. Nil until the monitor stands: creating it here, in the
+    /// first frame's view construction, used to pull the whole source
+    /// catalogue's decode into that frame, around the root view's
+    /// 600ms deferral -- the icon only ever reads the badge, so it
+    /// adopts the monitor once the deferral has made it (below) and
+    /// shows no badge until then, exactly as it showed none while
+    /// the first check was still running.
+    @State private var updateMonitor = NCSourceUpdateMonitor.sharedIfCreated
+
+    private var badgeCount: Int { updateMonitor?.badgeCount ?? 0 }
     @Environment(HomeScreenModel.self) private var model
 
     /// Whether the Sources screen is open: its badge shrinks and fades along
@@ -41,8 +50,8 @@ struct HomeSourcesIcon: View {
                 // at the top-right corner. It shrinks/fades with the zoom in
                 // its own overlay instead.
                 .overlay(alignment: .topTrailing) {
-                    if updateMonitor.badgeCount > 0 {
-                        HomeSourcesCountBadge(count: updateMonitor.badgeCount,
+                    if badgeCount > 0 {
+                        HomeSourcesCountBadge(count: badgeCount,
                                               iconSize: metrics.iconSize)
                             .scaleEffect(isSourcesOpen ? 0.25 : 1, anchor: .topTrailing)
                             .opacity(isSourcesOpen ? 0 : 1)
@@ -50,10 +59,38 @@ struct HomeSourcesIcon: View {
                     }
                 }
                 .animation(.spring(response: 0.36, dampingFraction: 0.7),
-                           value: updateMonitor.badgeCount)
+                           value: badgeCount)
                 .animation(.spring(response: 0.32, dampingFraction: 0.82),
                            value: isSourcesOpen)
-                .onAppear { NCSourceUpdateMonitor.shared.refresh() }
+                .task {
+                    // Adopt the monitor without creating it ahead of
+                    // the root view's deferral: where it already
+                    // stands (a later appearance, the page visited
+                    // meanwhile) the check is the fingerprint-guarded
+                    // refresh the old onAppear made; where it does
+                    // not, wait the same 600ms the root view waits,
+                    // then stand it up here if the root view's own
+                    // task was cancelled with its scene. Off, the
+                    // monitor is never created from the icon.
+                    if let standing = NCSourceUpdateMonitor.sharedIfCreated {
+                        updateMonitor = standing
+                        standing.refresh()
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    guard !Task.isCancelled, NCSourceStore.isBuiltInEnabled else {
+                        return
+                    }
+                    if let standing = NCSourceUpdateMonitor.sharedIfCreated {
+                        // The root view's deferral landed first and
+                        // its check already ran; adopt, don't repeat.
+                        updateMonitor = standing
+                        return
+                    }
+                    let monitor = NCSourceUpdateMonitor.shared
+                    updateMonitor = monitor
+                    monitor.refresh()
+                }
             if showsLabel {
                 HomeIconLabel(title: "nc.sources.title".loc)
             }

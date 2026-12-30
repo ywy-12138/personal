@@ -6,16 +6,11 @@
 #import "Localization.h"
 #include <notify.h>
 #import <mach-o/dyld.h>
-#import <mach/mach.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <math.h>
-#include <errno.h>
-#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
-#include <sys/time.h>
 #include <unistd.h>
 
 UIInterfaceOrientation LCOrientationLock = UIInterfaceOrientationUnknown;
@@ -648,20 +643,6 @@ static BOOL LCGuestBackgroundHeld = NO;
 /// same lock, from one masked decode of the host's state, so
 /// tier, held and inactive can never be read out of sync.
 static BOOL LCGuestBackgroundForced = NO;
-/// The stand-down ladder's rungs as last applied: downgraded
-/// (priority lowered, memory warning taken) and suspended
-/// (threads frozen, watcher aside). Both imply Held, both are
-/// set from the same masked decode under the same lock, and
-/// the clear takes both back in the one word.
-static BOOL LCGuestBackgroundDowngraded = NO;
-static BOOL LCGuestBackgroundSuspended = NO;
-/// The process priority standing before the downgrade lowered
-/// it, and whether that lowering is ours to undo. Read and
-/// written under the pause lock on the apply side; the watcher
-/// thread restores from its own copies below, in pure C, while
-/// every other thread stands frozen.
-static int LCGuestSavedPriority = 0;
-static BOOL LCGuestPriorityLowered = NO;
 /// The clear landed before this app became fully active (or the
 /// post-handler play is queued): the resume is still owed.
 static BOOL LCGuestResumePending = NO;
@@ -934,10 +915,9 @@ static void LCGuestPublishGuestAudioPlaying(void) {
         }
         // State 2: nothing turning, but an audio-tier hold
         // stands over a wanted or hold-paused player -- the
-        // paused video the Control Center can restart, which
-        // only a live guest can answer. The suspend rung reads
-        // it as an exemption; the cap reads 1 alone, sound
-        // actually made. A forced hold publishes no 2: its
+        // paused video Control Center can restart. The cap
+        // reads it as take-last; sound actually made (1) it
+        // never takes. A forced hold publishes no 2: its
         // session is deactivated and no remote play is owed.
         BOOL remoteResumable = LCGuestBackgroundHeld
             && !LCGuestBackgroundForced
@@ -2353,685 +2333,27 @@ static BOOL LCGuestDeliverSyntheticBecomeActive(void) {
     return YES;
 }
 
-/// One resource sample of this process, at a transition the
-/// caller names, in the same fields the host logs from its
-/// side: the difference between the held and foreground lines
-/// is what the background spell burned. From inside, the
-/// numbers need no one's permission -- getrusage for CPU,
-/// task_info for the footprint -- so they stand even where
-/// the host's proc_pid_rusage is refused by the sandbox.
-/// Event-driven only; nothing here polls.
-static void LCGuestLogResourceSample(const char *event) {
-    struct rusage usage;
-    double userSec = -1, sysSec = -1;
-    if (getrusage(RUSAGE_SELF, &usage) == 0) {
-        userSec = usage.ru_utime.tv_sec
-            + usage.ru_utime.tv_usec / 1e6;
-        sysSec = usage.ru_stime.tv_sec
-            + usage.ru_stime.tv_usec / 1e6;
-    }
-    task_vm_info_data_t info;
-    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
-    double footprintMB = -1;
-    if (task_info(mach_task_self(), TASK_VM_INFO,
-                  (task_info_t)&info, &count) == KERN_SUCCESS) {
-        footprintMB = (double)info.phys_footprint
-            / (1024.0 * 1024.0);
-    }
-    LCGuestNavLog([NSString stringWithFormat:
-        @"[LCNav] guest resource sample event=%s pid=%d cpuUserSec=%.3f cpuSysSec=%.3f footprintMB=%.1f source=guest",
-        event, (int)getpid(), userSec, sysSec, footprintMB]);
-}
-
-/// The downgrade rung, taken once per spell: process priority
-/// down, and a synthetic memory warning so caches the app
-/// would shed under real pressure go now instead of standing
-/// against the host's cap. The private _performMemoryWarning
-/// is the whole warning -- delegate, view controllers and
-/// notification, as the system delivers it; where it does not
-/// answer, the notification alone is posted, which reaches
-/// observers but not applicationDidReceiveMemoryWarning: or
-/// the view-controller door, and the log says which stood.
-/// Priority is the blunt half: setpriority moves the whole
-/// process, every thread the app runs, which is the point --
-/// a background guest's timers and network keep working, they
-/// just stop competing with the window on the glass.
-static void LCGuestApplyDowngrade(void) {
-    errno = 0;
-    int standing = getpriority(PRIO_PROCESS, 0);
-    if (standing == -1 && errno != 0) standing = 0;
-    @synchronized (LCGuestPauseLock()) {
-        if (!LCGuestPriorityLowered) {
-            LCGuestSavedPriority = standing;
-            LCGuestPriorityLowered = YES;
-        }
-    }
-    int lowered = setpriority(PRIO_PROCESS, 0, 10);
-    UIApplication *app = UIApplication.sharedApplication;
-    SEL warning = NSSelectorFromString(@"_performMemoryWarning");
-    BOOL wholeWarning = [app respondsToSelector:warning];
-    if (wholeWarning) {
-        ((void (*)(id, SEL))objc_msgSend)(app, warning);
-    } else {
-        [NSNotificationCenter.defaultCenter
-            postNotificationName:
-                UIApplicationDidReceiveMemoryWarningNotification
-                          object:app];
-    }
-    LCGuestNavLog([NSString stringWithFormat:
-        @"[LCNav] guest downgrade applied priority %d->10 result=%d errno=%d memoryWarning=%@",
-        standing, lowered, lowered == 0 ? 0 : errno,
-        wholeWarning ? @"whole" : @"notification-only"]);
-}
-
-/// The downgrade taken back, on the clear: priority restored
-/// to what stood before it. The memory warning is not
-/// un-taken -- caches shed stay shed, as after a real one.
-static void LCGuestRestorePriority(void) {
-    int saved;
-    BOOL lowered;
-    @synchronized (LCGuestPauseLock()) {
-        saved = LCGuestSavedPriority;
-        lowered = LCGuestPriorityLowered;
-        LCGuestPriorityLowered = NO;
-    }
-    if (!lowered) return;
-    int restored = setpriority(PRIO_PROCESS, 0, saved);
-    LCGuestNavLog([NSString stringWithFormat:
-        @"[LCNav] guest downgrade restored priority->%d result=%d errno=%d",
-        saved, restored, restored == 0 ? 0 : errno]);
-}
-
-// MARK: - Guest self-suspend (the ladder's last rung)
-//
-// The host cannot freeze this process -- no one here holds
-// RunningBoard's privilege over another process -- so the
-// guest freezes itself: every thread suspended but one
-// watcher, which blocks on the host's clear signal and
-// resumes the rest. The watcher is pure C and preallocated:
-// while the other threads stand frozen, one of them may hold
-// the malloc or ObjC runtime lock, so the watcher calls no
-// ObjC, allocates nothing and logs nothing; it reads the
-// notify fd, checks the standing state, resumes the threads
-// it was handed and restores the priority from plain globals.
-// The log line for the resume is the apply's, delivered on
-// the main queue the moment the main thread runs again.
-//
-// Honest limits: a thread born after the enumeration is not
-// frozen -- with the main thread and every worker suspended
-// there is ordinarily nobody left to birth one, the watcher
-// aside, and it creates none. Timers, sockets and clocks
-// stand still and answer late on resume, exactly as under
-// iOS's own suspension; a guest holding a file lock frozen
-// is the 0xdead10cc shape if the host itself backgrounds,
-// which the switch and the device checklist exist to catch.
-// The suspend word only ever arrives about seventy seconds
-// into a background spell, so the resign and background
-// callbacks have long since run; nothing here races them.
-
-static volatile int LCGuestSuspendWatcherStarted = 0;
-static volatile int LCGuestSuspendWatcherReady = 0;
-static pthread_t LCGuestSuspendWatcherThread;
-static char LCGuestSuspendStateName[256];
-// Preallocated, never malloc'd or free'd by the watcher: a
-// frozen thread may hold the malloc lock, and a watcher
-// blocked in free() after resuming everyone would still be
-// a watcher lost to the next spell.
-static thread_act_t LCGuestSuspendedThreadStorage[1024];
-static thread_act_t *LCGuestSuspendedThreads = NULL;
-static mach_msg_type_number_t LCGuestSuspendedThreadCount = 0;
-static volatile int LCGuestThreadsSuspended = 0;
-static volatile int LCGuestWatcherSavedPriority = 0;
-static volatile int LCGuestWatcherPriorityLowered = 0;
-
-static void *LCGuestSuspendWatcherMain(void *unused) {
-    (void)unused;
-    int token = 0;
-    int fd = -1;
-    if (notify_register_file_descriptor(LCGuestSuspendStateName,
-                                        &fd, 0, &token)
-            != NOTIFY_STATUS_OK || fd < 0) {
-        return NULL;
-    }
-    // Ready only once the fd stands: the suspend side waits
-    // for this before freezing anything, so a clear posted
-    // in the registration gap cannot be missed whole and
-    // leave the process frozen past its reopen.
-    LCGuestSuspendWatcherReady = 1;
-    for (;;) {
-        int32_t delivered = 0;
-        ssize_t readCount = read(fd, &delivered, sizeof(delivered));
-        if (readCount <= 0) {
-            if (readCount < 0 && errno == EINTR) continue;
-            return NULL;
-        }
-        if (!LCGuestThreadsSuspended) continue;
-        uint64_t state = 0;
-        if (notify_get_state(token, &state) != NOTIFY_STATUS_OK) {
-            continue;
-        }
-        if ((state & LC_GUEST_BACKGROUND_STATE_BASE_MASK)
-                != LC_GUEST_BACKGROUND_STATE_FOREGROUND) {
-            continue;
-        }
-        thread_act_t *threads = LCGuestSuspendedThreads;
-        mach_msg_type_number_t count = LCGuestSuspendedThreadCount;
-        LCGuestSuspendedThreads = NULL;
-        LCGuestSuspendedThreadCount = 0;
-        LCGuestThreadsSuspended = 0;
-        for (mach_msg_type_number_t i = 0; i < count; i++) {
-            thread_resume(threads[i]);
-            mach_port_deallocate(mach_task_self(), threads[i]);
-        }
-        if (LCGuestWatcherPriorityLowered) {
-            setpriority(PRIO_PROCESS, 0,
-                        LCGuestWatcherSavedPriority);
-            LCGuestWatcherPriorityLowered = 0;
-        }
-    }
-    return NULL;
-}
-
-/// Freeze every thread but the watcher, the calling (main)
-/// thread last: this call returns only when the host's clear
-/// has resumed the process, so the apply that asked for it
-/// must treat everything after as a new spell. Idempotent by
-/// the flag -- a second suspend word cannot even be delivered
-/// while frozen, and the standing state it would read on
-/// delivery is the clear that woke it. NO where the watcher
-/// could not be stood up or the enumeration failed, with the
-/// guest left running downgraded rather than half-frozen.
-static BOOL LCGuestSuspendSelf(void) {
-    if (LCGuestThreadsSuspended) return YES;
-    if (!LCGuestSuspendWatcherStarted) {
-        const char *name = LCGuestBackgroundStateName();
-        strncpy(LCGuestSuspendStateName, name,
-                sizeof(LCGuestSuspendStateName) - 1);
-        LCGuestSuspendStateName[sizeof(LCGuestSuspendStateName) - 1]
-            = '\0';
-        if (pthread_create(&LCGuestSuspendWatcherThread, NULL,
-                           LCGuestSuspendWatcherMain, NULL) != 0) {
-            LCGuestNavLog(@"[LCNav] guest suspend refused reason=watcher-create-failed");
-            return NO;
-        }
-        pthread_detach(LCGuestSuspendWatcherThread);
-        LCGuestSuspendWatcherStarted = 1;
-        for (int attempt = 0;
-             attempt < 200 && !LCGuestSuspendWatcherReady;
-             attempt++) {
-            usleep(1000);
-        }
-        if (!LCGuestSuspendWatcherReady) {
-            LCGuestNavLog(@"[LCNav] guest suspend refused reason=watcher-not-ready");
-            return NO;
-        }
-    }
-    thread_act_array_t threads = NULL;
-    mach_msg_type_number_t count = 0;
-    kern_return_t result = task_threads(mach_task_self(),
-                                        &threads, &count);
-    if (result != KERN_SUCCESS || !threads || count == 0) {
-        LCGuestNavLog([NSString stringWithFormat:
-            @"[LCNav] guest suspend refused reason=task-threads kr=%d",
-            result]);
-        return NO;
-    }
-    thread_act_t watcher =
-        pthread_mach_thread_np(LCGuestSuspendWatcherThread);
-    thread_act_t selfThread = mach_thread_self();
-    if (count > 1024) {
-        for (mach_msg_type_number_t i = 0; i < count; i++) {
-            mach_port_deallocate(mach_task_self(), threads[i]);
-        }
-        vm_deallocate(mach_task_self(), (vm_address_t)threads,
-                      count * sizeof(thread_act_t));
-        LCGuestNavLog([NSString stringWithFormat:
-            @"[LCNav] guest suspend refused reason=too-many-threads count=%u",
-            (unsigned)count]);
-        return NO;
-    }
-    thread_act_t *frozen = LCGuestSuspendedThreadStorage;
-    mach_msg_type_number_t frozenCount = 0;
-    for (mach_msg_type_number_t i = 0; i < count; i++) {
-        if (threads[i] == watcher) {
-            mach_port_deallocate(mach_task_self(), threads[i]);
-            continue;
-        }
-        frozen[frozenCount++] = threads[i];
-    }
-    vm_deallocate(mach_task_self(), (vm_address_t)threads,
-                  count * sizeof(thread_act_t));
-    @synchronized (LCGuestPauseLock()) {
-        LCGuestWatcherSavedPriority = LCGuestSavedPriority;
-        LCGuestWatcherPriorityLowered = LCGuestPriorityLowered;
-    }
-    LCGuestSuspendedThreads = frozen;
-    LCGuestSuspendedThreadCount = frozenCount;
-    // Logged before anyone freezes: the log's own lock is
-    // exactly the kind a frozen thread could be holding.
-    LCGuestNavLog([NSString stringWithFormat:
-        @"[LCNav] guest suspend freezing threads=%u",
-        (unsigned)frozenCount]);
-    LCGuestThreadsSuspended = 1;
-    for (mach_msg_type_number_t i = 0; i < frozenCount; i++) {
-        if (frozen[i] == selfThread) continue;
-        thread_suspend(frozen[i]);
-    }
-    // The calling thread last: from here the process stands
-    // until the watcher's clear. A suspend of self that
-    // somehow fails leaves the others frozen with the watcher
-    // still answering the clear, so the spell still ends.
-    thread_suspend(selfThread);
-    LCGuestNavLog(@"[LCNav] guest suspend resumed");
-    return YES;
-}
-
-/// The switcher still, taken by the guest itself. The host
-/// picturing the remote scene from outside too often gets the
-/// mask, the paused UI or a decoder's black frame, and the card
-/// stands black; this process still has the real window, so on
-/// the held edge -- before the pause below freezes the player
-/// and before the synthetic resign lets the app cover itself --
-/// it snapshots its own main window and writes the picture to
-/// `LCSwitcherStill.jpg` at the container root ($HOME), the one
-/// file the host's still store reads back. The audio tier
-/// captures too: nothing is paused there, but the resign is
-/// still delivered and its handler may mask just the same, so
-/// the capture stands in the apply, never inside the pause.
-///
-/// Only the held edge captures. Plain-held applies repeat for
-/// reasons that picture nothing new -- a tier flip, the
-/// become-active sync, a ladder word -- and by then the resign
-/// has been delivered, so re-capturing would risk writing the
-/// mask over the good still the edge took, besides spending a
-/// full-screen snapshot on a finger's breath for nothing. The
-/// one exception is a single retry: an edge capture that failed
-/// or sampled as no real picture arms `LCGuestStillRetryArmed`,
-/// and the next plain-held apply tries once more. A retry that
-/// still samples blank writes nothing -- a blank never replaces
-/// the still already on disk -- and the clear disarms the retry
-/// either way. Main thread only, like the apply itself.
-///
-/// Honest limits: a plain-held first word can arrive after a
-/// real deactivation already resigned the app, and if the app
-/// masked itself with a logo on a flat ground the sampler below
-/// reads that as a real picture and the mask is written -- the
-/// black judge cannot tell a logo mask from a splash screen.
-/// And protected (DRM) video snapshots black by platform rule:
-/// a uniform frame is refused and the old still stands, but a
-/// protected rectangle inside otherwise real UI is written as
-/// the black rectangle it is. Neither is fixable from here.
-static BOOL LCGuestStillRetryArmed = NO;
-/// Bumped by every queued capture, under the pause lock: a
-/// newer capture supersedes one still queued or encoding, so
-/// the older picture never lands behind the newer word.
-static NSUInteger LCGuestStillGeneration = 0;
-
-#ifndef LC_GUEST_STILL_WRITTEN_NOTIFICATION_PREFIX
-#define LC_GUEST_STILL_WRITTEN_NOTIFICATION_PREFIX \
-    "com.kdt.ncontainer.guestStillWritten."
-#endif
-
-/// The still-written name, built the same way as the
-/// background-state name above: the container folder, from
-/// LC_DATA_UUID with HOME only as the fallback.
-static const char *LCGuestStillWrittenName(void) {
-    static char name[256];
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        const char *uuid = getenv("LC_DATA_UUID");
-        const char *home = getenv("HOME");
-        NSString *folder = (uuid && uuid[0]) ? @(uuid)
-            : (home ? @(home).lastPathComponent : @"");
-        snprintf(name, sizeof(name), "%s%s",
-                 LC_GUEST_STILL_WRITTEN_NOTIFICATION_PREFIX,
-                 folder.UTF8String);
-    });
-    return name;
-}
-
-/// The guest's own serial utility queue for the redraw, encode
-/// and write: none of that belongs on the main thread the held
-/// signal arrived on, where the pause and resign are waiting.
-static dispatch_queue_t LCGuestStillQueue(void) {
-    static dispatch_queue_t queue;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        queue = dispatch_queue_create(
-            "com.kdt.ncontainer.guest-still",
-            dispatch_queue_attr_make_with_qos_class(
-                DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
-    });
-    return queue;
-}
-
-/// Capture the main window for the switcher card and queue the
-/// write. YES where a real picture was queued; NO where the
-/// capture failed or sampled blank, in which case nothing is
-/// written and the still on disk stands. Main thread (the
-/// signal's dispatch queue), and the main thread's whole share
-/// is the bounds check, the snapshot and the 16x16 sample: the
-/// redraw, JPEG and file write run on the still queue.
-///
-/// The sample is the host's own real-picture read
-/// (`lc_sampleLiveSceneUniformBlack:`), same crop and same
-/// thresholds, so guest and host agree on what blank means:
-/// the middle 80% of the frame on a 16x16 grid, alpha at least
-/// 32 for a pictured point, unpremultiplied luminance at most
-/// 24 near-black and at least 231 near-white, and a real
-/// picture needs mean alpha over 8 with at least three pictured
-/// points clear of each flat extreme. A snapshot whose contents
-/// are not a CGImage fails whole rather than falling back to
-/// drawing the hierarchy: a hierarchy draw renders video and
-/// decoder layers black, and the surrounding UI would carry
-/// that black rectangle past the sampler and over a good still.
-static BOOL LCGuestCaptureSwitcherStill(BOOL inactive, BOOL forced,
-                                        BOOL audioAllowed, BOOL retry) {
-    NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
-    NSString *base = inactive ? @"held-inactive" : @"held";
-    UIWindow *window = LCNavMainWindow();
-    CGSize bounds = window ? window.bounds.size : CGSizeZero;
-    NSInteger sceneState = window.windowScene
-        ? (NSInteger)window.windowScene.activationState : -1;
-    // The container this capture answers for, on every line:
-    // host and guest lines join on the uuid, and a capture
-    // logged without it cannot be told from another guest's.
-    const char *uuidEnv = getenv("LC_DATA_UUID");
-    const char *homeEnv = getenv("HOME");
-    NSString *logUUID = (uuidEnv && uuidEnv[0]) ? @(uuidEnv)
-        : (homeEnv ? @(homeEnv).lastPathComponent : @"(none)");
-    // One failure line, with the reason: what the window stood
-    // as is the first thing a black card asks about.
-    BOOL (^fail)(NSString *) = ^BOOL(NSString *reason) {
-        LCGuestNavLog([NSString stringWithFormat:
-            @"[LCNav] guest still capture failed uuid=%@ base=%@ forced=%@ "
-            @"audioAllowed=%@ appState=%ld sceneState=%ld "
-            @"window=%.0fx%.0f level=%.0f key=%@ reason=%@ retry=%@",
-            logUUID, base, forced ? @"yes" : @"no",
-            audioAllowed ? @"yes" : @"no",
-            (long)UIApplication.sharedApplication.applicationState,
-            (long)sceneState, bounds.width, bounds.height,
-            window ? window.windowLevel : 0,
-            window.isKeyWindow ? @"yes" : @"no", reason,
-            retry ? @"yes" : @"no"]);
-        return NO;
-    };
-    if (!window) return fail(@"no-window");
-    if (bounds.width < 8 || bounds.height < 8) {
-        return fail(@"window-too-small");
-    }
-    // $HOME is the container root the host reads the still
-    // from; without it there is nowhere honest to write, and
-    // guessing a container path from the uuid would write
-    // where no host looks.
-    const char *home = getenv("HOME");
-    if (!home || !home[0]) return fail(@"home-empty");
-    NSString *homePath = @(home);
-    const char *uuid = getenv("LC_DATA_UUID");
-    NSString *homeLast = homePath.lastPathComponent ?: @"";
-    BOOL homeMatchesUUID = uuid && uuid[0]
-        && [homeLast isEqualToString:@(uuid)];
-    // Read on the main thread, spent on the queue: the redraw
-    // is capped at @2x because the host's load restores scale
-    // 2.0 by hand (JPEG carries no scale), so the pixels on
-    // disk must stand at twice the bounds or the card lays the
-    // picture out at the wrong point size.
-    CGFloat targetScale = MIN(2.0, UIScreen.mainScreen.scale);
-
-    UIView *snapshot = [window snapshotViewAfterScreenUpdates:NO];
-    if (!snapshot) return fail(@"no-snapshot");
-    id contents = snapshot.layer.contents;
-    UIImage *hierarchyImage = nil;
-    if (!contents
-            || CFGetTypeID((__bridge CFTypeRef)contents)
-                != CGImageGetTypeID()) {
-        // Contents that are not a plain CGImage (a remote or
-        // video-backed window) used to fail whole, and the
-        // host gate failed the same windows the same way, so
-        // those guests could never picture a card. Draw the
-        // hierarchy instead and let the sampling below judge
-        // it: a black video rectangle in a real interface
-        // still has to pass the same real-picture gate.
-        UIGraphicsImageRendererFormat *format =
-            [UIGraphicsImageRendererFormat preferredFormat];
-        format.scale = targetScale;
-        format.opaque = YES;
-        UIGraphicsImageRenderer *renderer =
-            [[UIGraphicsImageRenderer alloc] initWithSize:bounds
-                                                   format:format];
-        hierarchyImage = [renderer imageWithActions:
-            ^(UIGraphicsImageRendererContext *rendererContext) {
-                [window drawViewHierarchyInRect:window.bounds
-                              afterScreenUpdates:NO];
-            }];
-        if (!hierarchyImage.CGImage) {
-            return fail(@"contents-not-cgimage");
-        }
-        contents = (__bridge id)hierarchyImage.CGImage;
-    }
-    CGImageRef image = (__bridge CGImageRef)contents;
-    const size_t grid = 16;
-    uint8_t pixels[16 * 16 * 4] = {0};
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = CGBitmapContextCreate(
-        pixels, grid, grid, 8, grid * 4, space,
-        kCGImageAlphaPremultipliedLast);
-    CGColorSpaceRelease(space);
-    if (!context) return fail(@"sample-context-failed");
-    // The middle of the frame, as the host samples it: a tenth
-    // in from every edge, so a bright status bar over a black
-    // decoder cannot answer for the picture.
-    CGFloat pixelWidth = CGImageGetWidth(image);
-    CGFloat pixelHeight = CGImageGetHeight(image);
-    CGRect crop = CGRectMake(pixelWidth * 0.1, pixelHeight * 0.1,
-                             pixelWidth * 0.8, pixelHeight * 0.8);
-    CGImageRef middle = CGImageCreateWithImageInRect(image, crop);
-    if (middle) {
-        CGContextDrawImage(context, CGRectMake(0, 0, grid, grid),
-                           middle);
-        CGImageRelease(middle);
-    }
-    CGContextRelease(context);
-    if (!middle) return fail(@"sample-crop-failed");
-    NSUInteger brightest = 0;
-    NSUInteger total = 0;
-    NSUInteger alphaTotal = 0;
-    NSUInteger pictured = 0;
-    NSUInteger nearBlack = 0;
-    NSUInteger nearWhite = 0;
-    for (size_t i = 0; i < grid * grid; i++) {
-        NSUInteger alpha = pixels[i * 4 + 3];
-        NSUInteger luminance = (pixels[i * 4] * 54
-                                + pixels[i * 4 + 1] * 182
-                                + pixels[i * 4 + 2] * 19) >> 8;
-        total += luminance;
-        alphaTotal += alpha;
-        if (luminance > brightest) brightest = luminance;
-        if (alpha >= 32) {
-            // Unpremultiply, as the host does: a
-            // half-transparent white frame is still a white
-            // frame, not a grey picture.
-            NSUInteger plain = MIN((NSUInteger)255,
-                                   luminance * 255 / alpha);
-            pictured++;
-            if (plain <= 24) nearBlack++;
-            if (plain >= 231) nearWhite++;
-        }
-    }
-    BOOL hasReal = alphaTotal / (grid * grid) > 8
-        && pictured - nearBlack >= 3
-        && pictured - nearWhite >= 3;
-    double mainMs = (NSProcessInfo.processInfo.systemUptime - start)
-        * 1000;
-    LCGuestNavLog([NSString stringWithFormat:
-        @"[LCNav] guest still capture uuid=%@ base=%@ forced=%@ "
-        @"audioAllowed=%@ appState=%ld sceneState=%ld "
-        @"window=%.0fx%.0f level=%.0f key=%@ snapshotPx=%lux%lu "
-        @"meanLum=%lu brightest=%lu nearBlackShare=%.3f "
-        @"hasReal=%@ mainMs=%.1f retry=%@%@",
-        logUUID, base, forced ? @"yes" : @"no",
-        audioAllowed ? @"yes" : @"no",
-        (long)UIApplication.sharedApplication.applicationState,
-        (long)sceneState, bounds.width, bounds.height,
-        window.windowLevel, window.isKeyWindow ? @"yes" : @"no",
-        (unsigned long)CGImageGetWidth(image),
-        (unsigned long)CGImageGetHeight(image),
-        (unsigned long)(total / (grid * grid)),
-        (unsigned long)brightest,
-        pictured ? (double)nearBlack / pictured : 0,
-        hasReal ? @"yes" : @"no", mainMs,
-        retry ? @"yes" : @"no",
-        hasReal ? @"" : @" reason=not-real-picture"]);
-    // Judged blank, nothing is written: the still already on
-    // disk, however old, is a picture of this app, and this
-    // frame is not.
-    if (!hasReal) return NO;
-
-    // The wrap retains the bitmap; the snapshot view itself is
-    // nobody's after this. Scale 1 here is only the wrap's --
-    // the queue redraws into the bounds at the @2x cap, over
-    // black, mirroring the host's flatten: alpha in the clone
-    // is where the guest drew nothing, and the card's dark
-    // ground is what stands there.
-    UIImage *source = [UIImage imageWithCGImage:image
-                                          scale:1
-                                    orientation:UIImageOrientationUp];
-    if (!source) return fail(@"wrap-failed");
-    NSUInteger generation;
-    @synchronized (LCGuestPauseLock()) {
-        generation = ++LCGuestStillGeneration;
-    }
-    // The host parks this guest right after the held word;
-    // without an assertion the encode/write/notify below can
-    // be frozen by suspension and land only at reopen, a
-    // raise too late for the card. The assertion is the
-    // system's own mechanism for exactly this tail of work.
-    __block UIBackgroundTaskIdentifier stillTask =
-        [UIApplication.sharedApplication
-            beginBackgroundTaskWithName:@"LCSwitcherStill"
-                      expirationHandler:^{
-                          [UIApplication.sharedApplication
-                              endBackgroundTask:stillTask];
-                          stillTask = UIBackgroundTaskInvalid;
-                      }];
-    dispatch_async(LCGuestStillQueue(), ^{
-        void (^finishTask)(void) = ^{
-            if (stillTask != UIBackgroundTaskInvalid) {
-                [UIApplication.sharedApplication
-                    endBackgroundTask:stillTask];
-                stillTask = UIBackgroundTaskInvalid;
-            }
-        };
-        BOOL (^superseded)(void) = ^BOOL {
-            @synchronized (LCGuestPauseLock()) {
-                return LCGuestStillGeneration != generation;
-            }
-        };
-        if (superseded()) {
-            LCGuestNavLog(@"[LCNav] guest still write superseded");
-            finishTask();
-            return;
-        }
-        NSTimeInterval queueStart =
-            NSProcessInfo.processInfo.systemUptime;
-        UIGraphicsImageRendererFormat *format =
-            [UIGraphicsImageRendererFormat preferredFormat];
-        format.scale = targetScale;
-        format.opaque = YES;
-        UIGraphicsImageRenderer *renderer =
-            [[UIGraphicsImageRenderer alloc] initWithSize:bounds
-                                                   format:format];
-        UIImage *redrawn = [renderer imageWithActions:
-            ^(UIGraphicsImageRendererContext *rendererContext) {
-                (void)rendererContext;
-                [UIColor.blackColor setFill];
-                UIRectFill(CGRectMake(0, 0, bounds.width,
-                                      bounds.height));
-                [source drawInRect:CGRectMake(0, 0, bounds.width,
-                                              bounds.height)];
-            }];
-        NSData *jpeg = redrawn
-            ? UIImageJPEGRepresentation(redrawn, 0.85) : nil;
-        NSString *path = [homePath
-            stringByAppendingPathComponent:@"LCSwitcherStill.jpg"];
-        NSURL *fileURL = [NSURL fileURLWithPath:path];
-        NSError *error = nil;
-        BOOL wrote = NO;
-        // Asked again at the write: a newer capture that landed
-        // while this encoded owns the file, and this older
-        // picture must not come back behind it. A write-side
-        // failure arms no retry -- by now the pause and resign
-        // have been delivered, and a recapture would picture
-        // the mask; the next held edge captures afresh.
-        if (!jpeg.length) {
-            error = [NSError errorWithDomain:@"LCGuestStill"
-                                        code:redrawn ? 2 : 1
-                                    userInfo:nil];
-        } else if (superseded()) {
-            LCGuestNavLog(@"[LCNav] guest still write superseded");
-            finishTask();
-            return;
-        } else {
-            // Atomic, so a card never reads half a still, and
-            // under complete file protection: it is the guest's
-            // screen at rest, in a folder the guest can see.
-            wrote = [jpeg writeToURL:fileURL
-                             options:NSDataWritingAtomic
-                                 | NSDataWritingFileProtectionComplete
-                               error:&error];
-        }
-        if (wrote) {
-            // A cache the next capture remakes has no business
-            // in backups; failing to exclude it is not failing
-            // the still.
-            NSError *backupError = nil;
-            if (![fileURL setResourceValue:@YES
-                                    forKey:NSURLIsExcludedFromBackupKey
-                                     error:&backupError]) {
-                LCGuestNavLog([NSString stringWithFormat:
-                    @"[LCNav] guest still backup-exclusion failed "
-                    @"error=%@", backupError]);
-            }
-        }
-        double encodeMs =
-            (NSProcessInfo.processInfo.systemUptime - queueStart)
-            * 1000;
-        LCGuestNavLog([NSString stringWithFormat:
-            @"[LCNav] guest still wrote uuid=%@ homeLast=%@ "
-            @"homeMatchesUUID=%@ bytes=%lu encodeMs=%.1f "
-            @"result=%@%@",
-            logUUID, homeLast, homeMatchesUUID ? @"yes" : @"no",
-            (unsigned long)jpeg.length, encodeMs,
-            wrote ? @"ok" : @"error",
-            wrote ? @"" : [NSString stringWithFormat:
-                @" error=%@:%ld", error.domain, (long)error.code]]);
-        // Told only once the file stands whole, and after the
-        // log line, so the host's load answers after this line
-        // in the shared log rather than before it.
-        if (wrote) notify_post(LCGuestStillWrittenName());
-        finishTask();
-    });
-    return YES;
-}
-
 /// The privacy mask an app stands over itself on resigning,
-/// kept in the still. The held edge captures the clear
-/// picture before the resign -- rightly, that is the app as
-/// the hand left it -- but an app that then covers itself
-/// with a blur or an opaque screen means that cover to be
-/// what the switcher shows, as iOS's own snapshot shows it.
-/// Left alone, the clear still stood on the card and the
-/// mask was for nothing. So the visible hierarchy of the
-/// main window is recorded whole before the resign, and
-/// after it -- immediately, on the next runloop, and at
-/// the plain-held commit -- any NEW visible view covering
-/// at least 90% of the window that is a blur effect view or
-/// an opaque mask is the app covering itself: the still is
-/// recaptured with the mask standing, its generation
-/// invalidating the queued clear write before the capture
-/// is even attempted, so a recapture that samples blank
-/// still never lets the clear frame land behind it. The
-/// write and its notification are the capture's own, above.
+/// said to the host. The host captures the clear picture
+/// before the resign -- rightly, that is the app as the hand
+/// left it -- but an app that then covers itself with a blur
+/// or an opaque screen means that cover to be what the
+/// switcher shows, as iOS's own snapshot shows it. Left
+/// alone, the clear still would stand on the card and the
+/// mask would be for nothing. So the visible hierarchy of
+/// the main window is recorded whole before the resign, and
+/// after it -- immediately, on the next runloop, and at the
+/// plain-held commit -- any NEW visible view covering at
+/// least 90% of the window that is a blur effect view or an
+/// opaque mask is the app covering itself, and this side
+/// publishes that one word (see
+/// LC_GUEST_PRIVACY_MASKED_NOTIFICATION_PREFIX in utils.h).
+/// Detection is all that happens here: the host alone
+/// pictures the card, recapturing the masked scene over its
+/// clear still, or standing a blurred still where that
+/// recapture cannot -- the guest writes no picture of its
+/// own, so there is one capture chain and nothing of this
+/// spell's to arbitrate on disk.
 ///
 /// Honest limits: a mask already standing before the held
 /// word (a real deactivation resigned the app first) is in
@@ -3040,14 +2362,63 @@ static BOOL LCGuestCaptureSwitcherStill(BOOL inactive, BOOL forced,
 /// blurred full-screen layer is not detected either; and a
 /// full-screen opaque view an app stands for its paused UI
 /// reads as a mask, which is at least the picture the app
-/// itself chose to leave standing. One recapture per hold
-/// spell; the clear disarms the whole watch.
+/// itself chose to leave standing. One word per hold spell;
+/// the clear publishes the mask gone and disarms the watch.
 static NSHashTable<UIView *> *LCGuestPrivacyBaseline;
 static BOOL LCGuestPrivacyArmed = NO;
 static BOOL LCGuestPrivacyDetected = NO;
-static BOOL LCGuestPrivacyRecaptured = NO;
 static BOOL LCGuestPrivacyWasInactive = NO;
 static NSUInteger LCGuestPrivacySpell = 0;
+
+/// The privacy-masked name, built the same way as the
+/// background-state name: the container folder, from
+/// LC_DATA_UUID with HOME only as the fallback.
+static const char *LCGuestPrivacyMaskedName(void) {
+    static char name[256];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *uuid = getenv("LC_DATA_UUID");
+        const char *home = getenv("HOME");
+        NSString *folder = (uuid && uuid[0]) ? @(uuid)
+            : (home ? @(home).lastPathComponent : @"");
+        snprintf(name, sizeof(name), "%s%s",
+                 LC_GUEST_PRIVACY_MASKED_NOTIFICATION_PREFIX,
+                 folder.UTF8String);
+    });
+    return name;
+}
+
+/// The privacy-masked registration and last word published,
+/// under LCGuestPauseLock, the audio-playing pattern. The
+/// last word starts at no word at all, so the install's
+/// reset to 0 always posts, and a 1 a previous run of this
+/// container left standing never blurs a fresh run.
+static int LCGuestPrivacyMaskedToken = 0;
+static BOOL LCGuestPrivacyMaskedRegistered = NO;
+static uint64_t LCGuestPrivacyMaskedPublished = UINT64_MAX;
+
+static void LCGuestPublishPrivacyMasked(BOOL masked) {
+    uint64_t state = masked ? 1 : 0;
+    @synchronized (LCGuestPauseLock()) {
+        if (!LCGuestPrivacyMaskedRegistered) {
+            int token = 0;
+            if (notify_register_check(LCGuestPrivacyMaskedName(),
+                                      &token)
+                    != NOTIFY_STATUS_OK) {
+                return;
+            }
+            LCGuestPrivacyMaskedToken = token;
+            LCGuestPrivacyMaskedRegistered = YES;
+        }
+        if (state == LCGuestPrivacyMaskedPublished) return;
+        LCGuestPrivacyMaskedPublished = state;
+        notify_set_state(LCGuestPrivacyMaskedToken, state);
+        notify_post(LCGuestPrivacyMaskedName());
+    }
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] guest publish privacyMasked=%llu name=%s",
+        state, LCGuestPrivacyMaskedName()]);
+}
 
 static void LCGuestPrivacyCollectVisible(UIView *view,
                                          NSHashTable<UIView *> *into,
@@ -3072,7 +2443,6 @@ static void LCGuestPrivacyRecordBaseline(BOOL newSpell) {
     if (newSpell) {
         LCGuestPrivacySpell++;
         LCGuestPrivacyDetected = NO;
-        LCGuestPrivacyRecaptured = NO;
     }
     if (LCGuestPrivacyDetected) return;
     UIWindow *window = LCNavMainWindow();
@@ -3130,45 +2500,26 @@ static UIView *LCGuestPrivacyFindMask(UIView *view, UIWindow *window,
 }
 
 /// One check, at one of the three doors the apply calls it
-/// from. Main thread, like the apply and the capture.
-static void LCGuestPrivacyMaskCheck(NSString *when, BOOL inactive,
-                                    BOOL forced, BOOL audioAllowed) {
-    if (!LCGuestPrivacyArmed || LCGuestPrivacyRecaptured) return;
+/// from. Main thread, like the apply. A mask found is said
+/// once, in this breath, so the host's recapture and the
+/// card's blur land before any card can stand clear; a
+/// later door in the same spell finds the word already
+/// standing and says nothing again.
+static void LCGuestPrivacyMaskCheck(NSString *when) {
+    if (!LCGuestPrivacyArmed || LCGuestPrivacyDetected) return;
     UIWindow *window = LCNavMainWindow();
     if (!window) return;
     NSUInteger visited = 0;
     UIView *mask = LCGuestPrivacyFindMask(window, window, 1, &visited);
     if (!mask) return;
-    if (!LCGuestPrivacyDetected) {
-        LCGuestPrivacyDetected = YES;
-        LCGuestNavLog([NSString stringWithFormat:
-            @"[LCNav] guest privacy mask detected when=%@ view=%@ "
-            @"frame=%.0fx%.0f window=%.0fx%.0f",
-            when, NSStringFromClass(mask.class),
-            mask.bounds.size.width, mask.bounds.size.height,
-            window.bounds.size.width, window.bounds.size.height]);
-    }
-    // The queued clear write dies here, before the capture:
-    // whatever the recapture makes of the mask, the clear
-    // frame the edge pictured must not land behind it.
-    @synchronized (LCGuestPauseLock()) {
-        LCGuestStillGeneration++;
-    }
-    BOOL captured = LCGuestCaptureSwitcherStill(inactive, forced,
-                                                audioAllowed, YES);
-    if (captured) {
-        LCGuestPrivacyRecaptured = YES;
-        LCGuestNavLog([NSString stringWithFormat:
-            @"[LCNav] guest privacy mask recaptured when=%@", when]);
-    } else {
-        // The mask sampled as no real picture (a flat
-        // opaque cover with nothing in it): nothing is
-        // written, the clear write already invalidated
-        // above, and a later door may try once more.
-        LCGuestNavLog([NSString stringWithFormat:
-            @"[LCNav] guest privacy mask recapture failed when=%@",
-            when]);
-    }
+    LCGuestPrivacyDetected = YES;
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] guest privacy mask detected when=%@ view=%@ "
+        "frame=%.0fx%.0f window=%.0fx%.0f",
+        when, NSStringFromClass(mask.class),
+        mask.bounds.size.width, mask.bounds.size.height,
+        window.bounds.size.width, window.bounds.size.height]);
+    LCGuestPublishPrivacyMasked(YES);
 }
 
 /// The next-runloop check: a resign handler that stands
@@ -3177,10 +2528,8 @@ static void LCGuestPrivacyMaskCheck(NSString *when, BOOL inactive,
 /// -- is still this spell's mask. Guarded by the spell and
 /// the armed flag, so a clear (or a new hold) in between
 /// answers it with nothing.
-static void LCGuestPrivacyScheduleRunloopCheck(BOOL inactive,
-                                               BOOL forced,
-                                               BOOL audioAllowed) {
-    if (!LCGuestPrivacyArmed || LCGuestPrivacyRecaptured) return;
+static void LCGuestPrivacyScheduleRunloopCheck(void) {
+    if (!LCGuestPrivacyArmed || LCGuestPrivacyDetected) return;
     NSUInteger spell = LCGuestPrivacySpell;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (spell != LCGuestPrivacySpell
@@ -3188,8 +2537,7 @@ static void LCGuestPrivacyScheduleRunloopCheck(BOOL inactive,
             || !LCGuestIsBackgroundHeld()) {
             return;
         }
-        LCGuestPrivacyMaskCheck(@"next-runloop", inactive, forced,
-                                audioAllowed);
+        LCGuestPrivacyMaskCheck(@"next-runloop");
     });
 }
 
@@ -3213,16 +2561,7 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
         || base == LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE;
     BOOL inactive = base == LC_GUEST_BACKGROUND_STATE_HELD_INACTIVE;
     BOOL forced = held && !audioAllowed;
-    // The stand-down bits stand only beside plain held: a
-    // downgrade or suspend word arriving on any other base is
-    // no rung at all, and the clear below takes both back.
-    BOOL downgraded = base == LC_GUEST_BACKGROUND_STATE_HELD
-        && lc_guest_background_downgraded(state);
-    BOOL suspended = base == LC_GUEST_BACKGROUND_STATE_HELD
-        && lc_guest_background_suspended(state);
     BOOL changed;
-    BOOL downgradeChanged = NO;
-    BOOL suspendChanged = NO;
     BOOL reactivateStaleSession = NO;
     @synchronized (LCGuestPauseLock()) {
         changed = LCGuestBackgroundHeld != held;
@@ -3234,28 +2573,23 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
         // only; the players stay paused until the user or the
         // app plays, or the clear's owed resume repays them.
         reactivateStaleSession = held && !forced && LCGuestAudioDeactivated;
-        downgradeChanged = LCGuestBackgroundDowngraded != downgraded;
-        suspendChanged = LCGuestBackgroundSuspended != suspended;
         LCGuestBackgroundHeld = held;
         LCGuestBackgroundForced = forced;
-        LCGuestBackgroundDowngraded = downgraded;
-        LCGuestBackgroundSuspended = suspended;
         if (held) LCGuestResumePending = NO;
     }
-    // A clear ends the still retry's spell with the hold's:
-    // the next held edge captures afresh, and a retry armed
-    // under this hold must not fire under the next one, after
-    // its resign. The privacy watch ends with it too, its
-    // spell advanced so a queued runloop check answers
+    // A clear ends the privacy watch with the hold: the
+    // mask word goes back to 0 in this breath (the app
+    // uncovers itself on becoming active, and no card raised
+    // from here may blur for a spell already over), and the
+    // spell advances so a queued runloop check answers
     // nothing under the next hold.
     if (!held) {
-        LCGuestStillRetryArmed = NO;
         LCGuestPrivacyArmed = NO;
         LCGuestPrivacyBaseline = nil;
         LCGuestPrivacyDetected = NO;
-        LCGuestPrivacyRecaptured = NO;
         LCGuestPrivacyWasInactive = NO;
         LCGuestPrivacySpell++;
+        LCGuestPublishPrivacyMasked(NO);
     }
     if (held) {
         BOOL staleSessionReactivated = NO;
@@ -3292,25 +2626,11 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
         // up is new. The held edge opens a spell; a resign
         // about to be delivered later in the same spell
         // refreshes it, unless a mask was already detected
-        // (whose retry must still find it new).
+        // (whose word already stands for this spell).
         if (changed) {
             LCGuestPrivacyRecordBaseline(YES);
         } else if (inactive && !LCGuestSyntheticResignStanding) {
             LCGuestPrivacyRecordBaseline(NO);
-        }
-        // The switcher still, before the pause and the resign
-        // below: after either, the picture is the paused UI or
-        // the app's own mask. The held edge captures; a plain
-        // held word after it only spends the one retry an edge
-        // failure armed, and spends it whatever it finds.
-        if (changed) {
-            LCGuestStillRetryArmed =
-                !LCGuestCaptureSwitcherStill(inactive, forced,
-                                             audioAllowed, NO);
-        } else if (!inactive && LCGuestStillRetryArmed) {
-            LCGuestStillRetryArmed = NO;
-            LCGuestCaptureSwitcherStill(inactive, forced,
-                                        audioAllowed, YES);
         }
         // Even unchanged: becoming active under the cards (the
         // spring-back's replay) can restart a custom player or
@@ -3353,51 +2673,25 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
         // that stands its mask up a breath later), and at
         // the plain-held commit, where the real background
         // transition's resign may have stood one up since.
-        // A recapture supersedes the queued clear still
-        // whole; see the watch above.
         // The plain-held commit alone, not every plain word:
-        // the ladder's later words would re-read a baseline
-        // a whole spell old and call the app's own rebuilt
-        // full-screen layers a mask.
+        // a later plain word (a tier flip, a become-active
+        // sync) would re-read a baseline a whole spell old
+        // and call the app's own rebuilt full-screen layers
+        // a mask.
         BOOL plainCommit = !inactive && LCGuestPrivacyWasInactive;
         LCGuestPrivacyWasInactive = inactive;
         if (resignDelivered) {
-            LCGuestPrivacyMaskCheck(@"resign", inactive, forced,
-                                    audioAllowed);
-            LCGuestPrivacyScheduleRunloopCheck(inactive, forced,
-                                               audioAllowed);
+            LCGuestPrivacyMaskCheck(@"resign");
+            LCGuestPrivacyScheduleRunloopCheck();
         } else if (plainCommit) {
-            LCGuestPrivacyMaskCheck(@"plain-held", inactive, forced,
-                                    audioAllowed);
-            LCGuestPrivacyScheduleRunloopCheck(inactive, forced,
-                                               audioAllowed);
+            LCGuestPrivacyMaskCheck(@"plain-held");
+            LCGuestPrivacyScheduleRunloopCheck();
         }
         // The audio word republished under the hold as it now
-        // stands: state 2, the remote-resumable paused player,
-        // exists only while held in the audio tier, and the
-        // suspend rung reads it standing.
+        // stands -- state 2, the remote-resumable paused
+        // player, exists only while held in the audio tier --
+        // so the host's cap reads this spell's truth.
         LCGuestPublishGuestAudioPlaying();
-        if (changed && !inactive) {
-            LCGuestLogResourceSample("held");
-        }
-        if (downgradeChanged && downgraded) {
-            LCGuestLogResourceSample("downgrade");
-            LCGuestApplyDowngrade();
-        } else if (downgradeChanged && !downgraded) {
-            // The ladder cancelled under a finger
-            // (held-inactive) rather than by the clear: the
-            // priority comes back with the word either way.
-            LCGuestRestorePriority();
-        }
-        if (suspendChanged && suspended) {
-            // Last, and returning only on the clear: by the
-            // time this answers, the spell is over and the
-            // clear's own apply is queued behind this one, so
-            // nothing below may run on the stale word.
-            LCGuestLogResourceSample("suspend");
-            LCGuestSuspendSelf();
-            return;
-        }
     } else if (changed) {
         if (LCGuestSyntheticResignStanding) {
             LCGuestSyntheticResignStanding = NO;
@@ -3421,21 +2715,9 @@ static void LCGuestApplyBackgroundState(uint64_t state) {
                 LCGuestDeliverSyntheticBecomeActive();
             }
         }
-        // The ladder taken back with the hold: priority
-        // restored (the watcher may already have, restoring
-        // again answers nothing), the audio word settled, and
-        // the spell's closing sample on the record.
-        if (downgradeChanged || suspendChanged) {
-            LCGuestRestorePriority();
-        }
         LCGuestPublishGuestAudioPlaying();
-        LCGuestLogResourceSample("foreground");
         LCGuestResumeFromBackgroundHold();
     } else {
-        if (downgradeChanged || suspendChanged) {
-            LCGuestRestorePriority();
-            LCGuestPublishGuestAudioPlaying();
-        }
         // An unchanged clear still answers a pending resume:
         // the host de-duplicates its signal, so a clear that
         // was posted before the guest could act on it is never
@@ -3524,6 +2806,10 @@ static void LCInstallGuestBackgroundHold(void) {
     // player can end unnoticed.
     LCGuestInstallAudioPlayingEndObserver();
     LCGuestPublishGuestAudioPlaying();
+    // The privacy-masked word starts at 0 the same way: a 1
+    // a previous run left standing must not blur this run's
+    // cards before it has masked anything.
+    LCGuestPublishPrivacyMasked(NO);
     LCGuestRegisterBackgroundHold(NO);
     static dispatch_once_t once;
     dispatch_once(&once, ^{

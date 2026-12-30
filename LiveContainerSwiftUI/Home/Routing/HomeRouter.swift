@@ -51,7 +51,12 @@ final class HomeRouter {
         self.sharedModel = coordinator.sharedModel
         self.pendingInstalls = PendingInstallQueue(coordinator: coordinator)
         coordinator.onAppsChanged = {
-            NCSourceUpdateMonitor.shared.refresh()
+            // Only where the monitor already stands: an install
+            // finishing inside the launch deferral must not create
+            // it (and decode every cached source catalogue) ahead
+            // of the root view's 600ms; that deferred first check
+            // reads the installed list as it then stands.
+            NCSourceUpdateMonitor.sharedIfCreated?.refresh()
         }
     }
 

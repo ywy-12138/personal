@@ -78,16 +78,10 @@
     // the close itself, not whenever the process is heard from.
     [[MultitaskDockManager shared] refreshWindowVisibility];
     if ([_appSceneVC isAppRunning]) {
-        // A stand-down-suspended guest's threads are frozen:
-        // SIGTERM would stand pending behind them until the
-        // SIGKILL three seconds later, a corpse in the dock
-        // meanwhile. Wake it with the clear first -- the same
-        // word a reopen sends -- so terminate's SIGTERM is
-        // answered at once; the SIGKILL behind it still stands
-        // for a guest that does not go.
-        if ([self lc_guestBackgroundSuspended]) {
-            [self lc_signalGuestBackgroundHeld:NO];
-        }
+        // No wake before SIGTERM: nothing freezes a held
+        // guest, so terminate's SIGTERM is answered at once;
+        // the SIGKILL behind it still stands for a guest
+        // that does not go.
         [_appSceneVC terminate];
     } else {
         [self appSceneVCAppDidExit:self.appSceneVC];
@@ -811,8 +805,8 @@
 /// window already visible on stage is the user's to look at,
 /// not ours to reshape under them -- only a background
 /// (hidden) window is re-formed. The scene is told its new
-/// size in the same breath; a held or suspended guest reads
-/// the diff when the reopen's clear wakes it, before its
+/// size in the same breath; a held guest reads
+/// the diff when the reopen's clear lands, before its
 /// first frame at the new size.
 - (void)lc_applyLaunchFormSettingForReopenFrom:(NSString *)source {
     BOOL settingMaximized = [NSUserDefaults.lcUserDefaults

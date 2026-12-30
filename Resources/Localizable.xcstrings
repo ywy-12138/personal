@@ -22783,29 +22783,6 @@
         }
       }
     },
-    "lc.settings.backgroundSuspend": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Suspend Background Apps"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "挂起后台应用"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "掛起後台應用"
-          }
-        }
-      }
-    },
     "lc.settings.redirectURLToHost": {
       "extractionState": "stale",
       "localizations": {
@@ -30347,56 +30324,38 @@
         }
       }
     },
-    "nc.settings.advanced.autoSignAddOns": {
-      "comment": "Settings > Advanced: switch for signing add-ons automatically at launch, before they load into Ncontainer.",
+    "nc.settings.advanced.autoSign": {
+      "comment": "Settings > Advanced: switch for signing everything in Tweaks automatically in the background after launch.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatically Sign Add-Ons"
+            "value": "Automatically Sign Add-Ons and Tweaks"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自动签名插件"
+            "value": "自动签名插件和模块"
           }
         }
       }
     },
     "nc.settings.advanced.autoSignFooter": {
-      "comment": "Settings > Advanced: footer under the automatic-signing switches for add-ons and modules.",
+      "comment": "Settings > Advanced: footer under the automatic-signing switch.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add-ons are checked and signed at launch, before they load into Ncontainer; modules are signed when an app that loads them launches and when they are imported. Turn one off to leave those files as they are — they can still be signed by hand from the Tweaks page, and an unsigned add-on or module may not load."
+            "value": "After Ncontainer launches, everything in Tweaks — add-ons and modules — is signed in the background, like pressing the sign button on the Tweaks page, so files added by hand work from the next launch. Imports and modules an app loads are signed either way, as in official LiveContainer."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "插件会在启动时、加载进 Ncontainer 之前检查并签名；模块会在加载它的 App 启动时及导入时签名。关闭后对应文件保持原样，仍可在模块页面手动签名；未签名的插件或模块可能无法加载。"
-          }
-        }
-      }
-    },
-    "nc.settings.advanced.autoSignTweaks": {
-      "comment": "Settings > Advanced: switch for signing modules (tweaks) automatically when an app that loads them launches and when they are imported.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatically Sign Tweaks"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动签名模块"
+            "value": "Ncontainer 启动后会在后台签名 Tweaks 里的全部插件和模块，就像在模块页面按一次签名按钮，手动放进去的文件下次启动即可用。导入时和 App 加载模块时的签名不受此开关影响，与官方 LiveContainer 一致。"
           }
         }
       }

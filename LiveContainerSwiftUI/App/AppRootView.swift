@@ -22,13 +22,16 @@ struct AppRootView: View {
         .tint(AppAccent.color)
         .task {
             // The Sources badge, after the desktop's first frames: touching
-            // the monitor first creates the source store, which decodes
-            // every cached source catalogue synchronously on the main actor
-            // and then matches it against the installed apps -- work the
-            // first frame should not wait behind, for a badge that reads
-            // the same a moment later. The six-hour staleness check and any
-            // fetch it starts are the store's own, unchanged, just begun
-            // here instead of in the first frame.
+            // the monitor first creates the source store, which reads every
+            // cached source catalogue and matches it against the installed
+            // apps -- work the first frame should not wait behind, for a
+            // badge that reads the same a moment later. (The catalogue
+            // decode itself runs off the main actor; the deferral keeps
+            // even its reads and the match out of the first frame, and
+            // the Sources icon adopts the monitor from here rather than
+            // creating it in its own first frame.) The six-hour staleness
+            // check and any fetch it starts are the store's own, unchanged,
+            // just begun here instead of in the first frame.
             try? await Task.sleep(nanoseconds: 600_000_000)
             // Off, the built-in add-on does not run: the monitor
             // and the store behind it are not even created, so no

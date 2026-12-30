@@ -688,11 +688,15 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_clearSceneHoldForReopen;
 - (void)lc_pauseGuestForZoomInteraction;
 - (void)lc_resumeGuestAfterZoomInteraction;
-/// Whether the stand-down ladder has suspended this guest's
-/// threads (the suspend bit standing on its background
-/// signal), for the close path: a frozen guest cannot answer
-/// SIGTERM until it is woken.
-- (BOOL)lc_guestBackgroundSuspended;
+/// The privacy-mask listener stood before a held word goes
+/// out, and the masked flag the signal's clear takes down
+/// (see the implementation).
+- (void)lc_ensureGuestPrivacyMaskListener;
+- (void)lc_setGuestPrivacyMasked:(BOOL)masked;
+- (void)lc_guestPrivacyMaskWord:(BOOL)masked;
+- (void)lc_recaptureSwitcherStillForPrivacyMask;
+- (UIImage *)lc_blurredPrivacyImage:(UIImage *)image;
+- (uint64_t)lc_guestAudioPlayingState;
 - (void)lc_signalGuestBackgroundHeld:(BOOL)held;
 - (void)lc_parkSceneVC;
 - (void)lc_unparkSceneVC;

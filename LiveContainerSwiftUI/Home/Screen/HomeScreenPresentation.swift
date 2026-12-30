@@ -102,8 +102,14 @@ struct HomeScreenPresentation: ViewModifier {
             .onChange(of: guestCover.cover?.id) { _, coverID in
                 // Stood before the cover state moved
                 // (LCZoomCoverState.present); re-placed only.
+                // A live swap's blur is not stood here either:
+                // the live window is still in the root this
+                // layer stands over until the finish adopts
+                // it, and the blur rises then, behind the
+                // settled cover (see LCZoomCoverState.present).
                 if coverID != nil {
-                    if HomeWallpaperLayer.zoomBlurEnabled {
+                    if HomeWallpaperLayer.zoomBlurEnabled,
+                       guestCover.cover?.controller.entranceWasLiveSwap != true {
                         HomeWallpaperLayer.shared.setDesktopBlur(true, duration: 0.38)
                     }
                 } else if !HomeAppSwitcher.isShown {

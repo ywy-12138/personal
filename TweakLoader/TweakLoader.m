@@ -10,32 +10,41 @@
 #import "../LiveContainer/utils.h"
 
 /// [LCAddOn] diagnostic lines for the host's own UIAddOns load,
-/// synchronously to Documents/LCNav.log through LCSharedUtils
-/// looked up by name (TweakLoader links none of it, as
-/// UIKit+GuestHooks' LCGuestNavLog does): a line is on disk
-/// before the call returns, so the last line before a crash
-/// names the add-on that was loading. NSLog alone when the
-/// class is absent.
+/// to Documents/LCNav.log through LCSharedUtils looked up by
+/// name (TweakLoader links none of it, as UIKit+GuestHooks'
+/// LCGuestNavLog does). The write runs on a serial background
+/// queue, not on the launch thread between dlopens; the crash
+/// marker written synchronously before each dlopen is what
+/// names a crashing add-on. NSLog alone when the class is
+/// absent.
 static void LCAddOnLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 static void LCAddOnLog(NSString *format, ...) {
     va_list args;
     va_start(args, format);
     NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
-    Class sharedUtils = NSClassFromString(@"LCSharedUtils");
-    if ([sharedUtils respondsToSelector:@selector(appendNavLogLine:)]) {
-        [sharedUtils performSelector:@selector(appendNavLogLine:) withObject:line];
-    } else {
-        NSLog(@"%@", line);
-    }
+    static dispatch_queue_t logQueue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        logQueue = dispatch_queue_create("LCAddOnLog", DISPATCH_QUEUE_SERIAL);
+    });
+    dispatch_async(logQueue, ^{
+        Class sharedUtils = NSClassFromString(@"LCSharedUtils");
+        if ([sharedUtils respondsToSelector:@selector(appendNavLogLine:)]) {
+            [sharedUtils performSelector:@selector(appendNavLogLine:) withObject:line];
+        } else {
+            NSLog(@"%@", line);
+        }
+    });
 }
 
 /// The host loading its UI add-ons (LCBootstrap sets
 /// LC_HOST_UIADDONS and LC_ADDON_LOAD_MARKER only for that
-/// load): each add-on is signature-pre-checked and its dlopen
-/// guarded by the crash marker, so one bad add-on can neither
-/// fail the load silently nor crash-loop the host. A guest's
-/// tweaks load exactly as before -- under JIT an unsigned tweak
+/// load): each add-on's dlopen is guarded by the crash marker,
+/// so one bad add-on cannot crash-loop the host. An unsigned
+/// add-on fails dlopen and is reported like any load error, as
+/// in official LiveContainer; nothing pre-checks signatures.
+/// A guest's tweaks load exactly as before -- under JIT an unsigned tweak
 /// is legitimate there, and no marker guards it.
 static BOOL lcHostAddOnMode;
 static NSString *lcAddOnMarkerPath;
@@ -45,24 +54,11 @@ static NSString *lcAddOnMarkerPath;
 static NSString *lcAddOnCrashSkipPath;
 static NSMutableSet<NSString *> *lcSeenFrameworkNames;
 
-/// checkCodeSignature (LCMachOUtils, F_CHECK_LV) by name: it
-/// lives in LiveContainerShared, which TweakLoader does not
-/// link; in the host process it is already loaded. Nil where
-/// it cannot be found, and the pre-check then says so and
-/// lets dlopen answer, as it did before the pre-check existed.
-typedef bool (*LCCheckCodeSignatureFn)(const char *path);
-static LCCheckCodeSignatureFn lcCheckCodeSignature(void) {
-    static LCCheckCodeSignatureFn fn;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        fn = (LCCheckCodeSignatureFn)dlsym(RTLD_DEFAULT, "checkCodeSignature");
-    });
-    return fn;
-}
-
 /// Writes the crash marker -- the add-on about to dlopen, by
-/// path -- and fsyncs file and directory, so it survives the
-/// crash it exists to report. NO (and a log line) where it
+/// path -- and closes it before the dlopen, so it survives the
+/// process crash it exists to report (the page cache outlives
+/// the process; no fsync, so a power loss may lose it, as the
+/// clear below already could). NO (and a log line) where it
 /// cannot be written; the load then proceeds unguarded rather
 /// than not at all.
 static BOOL lcWriteAddOnMarker(NSString *addOnPath) {
@@ -81,16 +77,10 @@ static BOOL lcWriteAddOnMarker(NSString *addOnPath) {
                    addOnPath.lastPathComponent, strerror(errno));
         return NO;
     }
-    BOOL ok = write(fd, bytes, length) == (ssize_t)length && fsync(fd) == 0;
+    BOOL ok = write(fd, bytes, length) == (ssize_t)length;
     int savedErrno = ok ? 0 : errno;
     close(fd);
     if (ok) {
-        NSString *directory = lcAddOnMarkerPath.stringByDeletingLastPathComponent;
-        int dirFd = open(directory.fileSystemRepresentation, O_RDONLY);
-        if (dirFd >= 0) {
-            fsync(dirFd);
-            close(dirFd);
-        }
         LCAddOnLog(@"[LCAddOn] crash marker written: %@ -> %@",
                    lcAddOnMarkerPath, addOnPath);
     } else {
@@ -218,20 +208,6 @@ static NSString *loadTweakAtURL(NSURL *url, BOOL hostAddOn) {
                     @"%@ was skipped: it crashed or hung Ncontainer while loading last launch. "
                     @"Disable or replace it in Settings > Add-Ons if it keeps doing so; "
                     @"it will be tried again next launch.", tweak];
-        }
-        LCCheckCodeSignatureFn check = lcCheckCodeSignature();
-        if (!check) {
-            LCAddOnLog(@"[LCAddOn] signature pre-check unavailable for %@ (checkCodeSignature not found); dlopen will answer",
-                       tweak);
-        } else if (!check(executablePath.UTF8String)) {
-            LCAddOnLog(@"[LCAddOn] skipping %@: signature pre-check (F_CHECK_LV) failed for %@; not dlopen'ed",
-                       tweak, executablePath);
-            return [NSString stringWithFormat:
-                    @"Unable to load %@: its code signature is not valid for this install. "
-                    @"Sign it (Settings > Advanced > Automatically Sign Add-Ons, or the Tweaks page) and restart Ncontainer.",
-                    tweak];
-        } else {
-            LCAddOnLog(@"[LCAddOn] %@ signature pre-check passed", tweak);
         }
         lcWriteAddOnMarker(tweakPath);
     }
@@ -400,11 +376,16 @@ static void TweakLoaderConstructor(void) {
     // load, not the global tweaks meant for guest apps.
     BOOL addOnsOnly = [NSUserDefaults.guestAppInfo[@"LCAddOnsOnly"] boolValue];
 
-    NSArray<NSURL *> *rootTweaks = [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:tweakFolderRoot]
-    includingPropertiesForKeys:@[NSURLIsDirectoryKey] options:0 error:nil];
+    // Root and global listings only matter where global tweaks
+    // load; add-ons-only mode skipped two scans whose answer
+    // nothing used.
+    NSArray<NSURL *> *rootTweaks = addOnsOnly ? @[]
+        : [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:tweakFolderRoot]
+        includingPropertiesForKeys:@[NSURLIsDirectoryKey] options:0 error:nil];
     NSString *globalTweakFolder = [tweakFolderRoot stringByAppendingPathComponent:@"global"];
-    NSArray<NSURL *> *globalTweaks = [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:globalTweakFolder]
-    includingPropertiesForKeys:@[] options:0 error:nil];
+    NSArray<NSURL *> *globalTweaks = addOnsOnly ? @[]
+        : [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:globalTweakFolder]
+        includingPropertiesForKeys:@[] options:0 error:nil];
     NSString *tweakFolderName = NSUserDefaults.guestAppInfo[@"LCTweakFolder"];
 
     lcHostAddOnMode = hostAddOnsAsked && [tweakFolderName isEqualToString:@"UIAddOns"];
