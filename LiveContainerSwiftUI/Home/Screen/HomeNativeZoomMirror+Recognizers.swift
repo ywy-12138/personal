@@ -209,15 +209,15 @@ extension HomeNativeZoomMirror {
             // come first in this walk: without this skip the bare rule
             // below would bind the dock's left swipe and leave the
             // system's pan driving Settings alongside our driver.
-            if SystemZoomDismissal.targets(of: recognizer).contains(where: {
+            let pairs = SystemZoomDismissal.targets(of: recognizer)
+            if pairs.contains(where: {
                 NSStringFromClass(type(of: $0.target)).contains("MultitaskDockManager")
             }) { continue }
             if let edge = recognizer as? UIScreenEdgePanGestureRecognizer,
                edge.edges.contains(.left),
-               !SystemZoomDismissal.targets(of: edge).isEmpty {
+               !pairs.isEmpty {
                 return edge
             }
-            let pairs = SystemZoomDismissal.targets(of: recognizer)
             let className = NSStringFromClass(type(of: recognizer)).lowercased()
             let matches = pairs.contains { pair in
                 let selector = NSStringFromSelector(pair.action).lowercased()
@@ -257,8 +257,8 @@ extension HomeNativeZoomMirror {
     /// now the third dismissal gesture the zoom installs, the content
     /// swipe / swipe-down, which nothing here had ever bound.
     /// That asymmetry is the left edge's: our synthetic pinch is a
-    /// continuous mirror of the right, but the driver waits 45ms
-    /// before it begins and the delegate allows simultaneous
+    /// continuous mirror of the right, but the driver begins only
+    /// at its direction gate and the delegate allows simultaneous
     /// recognition, so a content swipe left enabled takes a leftward-
     /// starting finger first and drives the same cover its own way —
     /// on device, off to the top-left. Pans only, still: the original
@@ -308,17 +308,19 @@ extension HomeNativeZoomMirror {
                 && Self.isNativeZoomDismissPan($0)
         }
         guard !matched.isEmpty else { return }
-        let entries = matched.map { recognizer in
-            let targets = SystemZoomDismissal.targets(of: recognizer)
-                .map { "\(NSStringFromClass(type(of: $0.target))).\(NSStringFromSelector($0.action))" }
-                .joined(separator: ",")
-            return "\(NSStringFromClass(type(of: recognizer)))"
-                + "[on=\(recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil")"
-                + " enabled=\(recognizer.isEnabled)"
-                + " targets=\(targets.isEmpty ? "none" : targets)]"
+        if LCSharedUtils.diagnosticLogEnabled() {
+            let entries = matched.map { recognizer in
+                let targets = SystemZoomDismissal.targets(of: recognizer)
+                    .map { "\(NSStringFromClass(type(of: $0.target))).\(NSStringFromSelector($0.action))" }
+                    .joined(separator: ",")
+                return "\(NSStringFromClass(type(of: recognizer)))"
+                    + "[on=\(recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil")"
+                    + " enabled=\(recognizer.isEnabled)"
+                    + " targets=\(targets.isEmpty ? "none" : targets)]"
+            }
+            LCNavLog("[LCNav] zoom pans bound to driver ancestors=%d newlyBound=%d: %@",
+                     ancestors.count, matched.count, entries.joined(separator: " | "))
         }
-        LCNavLog("[LCNav] zoom pans bound to driver ancestors=%d newlyBound=%d: %@",
-                 ancestors.count, matched.count, entries.joined(separator: " | "))
         for recognizer in matched {
             boundSystemPans.add(recognizer)
             recognizer.require(toFail: driver)
@@ -448,12 +450,14 @@ enum SystemZoomDismissal {
             for index in tiers {
                 for recognizer in tier(index)
                 where matches(recognizer) && !refusing(recognizer) {
-                    let found = names(recognizer)
-                    LCNavLog("[LCNav] pinch scan hit pass=%@ tier=%d class=%@ targets=%@ view=%@ enabled=%@",
-                          pass, index, NSStringFromClass(type(of: recognizer)),
-                          found.pairs.map { "\($0.targetClass).\($0.selector)" }.joined(separator: ","),
-                          recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil",
-                          recognizer.isEnabled ? "yes" : "no")
+                    if LCSharedUtils.diagnosticLogEnabled() {
+                        let found = names(recognizer)
+                        LCNavLog("[LCNav] pinch scan hit pass=%@ tier=%d class=%@ targets=%@ view=%@ enabled=%@",
+                              pass, index, NSStringFromClass(type(of: recognizer)),
+                              found.pairs.map { "\($0.targetClass).\($0.selector)" }.joined(separator: ","),
+                              recognizer.view.map { NSStringFromClass(type(of: $0)) } ?? "nil",
+                              recognizer.isEnabled ? "yes" : "no")
+                    }
                     return recognizer
                 }
             }
@@ -519,9 +523,11 @@ enum SystemZoomDismissal {
         // Only the tiers actually searched are counted:
         // counting a wider one walked it, whole, to write
         // a log line about finding nothing.
-        LCNavLog("[LCNav] pinch scan: nothing among %d recognizers",
-              (0...max(exactTiers.upperBound, looseTiers.upperBound))
-                .reduce(0) { $0 + tier($1).count })
+        if LCSharedUtils.diagnosticLogEnabled() {
+            LCNavLog("[LCNav] pinch scan: nothing among %d recognizers",
+                  (0...max(exactTiers.upperBound, looseTiers.upperBound))
+                    .reduce(0) { $0 + tier($1).count })
+        }
         return nil
     }
 

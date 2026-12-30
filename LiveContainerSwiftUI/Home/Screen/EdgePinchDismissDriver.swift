@@ -225,6 +225,11 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     }
     var diagFrames: [DiagFrame] = []
     var diagGetters: [(kind: String, view: String, near: UInt, far: UInt)] = []
+    /// Read once where a touch is claimed: the frame and
+    /// getter recorders below ask on every frame/read, and
+    /// each ask was a defaults read on the gesture's path.
+    /// Toggling the switch mid-swipe answers next swipe.
+    var diagnosticEnabledThisTouch = false
 
     /// A diagnostic line off the gesture's path: `LCNavLog`
     /// formats and appends to a file synchronously, and the
@@ -254,9 +259,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     var conversionCache: (scale: CGFloat,
                           translation: CGPoint, reported: CGPoint,
                           velocity: CGPoint,
-                          convertedTranslation: CGPoint,
-                          convertedVelocity: CGPoint,
-                          convertedLocation: CGPoint)?
+                          convertedTranslation: CGPoint?,
+                          convertedVelocity: CGPoint?,
+                          convertedLocation: CGPoint?)?
 
     enum ConversionKind { case translation, velocity, location }
 
@@ -275,40 +280,63 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // its own clock while the numbers stand, and a
         // cached conversion would freeze the landing's
         // reading where the finger left it.
-        if hasBegun, let cache = conversionCache, conversionCacheView === view,
-           cache.scale == currentScale,
-           cache.translation == currentTranslation,
-           cache.reported == reportedPoint,
-           cache.velocity == currentTranslationVelocity {
+        var cache = (hasBegun && conversionCacheView === view)
+            ? conversionCache : nil
+        if let standing = cache,
+           standing.scale != currentScale
+            || standing.translation != currentTranslation
+            || standing.reported != reportedPoint
+            || standing.velocity != currentTranslationVelocity {
+            cache = nil
+        }
+        if let cache {
             switch kind {
-            case .translation: return cache.convertedTranslation
-            case .velocity: return cache.convertedVelocity
-            case .location: return cache.convertedLocation
+            case .translation:
+                if let value = cache.convertedTranslation { return value }
+            case .velocity:
+                if let value = cache.convertedVelocity { return value }
+            case .location:
+                if let value = cache.convertedLocation { return value }
             }
         }
-        let origin = window.convert(CGPoint.zero, to: view)
-        func vector(_ p: CGPoint) -> CGPoint {
-            let moved = window.convert(p, to: view)
-            return CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
-        }
-        let cache = (scale: currentScale,
-                     translation: currentTranslation,
-                     reported: reportedPoint,
-                     velocity: currentTranslationVelocity,
-                     convertedTranslation: vector(currentTranslation),
-                     convertedVelocity: vector(currentTranslationVelocity),
-                     convertedLocation: window.convert(reportedPoint, to: view))
-        if hasBegun { conversionCache = cache; conversionCacheView = view }
+        // Only the value asked for: converting all three on
+        // every frame's first getter walked the tree four
+        // times for answers the system may not read that
+        // frame. A later getter in the same frame fills its
+        // own slot in the cache above.
+        let value: CGPoint
         switch kind {
-        case .translation: return cache.convertedTranslation
-        case .velocity: return cache.convertedVelocity
-        case .location: return cache.convertedLocation
+        case .translation, .velocity:
+            let point = kind == .translation
+                ? currentTranslation : currentTranslationVelocity
+            let origin = window.convert(CGPoint.zero, to: view)
+            let moved = window.convert(point, to: view)
+            value = CGPoint(x: moved.x - origin.x, y: moved.y - origin.y)
+        case .location:
+            value = window.convert(reportedPoint, to: view)
         }
+        if hasBegun {
+            var next = cache ?? (scale: currentScale,
+                                 translation: currentTranslation,
+                                 reported: reportedPoint,
+                                 velocity: currentTranslationVelocity,
+                                 convertedTranslation: nil,
+                                 convertedVelocity: nil,
+                                 convertedLocation: nil)
+            switch kind {
+            case .translation: next.convertedTranslation = value
+            case .velocity: next.convertedVelocity = value
+            case .location: next.convertedLocation = value
+            }
+            conversionCache = next
+            conversionCacheView = view
+        }
+        return value
     }
 
     @inline(never)
     func diagRecordGetter(_ kind: String, view: UIView?) {
-        guard LCSharedUtils.diagnosticLogEnabled(), hasBegun, diagGetters.count < 8 else { return }
+        guard diagnosticEnabledThisTouch, hasBegun, diagGetters.count < 8 else { return }
         // Return addresses only, resolved at flush: `callStackSymbols`
         // symbolicates the whole stack here, mid-gesture. Two frames
         // up is the getter's caller on one path and the getter itself
@@ -619,6 +647,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         indexDiagMoves = 0
         diagFrames = []
         diagGetters = []
+        diagnosticEnabledThisTouch = false
     }
 
     // MARK: The hold that opens the app switcher
@@ -910,7 +939,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // Binding before the snapshot and the pinch scan: both
             // are slow, and a system dismissal gesture not yet bound
             // through them has that much longer to claim this touch
-            // before our driver, 45ms behind on purpose, ever begins.
+            // before our driver begins at its direction gate.
             // Always the mirror's: binding walks this cover's
             // ancestor chain only, which only the mirror knows.
             onBindSystemPans?(window)
@@ -921,9 +950,11 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             let edgeWidth: CGFloat = 34
             if point.x <= edgeWidth || entranceEdge == .left {
                 if logicalPushBlocksLeftEdge {
-                    LCNavLog("[LCNav] driver left edge refused label=%@ x=%.0f: logical push standing (queued or pushed), mirror depth=%d",
-                             diagnosticLabel, point.x,
-                             HomeNativeZoomMirror.navigationDepth(in: window))
+                    if LCSharedUtils.diagnosticLogEnabled() {
+                        LCNavLog("[LCNav] driver left edge refused label=%@ x=%.0f: logical push standing (queued or pushed), mirror depth=%d",
+                                 diagnosticLabel, point.x,
+                                 HomeNativeZoomMirror.navigationDepth(in: window))
+                    }
                     return false
                 }
                 if HomeNativeZoomMirror.hasPushedNavigation(in: window) { return false }
@@ -967,8 +998,10 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     // given while `startOverSectionIndex` stands;
                     // nothing is installed or modified here. The
                     // chain line says who was already driving.
-                    LCNavLog("[LCNav] apps index touch-down chain: %@",
-                             AppsSectionIndexEdge.describedChain(over: hitView))
+                    if LCSharedUtils.diagnosticLogEnabled() {
+                        LCNavLog("[LCNav] apps index touch-down chain: %@",
+                                 AppsSectionIndexEdge.describedChain(over: hitView))
+                    }
                 }
             } else {
                 return false
@@ -1041,6 +1074,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         let startWidth = max(window.bounds.width, 320)
         diagFrames = []
         diagGetters = []
+        diagnosticEnabledThisTouch = LCSharedUtils.diagnosticLogEnabled()
         let anchorX = anchorX(for: startEdge ?? .left, width: startWidth)
         reportedPoint = CGPoint(x: anchorX, y: point.y)
         samples = [(timestamp, point)]
@@ -1210,7 +1244,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     func recordDiagFrame(point: CGPoint, rawPoint: CGPoint,
                          coalescedIndex: Int, coalescedCount: Int,
                          rejected: Bool, travel: CGFloat) {
-        guard LCSharedUtils.diagnosticLogEnabled(), diagFrames.count < 12 else { return }
+        guard diagnosticEnabledThisTouch, diagFrames.count < 12 else { return }
         diagFrames.append(DiagFrame(
             index: diagFrames.count, state: state.rawValue,
             scale: currentScale, translation: currentTranslation,
@@ -1389,22 +1423,29 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 abandonBeforeDriving()
                 return .abandoned
             }
-            // 边缘按住至少 45ms（或已明显横滑）才接管：双指捏合的第二根
-            // 手指几乎总是 20–40ms 内落下的，这样永远不会先启动再被抢走
-            // 造成系统关闭交互跳一下。
-            let travelNow = abs(dx)
-            // Guest waits behind the same gate: no second finger can
-            // land over a strip, but the gate also shapes the first
-            // frame the system sees, and Settings' shape is the one
-            // proven on device.
+            // Built-in pages wait 45ms (or travel plainly across)
+            // before taking over: a real pinch's second finger
+            // almost always lands within 20-40ms, so the driver
+            // never begins only to be stolen from, jumping the
+            // system's dismissal. A guest strip is exclusive --
+            // no second finger can land over it, and the checks
+            // above already refuse a system pinch in flight --
+            // so a strip touch does not wait at all once the
+            // direction gate above has plainly read across.
+            // The entrance's window-edge touch keeps the wait:
+            // it stands on the window like a built-in page's.
             // Over the letters, 10 points of already-angled
             // travel is intent enough to not wait the pinch gate
             // out: the index recognised at touch-down, and every
             // frame spent still-possible is a frame arbitration
-            // can still take. Ordinary pages and the guest keep
-            // 16 whole.
-            if time - startTimestamp < 0.045
-                && travelNow < (startOverSectionIndex ? 10 : 16) {
+            // can still take. Ordinary built-in pages keep 16:
+            // past `beginTravel` alone, a pinch's first finger
+            // could begin this driver inside the 45ms before
+            // its second finger lands.
+            let guestStripTouch = claimsOnlyStrips && !acceptsWindowEdges
+            if !guestStripTouch,
+               time - startTimestamp < 0.045
+                && abs(dx) < (startOverSectionIndex ? 10 : 16) {
                 currentTranslation = CGPoint(x: dx * zoomTuning.followRatio,
                                          y: dy * zoomTuning.followRatio)
                 return .gated

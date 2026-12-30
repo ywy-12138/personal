@@ -125,7 +125,7 @@ extension EdgePinchDismissDriver {
         if let anchor = dwellAnchor {
             let dx = point.x - anchor.x
             let dy = point.y - anchor.y
-            guard (dx * dx + dy * dy).squareRoot() > 16 else { return }
+            guard dx * dx + dy * dy > 256 else { return }
             // Out of the radius: a hand still travelling re-anchors
             // where it is, one that has drifted back under the
             // arming line (but not yet inside the disarming one)
