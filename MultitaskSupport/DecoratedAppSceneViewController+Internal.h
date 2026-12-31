@@ -641,9 +641,8 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// it; every other door renders where it stands.
 @property(nonatomic) BOOL lc_deferLaunchPictureRender;
 @property(nonatomic, copy) void (^lc_launchPictureLateBlock)(UIView *picture);
-/// This leaving's commit already landed whole -- minimized
-/// word posted, use noted, and (only where the slow slide
-/// into the cards asked) the still captured once. A second
+/// This leaving's commit already landed whole -- still
+/// captured once, minimized word posted, use noted. A second
 /// commit door (cleanup behind the release, a card teardown
 /// behind the cards) captures nothing and posts nothing.
 /// Cleared when the window stands again (reopen, spring-back,
@@ -760,18 +759,16 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_finishZoomPresentation:(LCZoomSnapshotViewController *)vc;
 - (void)lc_scheduleCoverLandingScanForCover:(LCZoomSnapshotViewController *)vc;
 - (void)lc_clearGuestMinimizedForReopen;
-/// The maximized commit, whole: minimized word posted
-/// (video stops in the guest, audio and the process keep
-/// running), use noted. `captureStill` is YES only from the
-/// slow slide into the cards (`lc_minimizeGuestForSwitcher`):
-/// that one leaving captures the card still. Every other
-/// leaving -- home, yellow dot, code close, cleanup, another
-/// app opening, cross-page -- passes NO and captures,
-/// samples, encodes and writes nothing. No hiding and no
-/// detaching: the scene controller stays in the shell and
-/// the caller owns the visual leaving. Answers the captured
-/// picture where one was taken, else nil.
-- (UIView * _Nullable)lc_commitGuestMinimizedCaptureStill:(BOOL)captureStill;
+/// The maximized commit, whole: the card still captured in
+/// memory, minimized word posted (video stops in the guest,
+/// audio and the process keep running), use noted. Every
+/// maximized leaving captures -- home, cards, yellow dot,
+/// code close, cleanup, another app opening, cross-page --
+/// so the card always shows the last interface. No sampling,
+/// no encode, no disk. No hiding and no detaching: the scene
+/// controller stays in the shell and the caller owns the
+/// visual leaving. Answers the captured picture.
+- (UIView * _Nullable)lc_commitGuestMinimized;
 - (void)lc_clearGuestMinimizedForStaying;
 - (uint64_t)lc_guestAudioPlayingState;
 - (void)lc_signalGuestMinimized:(BOOL)minimized;

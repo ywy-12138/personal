@@ -594,19 +594,14 @@ static const void *LCGuestMinimizedSignalKey =
     }
 }
 
-/// The switcher clone as an image, for the disk tier: the
-/// downscaler's redrawn picture already is one, and a raw clone
-/// that stood at or under the cap carries its bitmap as its
-/// layer's contents, wrapped at the scale the pixels stand at
-/// over the bounds. Wrapping only -- no encode, no redraw -- so
-/// the capture breath pays a retain, and the store's queue pays
-/// the rest. Where neither shape answers (a snapshot whose
-/// contents are not a plain CGImage), the picture is rendered
-/// into an image instead: that redraw is the expensive path and
-/// is paid only where wrapping failed, but a capture that
-/// really pictured the scene must always reach the disk tier --
-/// the old answer, no image and no file, left the second card
-/// raise with the plain ground alone. The render reads the bounds
+/// The switcher clone as an image, for a borrower copy: a raw
+/// clone carries its bitmap as its layer's contents, wrapped
+/// at the scale the pixels stand at over the bounds. Wrapping
+/// only -- no encode, no redraw -- so the copy pays a retain.
+/// Where neither shape answers (a snapshot whose contents are
+/// not a plain CGImage), the picture is rendered into an image
+/// instead: that redraw is the expensive path and is paid only
+/// where wrapping failed. The render reads the bounds
 /// whole, transform aside, at the clone's own @2x cap; the
 /// standing picture's alpha/hidden are lent back exactly as
 /// found, in the same turn, so nothing on the glass moves.
@@ -664,6 +659,44 @@ static UIImage *lc_imageFromSwitcherPicture(UIView *picture) {
 
 static BOOL lc_pictureIsUsable(UIView *picture) {
     return picture.bounds.size.width >= 8 && picture.bounds.size.height >= 8;
+}
+
+/// Whether a fresh capture is blank in itself -- empty or
+/// fully transparent -- judged on the picture alone, never
+/// on brightness: a real dark or light interface, the app's
+/// own privacy mask included, is a picture and stands. The
+/// alpha is read off a 16x16 draw-down of the layer, so the
+/// check costs a thumbnail, not a full-frame scan. A layer
+/// that will not draw into the probe answers not blank: the
+/// capture stands rather than a good frame being refused on
+/// the probe's failure.
+static BOOL lc_pictureIsBlank(UIView *picture) {
+    if (!lc_pictureIsUsable(picture)) return YES;
+    id contents = picture.layer.contents;
+    if (contents && CFGetTypeID((__bridge CFTypeRef)contents) == CGImageGetTypeID()) {
+        CGImageAlphaInfo alpha = CGImageGetAlphaInfo((__bridge CGImageRef)contents);
+        if (alpha == kCGImageAlphaNone || alpha == kCGImageAlphaNoneSkipFirst
+                || alpha == kCGImageAlphaNoneSkipLast) {
+            return NO;
+        }
+    }
+    enum { kProbe = 16 };
+    uint8_t pixels[kProbe * kProbe * 4] = {0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(
+        pixels, kProbe, kProbe, 8, kProbe * 4, space,
+        kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!context) return NO;
+    CGContextScaleCTM(context,
+                      kProbe / picture.bounds.size.width,
+                      kProbe / picture.bounds.size.height);
+    [picture.layer renderInContext:context];
+    CGContextRelease(context);
+    for (size_t i = 3; i < sizeof(pixels); i += 4) {
+        if (pixels[i] > 0) return NO;
+    }
+    return YES;
 }
 
 /// A copy of a standing picture the cover or a card may own:
@@ -775,7 +808,7 @@ static UIView *lc_vendLaunchPicture(NSDictionary *entry, CGSize size) {
 
 /// The launch picture is a stand-in for a still that does not
 /// exist yet, never a second standing tier beside one: wherever
-/// a real still arrives (a fresh capture, the disk tier) or the
+/// a real still arrives (a fresh capture) or the
 /// cached pictures are shed, the window's own reference goes.
 /// A cover already showing it holds its copy in its hierarchy,
 /// so dropping the cache never blanks the glass.
@@ -881,8 +914,8 @@ static NSDictionary *lc_launchDefaultDefinition(
 /// resolved afresh. Every guest-supplied name and value is
 /// type-checked, and the storyboard is instantiated under
 /// @try. The vended copy is kept on the window only until
-/// a real still stands in its place (a fresh capture, the
-/// disk tier) or the cached pictures are shed.
+/// a real still stands in its place (a fresh capture) or
+/// the cached pictures are shed.
 - (UIView * _Nullable)lc_launchScreenPicture {
     CGSize size = self.appSceneVC.view.bounds.size;
     if (size.width < 8 || size.height < 8) size = self.view.bounds.size;
@@ -1395,8 +1428,9 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 }
 
 /// A picture of the guest scene as it is this instant, taken
-/// only by the slow slide into the cards -- the one capture
-/// any leaving makes. The scene view alone, which is
+/// at every maximized leaving's commit -- home, cards, yellow
+/// dot, code close alike -- so the card always has the
+/// interface the guest last showed. The scene view alone, which is
 /// full-bleed in every state: no traffic lights, no sensor
 /// strips, no scrim can be in it by construction, and
 /// nothing has to be hidden to take it. Capture timing: at
@@ -1420,7 +1454,10 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         return [self lc_cachedCoverPicture];
     }
     UIView *snapshot = [scene snapshotViewAfterScreenUpdates:NO];
-    if (!lc_pictureIsUsable(snapshot)) {
+    if (lc_pictureIsBlank(snapshot)) {
+        // Blank in itself (empty or fully transparent): the
+        // standing picture stays whole rather than a blank
+        // frame replacing the last good one.
         return [self lc_cachedCoverPicture];
     }
     self.lc_lastCoverPictureWasLaunchScreen = NO;
@@ -1458,9 +1495,9 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 /// the genie's flyer -- never the standing picture itself,
 /// so no borrower geometry is ever written back onto it and
 /// no view is ever lent into two hierarchies. Nothing is
-/// captured here, whatever stands: the one capture is the
-/// slow slide into the cards, and from the desktop the
-/// cards read the standing picture or the plain ground.
+/// captured here, whatever stands: the capture lands at
+/// the leaving's commit, and the cards read the standing
+/// picture or the plain ground.
 /// Bounds are the whole check on a standing
 /// tier. Nil is a perfectly good answer -- a window never
 /// pictured -- and the card stands its plain ground, no
@@ -1884,41 +1921,38 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 /// The maximized commit, whole, at the moment the hand or
 /// the code decides this window is going away.
 ///
-/// In order: where `captureStill` -- the slow slide into
-/// the cards alone -- the still captured once, while the
-/// scene still stands in its window drawing; the minimized
-/// word posted, which pauses video in the guest and
-/// nothing else; the use noted for the background cap.
-/// That is the whole minimize: the process keeps running,
-/// audio keeps playing, no scene state is written. Every
-/// other leaving passes NO -- the fast slide home, the
-/// yellow dot, a code close, cleanup, another app opening,
-/// a cross-page close -- and captures, samples, encodes
-/// and writes nothing at all: only the word, the use note,
-/// and the caller's hidden or system zoom. Hiding the
-/// shell is the caller's: a shrink animation still needs
-/// the live window, the cards hide it under themselves.
-/// Truly idempotent over a second commit door (the
-/// release's commit, then cleanup's; the cards', then
-/// their teardown's): nothing is captured or posted a
-/// second time. Maximized only, said at the door itself: a
-/// small, split or picture-in-picture window keeps its
-/// live picture and keeps playing wherever it goes, and no
-/// caller may minimize one by reaching this by mistake.
-- (UIView * _Nullable)lc_commitGuestMinimizedCaptureStill:(BOOL)captureStill {
+/// In order: the still captured once, while the scene still
+/// stands in its window drawing -- every maximized leaving
+/// captures, home, cards, yellow dot and code close alike,
+/// so the card always shows the interface the guest last
+/// showed; the minimized word posted, which pauses video in
+/// the guest and nothing else; the use noted for the
+/// background cap. That is the whole minimize: the process
+/// keeps running, audio keeps playing, no scene state is
+/// written, and the still stands in memory only -- no
+/// sampling, no encode, no disk, and a container restart
+/// clears the cards with it. Hiding the shell is the
+/// caller's: a shrink animation still needs the live
+/// window, the cards hide it under themselves. Truly
+/// idempotent over a second commit door (the release's
+/// commit, then cleanup's; the cards', then their
+/// teardown's): nothing is captured or posted a second
+/// time, and the standing picture answers. Maximized only,
+/// said at the door itself: a small, split or
+/// picture-in-picture window keeps its live picture and
+/// keeps playing wherever it goes, and no caller may
+/// minimize one by reaching this by mistake.
+- (UIView * _Nullable)lc_commitGuestMinimized {
     if (!self.isMaximized) return nil;
     if (self.lc_commitStanding) {
         // Already committed for this leaving: the standing
-        // picture answers a capture ask, a copy where the
-        // clone is the tier, so no borrower geometry lands
-        // on it; a no-still ask answers nothing.
-        if (!captureStill) return nil;
+        // picture answers, a copy where the clone is the
+        // tier, so no borrower geometry lands on it.
         UIView *standing = [self lc_standingPictureCopy];
         return standing ?: self.lastZoomSnapshotView;
     }
     self.lc_commitStanding = YES;
-    UIView *picture = captureStill
-        ? [self lc_captureZoomSnapshot] : nil;
+    UIView *picture = [self lc_captureZoomSnapshot];
     [self lc_signalGuestMinimized:YES];
     if (self.dataUUID.length > 0) {
         [HomeAppSwitcherGuestUse noteGuestUsedWithUUID:self.dataUUID];
@@ -1944,8 +1978,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 /// release's own breath, before the driver hands the system
 /// its cancelled, so the spring-back and the teardown
 /// under the cards run over a window whose still is
-/// captured and whose video is paused. This is the one
-/// leaving that captures. The scene controller stays in
+/// captured and whose video is paused. The scene controller stays in
 /// the shell and the shell is hidden by the teardown, as
 /// official LiveContainer minimizes: nothing is detached,
 /// so the card's picture and the reopen both read a layer
@@ -1953,16 +1986,16 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 /// reaches here (cards refused is an ordinary release).
 - (void)lc_minimizeGuestForSwitcher {
     if (!self.isMaximized) return;
-    [self lc_commitGuestMinimizedCaptureStill:YES];
+    [self lc_commitGuestMinimized];
 }
 
-/// A cross-page close: the same commit with no still --
-/// nothing captured, sampled, encoded or written. The
-/// shrinking picture is a standing copy the caller already
-/// holds, or there is none and the close is the system's.
-- (void)lc_minimizeGuestHomeWithoutStill {
+/// A cross-page close: the same commit, still captured
+/// whole. The shrinking picture is a standing copy the
+/// caller already holds, or there is none and the close is
+/// the system's.
+- (void)lc_minimizeGuestHome {
     if (!self.isMaximized) return;
-    [self lc_commitGuestMinimizedCaptureStill:NO];
+    [self lc_commitGuestMinimized];
 }
 
 /// Presents a snapshot of this window through the system's zoom transition. The
@@ -2093,8 +2126,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     // LCZoomSnapshotViewController); the live window is
     // adopted into it the moment it reaches a window, at the
     // same full-screen frame, over that ground. The cached tiers are
-    // left exactly as they were: only the slow slide into
-    // the cards captures, and a trip home captures nothing.
+    // left exactly as they were: captures land at a
+    // leaving's commit, never at an entrance.
     // A launch picture that misses every cache renders a
     // runloop into the entrance instead of in front of its
     // first frame (see lc_launchScreenPicture): the zoom
@@ -2134,11 +2167,11 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     vc.onInteractionBegan = ^{ [weakSelf lc_beginZoomInteraction]; };
     vc.onInteractionCancelled = ^{ [weakSelf lc_resumeLiveAfterZoomCancel]; };
     // The release committed to leaving home: the minimize
-    // lands in that breath -- word posted, nothing captured
+    // lands in that breath -- still captured, word posted
     // -- while the shrink still has the live window to
     // scale. Hiding the shell waits for cleanup.
     vc.onInteractionCommitted = ^{
-        [weakSelf lc_commitGuestMinimizedCaptureStill:NO];
+        [weakSelf lc_commitGuestMinimized];
     };
     // The cover reached a window: adopt the live window into
     // it now, unhidden over the opaque ground and under the
@@ -2645,8 +2678,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 
 /// The one way a zoom presentation comes down by code. `goesHome` leaves the
 /// stage (yellow dot, another app opening): the commit lands
-/// here -- minimized word posted, nothing captured, sampled,
-/// encoded or written -- and cleanup hides the shell whole.
+/// here -- still captured in memory, minimized word posted
+/// -- and cleanup hides the shell whole.
 /// Otherwise the caller places the window — a small window, a
 /// half, picture in picture — from the completion, with the
 /// presentation, strips and source already gone, and no
@@ -2655,11 +2688,11 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 /// a code leaving goes now.
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion {
     LCZoomSnapshotViewController *vc = self.zoomSnapshotVC;
-    // Going home: the commit posts the minimized word and
-    // notes the use, and captures nothing. The shrink below
+    // Going home: the commit captures the still, posts the
+    // minimized word and notes the use. The shrink below
     // is the system's, over the live window itself; no
     // standing picture is put on the cover in its place.
-    if (goesHome) [self lc_commitGuestMinimizedCaptureStill:NO];
+    if (goesHome) [self lc_commitGuestMinimized];
     if (!vc) {
         if (goesHome) [self lc_cleanupZoomGoesHome:YES];
         if (completion) completion();
@@ -2858,9 +2891,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     if (goesHome) {
         // The commit, if no earlier door took it (the
         // release's, the cards', a code dismissal's):
-        // minimized word posted, use noted for the cap, and
-        // nothing captured, sampled, encoded or written.
-        [self lc_commitGuestMinimizedCaptureStill:NO];
+        // still captured, minimized word posted, use noted.
+        [self lc_commitGuestMinimized];
         // The shell hides whole, scene controller and hosting
         // view still inside it, exactly as official
         // LiveContainer minimizes: the remote layer never

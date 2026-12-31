@@ -14,8 +14,8 @@
 //  only shown once the entrance has finished. A close gesture is the
 //  opposite: the live scene stays standing in the cover and the system
 //  scales it whole under the finger, springing back with no swap at all;
-//  a still is captured only at the slow slide into the switcher's
-//  cards -- a trip home captures nothing -- and never swapped in at
+//  a still is captured at the leaving's commit, home or cards
+//  alike, and never swapped in at
 //  intent, which was the flash on sliding in and back out.
 //
 //  A touch that starts on the guest scene goes straight to the guest process,
@@ -713,8 +713,8 @@ final class LCZoomSnapshotViewController: UIViewController {
             LCNavLog("[LCNav] guest hold refused: no window under the cover")
             return false
         }
-        // The commit first, whole: this slow slide is the
-        // one leaving that captures -- the card's picture.
+        // The commit first, whole: the card's picture is
+        // captured at this leaving like every other.
         // The card's copy then reads the standing tier;
         // nothing is pictured fresh a second time, and
         // nothing under the cards' quarantine pictures black
@@ -798,11 +798,11 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// Home to a page this app's icon is not on: the picture
     /// shrinks to the middle of the glass, a third down, and
     /// fades (`HomeCrossPageClose`), never flown across to the
-    /// other page. Nothing is captured for it: the shrinking
-    /// picture is a copy of the standing still from the last
-    /// slow slide into the cards, and with none standing this
-    /// answers false and the system close runs exactly as
-    /// accepted. The commit -- minimized word, no still --
+    /// other page. The shrinking picture is a copy of the
+    /// standing still from the last leaving, and with none
+    /// standing this answers false and the system close runs
+    /// exactly as accepted. The commit -- still captured,
+    /// minimized word --
     /// lands only once a picture stands to shrink, the cover
     /// hidden in the same transaction, the driver then
     /// cancelled at rest by its caller, the same settle poll
@@ -821,7 +821,7 @@ final class LCZoomSnapshotViewController: UIViewController {
               let picture = decorated.lc_takeSwitcherPicture(),
               picture.bounds.width >= 8, picture.bounds.height >= 8
         else { return false }
-        decorated.lc_minimizeGuestHomeWithoutStill()
+        decorated.lc_minimizeGuestHome()
         interactionCommittedToClose = true
         switcherTeardownPending = true
         coverAncestor.viewIfLoaded?.isHidden = true
@@ -1457,7 +1457,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// This swipe is closing, said once and remembered, so the
     /// teardown that follows closes instead of springing back.
     /// The minimize commit lands in this breath -- word
-    /// posted, nothing captured, video stopped in the guest
+    /// posted, still captured, video stopped in the guest
     /// -- while the live layer still shrinks whole; hiding
     /// the shell waits for cleanup. Once per gesture:
     /// a second commit word finds the first standing.

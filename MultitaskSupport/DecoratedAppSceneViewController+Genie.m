@@ -222,16 +222,15 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     // the capsule held clear of it stands whole again
     // for the trip out, as it always rode that one.
     [self lc_releaseLightsAfterFlightAnimated:NO];
-    // Full screen with no cover up commits here: the
-    // minimized word pauses the video, and nothing is
-    // captured, sampled, encoded or written -- the yellow
-    // dot is a trip home, not the slow slide into the
-    // cards. A small or split window is never committed
-    // and captures nothing either: it keeps playing, video
+    // Full screen with no cover up commits here: the card
+    // still is captured in memory and the minimized word
+    // pauses the video -- the yellow dot is a leaving like
+    // any other. A small or split window is never committed
+    // and captures nothing: it keeps playing, video
     // included, wherever it goes, and its card reads the
-    // last slow slide's still, the disk, or plain ground.
+    // standing still or plain ground.
     if (self.isMaximized) {
-        [self lc_commitGuestMinimizedCaptureStill:NO];
+        [self lc_commitGuestMinimized];
     }
     // Minimizing one half: the other takes the whole screen until this
     // window comes back to its half.
