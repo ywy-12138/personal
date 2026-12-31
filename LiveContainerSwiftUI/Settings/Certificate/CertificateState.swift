@@ -96,11 +96,27 @@ final class CertificateState {
     }
 
     private func readStoredState() {
-        isSecondary = DataManager.shared.model.multiLCStatus == 2
-        hasCertificate = LCSharedUtils.certificatePassword() != nil
+        // Assigned only where changed: `reload()` runs on every
+        // appearance of Settings' root and the certificate page,
+        // and an unchanged assignment still stands every observer
+        // back up (and, with no certificate, used to rewrite the
+        // notification manager's stored expiry and cancel its
+        // reminders each time).
+        let secondary = DataManager.shared.model.multiLCStatus == 2
+        if secondary != isSecondary {
+            isSecondary = secondary
+        }
+        let stored = LCSharedUtils.certificatePassword() != nil
+        if stored != hasCertificate {
+            hasCertificate = stored
+        }
         if !hasCertificate {
-            teamID = nil
-            expiresAt = nil
+            if teamID != nil {
+                teamID = nil
+            }
+            if expiresAt != nil {
+                expiresAt = nil
+            }
             LCNotificationManager.shared.noteCertificateExpiry(nil)
         }
     }

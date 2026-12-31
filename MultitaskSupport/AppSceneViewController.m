@@ -48,6 +48,17 @@
 /// the superview out to learn this view's true bounds can
 /// re-enter through viewWillLayoutSubviews.
 @property BOOL lcApplyingContentFrame;
+/// Termination already asked for: the SwiftUI door that
+/// asks (show turned false) re-asks on every update, and
+/// each ask re-sent SIGTERM and armed another SIGKILL.
+@property BOOL lcTerminationRequested;
+/// The background-notification state last applied, and
+/// whether any has been: re-asking the standing state
+/// re-sent the scene settings on the hosting path and
+/// re-added the same notification observers on the
+/// legacy one, which then delivered each note twice.
+@property BOOL lcBackgroundNotificationApplied;
+@property BOOL lcBackgroundNotificationEnabled;
 @property NSUUID* identifier;
 @end
 
@@ -566,12 +577,23 @@
 /// not exist yet when the window first syncs its state;
 /// setUpAppPresenter applies this again once it does.
 - (void)applySceneCornerLayers {
-    for (UIView *view in @[self.view, self.contentView ?: [NSNull null]]) {
-        if (![view isKindOfClass:UIView.class]) continue;
-        view.layer.cornerRadius = self.sceneLayerCornerRadius;
-        view.layer.cornerCurve = kCACornerCurveContinuous;
-        view.layer.maskedCorners = self.sceneMaskedCorners;
-        view.clipsToBounds = YES;
+    // No array built for the two views, and a value already
+    // standing writes nothing: this runs behind every
+    // corner sync, and re-writing the radius a corner
+    // animation is flying to can cut that flight.
+    for (NSInteger index = 0; index < 2; index++) {
+        UIView *view = index == 0 ? self.view : self.contentView;
+        if (!view) continue;
+        if (view.layer.cornerRadius != self.sceneLayerCornerRadius) {
+            view.layer.cornerRadius = self.sceneLayerCornerRadius;
+        }
+        if (view.layer.cornerCurve != kCACornerCurveContinuous) {
+            view.layer.cornerCurve = kCACornerCurveContinuous;
+        }
+        if (view.layer.maskedCorners != self.sceneMaskedCorners) {
+            view.layer.maskedCorners = self.sceneMaskedCorners;
+        }
+        if (!view.clipsToBounds) view.clipsToBounds = YES;
     }
 }
 
@@ -599,6 +621,27 @@
 }
 
 - (void)setSceneCornerRadiiTopLeft:(CGFloat)topLeft bottomLeft:(CGFloat)bottomLeft bottomRight:(CGFloat)bottomRight topRight:(CGFloat)topRight maskedCorners:(CACornerMask)maskedCorners layerCornerRadius:(CGFloat)layerCornerRadius pushToScene:(BOOL)pushToScene {
+    // The standing sync asked again -- every layout and
+    // settings diff behind a divider drag or a rotation
+    // settle does: the layers are re-asserted (a fresh
+    // content view may stand unclipped under stored
+    // values that never changed) and nothing else runs,
+    // where the push owed, if any, already went.
+    if (self.sceneCornerRadiusTopLeft == topLeft
+        && self.sceneCornerRadiusBottomLeft == bottomLeft
+        && self.sceneCornerRadiusBottomRight == bottomRight
+        && self.sceneCornerRadiusTopRight == topRight
+        && self.sceneMaskedCorners == maskedCorners
+        && self.sceneLayerCornerRadius == layerCornerRadius
+        && (!pushToScene
+            || (self.hasPushedSceneCornerRadii
+                && self.pushedCornerRadiusTopLeft == topLeft
+                && self.pushedCornerRadiusBottomLeft == bottomLeft
+                && self.pushedCornerRadiusBottomRight == bottomRight
+                && self.pushedCornerRadiusTopRight == topRight))) {
+        [self applySceneCornerLayers];
+        return;
+    }
     self.sceneCornerRadiusTopLeft = topLeft;
     self.sceneCornerRadiusBottomLeft = bottomLeft;
     self.sceneCornerRadiusBottomRight = bottomRight;
@@ -638,9 +681,11 @@
 }
 
 - (void)terminate {
+    if (self.lcTerminationRequested) return;
     LCNavLogF(@"[LCNav] terminate requested bundleId=%@ running=%@",
               self.bundleId, self.isAppRunning ? @"yes" : @"no");
     if(self.isAppRunning) {
+        self.lcTerminationRequested = YES;
         [self.extension _kill:SIGTERM];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [self.extension _kill:SIGKILL];
@@ -846,7 +891,6 @@
         tempSettings = [UIMutableApplicationSceneSettings new];
     }
     if (updateSettingsBlock) updateSettingsBlock(tempSettings);
-    [self applyCornerRadiusConfigurationToSettings:tempSettings];
     if (self.contentView) {
         // Mid-rotation, by direction. Narrowing (landscape
         // back to portrait): the guest keeps the size it
@@ -936,6 +980,12 @@
         // Bounds not laid out yet (early setup): fall through
         // to the settings frame below.
     }
+    // Only here do the temp settings reach anything: above,
+    // the content frame is written off the view's bounds
+    // and the settings are thrown away, corner
+    // configuration included -- allocating one per update
+    // for the discard was pure churn on the hot path.
+    [self applyCornerRadiusConfigurationToSettings:tempSettings];
     CGRect frame = tempSettings.frame;
     // The scene frame is in unrotated display coordinates; the
     // content view is in the host's. They differ by a swap
@@ -1010,6 +1060,12 @@
 }
 
 - (void)setBackgroundNotificationEnabled:(bool)enabled {
+    if (self.lcBackgroundNotificationApplied
+        && self.lcBackgroundNotificationEnabled == enabled) {
+        return;
+    }
+    self.lcBackgroundNotificationApplied = YES;
+    self.lcBackgroundNotificationEnabled = enabled;
     LCNavLogF(@"[LCNav] background notification %@ bundleId=%@ hosting=%@",
               enabled ? @"on" : @"off", self.bundleId,
               self.usesHostingControllerAPI ? @"yes" : @"no");

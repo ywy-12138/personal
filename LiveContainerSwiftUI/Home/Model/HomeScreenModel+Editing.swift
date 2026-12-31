@@ -57,6 +57,13 @@ private struct MenuHandBackWatch {
 /// or out of it, and removed with their minus badge.
 extension HomeScreenModel {
     /// Starts edit mode, as Edit Home Screen or a long press on the wallpaper do.
+    /// Every door grows the jiggle from nothing: the wobble is worked
+    /// out from the clock, so a door that skipped the ramp -- a long
+    /// press on empty desktop did -- switched every icon in one frame
+    /// to whatever full-strength tilt that moment held. The ramp is
+    /// noted here, the one place edit mode starts, instead of at
+    /// each door; the menu door's pressed icon keeps its own hold
+    /// and hand-back ramp (`beginEditingAfterMenu`).
     func beginEditing() {
         guard !isEditing else {
             return
@@ -64,6 +71,7 @@ extension HomeScreenModel {
         if isSearching {
             closeSearch()
         }
+        jiggleRampStart = Date().timeIntervalSinceReferenceDate
         withAnimation(HomeDesign.modeChange) {
             isEditing = true
         }
@@ -151,7 +159,6 @@ extension HomeScreenModel {
             guard let self, token == menuEditToken else {
                 return
             }
-            jiggleRampStart = Date().timeIntervalSinceReferenceDate
             beginEditing()
             let editingAt = Int((CACurrentMediaTime() - tappedAt) * 1000)
             // The background watch (`MenuHandBackWatch`):
@@ -316,6 +323,9 @@ extension HomeScreenModel {
             let center = iconCenter(of: origin, in: layout, metrics: metrics)
             let grabOffset = CGSize(width: center.x - start.x, height: center.y - start.y)
             liftedIconCenter = center
+            dragPlace = nil
+            dragHasMoved = false
+            dragHasBouncedDock = false
             withAnimation(HomeDesign.reflow) {
                 drag = HomeDrag(item: item, origin: origin, grabOffset: grabOffset, target: origin, preview: layout)
             }
@@ -323,11 +333,13 @@ extension HomeScreenModel {
         guard let drag, drag.item == item, !isDropping else {
             return
         }
-        if !drag.hasMoved, hypot(finger.x - start.x, finger.y - start.y) > HomeDesign.tapSlop {
-            self.drag?.hasMoved = true
+        if !dragHasMoved, hypot(finger.x - start.x, finger.y - start.y) > HomeDesign.tapSlop {
+            dragHasMoved = true
         }
         let center = CGPoint(x: finger.x + drag.grabOffset.width, y: finger.y + drag.grabOffset.height)
-        liftedIconCenter = center
+        if liftedIconCenter != center {
+            liftedIconCenter = center
+        }
         if let openFolderID, isFolderShown {
             followInFolder(openFolderID, center: center, metrics: metrics)
         } else {
@@ -417,20 +429,16 @@ extension HomeScreenModel {
     /// down in when it's let go. It's worked out here, once a move, and used
     /// once, at the drop, so the page isn't re-laid out on every frame.
     private func rememberPlace(of center: CGPoint, metrics: HomeMetrics) {
-        guard var drag, case .page(let page, _) = drag.target else {
+        guard let drag, case .page(let page, _) = drag.target else {
             return
         }
         let pageMetrics = layout.metrics(forPage: page, on: metrics)
-        let place = pageMetrics.gridIndex(nearest: gridPoint(for: center, metrics: pageMetrics))
-        guard drag.place != place else {
-            return
-        }
         // Only remember where the finger is, for the drop. Reflow stays on
         // Ncontainer's delayed schedule: moving the preview here made the icon
         // under the finger step aside on the very next touch move, so the
         // merge hover could never arm and every pass-by pushed icons around.
-        drag.place = place
-        self.drag = drag
+        // `dragPlace` is unobserved, so crossing a cell redraws nothing.
+        dragPlace = pageMetrics.gridIndex(nearest: gridPoint(for: center, metrics: pageMetrics))
     }
 
     /// The page as the drag shows it: the icon at the place the finger is
@@ -438,7 +446,7 @@ extension HomeScreenModel {
     /// packs itself in order on the way to a place put down by hand. Nil for a
     /// place that isn't on a page, which is laid out as it always was.
     private func placedPreview(of drag: HomeDrag, at target: HomeSlot) -> HomeLayout? {
-        guard case .page(let page, _) = target, let place = drag.place, let metrics else {
+        guard case .page(let page, _) = target, let place = dragPlace, let metrics else {
             return nil
         }
         // Free-gap placement only previews on a cell that is actually empty
@@ -519,7 +527,7 @@ extension HomeScreenModel {
         guard let drag, drag.item == item, !isDropping else {
             return
         }
-        if case .folder(let id) = item, drag.hasMoved == false {
+        if case .folder(let id) = item, !dragHasMoved {
             cancelDrag()
             openFolder(id)
             return
@@ -611,7 +619,7 @@ extension HomeScreenModel {
         // and use it for BOTH the fly-to animation and the committed drop.
         // Previously a free cell could leave `drag.target` at the page's tail
         // slot, so the icon flew to the tail first and then snapped back to
-        // `drag.place` when commitDrop re-ran `placing` — the visible bounce.
+        // `dragPlace` when commitDrop re-ran `placing` — the visible bounce.
         let preview = placedPreview(of: drag, at: target)
             ?? layout.moving(drag.item, with: drag.extras, to: target)
         drag.target = target
@@ -1027,11 +1035,13 @@ extension HomeScreenModel {
             return nil
         }
         let pageMetrics = shown.metrics(forPage: current, on: metrics)
+        let grid = shown.grid(forPage: current, on: metrics)
         let place = pageMetrics.gridIndex(nearest: gridPoint(for: center, metrics: pageMetrics))
-        guard let index = shown.grid(forPage: current, on: metrics).item(covering: place) else {
+        guard let index = grid.item(covering: place) else {
             return nil
         }
-        return HomeIconSpot(item: shown.pages[current][index], index: index, center: shown.center(ofPage: current, index: index, on: metrics))
+        return HomeIconSpot(item: shown.pages[current][index], index: index,
+                            center: shown.center(ofPage: current, index: index, grid: grid, pageMetrics: pageMetrics))
     }
 
     /// The point a dragged item is placed by: its center for an icon, and for
@@ -1068,11 +1078,11 @@ extension HomeScreenModel {
         return abs(point.x - spot.center.x) <= reach && abs(point.y - spot.center.y) <= reach
     }
 
-    /// What the dock holds with room for one more icon than `others` has in
-    /// it, as far as it can hold, for telling whether the icon being dragged
-    /// is over it.
-    private func dockContentsHolding(oneMoreThan others: HomeLayout) -> HomeDockContents {
-        HomeDockContents(icons: min(others.dock.count + 1, HomeLayout.dockCapacity), recents: dockRecents.count)
+    /// What the dock holds with room for one more icon than `dockCount`
+    /// (the dock without the dragged icon), as far as it can hold, for
+    /// telling whether the icon being dragged is over it.
+    private func dockContentsHolding(oneMoreThan dockCount: Int) -> HomeDockContents {
+        HomeDockContents(icons: min(dockCount + 1, HomeLayout.dockCapacity), recents: dockRecents.count)
     }
 
     /// Bounces the iPad's dock when what's being dragged comes over it and
@@ -1080,13 +1090,15 @@ extension HomeScreenModel {
     /// a widget, or any icon once the dock is full. Going into an icon there
     /// to make a folder still works.
     private func bounceDockIfRefusing(at center: CGPoint, metrics: HomeMetrics) {
-        guard let drag, !drag.hasBouncedDock, !SharedModel.isPhone else {
+        guard let drag, !dragHasBouncedDock, !SharedModel.isPhone else {
             return
         }
-        var others = layout
-        others.remove(drag.item)
-        guard drag.item.isWidget || others.dock.count >= HomeLayout.dockCapacity,
-              metrics.dockContains(center, dockContentsHolding(oneMoreThan: others)) else {
+        // The dock without the dragged icon, counted, not built: copying
+        // the whole layout and removing the icon from every page and
+        // folder ran on every move of every iPad drag until the bounce.
+        let othersInDock = layout.dock.count - (layout.dock.contains(drag.item) ? 1 : 0)
+        guard drag.item.isWidget || othersInDock >= HomeLayout.dockCapacity,
+              metrics.dockContains(center, dockContentsHolding(oneMoreThan: othersInDock)) else {
             return
         }
         bounceDock()
@@ -1175,10 +1187,14 @@ extension HomeScreenModel {
             return nil
         }
         let items = shown.pages[current]
+        // One grid for the whole walk: `center(ofPage:on:)` rebuilt it
+        // twice per icon, on every move of the drag.
+        let pageMetrics = shown.metrics(forPage: current, on: metrics)
+        let grid = shown.grid(forPage: current, on: metrics)
         var best: HomeIconSpot?
         var bestDistance = CGFloat.infinity
         for (index, item) in items.enumerated() where !item.isBlank {
-            let iconCenter = shown.center(ofPage: current, index: index, on: metrics)
+            let iconCenter = shown.center(ofPage: current, index: index, grid: grid, pageMetrics: pageMetrics)
             let spot = HomeIconSpot(item: item, index: index, center: iconCenter)
             guard isOverIcon(spot, center, metrics: metrics, zoneScale: zoneScale) else {
                 continue
@@ -1300,7 +1316,7 @@ extension HomeScreenModel {
         cancelMerge()
         var turned = drag
         turned.target = target
-        turned.place = place
+        dragPlace = place
         turned.preview = placedPreview(of: turned, at: target) ?? layout.moving(drag.item, with: drag.extras, to: target)
         turned.mergeTarget = nil
         withAnimation(HomeDesign.reflow) {

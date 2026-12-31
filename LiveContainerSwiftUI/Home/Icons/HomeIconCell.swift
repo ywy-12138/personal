@@ -86,8 +86,11 @@ struct HomeIconCell: View {
 
     /// True while this very app is the one being updated from Sources: the
     /// install pie draws over its existing icon instead of a new placeholder.
-    private var isUpdatingHere: Bool {
-        if queueUpdateJob != nil { return true }
+    /// Takes the queue job the caller already looked up: the body asked
+    /// for it three times over (the label, the pie, and here), each a
+    /// scan of the download queue, in every icon cell on every redraw.
+    private func isUpdatingHere(queueJob: NCDownloadJob?) -> Bool {
+        if queueJob != nil { return true }
         guard installCoordinator.isInstalling,
               let activeID = installCoordinator.activeSourceBundleID else { return false }
         return app?.bundleIdentifier == activeID
@@ -106,6 +109,10 @@ struct HomeIconCell: View {
     private var icon: some View {
         let isMergeTarget = !isRecent && model.drag?.mergeTarget == item
         let isFormingGhost = model.folderFormationGhosts.contains { $0.item == item }
+        let queueJob = queueUpdateJob
+        let isUpdating = isUpdatingHere(queueJob: queueJob)
+        let isOpenFolder = self.isOpenFolder
+        let title = self.title
         // Read once, for the wobble below and for the minus badge's hold:
         // `.held` is exactly the one icon a closing menu lifted, from the
         // tap on Edit Home Screen until the system hands it back.
@@ -125,7 +132,7 @@ struct HomeIconCell: View {
                 // app's place says what is happening to it — its own
                 // name stood there before, under a pie that gave no
                 // word for itself. The dock has no label to rename.
-                labelOverride: isUpdatingHere ? "nc.home.updating".loc : nil
+                labelOverride: isUpdating ? "nc.home.updating".loc : nil
             )
             .scaleEffect(mergeScale(isMergeTarget), anchor: iconAnchor)
             .background(alignment: .top) {
@@ -139,7 +146,7 @@ struct HomeIconCell: View {
             // icons, or an app icon's clear corners.
             .contentShape(.rect)
             .overlay(alignment: .top) {
-                if let job = queueUpdateJob {
+                if let job = queueJob {
                     HomeIconUpdateProgress(
                         metrics: metrics,
                         download: job.download,
@@ -150,7 +157,7 @@ struct HomeIconCell: View {
                         includesDownload: true
                     )
                     .frame(width: metrics.iconSize, height: metrics.iconSize)
-                } else if isUpdatingHere {
+                } else if isUpdating {
                     HomeIconUpdateProgress(metrics: metrics,
                                            download: installCoordinator.downloadHelper)
                         .frame(width: metrics.iconSize, height: metrics.iconSize)
@@ -456,7 +463,7 @@ struct HomeIconCell: View {
             if job.download.isPaused { job.download.resumeDownload() } else { job.download.pauseDownload() }
             return
         }
-        if isUpdatingHere {
+        if isUpdatingHere(queueJob: queueUpdateJob) {
             let download = installCoordinator.downloadHelper
             if download.isDownloading {
                 if download.isPaused { download.resumeDownload() } else { download.pauseDownload() }

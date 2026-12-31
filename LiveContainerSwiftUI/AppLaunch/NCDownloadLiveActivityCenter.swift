@@ -173,10 +173,22 @@ final class NCDownloadLiveActivityCenter {
             .sink { [weak job] progress, downloaded, total, paused in
                 MainActor.assumeIsolated {
                     guard let job else { return }
-                    job.download.downloadProgress = progress
-                    job.download.downloadedSize = downloaded
-                    job.download.totalSize = total
-                    job.download.isPaused = paused
+                    // Only where changed: combineLatest fires
+                    // when any one value moves, and writing the
+                    // other three back published them again to
+                    // the activity's own sink each time.
+                    if job.download.downloadProgress != progress {
+                        job.download.downloadProgress = progress
+                    }
+                    if job.download.downloadedSize != downloaded {
+                        job.download.downloadedSize = downloaded
+                    }
+                    if job.download.totalSize != total {
+                        job.download.totalSize = total
+                    }
+                    if job.download.isPaused != paused {
+                        job.download.isPaused = paused
+                    }
                 }
             }
             .store(in: &legacyCancellables)

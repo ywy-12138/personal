@@ -18,18 +18,12 @@ struct HomeDrag: Equatable {
     let grabOffset: CGSize
     /// Where the icon goes if it is dropped now.
     var target: HomeSlot
-    /// The place in the page's grid the finger is over, which the icon goes
-    /// down in: free placement, so a page keeps its gaps as iOS's does.
-    var place: Int?
     /// The layout with the icon at `target`.
     var preview: HomeLayout
     /// The icon the dragged one has hovered over long enough to go into if
     /// dropped now: a folder, or an app or Settings that a new folder would
     /// hold along with it.
     var mergeTarget: HomeItem?
-    /// Whether the finger has moved further than a tap would since it picked
-    /// the icon up. A folder held and let go without moving opens instead.
-    var hasMoved = false
     /// The icons tapped while the icon was held, which joined it, as on iOS:
     /// in the order they joined, the newest on top of the stack under the
     /// finger. They go down together after `item`, in that order.
@@ -38,9 +32,6 @@ struct HomeDrag: Equatable {
     var joinedFrom: [HomeItem: CGPoint] = [:]
     /// Where each icon that joined lands, once the stack is let go.
     var landing: [HomeItem: CGPoint] = [:]
-    /// Whether the iPad's dock has bounced for being full while the icon was
-    /// held over it, which it does once a drag, as on iPadOS.
-    var hasBouncedDock = false
 
     /// Every icon being moved, from the first picked up to the last to join.
     var items: [HomeItem] {

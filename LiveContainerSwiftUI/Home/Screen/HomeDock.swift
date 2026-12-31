@@ -34,6 +34,11 @@ struct HomeDock: View {
             }
         }
         .frame(width: metrics.size.width, height: metrics.size.height, alignment: .topLeading)
+        // Icon join/leave/reorder: glass and icons move on
+        // this spring, not one-frame jumps. iPad transactions
+        // reshape it; recents-only changes don't trigger it.
+        .animation(HomeDesign.modeChange,
+                   value: model.dockPlacements.map(\.dockIdentity))
     }
 
     // MARK: iPhone

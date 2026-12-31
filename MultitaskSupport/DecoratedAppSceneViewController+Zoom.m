@@ -162,6 +162,113 @@ static const void *LCGuestMinimizedSignalKey =
         || (self.appSceneVC.pid > 0 && !self.appSceneVC.isAppRunning);
 }
 
+/// The entrance cover stands from the window's birth until the
+/// guest's first frame lands. There is no first-frame word from
+/// the scene itself -- the presenter, the settings diff and the
+/// spawn report all speak before a frame is committed -- so the
+/// handoff hears the closest landed events the host already
+/// has, whichever speaks first: the guest's own activation
+/// publish (its hooks force the nav state out on
+/// DidBecomeActive / scene activation, root controller standing;
+/// the constructor's reset to unknown is not that word), the
+/// settings diff whose lifecycle action names the foreground,
+/// and a touch inside the guest. The cover crossfades out over
+/// 0.22s rather than leaving whole, so a signal a frame ahead
+/// of the commit blends into the guest instead of uncovering
+/// the bare ground between picture and frame -- the two-step
+/// flash a small window's first open used to make, launch
+/// picture to ground to guest. Nothing waits on a timer and
+/// nothing about the spawn is held back: the guest launches
+/// under the cover exactly as it launched under the ground.
+- (void)lc_installEntranceCover {
+    if (self.lc_entranceCoverView || self.lc_guestFrameLanded) return;
+    UIView *body = [[UIView alloc] initWithFrame:self.view.bounds];
+    body.autoresizingMask = UIViewAutoresizingFlexibleWidth
+        | UIViewAutoresizingFlexibleHeight;
+    body.userInteractionEnabled = NO;
+    // Opaque either way: the guest's launch picture itself, or
+    // the systemBackground ground where it declared none. The
+    // ground is not a launch picture; a guest with none gets
+    // none, and the cover is then the window's own ground
+    // standing one layer up so its leaving can crossfade.
+    body.backgroundColor = UIColor.systemBackgroundColor;
+    body.opaque = YES;
+    body.layer.cornerRadius = self.view.layer.cornerRadius;
+    body.layer.cornerCurve = kCACornerCurveContinuous;
+    body.clipsToBounds = YES;
+    // As at the other entrance doors: a launch picture that
+    // misses every cache renders a runloop into the entrance
+    // instead of in front of its first frame, and crossfades
+    // onto the ground when it lands where the cover still
+    // stands and no picture has taken its place.
+    __weak typeof(self) weakSelf = self;
+    __weak UIView *weakBody = body;
+    self.lc_deferLaunchPictureRender = YES;
+    self.lc_launchPictureLateBlock = ^(UIView *picture) {
+        typeof(self) strongSelf = weakSelf;
+        UIView *cover = weakBody;
+        if (!strongSelf || !cover || cover.subviews.count
+            || strongSelf.lc_entranceCoverView != cover
+            || strongSelf.lc_guestFrameLanded || picture.window) return;
+        picture.frame = cover.bounds;
+        picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
+            | UIViewAutoresizingFlexibleHeight;
+        picture.alpha = 0;
+        [cover addSubview:picture];
+        [UIView animateWithDuration:0.15 delay:0
+                            options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{ picture.alpha = 1; }
+                         completion:nil];
+    };
+    UIView *launchPicture = [self lc_launchScreenPicture];
+    self.lc_deferLaunchPictureRender = NO;
+    self.lc_launchPictureLateBlock = nil;
+    if (launchPicture && !launchPicture.window) {
+        launchPicture.frame = body.bounds;
+        launchPicture.autoresizingMask = UIViewAutoresizingFlexibleWidth
+            | UIViewAutoresizingFlexibleHeight;
+        [body addSubview:launchPicture];
+    }
+    // Over the guest scene, under the strip, the capsule and
+    // the handle, which keep their own places and touches.
+    if (self.appSceneVC.view.superview == self.view) {
+        [self.view insertSubview:body aboveSubview:self.appSceneVC.view];
+    } else {
+        [self.view addSubview:body];
+    }
+    self.lc_entranceCoverView = body;
+    // Register for the guest's activation word now, while the
+    // spawn is still in flight: the registration is the nav
+    // channel's one dispatch token, whose handler notes the
+    // landing when a known state is published. The standing
+    // state is not read as a landing here -- a previous run of
+    // this container can leave a root state standing, and only
+    // this run's publish says this guest is up.
+    [self lc_guestLeftEdgeShouldGoHome];
+}
+
+- (void)lc_noteGuestFrameLanded:(NSString *)source {
+    if (self.lc_guestFrameLanded) return;
+    self.lc_guestFrameLanded = YES;
+    UIView *cover = self.lc_entranceCoverView;
+    if (!cover) return;
+    self.lc_entranceCoverView = nil;
+    LCNavLogF(@"[LCNav] entrance cover handing over source=%@ uuid=%@",
+              source, self.dataUUID);
+    [UIView animateWithDuration:0.22 delay:0
+                        options:UIViewAnimationOptionCurveEaseOut
+                            | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{ cover.alpha = 0; }
+                     completion:^(BOOL finished) {
+        [cover removeFromSuperview];
+    }];
+}
+
+- (void)lc_dropEntranceCover {
+    [self.lc_entranceCoverView removeFromSuperview];
+    self.lc_entranceCoverView = nil;
+}
+
 - (void)setZoomIconRect:(CGRect)zoomIconRect {
     _zoomIconRect = zoomIconRect;
     if (self.pendingZoomOpen) {
@@ -197,18 +304,35 @@ static const void *LCGuestMinimizedSignalKey =
     // every cache renders a runloop into the trip instead
     // of in front of its first frame, and stands in the
     // body when it lands where the trip still flies.
+    // The plain entrance's cover comes down in this breath,
+    // before the picture is asked for: it holds the guest's
+    // launch picture, and the pour flies that same picture.
+    // The window's alpha goes to 0 below before any frame
+    // renders, so nothing of the uncovered ground shows. The
+    // flying body takes the cover's place at the landing if
+    // the guest's first frame has not landed by then.
+    [self lc_dropEntranceCover];
     __weak typeof(self) weakGenieSelf = self;
     self.lc_deferLaunchPictureRender = YES;
     self.lc_launchPictureLateBlock = ^(UIView *picture) {
         typeof(self) strongSelf = weakGenieSelf;
-        UIView *flyer = strongSelf.dockFlyer;
-        if (!strongSelf || !flyer || picture.window) return;
-        UIView *body = flyer.subviews.firstObject;
-        if (!body || body.subviews.count) return;
+        if (!strongSelf || picture.window) return;
+        // The flying body while the trip flies; the entrance
+        // cover it became at the landing, where the render
+        // outlasted the flight and the guest is still coming.
+        UIView *body = strongSelf.dockFlyer.subviews.firstObject
+            ?: strongSelf.lc_entranceCoverView;
+        if (!body || body.subviews.count
+            || strongSelf.lc_guestFrameLanded) return;
         picture.frame = body.bounds;
         picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
             | UIViewAutoresizingFlexibleHeight;
+        picture.alpha = 0;
         [body addSubview:picture];
+        [UIView animateWithDuration:0.15 delay:0
+                            options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{ picture.alpha = 1; }
+                         completion:nil];
     };
     UIView *launchPicture = [self lc_launchScreenPicture];
     self.lc_deferLaunchPictureRender = NO;
@@ -240,8 +364,10 @@ static const void *LCGuestMinimizedSignalKey =
     // its ground) alone -- the capsule is no part of it, so
     // it stands clear through the flight and fades in where
     // the picture lands, instead of popping in whole in the
-    // landing frame.
-    self.lightsView.alpha = 0;
+    // landing frame. Held, not just lowered: a visibility
+    // or rotation pass mid-flight would otherwise raise it
+    // back over the flying picture.
+    [self lc_holdLightsForFlight];
     UIView *picture = [[UIView alloc] initWithFrame:windowRect];
     picture.userInteractionEnabled = NO;
     UIView *body = [[UIView alloc] initWithFrame:picture.bounds];
@@ -276,25 +402,51 @@ static const void *LCGuestMinimizedSignalKey =
         // Only the current trip's completion runs (the generation
         // guard in lc_animateGeniePicture:).
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        [picture removeFromSuperview];
-        if (!strongSelf) return;
+        if (!strongSelf) {
+            [picture removeFromSuperview];
+            return;
+        }
         strongSelf.lc_genieRestoring = NO;
         if (strongSelf.dockFlyer == picture) strongSelf.dockFlyer = nil;
         // Gone or hidden meanwhile (the app exited, or was put
         // away under the animation): nothing to show here; the
         // way back sets its own alpha.
         if (!strongSelf.view.superview || strongSelf.view.hidden) {
-            strongSelf.lightsView.alpha = 1;
+            [picture removeFromSuperview];
+            [strongSelf lc_releaseLightsAfterFlightAnimated:NO];
             [strongSelf lc_reportOpenSettled:NO
                                       reason:@"genie restore landed with no stage"];
             return;
         }
+        // The guest's first frame has not landed yet: the flying
+        // body becomes the window's entrance cover where it
+        // stands, at the window's own bounds in the same breath
+        // the window's alpha returns, so the launch picture (or
+        // its ground) keeps covering until the frame lands and
+        // crossfades out then -- never picture to bare ground
+        // to guest. Landed already, the picture simply leaves
+        // and the live window stands, as before.
+        UIView *body = picture.subviews.firstObject;
+        if (!strongSelf.lc_guestFrameLanded && body) {
+            body.userInteractionEnabled = NO;
+            [body removeFromSuperview];
+            body.frame = strongSelf.view.bounds;
+            body.autoresizingMask = UIViewAutoresizingFlexibleWidth
+                | UIViewAutoresizingFlexibleHeight;
+            if (strongSelf.appSceneVC.view.superview == strongSelf.view) {
+                [strongSelf.view insertSubview:body
+                                  aboveSubview:strongSelf.appSceneVC.view];
+            } else {
+                [strongSelf.view addSubview:body];
+            }
+            strongSelf.lc_entranceCoverView = body;
+        }
+        [picture removeFromSuperview];
         strongSelf.view.alpha = 1;
-        [UIView animateWithDuration:0.18 delay:0
-                            options:UIViewAnimationOptionCurveEaseOut
-                         animations:^{
-            strongSelf.lightsView.alpha = 1;
-        } completion:nil];
+        // The landing fade it always had, through the hold's
+        // release, so landscape or the stash keeps the
+        // capsule down instead of this write standing it up.
+        [strongSelf lc_releaseLightsAfterFlightAnimated:YES duration:0.18];
         [strongSelf lc_reportOpenStandingOrFailed:@"genie restore landed"];
         [strongSelf refreshSplitDivider];
         [[MultitaskDockManager shared] updateStatusBarFix];
@@ -385,6 +537,18 @@ static const void *LCGuestMinimizedSignalKey =
         int token = 0;
         uint32_t status = notify_register_dispatch(name.UTF8String, &token, dispatch_get_main_queue(), ^(int receivedToken) {
             [weakSelf lc_applyLeftEdgeStripVisibility];
+            // The same publish is the guest's activation word:
+            // its hooks force a known state out on becoming
+            // active, root controller standing, where the
+            // constructor's reset publishes unknown. A known
+            // state is the entrance cover's handoff (see
+            // lc_installEntranceCover); later publishes find it
+            // already landed and do nothing.
+            uint64_t state = LC_GUEST_NAV_STATE_UNKNOWN;
+            if (notify_get_state(receivedToken, &state) == NOTIFY_STATUS_OK
+                && state != LC_GUEST_NAV_STATE_UNKNOWN) {
+                [weakSelf lc_noteGuestFrameLanded:@"guest-active"];
+            }
         });
         if (status != NOTIFY_STATUS_OK) return YES;
         self.guestNavNotifyToken = token;
@@ -415,7 +579,12 @@ static const void *LCGuestMinimizedSignalKey =
 /// stand as they are, and the settle re-applies this.
 - (void)lc_applyLeftEdgeStripVisibility {
     if (self.zoomEdgeStrips.count != 2 || self.zoomInteractionInFlight) return;
-    self.zoomEdgeStrips.firstObject.hidden = ![self lc_guestLeftEdgeShouldGoHome];
+    // Every guest navigation change asks; the strip only
+    // flips where the answer actually changed.
+    BOOL stripHidden = ![self lc_guestLeftEdgeShouldGoHome];
+    if (self.zoomEdgeStrips.firstObject.hidden != stripHidden) {
+        self.zoomEdgeStrips.firstObject.hidden = stripHidden;
+    }
 }
 
 /// The switcher clone as an image, for the disk tier: the
@@ -1436,8 +1605,16 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     if (self.zoomEdgeStrips.count != 2) return;
     CGFloat width = self.view.bounds.size.width;
     CGFloat height = self.view.bounds.size.height;
-    self.zoomEdgeStrips.firstObject.frame = CGRectMake(0, 0, LCZoomEdgeStripWidth, height);
-    self.zoomEdgeStrips.lastObject.frame = CGRectMake(MAX(0, width - LCZoomEdgeStripWidth), 0, LCZoomEdgeStripWidth, height);
+    // Every layout pass asks; only a changed window size
+    // moves the strips.
+    CGRect leftFrame = CGRectMake(0, 0, LCZoomEdgeStripWidth, height);
+    if (!CGRectEqualToRect(self.zoomEdgeStrips.firstObject.frame, leftFrame)) {
+        self.zoomEdgeStrips.firstObject.frame = leftFrame;
+    }
+    CGRect rightFrame = CGRectMake(MAX(0, width - LCZoomEdgeStripWidth), 0, LCZoomEdgeStripWidth, height);
+    if (!CGRectEqualToRect(self.zoomEdgeStrips.lastObject.frame, rightFrame)) {
+        self.zoomEdgeStrips.lastObject.frame = rightFrame;
+    }
 }
 
 - (void)lc_removeZoomEdgeStrips {
@@ -1813,6 +1990,14 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         return;
     }
     self.zoomWindowSize = window.bounds.size;
+
+    // The zoom cover's picture and ground take over from here:
+    // a small window's entrance cover still standing (maximized
+    // before the guest's first frame landed) comes down whole,
+    // freeing the launch picture it holds for the cover below
+    // to grow, instead of standing inside the adopted window
+    // over the guest when the zoom picture sinks.
+    [self lc_dropEntranceCover];
 
     BOOL liveSwap = !animated && !self.view.hidden;
     // What the system scales on an entrance: the last picture

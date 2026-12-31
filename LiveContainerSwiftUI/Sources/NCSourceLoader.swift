@@ -276,6 +276,28 @@ enum AltStoreSourceLoader {
         return parseDateValue(value)
     }
 
+    /// The date formatters, built once and shared under a
+    /// lock: a catalogue asks this for every version of every
+    /// app (thousands in a large source), and each ask used to
+    /// stand up two or three formatters of its own. Sources
+    /// decode side by side, so the shared set is locked; a
+    /// parse is short beside a formatter's construction.
+    private static let dateFormattersLock = NSLock()
+    private static let isoFormatter = ISO8601DateFormatter()
+    private static let fractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let plainFormatters: [DateFormatter] = [
+        "yyyy-MM-dd", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss",
+    ].map { format in
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = format
+        return formatter
+    }
+
     /// The date spellings sources actually use: plain
     /// dates, ISO timestamps, ISO timestamps with
     /// fractional seconds (the plain ISO8601 formatter
@@ -283,18 +305,15 @@ enum AltStoreSourceLoader {
     /// recently-updated sort — used to just vanish),
     /// and space-separated datetimes.
     private static func parseDateValue(_ rawValue: String) -> Date? {
-        if let isoDate = ISO8601DateFormatter().date(from: rawValue) {
+        dateFormattersLock.lock()
+        defer { dateFormattersLock.unlock() }
+        if let isoDate = isoFormatter.date(from: rawValue) {
             return isoDate
         }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let isoDate = fractional.date(from: rawValue) {
+        if let isoDate = fractionalFormatter.date(from: rawValue) {
             return isoDate
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        for format in ["yyyy-MM-dd", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss"] {
-            formatter.dateFormat = format
+        for formatter in plainFormatters {
             if let date = formatter.date(from: rawValue) {
                 return date
             }

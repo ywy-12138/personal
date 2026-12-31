@@ -68,6 +68,10 @@ static const CGFloat ResizeHandleWindowCornerRadius = 28.0;
     /// the window's corner.
     CGFloat _side;
     BOOL _luminanceSamplingSuspended;
+    /// The pill style last set, so a luminance report that
+    /// answers the standing style does not re-set it (and
+    /// re-sample the material behind it).
+    NSInteger _pillStyle;
 }
 
 /// SpringBoard's grabber for a window corner of `radius`, as
@@ -110,7 +114,8 @@ static const CGFloat ResizeHandleWindowCornerRadius = 28.0;
     if (pillClass) {
         id settings = [NSClassFromString(@"MTLumaDodgePillSettings") sharedInstance];
         _pill = (UIView<LCLumaDodgePill> *)[(id<LCLumaDodgePill>)[pillClass alloc] initWithFrame:CGRectZero settings:settings graphicsQuality:ResizeGrabberGraphicsQualityLow];
-        [_pill setStyle:ResizeGrabberStyleThin];
+        _pillStyle = ResizeGrabberStyleThin;
+        [_pill setStyle:_pillStyle];
         if ([_pill respondsToSelector:@selector(setBackgroundLumninanceObserver:)]) {
             [_pill setBackgroundLumninanceObserver:self];
         }
@@ -162,15 +167,22 @@ static const CGFloat ResizeHandleWindowCornerRadius = 28.0;
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect square = CGRectMake(CGRectGetMaxX(self.bounds) - _side, CGRectGetMaxY(self.bounds) - _side, _side, _side);
-    _pill.frame = square;
-    _arcLayer.frame = square;
+    if (_pill && !CGRectEqualToRect(_pill.frame, square)) {
+        _pill.frame = square;
+    }
+    if (_arcLayer && !CGRectEqualToRect(_arcLayer.frame, square)) {
+        _arcLayer.frame = square;
+    }
 }
 
 /// As SpringBoard's grabber: white over dark, black over light, gray while
 /// it can't tell.
 - (void)lumaDodgePillDidDetectBackgroundLuminanceChange:(UIView<LCLumaDodgePill> *)pill {
     NSInteger luminance = [pill backgroundLuminance];
-    [pill setStyle:luminance == ResizeGrabberLuminanceLight ? ResizeGrabberStyleBlack : luminance == ResizeGrabberLuminanceDark ? ResizeGrabberStyleWhite : ResizeGrabberStyleGray];
+    NSInteger style = luminance == ResizeGrabberLuminanceLight ? ResizeGrabberStyleBlack : luminance == ResizeGrabberLuminanceDark ? ResizeGrabberStyleWhite : ResizeGrabberStyleGray;
+    if (style == _pillStyle) return;
+    _pillStyle = style;
+    [pill setStyle:style];
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -183,7 +195,10 @@ static const CGFloat ResizeHandleWindowCornerRadius = 28.0;
 }
 
 - (void)updateArcColor {
-    _arcLayer.strokeColor = [UIColor.secondaryLabelColor resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+    CGColorRef color = [UIColor.secondaryLabelColor resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+    if (!CGColorEqualToColor(_arcLayer.strokeColor, color)) {
+        _arcLayer.strokeColor = color;
+    }
 }
 
 @end

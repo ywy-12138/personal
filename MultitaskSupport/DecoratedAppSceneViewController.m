@@ -443,14 +443,23 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 
     // A full-screen window does not animate its own entrance: the system's
     // zoom transition does it, out of the icon the user tapped (see
-    // lc_openFullScreenWithZoomAnimated:).
+    // lc_openFullScreenWithZoomAnimated:), and its cover carries the
+    // launch picture. Every other first launch -- small, a split
+    // half, full screen without the zoom -- stands the entrance
+    // cover instead: the guest's own launch picture, or the opaque
+    // ground where it declared none, covering the scene from the
+    // window's birth until the guest's first frame lands, then
+    // crossfading out over it. The entrance below used to hand
+    // over to the bare ground whenever it finished first, and the
+    // guest's frame then popped in over that ground: picture to
+    // ground to guest, two flashes for one open.
+    if (!defersToSystemZoom) {
+        [self lc_installEntranceCover];
+    }
 
-    // The window grows in gently: its background stands clear
-    // (set in setupDecoratedView, and on the scene view there),
-    // so no synthesised ground shows while the guest's first
-    // frame is coming, and a window brought back from the dock
-    // or the home screen grows out of the tapped icon (the
-    // dock's appearance animation).
+    // The window grows in gently, cover and all, and a window
+    // brought back from the dock or the home screen grows out
+    // of the tapped icon (the dock's appearance animation).
     // A first launch has no icon rect to grow from here — the
     // launch path does not pass one — so it scales up in place.
     if (!defersToSystemZoom && !UIAccessibilityIsReduceMotionEnabled()) {
@@ -473,13 +482,21 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             typeof(self) strongSelf = weakSelf;
             strongSelf.entranceAwaitingIconRect = NO;
             if (!strongSelf || strongSelf.isMinimizing) return;
+            // A close fade that took the window over owns
+            // its alpha now: standing it whole here cut
+            // that fade back to full for a frame.
+            if (strongSelf.isAppTerminationRequested) return;
             // Pouring out of its icon instead (the first-open
             // genie): that trip shows the window where it lands,
             // and this entrance must not put it up whole first.
             if (strongSelf.lc_genieRestoring) return;
             if (!strongSelf.view.hidden) {
-                strongSelf.view.alpha = 1;
-                strongSelf.view.transform = CGAffineTransformIdentity;
+                if (strongSelf.view.alpha != 1) {
+                    strongSelf.view.alpha = 1;
+                }
+                if (!CGAffineTransformIsIdentity(strongSelf.view.transform)) {
+                    strongSelf.view.transform = CGAffineTransformIdentity;
+                }
             }
         }];
     }
@@ -517,7 +534,9 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             ? CGRectMake(0, 0, 320, 423 + LCWindowTopStripHeight)
             : hostBounds;
     }
-    [self.view.superview bringSubviewToFront:self.view];
+    if (self.view.superview.subviews.lastObject != self.view) {
+        [self.view.superview bringSubviewToFront:self.view];
+    }
     // Opening straight into a half completes the pair: the divider
     // between the halves shows from the start.
     [self refreshSplitDivider];
@@ -1179,7 +1198,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // whole again; nothing shows in between.
     if (!self.isStashed && self.lightsView && self.lightsView.hidden
         && self.lc_lightsLandscapeSuppressedApplied) {
-        self.lightsView.alpha = 0;
+        [self lc_setLightsAlpha:0];
         self.lightsView.hidden = NO;
     }
     self.lcWindowedRotationInFlight = YES;
@@ -1196,7 +1215,9 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         if (!strongSelf || strongSelf.isMaximized) return;
         CGRect frame = [strongSelf
             lc_windowedRotationTargetFrameFromStandingFrame:standingFrame];
-        strongSelf.view.frame = frame;
+        if (!CGRectEqualToRect(strongSelf.view.frame, frame)) {
+            strongSelf.view.frame = frame;
+        }
         [strongSelf updateWindowCornerMask];
         // The scene view is pinned to the window by
         // constraints; laying out here, and writing the
@@ -1205,16 +1226,32 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         // rotation's curve instead of snapping when a
         // later layout pass answers.
         [strongSelf.view layoutIfNeeded];
-        strongSelf.appSceneVC.view.frame = strongSelf.view.bounds;
+        if (!CGRectEqualToRect(strongSelf.appSceneVC.view.frame,
+                               strongSelf.view.bounds)) {
+            strongSelf.appSceneVC.view.frame = strongSelf.view.bounds;
+        }
         UIView *contentView = strongSelf.appSceneVC.contentView;
         if (contentView && !CGRectIsEmpty(strongSelf.view.bounds)) {
-            contentView.layer.anchorPoint = CGPointMake(0, 0);
-            contentView.layer.position = CGPointMake(0, 0);
-            contentView.frame = strongSelf.view.bounds;
+            if (!CGPointEqualToPoint(contentView.layer.anchorPoint,
+                                     CGPointMake(0, 0))) {
+                contentView.layer.anchorPoint = CGPointMake(0, 0);
+            }
+            if (!CGPointEqualToPoint(contentView.layer.position,
+                                     CGPointMake(0, 0))) {
+                contentView.layer.position = CGPointMake(0, 0);
+            }
+            if (!CGRectEqualToRect(contentView.frame,
+                                   strongSelf.view.bounds)) {
+                contentView.frame = strongSelf.view.bounds;
+            }
         }
         if (strongSelf.splitPickerVC) {
-            strongSelf.splitPickerVC.view.frame =
+            CGRect pickerFrame =
                 [strongSelf snapFrameForSlot:strongSelf.splitPickerSlot];
+            if (!CGRectEqualToRect(strongSelf.splitPickerVC.view.frame,
+                                   pickerFrame)) {
+                strongSelf.splitPickerVC.view.frame = pickerFrame;
+            }
         }
         if (strongSelf.snapSlot != 0) {
             [strongSelf refreshSplitDivider];
@@ -1663,6 +1700,27 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     CGFloat radius = self.isMaximized
         ? (self.isWindowFrameTransitioning ? LCMaximizedCornerRadius() : 0)
         : LCWindowCornerRadius;
+    // Standing whole outside a transition: every layout,
+    // settings diff and divider move re-asked this, and
+    // each ask allocated the layer walk, re-read the
+    // presentation layers and re-wrote the same corners,
+    // border and guest radii. Anything not already as it
+    // should stand -- a fresh content view, a turned
+    // split, an exit path's masks -- falls through whole.
+    if (!self.isWindowFrameTransitioning
+        && self.view.layer.maskedCorners == maskedCorners
+        && self.view.layer.cornerRadius == radius
+        && self.view.layer.borderWidth == (self.isMaximized ? 0 : 1)
+        && self.view.layer.masksToBounds
+        && self.appSceneVC.view.layer.cornerRadius == radius
+        && self.appSceneVC.view.layer.maskedCorners == maskedCorners
+        && self.appSceneVC.view.clipsToBounds
+        && (!self.appSceneVC.contentView
+            || (self.appSceneVC.contentView.layer.cornerRadius == radius
+                && self.appSceneVC.contentView.layer.maskedCorners == maskedCorners
+                && self.appSceneVC.contentView.clipsToBounds))) {
+        return;
+    }
     // Where the corners stand on the glass right now, read
     // before any model value below is written: after the
     // write the presentation layer reads the target whole
@@ -1696,7 +1754,9 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
         [cornerFrom addObject:@(from)];
     }
-    self.view.layer.maskedCorners = maskedCorners;
+    if (self.view.layer.maskedCorners != maskedCorners) {
+        self.view.layer.maskedCorners = maskedCorners;
+    }
     // Mid-transition this method owns the host's radius too
     // (the state changes no longer write it inside their
     // animation blocks, where it landed whole on frame
@@ -1716,11 +1776,17 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // windowed, the hairline stands.
     // Masks-to-bounds is re-asserted: the exit path turns
     // it off, and no window may come back without it.
-    if (self.isWindowFrameTransitioning || self.isMaximized) {
+    if ((self.isWindowFrameTransitioning || self.isMaximized)
+        && self.view.layer.cornerRadius != radius) {
         self.view.layer.cornerRadius = radius;
     }
-    self.view.layer.borderWidth = self.isMaximized ? 0 : 1;
-    self.view.layer.masksToBounds = YES;
+    CGFloat borderWidth = self.isMaximized ? 0 : 1;
+    if (self.view.layer.borderWidth != borderWidth) {
+        self.view.layer.borderWidth = borderWidth;
+    }
+    if (!self.view.layer.masksToBounds) {
+        self.view.layer.masksToBounds = YES;
+    }
     // Growing to full screen, the guest's own radii wait for
     // the landing: pushed now, the scene would draw display
     // corners inside a window still small, and the cut-outs
@@ -1801,12 +1867,17 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 }
 
 - (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider {
+    // The same value asks for nothing: no transform write,
+    // no label, no scene settings round behind it. A real
+    // change still syncs on the move, undebounced.
+    if (slider.value == self.scaleRatio) return;
     self.scaleRatio = slider.value;
     self.appSceneVC.scaleRatio = _scaleRatio;
     // The menu shows the scale as it changes, as in the screenshot.
     UILabel *label = (UILabel *)[slider.superview viewWithTag:1];
     if ([label isKindOfClass:UILabel.class]) {
-        label.text = [NSString stringWithFormat:@"%@ %.2f", @"lc.multitask.scale".loc, slider.value];
+        NSString *text = [NSString stringWithFormat:@"%@ %.2f", @"lc.multitask.scale".loc, slider.value];
+        if (![label.text isEqualToString:text]) label.text = text;
     }
     if (self.appSceneVC.usesHostingControllerAPI) {
         self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(_scaleRatio, _scaleRatio);

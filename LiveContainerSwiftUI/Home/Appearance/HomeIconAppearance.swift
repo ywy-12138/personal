@@ -353,6 +353,15 @@ private struct HomeStyleGlassView: UIViewRepresentable {
     let tint: UIColor?
     var tintOpacity = HomeWidgetDesign.tintedGlassTintOpacity
 
+    /// The radius last stood on the glass, as the folder glass keeps
+    /// its own: a Clear or Tinted desktop carries one of these under
+    /// every icon, and a redraw that moves nothing writes nothing.
+    final class Coordinator {
+        var cornerRadius: Double?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> UIVisualEffectView {
         let effect = UIGlassEffect(style: tint == nil ? .clear : .regular)
         effect.tintColor = tint?.withAlphaComponent(CGFloat(tintOpacity))
@@ -362,8 +371,14 @@ private struct HomeStyleGlassView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIVisualEffectView, context: Context) {
-        view.cornerConfiguration = .corners(radius: .fixed(cornerRadius))
-        view.overrideUserInterfaceStyle = isDark ? .dark : .light
+        if context.coordinator.cornerRadius != cornerRadius {
+            context.coordinator.cornerRadius = cornerRadius
+            view.cornerConfiguration = .corners(radius: .fixed(cornerRadius))
+        }
+        let style: UIUserInterfaceStyle = isDark ? .dark : .light
+        if view.overrideUserInterfaceStyle != style {
+            view.overrideUserInterfaceStyle = style
+        }
         // Clear and Tinted are different glass, not one glass
         // recoloured: a tile switched between them gets the other
         // effect, rather than a tint set on clear glass or left on
@@ -376,8 +391,12 @@ private struct HomeStyleGlassView: UIViewRepresentable {
             view.effect = effect
         } else if let tint {
             // The tint's colour and strength follow Customize's sliders
-            // as they move, on the glass already standing.
-            current?.tintColor = tint.withAlphaComponent(CGFloat(tintOpacity))
+            // as they move, on the glass already standing -- and only
+            // as they move: the same tint restated is no write.
+            let colour = tint.withAlphaComponent(CGFloat(tintOpacity))
+            if current?.tintColor != colour {
+                current?.tintColor = colour
+            }
         }
     }
 }

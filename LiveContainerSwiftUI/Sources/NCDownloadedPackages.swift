@@ -113,10 +113,20 @@ enum NCDownloadedPackages {
         try? fileManager.removeItem(at: sidecarURL(for: package.fileName))
     }
 
-    /// Every copy in the folder, newest first.
+    /// How many copies stand in the folder, for the Sources
+    /// picker's count: the names alone, without stating every
+    /// package or decoding every sidecar as `load()` does.
+    static func count() -> Int {
+        let names = (try? FileManager.default
+            .contentsOfDirectory(atPath: folderURL.path)) ?? []
+        return names.filter { $0.lowercased().hasSuffix(".ipa") }.count
+    }
+
+    /// Every copy in the folder, newest first. The folder is
+    /// made by `save`, where a copy is actually kept; reading
+    /// it made the directory again on every load and count.
     static func load() -> [NCDownloadedPackage] {
         let fileManager = FileManager.default
-        try? fileManager.createDirectory(at: folderURL, withIntermediateDirectories: true)
         guard let names = try? fileManager.contentsOfDirectory(atPath: folderURL.path) else {
             return []
         }

@@ -146,8 +146,13 @@ struct HomeScreenView: View {
             }
 
             // On iPhone, while the split screen waits for its second app, the
-            // apps to open there, in its second half, over black.
-            if model.isPickingSplitApp {
+            // apps to open there, in its second half, over black. The picker
+            // stands mounted at alpha 0 between splits, laid out with its
+            // glass and its icons already drawn, so picking only fades a
+            // finished panel in: inserting it at the pick built the glass
+            // material and the icon grid in the fade's first frames, and
+            // both popped in after the panel did.
+            if SharedModel.isPhone {
                 GeometryReader { safeArea in
                     GeometryReader { screen in
                         HomeSplitScreenPicker(
@@ -160,7 +165,9 @@ struct HomeScreenView: View {
                 }
                 .coordinateSpace(.named(Self.pickerSafeAreaSpace))
                 .ignoresSafeArea(.keyboard)
-                .transition(.opacity)
+                .opacity(model.isPickingSplitApp ? 1 : 0)
+                .allowsHitTesting(model.isPickingSplitApp)
+                .accessibilityHidden(!model.isPickingSplitApp)
             }
         }
         .animation(HomeDesign.modeChange, value: model.isPickingSplitApp)

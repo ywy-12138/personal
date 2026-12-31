@@ -375,8 +375,15 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     var laidOutSize: CGSize = .zero
 
     func applyCardTransform() {
-        transform = CGAffineTransform(scaleX: stackScale, y: stackScale)
+        // The same transform restated is no write: `layoutStack`
+        // re-stands every card on layout passes and entrance frames
+        // where most cards have not moved, and a transform write is a
+        // layer commit each.
+        let stood = CGAffineTransform(scaleX: stackScale, y: stackScale)
             .concatenating(CGAffineTransform(translationX: stackOffsetX + exitOffsetX, y: swipeY))
+        if transform != stood {
+            transform = stood
+        }
     }
 
     /// The title alone: only the centred card's shows (the stack
@@ -923,8 +930,14 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             let down = picture.height / view.bounds.height
             let scale = abs(across - down) / max(across, down) < 0.03
                 ? max(across, down) : min(across, down)
-            view.transform = CGAffineTransform(scaleX: scale, y: scale)
-            view.center = CGPoint(x: picture.width / 2, y: picture.height / 2)
+            let stood = CGAffineTransform(scaleX: scale, y: scale)
+            if view.transform != stood {
+                view.transform = stood
+            }
+            let center = CGPoint(x: picture.width / 2, y: picture.height / 2)
+            if view.center != center {
+                view.center = center
+            }
         }
     }
 

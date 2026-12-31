@@ -775,8 +775,16 @@ private final class DockRotationProbeViewController: UIViewController {
         })
     }
 
+    /// A defaults answer already queued for this turn: a
+    /// burst of writes queues one snapshot read, not one
+    /// per write.
+    private var defaultsAnswerQueued = false
+
     @objc private func userDefaultsDidChange() {
+        if defaultsAnswerQueued { return }
+        defaultsAnswerQueued = true
         DispatchQueue.main.async {
+            self.defaultsAnswerQueued = false
             // Only a change to a value the dock reads redraws it or
             // re-places its frame; the rest of the suite's writes pass
             // by. The snapshot is taken here, on the main queue, so a
@@ -818,7 +826,9 @@ private final class DockRotationProbeViewController: UIViewController {
         }
     }
 
-    private func updateDockFrame(animated: Bool = true, screenBounds: CGRect? = nil) {
+    private func updateDockFrame(animated: Bool = true, screenBounds: CGRect? = nil,
+                                 duration: TimeInterval = Constants.standardAnimationDuration,
+                                 damping: CGFloat = Constants.standardSpringDamping) {
         installRotationProbeIfNeeded()
         guard let hostingController = hostingController,
               let screenBounds = screenBounds ?? keyWindow?.bounds else { return }
@@ -838,7 +848,8 @@ private final class DockRotationProbeViewController: UIViewController {
 
         let newFrame = CGRect(x: targetX, y: targetY, width: currentDockWidth, height: dockHeight)
 
-        applyNewFrame(newFrame, for: hostingController, animated: animated)
+        applyNewFrame(newFrame, for: hostingController, animated: animated,
+                      duration: duration, damping: damping)
     }
 
     // MARK: - Frame Calculation Helpers
@@ -927,12 +938,18 @@ private final class DockRotationProbeViewController: UIViewController {
         return inward > Constants.hideGestureThreshold
     }
 
-    private func applyNewFrame(_ newFrame: CGRect, for hostingController: UIHostingController<AnyView>, animated: Bool) {
+    private func applyNewFrame(_ newFrame: CGRect, for hostingController: UIHostingController<AnyView>, animated: Bool,
+                               duration: TimeInterval = Constants.standardAnimationDuration,
+                               damping: CGFloat = Constants.standardSpringDamping) {
+        // Already standing there (the model frame is the
+        // target a running spring is flying to): asking
+        // again restarted that spring or re-laid the glass.
+        guard hostingController.view.frame != newFrame else { return }
         if animated {
             UIView.animate(
-                withDuration: Constants.standardAnimationDuration,
+                withDuration: duration,
                 delay: 0,
-                usingSpringWithDamping: Constants.standardSpringDamping,
+                usingSpringWithDamping: damping,
                 initialSpringVelocity: Constants.standardSpringVelocity,
                 options: .curveEaseOut
             ) {
@@ -947,7 +964,8 @@ private final class DockRotationProbeViewController: UIViewController {
         // Make sure the host is on stage above the desktop before anything
         // else, or the new window opens invisibly.
         ensureWindowHostingViewOnStage()
-        if let view, view.superview === windowHostingView {
+        if let view, view.superview === windowHostingView,
+           windowHostingView.subviews.last !== view {
             windowHostingView.bringSubviewToFront(view)
         }
         let appInfo = AppInfoProvider.shared.findAppInfo(appName: appName, dataUUID: appUUID)
@@ -962,10 +980,20 @@ private final class DockRotationProbeViewController: UIViewController {
         // Removal is never gated on the dock mode: a record
         // that stood must leave whoever asks, or it leaks.
         unregisterKeepScreenAwakeObserver(appUUID: appUUID)
-        withAnimation(Constants.appsAnimation, completionCriteria: .removed) {
-            self.apps.removeAll { $0.appUUID == appUUID }
-        } completion: {
-            if !self.apps.isEmpty && self.isVisible { self.updateDockFrame(animated: false) }
+        // A record that never stood (a second exit report):
+        // no SwiftUI transaction and no frame spring for an
+        // unchanged dock. The empty-dock hide and the
+        // status/keep-awake answers below still run.
+        let stood = self.apps.contains { $0.appUUID == appUUID }
+        if stood {
+            withAnimation(Constants.appsAnimation) {
+                self.apps.removeAll { $0.appUUID == appUUID }
+            }
+        }
+        // Frame rides the icons' spring (0.35/0.85 =
+        // appsAnimation) from this turn, not a completion jump.
+        if stood && !self.apps.isEmpty && self.isVisible {
+            self.updateDockFrame(animated: true, duration: 0.35, damping: 0.85)
         }
         if self.apps.isEmpty {
             self.hideDock()
@@ -1291,10 +1319,11 @@ private final class DockRotationProbeViewController: UIViewController {
     }
 
     private func bringViewToFront(_ view: UIView, in window: UIWindow) {
-        if let superview = view.superview {
+        if let superview = view.superview, superview.subviews.last !== view {
             superview.bringSubviewToFront(view)
         }
-        if let windowSuperview = window.superview {
+        if let windowSuperview = window.superview,
+           windowSuperview.subviews.last !== window {
             windowSuperview.bringSubviewToFront(window)
         }
     }
@@ -1346,7 +1375,8 @@ private final class DockRotationProbeViewController: UIViewController {
         if self.apps.count == 1 {
             self.showDock()
         } else if self.isVisible {
-            self.updateDockFrame(animated: false)
+            // Frame grows on the icons' spring, as on removal.
+            self.updateDockFrame(animated: true, duration: 0.35, damping: 0.85)
         }
         keepScreenAwakeDirty = true
         self.updateStatusBarFix()
@@ -1465,17 +1495,31 @@ private final class DockRotationProbeViewController: UIViewController {
         }
     }
 
+    /// A collapse change already queued for this turn.
+    /// The edge swipe asks on every changed event past its
+    /// threshold and a scrim tap can ask twice in a turn;
+    /// each ask used to queue its own async block, and
+    /// every block re-assigned the published state (a
+    /// whole dock body redraw, glass included), re-sprang
+    /// the frame and rebuilt the edge recognizer.
+    private var collapseChangeQueued = false
+
     @objc public func showDockFromHidden() {
-        DispatchQueue.main.async {
-            self.isDockHidden = false
-            self.updateDockFrame()
-            self.setupEdgeGestureRecognizers()
-        }
+        queueCollapseChange(hidden: false)
     }
 
     @objc public func hideDockToSide() {
+        queueCollapseChange(hidden: true)
+    }
+
+    private func queueCollapseChange(hidden: Bool) {
+        if collapseChangeQueued { return }
+        collapseChangeQueued = true
         DispatchQueue.main.async {
-            self.isDockHidden = true
+            self.collapseChangeQueued = false
+            if self.isDockHidden != hidden {
+                self.isDockHidden = hidden
+            }
             self.updateDockFrame()
             self.setupEdgeGestureRecognizers()
         }
@@ -1498,9 +1542,26 @@ private final class DockRotationProbeViewController: UIViewController {
     private func setupEdgeGestureRecognizers() {
         guard let keyWindow = self.keyWindow else { return }
 
-        // Only manage the two recognizers this dock installs: the window's
-        // other gestures (Home edge swipes, system recognizers) must stay.
-        removeEdgeGestureRecognizers()
+        // The legacy left recognizer never stands.
+        if let leftEdgeGesture {
+            leftEdgeGesture.view?.removeGestureRecognizer(leftEdgeGesture)
+            self.leftEdgeGesture = nil
+        }
+        // The standing right recognizer, on the standing
+        // window, under the standing conditions, is kept:
+        // this setup re-runs behind every collapse, cover
+        // and screen change, and tearing the recognizer
+        // down to rebuild its twin could cut an edge pan
+        // already in the hand.
+        let wanted = isDockHidden && isVisible && !isZoomPresented
+            && presentedScreenCount == 0 && isQuickBarEnabled
+        if wanted, let rightEdgeGesture, rightEdgeGesture.view === keyWindow {
+            return
+        }
+        if let rightEdgeGesture {
+            rightEdgeGesture.view?.removeGestureRecognizer(rightEdgeGesture)
+            self.rightEdgeGesture = nil
+        }
 
         // Never under a guest's zoom presentation or a built-in
         // screen: these are window-level screen-edge pans, and the
@@ -1512,8 +1573,7 @@ private final class DockRotationProbeViewController: UIViewController {
         // this pan is not installed at all; on the desktop it is,
         // and the switcher's pans there are required to fail by
         // nobody — this one waits on them, the ear aside.
-        if isDockHidden && isVisible && !isZoomPresented
-            && presentedScreenCount == 0 && isQuickBarEnabled {
+        if wanted {
             // No left-edge swipe any more: the left edge is the app
             // switcher's, in an app and on the desktop alike
             // (HomeAppSwitcherDesktopEdge, a window-level pan on
@@ -2016,7 +2076,6 @@ public struct MultitaskDockSwiftView: View {
         }
         // The whole panel takes drags.
         .contentShape(.rect(cornerRadius: panelCornerRadius))
-        .transition(.opacity)
     }
 
     /// The dock tucked into its side: a slim vertical glass bar along the
@@ -2107,11 +2166,13 @@ public struct MultitaskDockSwiftView: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 8)
             .onChanged { value in
-                self.isMoving = true
-                self.dragOffset = value.translation
+                if !self.isMoving { self.isMoving = true }
+                if self.dragOffset != value.translation {
+                    self.dragOffset = value.translation
+                }
             }
             .onEnded { value in
-                self.isMoving = true
+                if !self.isMoving { self.isMoving = true }
                 let frame = dockManager.hostingController?.view.frame ?? .zero
                 let settle = Animation.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping)
 
@@ -2158,7 +2219,9 @@ public struct MultitaskDockSwiftView: View {
                 }
             }
         )
-        .animation(.spring(response: MultitaskDockManager.Constants.standardAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.isDockHidden)
+        // No SwiftUI animation on isDockHidden: panel/ear swap
+        // in one step, the hosting frame's UIKit spring is the
+        // one clock resizing the glass (was two, out of step).
         .animation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.dockWidth)
         .animation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.settingsChanged)
         .animation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.dockEarLength)
@@ -2205,13 +2268,13 @@ struct DockAddAppButton: View {
             .contentShape(.circle)
             .onPressGesture(
                 onPress: {
-                    isPressed = true
+                    if !isPressed { isPressed = true }
                 },
                 onCancel: {
-                    isPressed = false
+                    if isPressed { isPressed = false }
                 },
                 onRelease: { _ in
-                    isPressed = false
+                    if isPressed { isPressed = false }
                     if isWiggling {
                         isWiggling = false
                         return
@@ -2243,6 +2306,10 @@ struct AppIconView: View {
     @State private var isPressed = false
     @State private var appIcon: UIImage?
     @State private var isLoading = true
+    /// The artwork variant the standing icon was loaded
+    /// for: onAppear and an appearance change both ask,
+    /// and the same variant standing asks for no reload.
+    @State private var loadedIconVariant: Bool?
     /// Whether the finger whose long press started wiggle mode is still
     /// down, so lifting it isn't taken for a tap.
     @State private var isHoldingAfterLongPress = false
@@ -2403,6 +2470,9 @@ struct AppIconView: View {
     /// IconServices' mask and rim. One not drawn yet is drawn off the main
     /// thread.
     private func loadAppIcon() {
+        if appIcon != nil, loadedIconVariant == darkModeIcon {
+            return
+        }
         if let appInfo = app.appInfo {
             showIcon(of: appInfo)
             return
@@ -2415,7 +2485,7 @@ struct AppIconView: View {
             DispatchQueue.main.async {
                 if let found {
                     self.showIcon(of: found)
-                } else {
+                } else if self.isLoading {
                     self.isLoading = false
                 }
             }
@@ -2425,16 +2495,18 @@ struct AppIconView: View {
     private func showIcon(of appInfo: LCAppInfo) {
         let isDark = darkModeIcon
         if let icon = appInfo.cachedHomeScreenIconIsDarkIcon(isDark) {
-            appIcon = icon
-            isLoading = false
+            if appIcon !== icon { appIcon = icon }
+            loadedIconVariant = isDark
+            if isLoading { isLoading = false }
             return
         }
         appInfo.drawHomeScreenIconIsDarkIcon(isDark) {
             guard self.darkModeIcon == isDark else { return }
             if let icon = appInfo.cachedHomeScreenIconIsDarkIcon(isDark) {
-                self.appIcon = icon
+                if self.appIcon !== icon { self.appIcon = icon }
+                self.loadedIconVariant = isDark
             }
-            self.isLoading = false
+            if self.isLoading { self.isLoading = false }
         }
     }
 }

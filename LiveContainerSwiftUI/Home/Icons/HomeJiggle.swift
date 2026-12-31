@@ -105,8 +105,11 @@ struct HomeJiggleMotion: Equatable {
 /// How much of an icon's wobble may show yet. The wobble is worked out
 /// from the clock, so an icon switched into it at full strength jumps in
 /// one frame to whatever tilt that moment holds; growing it from nothing
-/// is what keeps that jump out of edit mode started under a closing menu
-/// (see `HomeDesign.jiggleRampDuration`). The icon whose menu it was
+/// is what keeps that jump out of edit mode however it was started --
+/// under a closing menu, from a long press on empty desktop, or at an
+/// open folder's settle, where the panel's icons take over from the
+/// level ones that zoomed (see `HomeDesign.jiggleRampDuration`). The
+/// icon whose menu it was
 /// needs one step more: the system hides it while its platter is up and
 /// only hands it back, level, as the platter lands, so a ramp started
 /// with the rest of the screen runs unseen underneath and the icon is
@@ -114,8 +117,7 @@ struct HomeJiggleMotion: Equatable {
 /// icon's alone. It is held level instead, and its ramp starts at the
 /// hand-back, so what is revealed is exactly what the platter landed.
 enum HomeJiggleRamp: Equatable {
-    /// The whole wobble, as edit mode started any other way has it, and
-    /// as a ramp long over amounts to.
+    /// The whole wobble, as a ramp long over amounts to.
     case full
     /// Nothing yet: the icon stands level, waiting for the system to
     /// hand it back from its closing menu.

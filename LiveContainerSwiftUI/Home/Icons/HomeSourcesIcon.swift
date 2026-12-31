@@ -206,6 +206,7 @@ final class HomeIconBadgeUIKitView: UIView {
     private let label = UILabel()
     private(set) var badgeSize: CGSize = .zero
     private var iconSize: Double = 0
+    private var text: String?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -227,6 +228,11 @@ final class HomeIconBadgeUIKitView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func configure(text: String, iconSize: Double) {
+        // `updateUIView` runs on every redraw of the icon around the
+        // badge; the same text at the same size needs no new font, no
+        // text measure and no layout pass.
+        guard text != self.text || iconSize != self.iconSize else { return }
+        self.text = text
         self.iconSize = iconSize
         let diameter = HomeSourcesCountBadge.diameter(iconSize: iconSize)
         label.text = text

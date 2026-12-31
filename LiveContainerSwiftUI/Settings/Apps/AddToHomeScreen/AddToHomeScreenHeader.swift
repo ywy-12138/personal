@@ -22,9 +22,18 @@ struct AddToHomeScreenHeader: View {
     var body: some View {
         let appName = app.appInfo.displayName() ?? ""
         HStack(spacing: SettingsDesign.shortcutSpacing) {
-            Image(uiImage: icon ?? UIImage())
-                .resizable()
-                .scaledToFill()
+            // The icon as drawn for the web clip, over the
+            // Home Screen's own meanwhile: the sheet used to
+            // open on an empty image and pop the icon in after
+            // drawing it synchronously on the main thread.
+            ZStack {
+                HomeAppIconImage(app: app, isDark: style == .Dark)
+                if let icon {
+                    Image(uiImage: icon)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
                 .frame(width: iconSize, height: iconSize)
                 .clipShape(.rect(cornerRadius: iconSize * SettingsDesign.iconCornerRatio))
                 .overlay {
@@ -41,10 +50,20 @@ struct AddToHomeScreenHeader: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .onAppear(perform: drawIcon)
-    }
-
-    private func drawIcon() {
-        icon = app.appInfo.generateLiveContainerWrappedIcon(with: style)
+        .task(id: style.rawValue) {
+            // Drawn off the main thread, as the desktop draws
+            // its icons: IconServices generation (and the frame
+            // composite where that is on) is not first-frame work
+            // for a sheet sliding up.
+            let appInfo = app.appInfo
+            let style = style
+            let drawn = await Task.detached(priority: .userInitiated) {
+                appInfo.generateLiveContainerWrappedIcon(with: style)
+            }.value
+            guard !Task.isCancelled else {
+                return
+            }
+            icon = drawn
+        }
     }
 }

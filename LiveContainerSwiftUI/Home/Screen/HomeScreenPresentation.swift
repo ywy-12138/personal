@@ -27,6 +27,15 @@ struct HomeScreenPresentation: ViewModifier {
     /// way home is the system's dismissal whole -- no UIKit
     /// presenter, no stand-in tile standing in for the icon.
     func body(content: Content) -> some View {
+        // A door that had the bar hidden -- a folder open, edit
+        // mode, or the opening door's note of either -- hands that
+        // to the built-in cover as it rises, as a guest cover is
+        // handed it (`LCZoomCoverState`): the cover keeps the bar
+        // hidden until it settles instead of flashing it back over
+        // the folder the moment the zoom begins. Read here, in the
+        // update that raises the cover, not inside its content.
+        let startsWithStatusBarHidden = model.isEditing || model.isFolderShown
+            || guestCover.nextCoverStatusBarHidden
         Group {
         if #available(iOS 18.0, *) {
             // The zoom transition scales the Home Screen view it leaves
@@ -35,7 +44,8 @@ struct HomeScreenPresentation: ViewModifier {
             // moves only the icons and the dock, while the wallpaper
             // follows with its own slight zoom.
             content.fullScreenCover(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
-                HomePresentedScreenView(screen: screen)
+                HomePresentedScreenView(screen: screen,
+                                        startsWithStatusBarHidden: startsWithStatusBarHidden)
                     .navigationTransition(.zoom(sourceID: screen.id, in: zoomNamespace))
                     // Clear behind the screen so a trailing-edge swipe that
                     // shrinks it toward its icon shows the Home Screen, not a
@@ -88,12 +98,17 @@ struct HomeScreenPresentation: ViewModifier {
                 }
             }
         } else if SharedModel.isPhone {
+            // A sheet leaves the bar to the screen presenting it,
+            // which already has it as the door left it; the note
+            // is still consumed in the view's init, so it cannot
+            // stand over to the next guest.
             content.sheet(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
                 HomePresentedScreenView(screen: screen)
             }
         } else {
             content.fullScreenCover(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
-                HomePresentedScreenView(screen: screen)
+                HomePresentedScreenView(screen: screen,
+                                        startsWithStatusBarHidden: startsWithStatusBarHidden)
             }
         }
         }

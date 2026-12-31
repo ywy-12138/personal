@@ -198,10 +198,15 @@ extension HomeScreenModel {
                 return nil
             }
             // A large folder zooms out of the four places it takes.
-            if let frame = layout.itemFrame(ofPage: page, index: index, on: metrics) {
+            // One grid for the frame and the center: asked on every
+            // folder-content redraw and every opening, the two asks
+            // rebuilt the page's grid three times between them.
+            let pageMetrics = layout.metrics(forPage: page, on: metrics)
+            let grid = layout.grid(forPage: page, on: metrics)
+            if let frame = layout.itemFrame(ofPage: page, index: index, grid: grid, pageMetrics: pageMetrics) {
                 return frame
             }
-            return metrics.iconFrame(around: layout.center(ofPage: page, index: index, on: metrics))
+            return metrics.iconFrame(around: layout.center(ofPage: page, index: index, grid: grid, pageMetrics: pageMetrics))
         case .dock(let index)?:
             // At the size the dock draws it, which an iPad dock holding more
             // than fit across it shrinks. Elsewhere it is the pages' icon size.

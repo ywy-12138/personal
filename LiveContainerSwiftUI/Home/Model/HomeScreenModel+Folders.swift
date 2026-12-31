@@ -34,13 +34,32 @@ extension HomeScreenModel {
         folderPage = 0
         isFolderSettled = false
         openFolderID = id
-        isFolderShown = true
+        // In the zoom's own transaction, as closing and reopening
+        // already were: this flip is what hides the status bar, and
+        // said plainly it took the bar whole in the tap's frame while
+        // the folder was still growing out of its icon. The zoom
+        // itself is the view's (`HomeFolderContent.zoomOut`, keyed
+        // on its own state), and the tile's hiding carries its own
+        // no-animation, so nothing else moves differently for it.
+        withAnimation(HomeDesign.folderZoom) {
+            isFolderShown = true
+        }
     }
 
     /// Notes that the open folder has finished zooming out of its icon.
+    /// Said once per opening: a reappearance reporting it again must
+    /// not still a panel already standing. In edit mode the panel's
+    /// icons take over from the zoom's level ones, so their wobble
+    /// grows from that level instead of arriving at whatever
+    /// full-strength tilt the clock holds; the desktop's icons share
+    /// the ramp and stand under the folder's blur while it grows.
     func folderDidSettle() {
-        if isFolderShown {
-            isFolderSettled = true
+        guard isFolderShown, !isFolderSettled else {
+            return
+        }
+        isFolderSettled = true
+        if isEditing {
+            jiggleRampStart = Date().timeIntervalSinceReferenceDate
         }
     }
 

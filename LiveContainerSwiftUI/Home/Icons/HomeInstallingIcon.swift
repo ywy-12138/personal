@@ -54,9 +54,14 @@ struct HomeInstallingIcon: View {
                     // on, so this costs no fetch of its own. Until it
                     // lands, and if it never does, the grey tile stands.
                     if let iconURL {
-                        AsyncImage(url: iconURL) { phase in
+                        // Faded in over the grey tile, as an app icon
+                        // crossfades over its placeholder: landed
+                        // whole in one frame it popped.
+                        AsyncImage(url: iconURL,
+                                   transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
                             if case .success(let image) = phase {
                                 image.resizable().scaledToFill()
+                                    .transition(.opacity)
                             }
                         }
                         .frame(width: metrics.iconSize, height: metrics.iconSize)

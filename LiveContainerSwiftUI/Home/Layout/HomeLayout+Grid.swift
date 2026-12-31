@@ -58,11 +58,20 @@ extension HomeLayout {
     /// The center on screen of the item at `index` on a page: its icon's
     /// center, or a widget's.
     func center(ofPage page: Int, index: Int, on metrics: HomeMetrics) -> CGPoint {
-        if let frame = itemFrame(ofPage: page, index: index, on: metrics) {
+        center(ofPage: page, index: index,
+               grid: grid(forPage: page, on: metrics),
+               pageMetrics: self.metrics(forPage: page, on: metrics))
+    }
+
+    /// The same center, from a page's grid and metrics already worked
+    /// out: asking per icon rebuilt the whole page's grid twice an icon
+    /// (once for its frame, once for its place), so a drag's merge
+    /// candidate walk over a page cost the page squared, every move.
+    func center(ofPage page: Int, index: Int, grid: HomePageGrid, pageMetrics: HomeMetrics) -> CGPoint {
+        if let frame = itemFrame(ofPage: page, index: index, grid: grid, pageMetrics: pageMetrics) {
             return CGPoint(x: frame.midX, y: frame.midY)
         }
-        let pageMetrics = self.metrics(forPage: page, on: metrics)
-        return pageMetrics.iconCenter(at: place(ofPage: page, index: index, on: metrics))
+        return pageMetrics.iconCenter(at: place(ofPage: page, index: index, grid: grid, pageMetrics: pageMetrics))
     }
 
     /// The frame on screen of the item at `index` on a page when it takes

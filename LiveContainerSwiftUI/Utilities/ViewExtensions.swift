@@ -179,9 +179,17 @@ public struct TextFieldAlertModifier: ViewModifier {
 struct RainbowAnimation: ViewModifier {
     // 1
     @State var isOn: Bool = false
-    let hueColors = stride(from: 0, to: 1, by: 0.01).map {
-        Color(hue: $0, saturation: 1, brightness: 1)
-    }
+    /// Built once: the modifier is stood up again on every
+    /// render of the page carrying it, and the hundred hue
+    /// colors (and the two-hundred-color gradient below) were
+    /// being made again each time.
+    private static let gradient: LinearGradient = {
+        let hueColors = stride(from: 0, to: 1, by: 0.01).map {
+            Color(hue: $0, saturation: 1, brightness: 1)
+        }
+        return LinearGradient(gradient: Gradient(colors: hueColors + hueColors),
+                              startPoint: .leading, endPoint: .trailing)
+    }()
     // 2
     var duration: Double = 4
     var animation: Animation {
@@ -192,10 +200,9 @@ struct RainbowAnimation: ViewModifier {
 
     func body(content: Content) -> some View {
     // 3
-        let gradient = LinearGradient(gradient: Gradient(colors: hueColors+hueColors), startPoint: .leading, endPoint: .trailing)
         return content.overlay(GeometryReader { proxy in
             ZStack {
-                gradient
+                Self.gradient
     // 4
                     .frame(width: 2*proxy.size.width)
     // 5
@@ -212,18 +219,6 @@ struct RainbowAnimation: ViewModifier {
     }
 }
 
-struct IconImageView: View {
-    var icon: UIImage
-    
-    var body: some View {
-        GeometryReader { g in
-            Image(uiImage: icon)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: g.size.width*0.2667))
-        }
-    }
-}
 
 
 extension UIViewController {

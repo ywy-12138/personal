@@ -34,6 +34,41 @@ final class SettingsGraphicIcons {
         icons[key]
     }
 
+    /// Draws Settings' row icons ahead of Settings being
+    /// opened, at the sizes its rows and page headers ask for
+    /// at the default text size, so the first opening shows
+    /// the system's icons whole instead of each row flashing
+    /// its symbol tile and swapping as its icon lands. Called
+    /// once, after the desktop's first frames (AppRootView);
+    /// each draw is the same off-main-thread one `load` makes,
+    /// and a size asked for at a larger text size simply loads
+    /// then, as before. The types are the pages' own
+    /// (`SettingsPage.rowIcon`) and General's rows'.
+    func prewarm() async {
+        let pages: [SettingsPage] = [
+            .general, .appearance, .wallpaper, .notifications, .apps, .advanced,
+        ]
+        var types = pages.compactMap { $0.rowIcon?.graphicIcon }
+        types += [
+            "com.apple.graphic-icon.about-current-device",
+            "com.apple.graphic-icon.internal-drive",
+            "com.apple.graphic-icon.file-sharing",
+            SharedModel.isPhone
+                ? "com.apple.graphic-icon.transfer-or-reset-iphone"
+                : "com.apple.graphic-icon.transfer-or-reset-ipad",
+        ]
+        for type in types
+        where type != SettingsIcon.bundledSourcesIcon
+            && type != SettingsIcon.multitaskingIcon {
+            await load(Key(type: type, size: SettingsDesign.iconSize))
+        }
+        // General's page header is the one large graphic icon,
+        // at a size pinned to the default text size there.
+        if let general = SettingsPage.general.rowIcon?.graphicIcon {
+            await load(Key(type: general, size: SettingsDesign.pageHeaderIconSize))
+        }
+    }
+
     /// Draws the icon of `key`, unless it's been drawn or asked for already.
     func load(_ key: Key) async {
         guard !requested.contains(key) else {

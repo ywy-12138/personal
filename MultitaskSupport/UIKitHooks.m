@@ -92,11 +92,20 @@ void hook_FBScene_performUpdateWithoutActivation(FBScene* self, SEL _cmd, void (
             orig.top = 0;
         }
         UIEdgeInsets insets = UIEdgeInsetsMake(orig.top / transform.d, orig.left / transform.a, orig.bottom / transform.d, orig.right / transform.a);
+        // The standing values write nothing: this runs on
+        // every scene update, and re-writing the insets it
+        // already carries marks the settings changed for a
+        // diff that then has to travel.
         if(@available(iOS 19.0, *)) {
-            settings.safeAreaEdgeInsets = insets;
+            if (!UIEdgeInsetsEqualToEdgeInsets(settings.safeAreaEdgeInsets, insets)) {
+                settings.safeAreaEdgeInsets = insets;
+            }
             // fix orientation
-            settings.safeAreaInsetsPortrait = LCUIEdgeInsetsRotateToOrientation(insets, settings.interfaceOrientation);
-        } else {
+            UIEdgeInsets portrait = LCUIEdgeInsetsRotateToOrientation(insets, settings.interfaceOrientation);
+            if (!UIEdgeInsetsEqualToEdgeInsets(settings.safeAreaInsetsPortrait, portrait)) {
+                settings.safeAreaInsetsPortrait = portrait;
+            }
+        } else if (!UIEdgeInsetsEqualToEdgeInsets(settings.safeAreaInsetsPortrait, insets)) {
             settings.safeAreaInsetsPortrait = insets;
         }
     };

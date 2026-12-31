@@ -335,24 +335,38 @@ struct HomeCustomizeSheet: View {
     /// wallpaper-colour button does: the picture's average colour sets
     /// the hue, and its saturation the strength.
     private func takeWallpaperColour() {
-        guard let image = wallpaper.image, let input = CIImage(image: image),
-              let filter = CIFilter(name: "CIAreaAverage", parameters: [
-                  kCIInputImageKey: input,
-                  kCIInputExtentKey: CIVector(cgRect: input.extent),
-              ]),
-              let output = filter.outputImage else {
+        guard let image = wallpaper.image else {
             return
         }
-        var pixel: [UInt8] = [0, 0, 0, 0]
-        CIContext().render(output, toBitmap: &pixel, rowBytes: 4,
-                           bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-                           format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
-        var hue: CGFloat = 0
-        var saturation: CGFloat = 0
-        UIColor(red: Double(pixel[0]) / 255, green: Double(pixel[1]) / 255,
-                blue: Double(pixel[2]) / 255, alpha: 1)
-            .getHue(&hue, saturation: &saturation, brightness: nil, alpha: nil)
-        tintHue = Double(hue)
-        tintIntensity = min(max(Double(saturation) / 0.7, 0.15), 1)
+        // The average is rendered off the main thread: a fresh
+        // CIContext and a full-size area average stood in the tap's
+        // own frame, over the sheet's animation.
+        Task { @MainActor in
+            let taken = await Task.detached(priority: .userInitiated) { () -> (hue: Double, intensity: Double)? in
+                guard let input = CIImage(image: image),
+                      let filter = CIFilter(name: "CIAreaAverage", parameters: [
+                          kCIInputImageKey: input,
+                          kCIInputExtentKey: CIVector(cgRect: input.extent),
+                      ]),
+                      let output = filter.outputImage else {
+                    return nil
+                }
+                var pixel: [UInt8] = [0, 0, 0, 0]
+                CIContext().render(output, toBitmap: &pixel, rowBytes: 4,
+                                   bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                   format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+                var hue: CGFloat = 0
+                var saturation: CGFloat = 0
+                UIColor(red: Double(pixel[0]) / 255, green: Double(pixel[1]) / 255,
+                        blue: Double(pixel[2]) / 255, alpha: 1)
+                    .getHue(&hue, saturation: &saturation, brightness: nil, alpha: nil)
+                return (Double(hue), min(max(Double(saturation) / 0.7, 0.15), 1))
+            }.value
+            guard let taken else { return }
+            withAnimation(.snappy) {
+                tintHue = taken.hue
+                tintIntensity = taken.intensity
+            }
+        }
     }
 }

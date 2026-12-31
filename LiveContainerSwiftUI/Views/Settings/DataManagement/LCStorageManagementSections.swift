@@ -253,8 +253,14 @@ struct LCInstalledAppsSection: View {
             LCAppStorageDetailView(appItem: appItem)
         } label: {
             HStack(spacing: 12) {
-                IconImageView(icon: appItem.appModel.appInfo.homeScreenIconIsDarkIcon(darkModeIcon) ?? UIImage())
+                // The desktop's own icon view: a drawn icon at
+                // once, one not yet drawn drawn off the main
+                // thread. Asking the app info directly drew it
+                // (and wrote its PNG) synchronously in this
+                // row's body on a miss.
+                HomeAppIconImage(app: appItem.appModel, isDark: darkModeIcon)
                     .frame(width: 28, height: 28)
+                    .clipShape(.rect(cornerRadius: 28 * 0.2667))
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(appItem.appModel.displayName)
@@ -290,8 +296,9 @@ private struct LCAppStorageSummaryHeaderView: View {
     
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            IconImageView(icon: appItem.appModel.appInfo.homeScreenIconIsDarkIcon(darkModeIcon) ?? UIImage())
+            HomeAppIconImage(app: appItem.appModel, isDark: darkModeIcon)
                 .frame(width: iconSize, height: iconSize)
+                .clipShape(.rect(cornerRadius: iconSize * 0.2667))
 
             VStack(alignment: .leading) {
                 Text(appItem.appModel.displayName)
@@ -385,11 +392,17 @@ private func appContainerRow(_ container: LCAppStorageContainerItem) -> some Vie
     .padding(.vertical, 2)
 }
 
-private func formatStorageDate(_ date: Date) -> String {
+/// Built once: a row asks per render, and the formatter was
+/// being stood up again for each.
+private let storageDateFormatter: DateFormatter = {
     let formatter = DateFormatter()
     formatter.dateStyle = .short
     formatter.timeStyle = .none
-    return formatter.string(from: date)
+    return formatter
+}()
+
+private func formatStorageDate(_ date: Date) -> String {
+    storageDateFormatter.string(from: date)
 }
 
 private func formatStorageSize(_ size: Int64) -> String {

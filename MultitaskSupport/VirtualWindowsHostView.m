@@ -102,6 +102,9 @@ static const CGFloat LCSplitDetentReach = 0.05;
 }
 
 - (void)setStacksVertically:(BOOL)stacksVertically {
+    // Refreshed on every divider pass, dragged or not: the
+    // same standing asks for no new layout.
+    if (_stacksVertically == stacksVertically) return;
     _stacksVertically = stacksVertically;
     [self setNeedsLayout];
 }
@@ -173,6 +176,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
 
 /// The pill grows and turns fully white while it's held.
 - (void)setMoving:(BOOL)moving {
+    if (_isMoving == moving) return;
     _isMoving = moving;
     [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
         self->_pill.backgroundColor = [UIColor colorWithWhite:1.0 alpha:moving ? 1.0 : 0.85];
@@ -213,6 +217,11 @@ static const CGFloat LCSplitDetentReach = 0.05;
 /// not re-run the refresh. Pair changes refresh
 /// explicitly at the state change, never through layout.
 @property(nonatomic) CGRect lastDividerLayoutBounds;
+/// The touch last reported from hitTest, by the event's own
+/// stamp and point: one touch is hit-tested several times
+/// on its way in, and each look re-reported it whole.
+@property(nonatomic) NSTimeInterval lastTouchReportTime;
+@property(nonatomic) CGPoint lastTouchReportPoint;
 // Declared so call sites above the definitions see prototypes.
 - (void)windowTouchObserved:(UIGestureRecognizer *)observer;
 - (void)reportTouchAtPoint:(CGPoint)point;
@@ -315,6 +324,19 @@ static const CGFloat LCSplitDetentReach = 0.05;
 /// shrink back to the small capsule. The touch itself is never
 /// consumed or moved by this.
 - (void)reportTouchAtPoint:(CGPoint)point {
+    // Only an expanded capsule answers a touch report, so
+    // with none expanded there is no frontmost to work out
+    // and no window to tell.
+    BOOL anyExpanded = NO;
+    for (UIView *subview in self.subviews) {
+        DecoratedAppSceneViewController *decoratedVC = (id)subview.lc_windowController;
+        if ([decoratedVC isKindOfClass:DecoratedAppSceneViewController.class]
+            && decoratedVC.lightsExpanded) {
+            anyExpanded = YES;
+            break;
+        }
+    }
+    if (!anyExpanded) return;
     DecoratedAppSceneViewController *frontmost = [self frontmostWindowVC];
     for (UIView *subview in self.subviews) {
         DecoratedAppSceneViewController *decoratedVC = (id)subview.lc_windowController;
@@ -431,7 +453,11 @@ static const CGFloat LCSplitDetentReach = 0.05;
     // observer is ever not installed. One touch
     // reported twice is harmless — the windows guard against
     // undoing the transition it just caused.
-    if (event && event.type == UIEventTypeTouches) {
+    if (event && event.type == UIEventTypeTouches
+        && (event.timestamp != self.lastTouchReportTime
+            || !CGPointEqualToPoint(point, self.lastTouchReportPoint))) {
+        self.lastTouchReportTime = event.timestamp;
+        self.lastTouchReportPoint = point;
         [self reportTouchAtPoint:point];
     }
     return hitView;
@@ -498,7 +524,9 @@ static const CGFloat LCSplitDetentReach = 0.05;
 - (void)refreshSplitBackdropForPair:(NSArray<UIView *> *)pair {
     if (!pair) {
         UIView *backdrop = self.splitBackdrop;
-        if (backdrop.superview) {
+        // Model alpha already 0 is a fade already running
+        // (or landed): asking again only restarted it.
+        if (backdrop.superview && backdrop.alpha != 0) {
             [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
                 backdrop.alpha = 0;
             } completion:^(BOOL finished) {
@@ -538,8 +566,9 @@ static const CGFloat LCSplitDetentReach = 0.05;
             break;
         }
     }
+    NSUInteger backdropIndex = [self.subviews indexOfObject:backdrop];
     if (backdrop.superview != self
-        || [self.subviews indexOfObject:backdrop] > [self.subviews indexOfObject:lower]) {
+        || backdropIndex > lowerIndex) {
         [backdrop removeFromSuperview];
         [self insertSubview:backdrop belowSubview:lower];
     }
@@ -558,11 +587,40 @@ static const CGFloat LCSplitDetentReach = 0.05;
     // single window opening must not churn animations
     // in the host while its entrance runs.
     if (!pair && !self.splitDivider.superview && !self.splitBackdrop.superview) return;
+    // Already standing whole -- divider in place at the
+    // split's share, backdrop behind the pair at full
+    // alpha: the layout passes of a divider drag, a snap
+    // and a rotation each re-asked this several times a
+    // frame, and every ask re-scanned the host and
+    // re-wrote the same order. An animated ask still runs:
+    // its frame may be travelling to the share.
+    if (pair && !animated
+        && self.splitDivider.superview == self
+        && self.subviews.lastObject == self.splitDivider
+        && self.splitDivider.stacksVertically == [self splitStacksVertically]
+        && CGRectEqualToRect(self.splitDivider.frame, [self splitDividerFrame])
+        && self.splitDivider.alpha == 1
+        && self.splitBackdrop.superview == self
+        && CGRectEqualToRect(self.splitBackdrop.frame, self.bounds)
+        && self.splitBackdrop.alpha == 1) {
+        // And no window under the backdrop: it stands
+        // below the lowest window, never over a guest
+        // that opened under the pair.
+        BOOL windowUnderBackdrop = NO;
+        for (UIView *subview in self.subviews) {
+            if (subview == self.splitBackdrop) break;
+            if (subview.lc_windowController) {
+                windowUnderBackdrop = YES;
+                break;
+            }
+        }
+        if (!windowUnderBackdrop) return;
+    }
     self.isRefreshingDivider = YES;
     [self refreshSplitBackdropForPair:pair];
     if (!pair) {
         LCSplitDividerView *divider = self.splitDivider;
-        if (divider.superview) {
+        if (divider.superview && divider.alpha != 0) {
             [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
                 divider.alpha = 0;
             } completion:^(BOOL finished) {

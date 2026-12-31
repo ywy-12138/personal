@@ -128,7 +128,26 @@
     if (!hostView) return;
     BOOL stacksVertically = hostView.bounds.size.height >= hostView.bounds.size.width;
     CGFloat length = stacksVertically ? hostView.bounds.size.height : hostView.bounds.size.width;
-    LCSplitRatio = [self clampedSplitRatio:ratio length:length];
+    CGFloat clamped = [self clampedSplitRatio:ratio length:length];
+    // The divider pushed past its clamp: the share stands
+    // where it stood and both halves already stand in it,
+    // so every further move re-laid both windows out and
+    // re-refreshed the divider for nothing. An animated or
+    // insets-carrying ask still runs whole -- its landing
+    // is owed even where the share does not move.
+    if (!animated && !updateInsets && clamped == LCSplitRatio) {
+        BOOL standing = YES;
+        for (NSInteger slot = 1; slot <= 2; slot++) {
+            DecoratedAppSceneViewController *window = [self windowInSnapSlot:slot hostView:hostView excluding:nil];
+            if (window && !CGRectEqualToRect(window.view.frame,
+                                             [window snapFrameForSlot:slot])) {
+                standing = NO;
+                break;
+            }
+        }
+        if (standing) return;
+    }
+    LCSplitRatio = clamped;
     for (NSInteger slot = 1; slot <= 2; slot++) {
         DecoratedAppSceneViewController *window = [self windowInSnapSlot:slot hostView:hostView excluding:nil];
         [window relayoutSplitFrameAnimated:animated updateInsets:updateInsets];
@@ -150,11 +169,7 @@
     LCSplitRatio = 1 - LCSplitRatio;
     [first relayoutSplitFrameAnimated:YES updateInsets:YES];
     [second relayoutSplitFrameAnimated:YES updateInsets:YES];
-    if (@available(iOS 17.0, *)) {
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
-    } else {
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
-    }
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     if ([hostView isKindOfClass:VirtualWindowsHostView.class]) {
         [(VirtualWindowsHostView *)hostView refreshSplitDividerAnimated:YES];
     }
@@ -167,13 +182,23 @@
     if (self.snapSlot == 0 || self.isMaximized) return;
     CGRect frame = [self snapFrameForSlot:self.snapSlot];
     void (^place)(void) = ^{
-        self.view.frame = frame;
+        if (!CGRectEqualToRect(self.view.frame, frame)) {
+            self.view.frame = frame;
+        }
         [self updateWindowCornerMask];
         [self.view layoutIfNeeded];
         [self layoutTrafficLightsAnimated:NO];
     };
     void (^finish)(void) = ^{
-        [self updateLightsVisibility];
+        // A divider move (unanimated, insets held for the
+        // letting go) changes neither the capsule's state
+        // nor its place beyond what place just laid out;
+        // the visibility pass -- subview order scans and
+        // all -- is owed at the landing, which is animated
+        // or carries the insets, never per move.
+        if (animated || updateInsets) {
+            [self updateLightsVisibility];
+        }
         if (updateInsets) {
             __weak typeof(self) weakSelf = self;
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
@@ -181,11 +206,15 @@
             }];
         }
     };
-    if (animated) {
+    if (animated && !CGRectEqualToRect(self.view.frame, frame)) {
         [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:place completion:^(BOOL finished) {
             finish();
         }];
     } else {
+        // Already in its half (a detent the divider was
+        // let go on): no travel to animate, so the landing
+        // -- visibility and the guests' insets -- is now,
+        // not a spring later.
         place();
         finish();
     }
@@ -266,7 +295,11 @@
     }
     if (self.snapPreviewView) {
         UIVisualEffectView *glass = (UIVisualEffectView *)[self.snapPreviewView viewWithTag:2];
-        if (glass.effect != effect) glass.effect = effect;
+        // By kind, never by identity: a fresh effect of the
+        // same kind is a different object every drag, and
+        // re-assigning it reset the standing material --
+        // the preview's glass rebuilt at every drag start.
+        if ([glass.effect class] != [effect class]) glass.effect = effect;
         return;
     }
     UIView *preview = [[UIView alloc] initWithFrame:CGRectZero];
@@ -314,7 +347,7 @@
         [preview removeFromSuperview];
         [hostView insertSubview:preview belowSubview:self.view];
     }
-    preview.hidden = NO;
+    if (preview.hidden) preview.hidden = NO;
     BOOL isAppearing = self.snapPreviewSlot == 0;
     self.snapPreviewSlot = slot;
     // Caught mid-fade-out (model alpha already 0, the fade
@@ -324,15 +357,25 @@
     if (preview.alpha == 0 && preview.layer.animationKeys.count) {
         [preview.layer removeAllAnimations];
     }
-    preview.frame = [self snapFrameForSlot:slot];
+    CGRect previewFrame = [self snapFrameForSlot:slot];
+    if (!CGRectEqualToRect(preview.frame, previewFrame)) {
+        preview.frame = previewFrame;
+    }
     if (isAppearing) {
         preview.transform = CGAffineTransformMakeScale(0.92, 0.92);
         preview.alpha = 0;
     }
-    [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
-        preview.alpha = 1;
-        preview.transform = CGAffineTransformIdentity;
-    } completion:nil];
+    // Switching halves with the preview already standing
+    // whole: the frame above is the whole move, and a
+    // spring to the alpha and transform it already has
+    // only restarted over the glass.
+    if (preview.alpha != 1
+        || !CGAffineTransformIsIdentity(preview.transform)) {
+        [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+            preview.alpha = 1;
+            preview.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    }
 }
 
 - (void)hideSnapPreview {
@@ -348,7 +391,9 @@
     } completion:^(BOOL finished) {
         if (self.snapPreviewSlot == 0 && preview.alpha == 0) {
             [preview removeFromSuperview];
-            preview.transform = CGAffineTransformIdentity;
+            if (!CGAffineTransformIsIdentity(preview.transform)) {
+                preview.transform = CGAffineTransformIdentity;
+            }
         }
     }];
 }
@@ -425,14 +470,21 @@
         self.frameBeforeSnap = self.view.frame;
     }
     BOOL wasMaximized = self.isMaximized;
+    // Picked out of hiding: fade in on the spring instead
+    // of standing whole at the old place first. Alpha 0.1
+    // is the pair read's threshold, so divider/backdrop
+    // below see the pair and start with the window.
+    BOOL wasHidden = self.view.hidden || self.view.alpha < 0.1;
     self.snapSlot = slot;
     self.isMaximized = NO;
     self.view.hidden = NO;
-    self.view.alpha = 1;
+    if (wasHidden) self.view.alpha = 0.1;
     if (wasMaximized) {
         [self updateVerticalConstraints];
     }
-    [self.view.superview bringSubviewToFront:self.view];
+    if (self.view.superview.subviews.lastObject != self.view) {
+        [self.view.superview bringSubviewToFront:self.view];
+    }
     CGRect frame = [self snapFrameForSlot:slot];
     // Read off the centres: the half also resizes the
     // window, and the throw only ever moved its middle.
@@ -443,8 +495,12 @@
     // landing still overshoots nothing at rest, and a
     // thrown window carries its speed into the half
     // instead of stopping dead at the finger's lift.
+    // Before the spring: backdrop/divider fade with the
+    // travel, not a turn behind it.
+    [self refreshSplitDivider];
     [UIView animateWithDuration:LCWindowTransitionDuration delay:0 usingSpringWithDamping:1.0 initialSpringVelocity:LCSpringVelocityForThrow(velocity, displacement) options:UIViewAnimationOptionBeginFromCurrentState animations:^{
         self.view.frame = frame;
+        self.view.alpha = 1;
         self.view.layer.borderWidth = 1;
         self.resizeHandle.alpha = 0;
         [self updateWindowCornerMask];
@@ -466,7 +522,6 @@
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
     }];
-    [self refreshSplitDivider];
     if (showPicker) {
         [self showSplitPickerForOtherHalf];
     }
@@ -523,10 +578,14 @@
     UIViewController *parentVC = [self lc_viewControllerOwningView:hostView]
         ?: self.parentViewController ?: self;
     [parentVC addChildViewController:pickerVC];
+    // Built fresh each time: alpha 0 before joining the
+    // host and first layout forced invisible, so glass and
+    // icon cells don't materialize during the fade.
+    pickerVC.view.alpha = 0;
     [hostView addSubview:pickerVC.view];
     [pickerVC didMoveToParentViewController:parentVC];
+    [pickerVC.view layoutIfNeeded];
     // The picker fades in over the desktop behind the empty half.
-    pickerVC.view.alpha = 0;
     [UIView animateWithDuration:0.25 animations:^{
         pickerVC.view.alpha = 1;
     }];
@@ -629,7 +688,9 @@
         }
     }
     frame = [self lc_clampedFloatingFrame:frame];
-    [self.view.superview bringSubviewToFront:self.view];
+    if (self.view.superview.subviews.lastObject != self.view) {
+        [self.view.superview bringSubviewToFront:self.view];
+    }
     [self refreshSplitDivider];
     self.isWindowFrameTransitioning = YES;
     // The resize sync inside the animation, not debounced into it

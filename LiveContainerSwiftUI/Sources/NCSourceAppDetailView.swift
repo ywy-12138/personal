@@ -54,9 +54,12 @@ struct NCSourceAppDetailView: View {
     }
 
     private func refreshInstalled() {
-        installedVersion = DataManager.shared.model.apps
+        let version = DataManager.shared.model.apps
             .first { $0.bundleIdentifier == bundleID }?
             .version
+        if version != installedVersion {
+            installedVersion = version
+        }
     }
 
     /// Versions to list. A source with release channels shows its stable track
@@ -91,7 +94,10 @@ struct NCSourceAppDetailView: View {
     }
 
     var body: some View {
-        List {
+        // Answered once: the channel walk and its defaults
+        // reads stood twice below, per render.
+        let versions = historyVersions
+        return List {
             headerSection
 
             if let descriptionText {
@@ -172,9 +178,9 @@ struct NCSourceAppDetailView: View {
                 }
             }
 
-            if !historyVersions.isEmpty {
+            if !versions.isEmpty {
                 Section {
-                    ForEach(historyVersions) { version in
+                    ForEach(versions) { version in
                         NavigationLink(value: NCSourcesRoute(
                             bundleID: app.bundleIdentifier,
                             sourceAddress: sourceAddress,

@@ -42,13 +42,17 @@
         [self cancelLightsAutoDismiss];
         [self clearTrafficLightPressHighlights];
         [self setLightsExpanded:NO animated:NO];
-        self.lightsView.hidden = NO;
-        self.lightsView.userInteractionEnabled = NO;
+        if (self.lightsView.hidden) self.lightsView.hidden = NO;
+        if (self.lightsView.userInteractionEnabled) {
+            self.lightsView.userInteractionEnabled = NO;
+        }
         [self lc_setLightsAlpha:0];
         return;
     }
-    self.lightsView.hidden = NO;
-    self.lightsView.userInteractionEnabled = YES;
+    if (self.lightsView.hidden) self.lightsView.hidden = NO;
+    if (!self.lightsView.userInteractionEnabled) {
+        self.lightsView.userInteractionEnabled = YES;
+    }
     [self lc_setLightsAlpha:1];
     [self layoutTrafficLightsAnimated:NO];
 }
@@ -65,6 +69,11 @@
 - (void)lc_setLightsAlpha:(CGFloat)alpha {
     if (!self.lightsView) return;
     if (self.lc_lightsHeldForFlight && alpha > 0) return;
+    // The standing value writes nothing: visibility and
+    // rotation passes ask for the alpha already standing
+    // several times a landing, and each write invalidated
+    // the capsule's glass backdrop behind it.
+    if (self.lightsView.alpha == alpha) return;
     self.lightsView.alpha = alpha;
 }
 
@@ -95,6 +104,11 @@
 /// way landscape or the stash keeps it down -- the
 /// release never stands a capsule up against them.
 - (void)lc_releaseLightsAfterFlightAnimated:(BOOL)animated {
+    [self lc_releaseLightsAfterFlightAnimated:animated duration:0.25];
+}
+
+- (void)lc_releaseLightsAfterFlightAnimated:(BOOL)animated
+                                   duration:(NSTimeInterval)duration {
     if (!self.lc_lightsHeldForFlight) return;
     self.lc_lightsHeldForFlight = NO;
     CGFloat target = ([self lc_lightsSuppressedForLandscape] || self.isStashed)
@@ -104,7 +118,7 @@
         [self lc_setLightsAlpha:target];
         return;
     }
-    [UIView animateWithDuration:0.25 delay:0
+    [UIView animateWithDuration:duration delay:0
                         options:UIViewAnimationOptionCurveEaseOut
                                | UIViewAnimationOptionBeginFromCurrentState
                      animations:^{
@@ -323,10 +337,22 @@
 - (void)applyLightsMenuLift {
     if (!self.lightsView) return;
     CGFloat scale = [self lightsMenuLiftScale];
-    self.lightsView.transform = CGAffineTransformMakeScale(scale, scale);
-    self.lightsView.layer.shadowPath =
-        [UIBezierPath bezierPathWithRoundedRect:self.lightsView.bounds
-                                   cornerRadius:self.lightsView.bounds.size.height / 2].CGPath;
+    CGAffineTransform lift = CGAffineTransformMakeScale(scale, scale);
+    if (!CGAffineTransformEqualToTransform(self.lightsView.transform, lift)) {
+        self.lightsView.transform = lift;
+    }
+    // Layout under the menu re-applies the lift on every
+    // pass: the shadow path is rebuilt only where the
+    // bounds it was built for have actually changed, not
+    // re-rasterized per pass.
+    CGPathRef standingPath = self.lightsView.layer.shadowPath;
+    if (!standingPath
+        || !CGRectEqualToRect(CGPathGetBoundingBox(standingPath),
+                              self.lightsView.bounds)) {
+        self.lightsView.layer.shadowPath =
+            [UIBezierPath bezierPathWithRoundedRect:self.lightsView.bounds
+                                       cornerRadius:self.lightsView.bounds.size.height / 2].CGPath;
+    }
 }
 
 /// The capsule grows as the press lands, wherever it
@@ -354,11 +380,17 @@
     // the interaction's own copy; the tap's fade is a different
     // path and is left alone by the clear, as always.
     [self clearTrafficLightPressHighlights];
-    [self.view bringSubviewToFront:self.lightsView];
+    if (self.view.subviews.lastObject != self.lightsView) {
+        [self.view bringSubviewToFront:self.lightsView];
+    }
     CALayer *layer = self.lightsView.layer;
-    layer.shadowColor = UIColor.blackColor.CGColor;
-    layer.shadowOffset = CGSizeMake(0, 6);
-    layer.shadowRadius = 12;
+    if (!CGColorEqualToColor(layer.shadowColor, UIColor.blackColor.CGColor)) {
+        layer.shadowColor = UIColor.blackColor.CGColor;
+    }
+    if (!CGSizeEqualToSize(layer.shadowOffset, CGSizeMake(0, 6))) {
+        layer.shadowOffset = CGSizeMake(0, 6);
+    }
+    if (layer.shadowRadius != 12) layer.shadowRadius = 12;
     if (UIAccessibilityIsReduceMotionEnabled()) {
         [self applyLightsMenuLift];
         layer.shadowOpacity = 0.22;
@@ -443,8 +475,12 @@
     void (^finish)(void) = ^{
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.lightsMenuLifted) return;
-        strongSelf.lightsView.transform = CGAffineTransformIdentity;
-        strongSelf.lightsView.layer.shadowPath = NULL;
+        if (!CGAffineTransformIsIdentity(strongSelf.lightsView.transform)) {
+            strongSelf.lightsView.transform = CGAffineTransformIdentity;
+        }
+        if (strongSelf.lightsView.layer.shadowPath) {
+            strongSelf.lightsView.layer.shadowPath = NULL;
+        }
     };
     if (animator && !UIAccessibilityIsReduceMotionEnabled()) {
         [animator addAnimations:changes];
@@ -560,11 +596,7 @@
     [self cancelLightsAutoDismiss];
     // The press a plain interaction would have answered with
     // its own haptic; a menu asked for from code gets none.
-    if (@available(iOS 17.0, *)) {
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
-    } else {
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
-    }
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
 
     // Sorted before the lift, from the resting frame, in the
     // window's points: a small window's capsule is only
@@ -793,7 +825,9 @@
     [self.trafficPressFadeIndexes removeIndex:(NSUInteger)index];
     UIView *light = self.trafficPressLights[index];
     [light.layer removeAnimationForKey:@"lcTrafficPressFade"];
-    light.alpha = LCTrafficPressLightAlpha;
+    if (light.alpha != LCTrafficPressLightAlpha) {
+        light.alpha = LCTrafficPressLightAlpha;
+    }
     // Grow on the way down, not only in the tap's pop: the
     // finger covers the dot, but its rim and glyph show the
     // swell around it. Released/cancelled puts it home; a
@@ -824,17 +858,34 @@
     [self.trafficPressFadeIndexes removeIndex:(NSUInteger)index];
     UIView *light = self.trafficPressLights[index];
     [light.layer removeAnimationForKey:@"lcTrafficPressFade"];
-    light.alpha = 0;
+    if (light.alpha != 0) light.alpha = 0;
     if (index < (NSInteger)self.trafficDots.count) {
-        [UIView animateWithDuration:0.12 delay:0
-                            options:UIViewAnimationOptionCurveEaseOut
-                                   | UIViewAnimationOptionBeginFromCurrentState
-                         animations:^{
-            self.trafficDots[index].transform = CGAffineTransformIdentity;
-            if (index < (NSInteger)self.trafficGlyphs.count) {
+        UIView *dot = self.trafficDots[index];
+        // Already home, model and presentation alike, or
+        // Reduce Motion (the press never grew it): no
+        // animation to run for a transform already standing.
+        BOOL dotHome = CGAffineTransformIsIdentity(dot.transform)
+            && (!dot.layer.presentationLayer
+                || CATransform3DIsIdentity(dot.layer.presentationLayer.transform));
+        if (UIAccessibilityIsReduceMotionEnabled()) {
+            if (!CGAffineTransformIsIdentity(dot.transform)) {
+                dot.transform = CGAffineTransformIdentity;
+            }
+            if (index < (NSInteger)self.trafficGlyphs.count
+                && !CGAffineTransformIsIdentity(self.trafficGlyphs[index].transform)) {
                 self.trafficGlyphs[index].transform = CGAffineTransformIdentity;
             }
-        } completion:nil];
+        } else if (!dotHome) {
+            [UIView animateWithDuration:0.12 delay:0
+                                options:UIViewAnimationOptionCurveEaseOut
+                                       | UIViewAnimationOptionBeginFromCurrentState
+                             animations:^{
+                self.trafficDots[index].transform = CGAffineTransformIdentity;
+                if (index < (NSInteger)self.trafficGlyphs.count) {
+                    self.trafficGlyphs[index].transform = CGAffineTransformIdentity;
+                }
+            } completion:nil];
+        }
     }
 }
 
@@ -854,7 +905,9 @@
     if (index < 0 || index >= (NSInteger)self.trafficPressLights.count) return;
     UIView *light = self.trafficPressLights[index];
     [light.layer removeAnimationForKey:@"lcTrafficPressFade"];
-    light.alpha = LCTrafficPressLightAlpha;
+    if (light.alpha != LCTrafficPressLightAlpha) {
+        light.alpha = LCTrafficPressLightAlpha;
+    }
     [self.trafficPressFadeIndexes addIndex:(NSUInteger)index];
     CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
     fade.fromValue = @(LCTrafficPressLightAlpha);
@@ -890,7 +943,9 @@
 - (void)clearTrafficLightPressHighlights {
     for (NSInteger index = 0; index < (NSInteger)self.trafficPressLights.count; index++) {
         if ([self.trafficPressFadeIndexes containsIndex:(NSUInteger)index]) continue;
-        self.trafficPressLights[index].alpha = 0;
+        if (self.trafficPressLights[index].alpha != 0) {
+            self.trafficPressLights[index].alpha = 0;
+        }
     }
 }
 
@@ -912,8 +967,11 @@
     // action below, never in front of either.
     [self fadeTrafficLightPressAtIndex:index];
     if (index < (NSInteger)self.trafficDots.count) {
-        self.trafficDots[index].transform = CGAffineTransformIdentity;
-        if (index < (NSInteger)self.trafficGlyphs.count) {
+        if (!CGAffineTransformIsIdentity(self.trafficDots[index].transform)) {
+            self.trafficDots[index].transform = CGAffineTransformIdentity;
+        }
+        if (index < (NSInteger)self.trafficGlyphs.count
+            && !CGAffineTransformIsIdentity(self.trafficGlyphs[index].transform)) {
             self.trafficGlyphs[index].transform = CGAffineTransformIdentity;
         }
     }
@@ -1132,19 +1190,29 @@
         // block this alpha rides that same animation.
         [self lc_releaseLightsAfterFlightAnimated:NO];
         if (!expanded) {
-            NSMutableArray<UIView *> *parts = [NSMutableArray array];
-            [parts addObject:self.lightsView];
-            if (self.lightsGlassView) [parts addObject:self.lightsGlassView];
-            [parts addObjectsFromArray:self.trafficButtons];
-            [parts addObjectsFromArray:self.trafficDots];
-            [parts addObjectsFromArray:self.trafficGlyphs];
-            for (UIView *part in parts) {
-                for (NSString *key in @[@"bounds", @"position",
-                                         @"opacity", @"backgroundColor",
-                                         @"cornerRadius"]) {
-                    [part.layer removeAnimationForKey:key];
+            // No arrays built for this: it runs on every
+            // layout pass of a frame transition, and the
+            // parts and keys it walked were allocated whole
+            // each pass. An animation is taken off only
+            // where one actually stands.
+            static NSArray<NSString *> *capsuleKeys;
+            static dispatch_once_t capsuleKeysOnce;
+            dispatch_once(&capsuleKeysOnce, ^{
+                capsuleKeys = @[@"bounds", @"position", @"opacity",
+                                @"backgroundColor", @"cornerRadius"];
+            });
+            void (^stripPart)(UIView *) = ^(UIView *part) {
+                for (NSString *key in capsuleKeys) {
+                    if ([part.layer animationForKey:key]) {
+                        [part.layer removeAnimationForKey:key];
+                    }
                 }
-            }
+            };
+            stripPart(self.lightsView);
+            if (self.lightsGlassView) stripPart(self.lightsGlassView);
+            for (UIView *part in self.trafficButtons) stripPart(part);
+            for (UIView *part in self.trafficDots) stripPart(part);
+            for (UIView *part in self.trafficGlyphs) stripPart(part);
         }
         self.hasLaidOutLights = YES;
         self.lastLightsLayoutExpanded = expanded;
@@ -1152,7 +1220,9 @@
             if (!CGRectEqualToRect(self.topStripView.frame, topStripFrame)) {
                 self.topStripView.frame = topStripFrame;
             }
-            self.topStripView.hidden = self.isMaximized;
+            if (self.topStripView.hidden != self.isMaximized) {
+                self.topStripView.hidden = self.isMaximized;
+            }
         }
         CGRect frame = self.lightsView.frame;
         if (!CGPointEqualToPoint(frame.origin, origin)) {
@@ -1180,23 +1250,43 @@
     self.hasLaidOutLights = YES;
     self.lastLightsLayoutExpanded = expanded;
     if (self.topStripView) {
-        self.topStripView.frame = topStripFrame;
-        self.topStripView.hidden = self.isMaximized;
+        if (!CGRectEqualToRect(self.topStripView.frame, topStripFrame)) {
+            self.topStripView.frame = topStripFrame;
+        }
+        if (self.topStripView.hidden != self.isMaximized) {
+            self.topStripView.hidden = self.isMaximized;
+        }
     }
+    // Every write below is guarded by inequality: a pass
+    // that moved only the origin (a rotation, a split
+    // share) used to re-write every dot, glyph and glass
+    // value into the spring, and a same-value write inside
+    // an animation block re-registers that property's
+    // animation for nothing.
     void (^changes)(void) = ^{
-        self.lightsView.frame = CGRectMake(origin.x, origin.y, capsuleSize.width, capsuleSize.height);
-        self.lightsGlassView.frame = self.lightsView.bounds;
-        self.lightsGlassView.alpha = expanded ? 1 : 0.85;
+        CGRect capsule = CGRectMake(origin.x, origin.y, capsuleSize.width, capsuleSize.height);
+        if (!CGRectEqualToRect(self.lightsView.frame, capsule)) {
+            self.lightsView.frame = capsule;
+        }
+        if (!CGRectEqualToRect(self.lightsGlassView.frame, self.lightsView.bounds)) {
+            self.lightsGlassView.frame = self.lightsView.bounds;
+        }
+        CGFloat glassAlpha = expanded ? 1 : 0.85;
+        if (self.lightsGlassView.alpha != glassAlpha) {
+            self.lightsGlassView.alpha = glassAlpha;
+        }
         if (@available(iOS 26.0, *)) {
             // The capsule corner configuration set at creation
             // follows the frame on its own.
-        } else {
+        } else if (self.lightsGlassView.layer.cornerRadius != capsuleSize.height / 2) {
             self.lightsGlassView.layer.cornerRadius = capsuleSize.height / 2;
         }
         for (NSInteger index = 0; index < (NSInteger)self.trafficButtons.count; index++) {
             UIButton *button = self.trafficButtons[index];
             UIView *dot = self.trafficDots[index];
             CGFloat dotX = inset + index * pitch;
+            CGRect buttonFrame;
+            CGRect dotFrame;
             if (expanded) {
                 // A 32x44 hit frame centred on each 18pt dot —
                 // wider than the 24pt pitch, so neighbours
@@ -1205,25 +1295,39 @@
                 // so a finger a little high or low is still on
                 // the button. The dot stays where it was drawn.
                 CGFloat centerX = dotX + dotSide / 2;
-                button.frame = CGRectMake(centerX - LCLightsButtonHitSize.width / 2,
-                                          (capsuleSize.height - LCLightsButtonHitSize.height) / 2,
-                                          LCLightsButtonHitSize.width, LCLightsButtonHitSize.height);
-                dot.frame = CGRectMake((LCLightsButtonHitSize.width - dotSide) / 2,
-                                       (LCLightsButtonHitSize.height - dotSide) / 2, dotSide, dotSide);
+                buttonFrame = CGRectMake(centerX - LCLightsButtonHitSize.width / 2,
+                                         (capsuleSize.height - LCLightsButtonHitSize.height) / 2,
+                                         LCLightsButtonHitSize.width, LCLightsButtonHitSize.height);
+                dotFrame = CGRectMake((LCLightsButtonHitSize.width - dotSide) / 2,
+                                      (LCLightsButtonHitSize.height - dotSide) / 2, dotSide, dotSide);
             } else {
-                button.frame = CGRectMake(dotX, (capsuleSize.height - dotSide) / 2, dotSide, dotSide);
-                dot.frame = button.bounds;
+                buttonFrame = CGRectMake(dotX, (capsuleSize.height - dotSide) / 2, dotSide, dotSide);
+                dotFrame = CGRectMake(0, 0, dotSide, dotSide);
             }
-            dot.backgroundColor = colors[index];
-            dot.layer.cornerRadius = dotSide / 2;
+            if (!CGRectEqualToRect(button.frame, buttonFrame)) {
+                button.frame = buttonFrame;
+            }
+            if (!CGRectEqualToRect(dot.frame, dotFrame)) {
+                dot.frame = dotFrame;
+            }
+            if (dot.backgroundColor != colors[index]) {
+                dot.backgroundColor = colors[index];
+            }
+            if (dot.layer.cornerRadius != dotSide / 2) {
+                dot.layer.cornerRadius = dotSide / 2;
+            }
             if (index < (NSInteger)self.trafficPressLights.count) {
                 // The press light is the dot, in both states and
                 // all the way between: same frame, same radius,
                 // in the one spring, so a light fading through
                 // the green tap's collapse never shows a corner.
                 UIView *light = self.trafficPressLights[index];
-                light.frame = dot.bounds;
-                light.layer.cornerRadius = dotSide / 2;
+                if (!CGRectEqualToRect(light.frame, dot.bounds)) {
+                    light.frame = dot.bounds;
+                }
+                if (light.layer.cornerRadius != dotSide / 2) {
+                    light.layer.cornerRadius = dotSide / 2;
+                }
             }
             if (index < (NSInteger)self.trafficGlyphs.count) {
                 UIImageView *glyph = self.trafficGlyphs[index];
@@ -1240,10 +1344,14 @@
                 // so each glyph scales and fades about its own
                 // dot's centre the whole way, either direction.
                 CGFloat glyphSide = expanded ? 9.5 : 9.5 * dotSide / 18.0;
-                glyph.alpha = expanded ? 0.78 : 0;
-                glyph.frame = CGRectMake(CGRectGetMidX(dot.frame) - glyphSide / 2,
-                                         CGRectGetMidY(dot.frame) - glyphSide / 2,
-                                         glyphSide, glyphSide);
+                CGFloat glyphAlpha = expanded ? 0.78 : 0;
+                if (glyph.alpha != glyphAlpha) glyph.alpha = glyphAlpha;
+                CGRect glyphFrame = CGRectMake(CGRectGetMidX(dot.frame) - glyphSide / 2,
+                                               CGRectGetMidY(dot.frame) - glyphSide / 2,
+                                               glyphSide, glyphSide);
+                if (!CGRectEqualToRect(glyph.frame, glyphFrame)) {
+                    glyph.frame = glyphFrame;
+                }
             }
         }
     };
@@ -1325,17 +1433,19 @@
         // for the stash), or the unstash's visibility pass
         // would be refused the raise that brings them back.
         [self lc_releaseLightsAfterFlightAnimated:NO];
-        if (self.topStripView) {
+        if (self.topStripView && !self.topStripView.hidden) {
             self.topStripView.hidden = YES;
         }
-        self.lightsView.hidden = YES;
-        self.resizeHandle.alpha = 0;
-        if (self.stashTab && self.stashTab.superview == self.view) {
+        if (!self.lightsView.hidden) self.lightsView.hidden = YES;
+        if (self.resizeHandle.alpha != 0) self.resizeHandle.alpha = 0;
+        if (self.stashTab && self.stashTab.superview == self.view
+            && self.view.subviews.lastObject != self.stashTab) {
             [self.view bringSubviewToFront:self.stashTab];
         }
         return;
     }
-    if (self.topStripView) {
+    if (self.topStripView
+        && self.topStripView.hidden != self.isMaximized) {
         self.topStripView.hidden = self.isMaximized;
     }
     if (self.appSceneVC) {
@@ -1364,16 +1474,20 @@
         [self cancelLightsAutoDismiss];
         [self clearTrafficLightPressHighlights];
         [self setLightsExpanded:NO animated:NO];
-        self.lightsView.hidden = YES;
-        self.lightsView.userInteractionEnabled = NO;
+        if (!self.lightsView.hidden) self.lightsView.hidden = YES;
+        if (self.lightsView.userInteractionEnabled) {
+            self.lightsView.userInteractionEnabled = NO;
+        }
         if (self.resizeHandle && self.view.subviews.lastObject != self.resizeHandle) {
             [self.view bringSubviewToFront:self.resizeHandle];
         }
         return;
     }
-    self.lightsView.hidden = NO;
+    if (self.lightsView.hidden) self.lightsView.hidden = NO;
     [self lc_setLightsAlpha:1];
-    self.lightsView.userInteractionEnabled = YES;
+    if (!self.lightsView.userInteractionEnabled) {
+        self.lightsView.userInteractionEnabled = YES;
+    }
     // Reorder only where the standing order is wrong: this
     // runs on every landing, and four unconditional
     // bringSubviewToFront calls re-laid the shell each round.
@@ -1402,11 +1516,22 @@
     // Already frontmost and no split pair to keep the
     // divider over: every guest touch re-raised and
     // re-scanned for a z-order that already stood.
-    if (self.view.superview.subviews.lastObject == self.view
-        && self.snapSlot == 0) {
+    NSArray<UIView *> *siblings = self.view.superview.subviews;
+    if (siblings.lastObject == self.view && self.snapSlot == 0) {
         return;
     }
-    [self.view.superview bringSubviewToFront:self.view];
+    // Frontmost window with only the divider (no window
+    // controller of its own) standing over it: the order
+    // a touch asks for already stands, and raising then
+    // re-refreshing the divider re-laid both out per touch.
+    if (self.snapSlot != 0 && siblings.count >= 2
+        && siblings[siblings.count - 2] == self.view
+        && !siblings.lastObject.lc_windowController) {
+        return;
+    }
+    if (siblings.lastObject != self.view) {
+        [self.view.superview bringSubviewToFront:self.view];
+    }
     if (self.snapSlot != 0) {
         [self refreshSplitDivider];
     }
@@ -1481,6 +1606,10 @@
 /// itself already reached the app; nothing here consumes or moves
 /// it.
 - (void)guestAppWasTouched {
+    // A touch inside the guest is a frame landed, whatever the
+    // activation words did: the entrance cover hands over here
+    // rather than standing over a guest already in use.
+    [self lc_noteGuestFrameLanded:@"guest-touch"];
     if (self.view.hidden || self.view.alpha < 0.1) return;
     // The touch that just expanded the capsule may also reach
     // the guest under it; it must not shrink it again in the

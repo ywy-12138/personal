@@ -25,6 +25,8 @@ final class HomeFeaturedPhotos {
     @ObservationIgnored private var requested: Set<String> = []
     @ObservationIgnored private var observer: LibraryObserver?
     @ObservationIgnored private var hasLoaded = false
+    /// Which listing is current, as the calendar's fetch keeps its own.
+    @ObservationIgnored private var fetchGeneration = 0
 
     /// How many photos it picks from, at most.
     private static let candidateLimit = 60
@@ -106,25 +108,36 @@ final class HomeFeaturedPhotos {
     }
 
     /// Lists the favorites, or the latest photos when there are none.
+    /// Off the main thread: the fetch and its enumeration ran on it at
+    /// the widget's first showing and on every library change.
     private func fetch() {
-        let options = PHFetchOptions()
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
-        options.fetchLimit = Self.candidateLimit
+        fetchGeneration += 1
+        let generation = fetchGeneration
+        let limit = Self.candidateLimit
+        Task { [weak self] in
+            let ids = await Task.detached(priority: .userInitiated) { () -> [String] in
+                let options = PHFetchOptions()
+                options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+                options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+                options.fetchLimit = limit
 
-        var ids: [String] = []
-        if let favorites = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumFavorites, options: nil).firstObject {
-            PHAsset.fetchAssets(in: favorites, options: options).enumerateObjects { asset, _, _ in
-                ids.append(asset.localIdentifier)
+                var ids: [String] = []
+                if let favorites = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumFavorites, options: nil).firstObject {
+                    PHAsset.fetchAssets(in: favorites, options: options).enumerateObjects { asset, _, _ in
+                        ids.append(asset.localIdentifier)
+                    }
+                }
+                if ids.isEmpty {
+                    PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, _ in
+                        ids.append(asset.localIdentifier)
+                    }
+                }
+                return ids
+            }.value
+            guard let self, generation == fetchGeneration else { return }
+            if ids != candidates {
+                candidates = ids
             }
-        }
-        if ids.isEmpty {
-            PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, _ in
-                ids.append(asset.localIdentifier)
-            }
-        }
-        if ids != candidates {
-            candidates = ids
         }
     }
 

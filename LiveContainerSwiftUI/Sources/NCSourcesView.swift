@@ -279,6 +279,11 @@ struct NCSourcesView: View {
         // place it was left in before its first frame.
         _ = navigation.path
         _ = navigation.revision
+        // Filtered once for the toolbar's two asks: the computed
+        // property re-filtered the entries on each of them, on
+        // every render -- and a download's progress stands this
+        // body back up many times a second.
+        let hasEnabledEntries = store.entries.contains(where: \.isEnabled)
         return NavigationStack(path: Binding(
             get: { navigation.path },
             set: { navigation.setPath($0) }
@@ -316,13 +321,13 @@ struct NCSourcesView: View {
                         .tint(Color.primary)
                         // Nothing enabled, nothing to refresh: a
                         // switched-off source is not fetched.
-                        .disabled(enabledEntries.isEmpty)
+                        .disabled(!hasEnabledEntries)
                     }
                 }
                 // The sort menu keeps the trailing slot beside the add button,
                 // and only the software segment has anything to sort.
                 ToolbarItem(placement: .topBarTrailing) {
-                    if segment == 0 && !enabledEntries.isEmpty {
+                    if segment == 0 && hasEnabledEntries {
                         sortMenuButton
                     }
                 }
@@ -428,21 +433,25 @@ struct NCSourcesView: View {
         .tint(Color.primary)
     }
 
-    private var chipsBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+    private func chipsBar(enabled: [NCSourceStore.Entry]) -> some View {
+        // The selection answered once for every chip: asking the
+        // computed property per chip re-scanned the entries for
+        // the selected address each time.
+        let selected = selectedSource
+        return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 chip(title: "nc.sources.all".loc,
-                     count: enabledEntries.reduce(0) { $0 + ($1.source?.apps.count ?? 0) },
+                     count: enabled.reduce(0) { $0 + ($1.source?.apps.count ?? 0) },
                      iconURL: nil, systemImage: "square.grid.2x2", tint: nil,
-                     selected: selectedSource == nil) {
+                     selected: selected == nil) {
                     navigation.setSelectedSource(nil)
                 }
-                ForEach(enabledEntries) { entry in
+                ForEach(enabled) { entry in
                     chip(title: entry.name,
                          count: entry.source?.apps.count,
                          iconURL: entry.source?.iconURL, systemImage: nil,
                          tint: entry.source?.tintColor,
-                         selected: selectedSource == entry.address) {
+                         selected: selected == entry.address) {
                         navigation.setSelectedSource(entry.address)
                     }
                 }
@@ -494,19 +503,27 @@ struct NCSourcesView: View {
     // MARK: - Apps
 
     private var appsSegment: some View {
-        ScrollView {
+        // The groups and the enabled entries, each worked out
+        // once for this render: `visibleGroups` filters (and, in
+        // the recent sort, sorts) every app of every source, and
+        // it stood twice in the body below -- once to ask whether
+        // anything matched, once to draw it -- so the whole
+        // catalogue was filtered twice per render.
+        let enabled = enabledEntries
+        let groups = visibleGroups(enabled: enabled)
+        return ScrollView {
             LazyVStack(spacing: 14) {
                 segmentPicker
                 if store.entries.isEmpty {
                     emptyState
-                } else if enabledEntries.isEmpty {
+                } else if enabled.isEmpty {
                     disabledState
                 } else {
-                    chipsBar
-                    if visibleGroups.allSatisfy({ $0.apps.isEmpty }) {
+                    chipsBar(enabled: enabled)
+                    if groups.allSatisfy({ $0.apps.isEmpty }) {
                         noResults
                     }
-                    ForEach(visibleGroups, id: \.entry.address) { group in
+                    ForEach(groups, id: \.entry.address) { group in
                         ForEach(group.apps) { app in
                             appCard(app, sourceName: group.entry.name, sourceAddress: group.entry.address)
                         }
@@ -575,18 +592,21 @@ struct NCSourcesView: View {
         let apps: [AltStoreSourceApp]
     }
 
-    private var visibleGroups: [AppGroup] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return store.entries
-            .filter(\.isEnabled)
-            .filter { selectedSource == nil || $0.address == selectedSource }
+    private func visibleGroups(enabled: [NCSourceStore.Entry]) -> [AppGroup] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selected = selectedSource
+        return enabled
+            .filter { selected == nil || $0.address == selected }
             .map { entry in
                 var apps = (entry.source?.apps ?? []).filter { app in
                     guard !q.isEmpty else { return true }
-                    return app.name.lowercased().contains(q)
-                        || (app.developerName?.lowercased().contains(q) ?? false)
-                        || (app.subtitle?.lowercased().contains(q) ?? false)
-                        || app.bundleIdentifier.lowercased().contains(q)
+                    // Case-insensitive search in place, rather
+                    // than a lowercased copy of every field of
+                    // every app allocated per render.
+                    return app.name.range(of: q, options: .caseInsensitive) != nil
+                        || (app.developerName?.range(of: q, options: .caseInsensitive) != nil)
+                        || (app.subtitle?.range(of: q, options: .caseInsensitive) != nil)
+                        || app.bundleIdentifier.range(of: q, options: .caseInsensitive) != nil
                 }
                 if sortMode == .recentlyUpdated {
                     apps.sort {
@@ -896,11 +916,22 @@ struct NCSourcesView: View {
         for app in DataManager.shared.model.apps {
             versions[app.bundleIdentifier] = app.version
         }
-        installedVersions = versions
+        // On appear and on the app list's first publish alike,
+        // the same answer stands: assigning it again stood the
+        // whole page back up for nothing.
+        if versions != installedVersions {
+            installedVersions = versions
+        }
     }
 
     private func reloadDownloadCount() {
-        downloadCount = NCDownloadedPackages.load().count
+        // The count alone: `load()` also stats every package
+        // and decodes every sidecar, work the picker's number
+        // never needed, on every appearance of the page.
+        let count = NCDownloadedPackages.count()
+        if count != downloadCount {
+            downloadCount = count
+        }
     }
 
     /// Whether the row for `bundleID` shows a progress ring: either a queued

@@ -41,14 +41,15 @@ struct HomeSplitScreenPicker: View {
         ZStack(alignment: .topLeading) {
             Color.black
 
-            VStack(spacing: 0) {
-                // While the app picked, or added from the dock, opens, only
-                // that it's on its way.
-                if model.isOpeningSplitApp {
-                    ProgressView()
-                        .controlSize(.large)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
+            ZStack {
+                // The header and grid stand mounted under the spinner
+                // while the app picked, or added from the dock, opens:
+                // swapping them out for the spinner unmounted the grid,
+                // and its glass-backed cells and icons were built again
+                // in the crossfade back, popping in after the panel.
+                // Kept in the hierarchy at alpha 0, they are laid out
+                // and drawn before they are ever shown.
+                VStack(spacing: 0) {
                     header
                     if candidates.isEmpty {
                         Text("nc.splitScreen.noApps".loc)
@@ -60,6 +61,17 @@ struct HomeSplitScreenPicker: View {
                     } else {
                         grid(of: candidates, panel: panel)
                     }
+                }
+                .opacity(model.isOpeningSplitApp ? 0 : 1)
+                .allowsHitTesting(!model.isOpeningSplitApp)
+                .accessibilityHidden(model.isOpeningSplitApp)
+
+                // While that app opens, only that it's on its way.
+                if model.isOpeningSplitApp {
+                    ProgressView()
+                        .controlSize(.large)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.opacity)
                 }
             }
             .padding(.leading, max(safeArea.leading - panel.minX, 0))
@@ -83,6 +95,8 @@ struct HomeSplitScreenPicker: View {
             .accessibilityAddTraits(.isModal)
         }
         .frame(width: size.width, height: size.height)
+        // Grid -> spinner on pick crossfades, not pops.
+        .animation(.easeOut(duration: 0.2), value: model.isOpeningSplitApp)
         .homeChosenColorScheme()
     }
 

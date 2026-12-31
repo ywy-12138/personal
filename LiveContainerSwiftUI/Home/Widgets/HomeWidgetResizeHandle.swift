@@ -167,6 +167,11 @@ private struct HomeWidgetHandleGlassHost: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: HomeWidgetHandleGlassController, context: Context) {
+        // The same glass restated is no update: assigning `rootView`
+        // re-renders the hosted glass and queues a tuning pass over
+        // its layer tree, and this ran on every redraw of the widget
+        // around the handle, jiggle and resize frames among them.
+        guard controller.rootView != glass else { return }
         controller.rootView = glass
         controller.tuneGlassSoon()
     }
@@ -235,7 +240,7 @@ private enum HomeWidgetHandleGlassTuning {
 /// The handle's glass: iOS 26's clear Liquid Glass in the handle's shape,
 /// in the Home Screen's appearance, brightened while touched as SpringBoard
 /// lights it, or before iOS 26, a light gray curve with a glossy edge.
-private struct HomeWidgetHandleGlass: View {
+private struct HomeWidgetHandleGlass: View, Equatable {
     let shape: HomeWidgetHandleShape
     let isHighlighted: Bool
     let isDark: Bool
@@ -268,7 +273,7 @@ private struct HomeWidgetHandleGlass: View {
 /// points' radius around the widget's corner, its middle line 1 point inside
 /// the widget's edges, stroked 13 points thick with round ends. `rect` is
 /// the handle's view, which reaches `edge` past the corner on each side.
-struct HomeWidgetHandleShape: Shape {
+struct HomeWidgetHandleShape: Shape, Equatable {
     let edge: Double
 
     func path(in rect: CGRect) -> Path {

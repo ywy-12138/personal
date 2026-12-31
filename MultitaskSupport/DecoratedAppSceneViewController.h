@@ -128,6 +128,10 @@ API_AVAILABLE(ios(16.0))
 /// Which half of the screen the window is snapped to: 0 floating,
 /// 1 first half (top in portrait, left in landscape), 2 second half.
 @property(nonatomic, readonly) NSInteger snapSlot;
+/// Whether the traffic-light capsule stands expanded. Read
+/// by the host view, which only reports a touch where an
+/// expanded capsule could answer it.
+@property(nonatomic, readonly) BOOL lightsExpanded;
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC;
 - (void)closeWindow;
 - (void)maximizeWindow;

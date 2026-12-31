@@ -51,11 +51,27 @@ struct HomeWallpaperOverlay: View {
                 // Once the photo is in the window, its Dark Mode dimming is
                 // drawn with it there (HomeWallpaperLayer), so the icon zoom
                 // scales the dimming with the photo rather than with the
-                // Home Screen.
-                if !isBackdropUp {
-                    Color.black
-                        .opacity(isDimmed ? HomeDesign.wallpaperDimming : 0)
-                }
+                // Home Screen. The blurred copy above is this view's own,
+                // though, and the window's dimming stands under it: left
+                // there, search's blurred wallpaper came in undimmed over
+                // the dimmed sharp one and brightened as it faded in. So
+                // this share stays, at exactly the blurred copy's share
+                // of the screen -- nothing at rest, where the window's
+                // dimming is the whole of it and a second full share
+                // here doubled it for the frame the two copies stood
+                // together, and whole once the blurred copy covers the
+                // sharp one. Before the window layer is up this view
+                // draws the photo itself, dimmed whole as it always was.
+                // In the system-material style there is no blurred copy
+                // here and the material dims with the desktop, so no
+                // share stands.
+                Color.black
+                    .opacity(isDimmed
+                        ? HomeDesign.wallpaperDimming
+                            * (!isBackdropUp ? 1
+                               : searchBackdropStyle == .pageBlur
+                                   ? model.searchBackdropPresence : 0)
+                        : 0)
             }
             .clipped()
             .animation(HomeDesign.modeChange, value: model.isSearching)

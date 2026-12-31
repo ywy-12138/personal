@@ -207,7 +207,12 @@ static BOOL LCNavWebViewCanGoBack(UIView *view, NSInteger depth) {
     // page, long after the first evaluation. Main thread only, as published.
     static Class webViewClass;
     if (!webViewClass) webViewClass = NSClassFromString(@"WKWebView");
-    if (webViewClass && [view isKindOfClass:webViewClass] && LCNavViewIsOnScreen(view)
+    // No WebKit in the process, no web view to find: the walk
+    // below used to visit every subview of the visible screen
+    // anyway, on every touch (throttled) and every appearance,
+    // in guests that never show a web page.
+    if (!webViewClass) return NO;
+    if ([view isKindOfClass:webViewClass] && LCNavViewIsOnScreen(view)
         && [[view valueForKey:@"canGoBack"] boolValue]
         && [[view valueForKey:@"allowsBackForwardNavigationGestures"] boolValue]) {
         return YES;

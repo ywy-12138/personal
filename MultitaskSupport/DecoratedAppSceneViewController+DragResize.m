@@ -5,6 +5,9 @@
 #pragma mark - App scene delegate
 
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
+    // The entrance cover never outlives the guest: the
+    // terminated screen below stands where it stood.
+    [self lc_dropEntranceCover];
     // A guest that dies landscape must not leave the desktop
     // landscape under a portrait lock.
     [self lc_restoreHostOrientationIfForced:@"guest exited"];
@@ -85,6 +88,7 @@
 - (void)appSceneVC:(AppSceneViewController*)vc didInitializeWithError:(NSError *)error {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (error) {
+            [self lc_dropEntranceCover];
             // The guest never stood: this window is leaving,
             // whole -- cover down, dock entry out, open
             // settled NO, all through the exit report the
@@ -272,6 +276,14 @@
 }
 
 - (void)appSceneVC:(AppSceneViewController*)vc didUpdateFromSettings:(UIMutableApplicationSceneSettings *)baseSettings transitionContext:(id)newContext lifecycleActionType:(uint32_t)actionType {
+    // The diff whose lifecycle action names the scene entering
+    // the foreground is one of the entrance cover's handoff
+    // words (see lc_installEntranceCover). The synthetic call
+    // appSceneVCWillActivateScene makes above carries action 0
+    // and never counts: it speaks before the guest has a frame.
+    if (actionType == 2) {
+        [self lc_noteGuestFrameLanded:@"settings-diff-foreground"];
+    }
     // No minimize guard here: answering a settings diff is
     // the official shape, and a minimized guest's video stays
     // paused by its own minimized word, not by any scene
@@ -406,7 +418,23 @@
 
 - (void)setTapOutsideScrimVisible:(BOOL)visible {
     if (visible) {
-        if (self.tapOutsideScrim) return;
+        UIView *standing = self.tapOutsideScrim;
+        if (standing) {
+            // Standing or fading in: nothing to do. Fading
+            // out (interaction off, model alpha 0): the same
+            // scrim comes back from where its fade stands,
+            // instead of a second scrim fading in over the
+            // first one's fade-out -- two dims at once read
+            // as a darker flash on a quick dock toggle, and
+            // the new view and recognizer were built for it.
+            if (standing.hidden) standing.hidden = NO;
+            if (standing.userInteractionEnabled && standing.alpha == 1) return;
+            standing.userInteractionEnabled = YES;
+            [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+                standing.alpha = 1;
+            } completion:nil];
+            return;
+        }
         UIView *scrim = [[UIView alloc] initWithFrame:self.view.bounds];
         scrim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         // Fade in with the dock's expansion instead of snapping
@@ -439,8 +467,14 @@
     } else {
         UIView *scrim = self.tapOutsideScrim;
         if (!scrim) return;
-        self.tapOutsideScrim = nil;
-        ((LCWindowView *)self.view).tapOutsideScrim = nil;
+        // Already fading out: its completion takes it down.
+        if (!scrim.userInteractionEnabled && scrim.alpha == 0) return;
+        // The reference stands until the fade lands, so a
+        // show inside the fade revives this scrim (above)
+        // instead of stacking a second one over it. Every
+        // reader already declines it meanwhile: interaction
+        // off below, and the model alpha is 0 from the
+        // fade's first frame.
         // Out of the touch path before it fades: left
         // interactive, the fading scrim still stood over
         // the strip and the guest in super's hit test for
@@ -449,9 +483,16 @@
         // tapOutsideScrimTapped again, toggling the dock
         // back open.
         scrim.userInteractionEnabled = NO;
-        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
             scrim.alpha = 0;
         } completion:^(BOOL finished) {
+            // Revived meanwhile (interaction back on, alpha
+            // headed up): not this fade's to take down.
+            if (scrim.userInteractionEnabled || scrim.alpha != 0) return;
+            if (self.tapOutsideScrim == scrim) {
+                self.tapOutsideScrim = nil;
+                ((LCWindowView *)self.view).tapOutsideScrim = nil;
+            }
             [scrim removeFromSuperview];
         }];
     }
@@ -535,17 +576,17 @@
     CGRect frame = [self stashedFrameIntoLeftSide:left fromFrame:self.view.frame];
     CGPoint displacement = CGPointMake(frame.origin.x - self.view.frame.origin.x,
                                        frame.origin.y - self.view.frame.origin.y);
-    if (@available(iOS 17.0, *)) {
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
-    } else {
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
-    }
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:LCSpringVelocityForThrow(velocity, displacement) options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         self.view.frame = frame;
         self.stashTab.alpha = 1;
         self.resizeHandle.alpha = 0;
-        [self updateLightsVisibility];
-    } completion:nil];
+    } completion:^(BOOL finished) {
+        // Capsule rides out, stands down at the landing
+        // (off glass / under handle); inside the animation
+        // its hidden flipped frame one, popping it off.
+        if (self.isStashed) [self updateLightsVisibility];
+    }];
 }
 
 - (void)unstashAnimated:(BOOL)animated {
@@ -555,15 +596,24 @@
     self.isStashed = NO;
     CGRect frame = [self frameOutOfStash:self.view.frame];
     UIView *tab = self.stashTab;
+    // Capsule fades back on the window's spring (unhidden
+    // at alpha 0, alpha 1 inside it, visibility pass at
+    // the landing), not a hidden flip onto the sliver.
+    // Landscape keeps it down, as that pass decides.
+    if (animated && ![self lc_lightsSuppressedForLandscape]) {
+        self.lightsView.hidden = NO;
+        [self lc_setLightsAlpha:0];
+    }
     void (^changes)(void) = ^{
         self.view.frame = frame;
         tab.alpha = 0;
         self.resizeHandle.alpha = self.isMaximized ? 0 : 1;
-        [self updateLightsVisibility];
+        [self lc_setLightsAlpha:1];
     };
     void (^completion)(BOOL) = ^(BOOL finished) {
         if (!self.isStashed) {
             [tab removeFromSuperview];
+            [self updateLightsVisibility];
         }
     };
     if (animated) {
@@ -580,13 +630,19 @@
 - (void)leaveStashForDrag {
     self.isStashed = NO;
     UIView *tab = self.stashTab;
+    // Capsule fade as in unstashAnimated: above.
+    if (![self lc_lightsSuppressedForLandscape]) {
+        self.lightsView.hidden = NO;
+        [self lc_setLightsAlpha:0];
+    }
     [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         tab.alpha = 0;
         self.resizeHandle.alpha = 1;
-        [self updateLightsVisibility];
+        [self lc_setLightsAlpha:1];
     } completion:^(BOOL finished) {
         if (!self.isStashed) {
             [tab removeFromSuperview];
+            [self updateLightsVisibility];
         }
     }];
 }
@@ -648,15 +704,26 @@
     // Swapped only when the picked kind changed: a fresh effect
     // of the same kind would reset the standing material for
     // nothing, mid-fade if a tuck follows a pull straight back.
-    if (![NSStringFromClass(tab.effect.class) isEqualToString:NSStringFromClass(effect.class)]) {
+    BOOL effectKindChanged = [tab.effect class] != [effect class];
+    if (effectKindChanged) {
         tab.effect = effect;
     }
     BOOL left = self.stashesLeft;
     CGRect bounds = self.view.bounds;
     // Over the part left on screen, rounded on that side as the window is.
-    tab.frame = left ? CGRectMake(bounds.size.width - LCStashTabWidth, 0, LCStashTabWidth, bounds.size.height) : CGRectMake(0, 0, LCStashTabWidth, bounds.size.height);
-    tab.autoresizingMask = UIViewAutoresizingFlexibleHeight | (left ? UIViewAutoresizingFlexibleLeftMargin : UIViewAutoresizingFlexibleRightMargin);
-    tab.layer.maskedCorners = left ? (kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner) : (kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner);
+    CGRect tabFrame = left ? CGRectMake(bounds.size.width - LCStashTabWidth, 0, LCStashTabWidth, bounds.size.height) : CGRectMake(0, 0, LCStashTabWidth, bounds.size.height);
+    if (!CGRectEqualToRect(tab.frame, tabFrame)) tab.frame = tabFrame;
+    UIViewAutoresizing tabMask = UIViewAutoresizingFlexibleHeight | (left ? UIViewAutoresizingFlexibleLeftMargin : UIViewAutoresizingFlexibleRightMargin);
+    if (tab.autoresizingMask != tabMask) tab.autoresizingMask = tabMask;
+    CACornerMask tabCorners = left ? (kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner) : (kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner);
+    // The side the cached tab last stood on, read off its
+    // masked corners: same side and same effect kind, the
+    // corner configuration and chevron below already stand
+    // as this show wants them, and rebuilding both -- a
+    // fresh symbol image included -- was per-tuck churn
+    // in front of the stash spring.
+    BOOL sideChanged = tab.layer.maskedCorners != tabCorners;
+    if (sideChanged) tab.layer.maskedCorners = tabCorners;
     if (@available(iOS 26.0, *)) {
         // Glass takes its shape from cornerConfiguration, not
         // from the layer: with only maskedCorners set, the
@@ -668,20 +735,28 @@
         // the tab is cached and may tuck to the other side.
         // The old material keeps the layer's clipping; glass
         // is not clipped, so its rim is not cut by the layer.
-        UICornerRadius *outer = [UICornerRadius fixedRadius:LCWindowCornerRadius];
-        tab.cornerConfiguration = left
-            ? [UICornerConfiguration configurationWithUniformRightRadius:outer topLeftRadius:nil bottomLeftRadius:nil]
-            : [UICornerConfiguration configurationWithUniformLeftRadius:outer topRightRadius:nil bottomRightRadius:nil];
-        tab.clipsToBounds = ![tab.effect isKindOfClass:UIGlassEffect.class];
+        if (sideChanged || effectKindChanged) {
+            UICornerRadius *outer = [UICornerRadius fixedRadius:LCWindowCornerRadius];
+            tab.cornerConfiguration = left
+                ? [UICornerConfiguration configurationWithUniformRightRadius:outer topLeftRadius:nil bottomLeftRadius:nil]
+                : [UICornerConfiguration configurationWithUniformLeftRadius:outer topRightRadius:nil bottomRightRadius:nil];
+        }
+        BOOL tabClips = ![tab.effect isKindOfClass:UIGlassEffect.class];
+        if (tab.clipsToBounds != tabClips) tab.clipsToBounds = tabClips;
     }
     UIImageView *chevron = (UIImageView *)[tab.contentView viewWithTag:1];
-    UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightSemibold];
-    chevron.image = [[UIImage systemImageNamed:left ? @"chevron.compact.right" : @"chevron.compact.left"] imageWithConfiguration:configuration];
-    tab.accessibilityLabel = @"Show Window";
+    if (sideChanged || !chevron.image) {
+        UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightSemibold];
+        chevron.image = [[UIImage systemImageNamed:left ? @"chevron.compact.right" : @"chevron.compact.left"] imageWithConfiguration:configuration];
+    }
+    if (![tab.accessibilityLabel isEqualToString:@"Show Window"]) {
+        tab.accessibilityLabel = @"Show Window";
+    }
     if (tab.superview != self.view) {
         [self.view addSubview:tab];
+    } else if (self.view.subviews.lastObject != tab) {
+        [self.view bringSubviewToFront:tab];
     }
-    [self.view bringSubviewToFront:tab];
 }
 
 #pragma mark - Drag and resize
@@ -984,6 +1059,10 @@
     CGPoint delta = CGPointMake(location.x - self.lastResizeLocation.x,
                                 location.y - self.lastResizeLocation.y);
     self.lastResizeLocation = location;
+    // A move that went nowhere resizes nothing: writing
+    // the same frame re-laid the window and re-synced the
+    // guest for a still finger.
+    if (delta.x == 0 && delta.y == 0) return;
 
     CGRect frame = self.view.frame;
     // At least 50, and never past the host's right or
@@ -994,7 +1073,12 @@
     CGFloat maxHeight = CGRectIsEmpty(host) ? CGFLOAT_MAX : MAX(50, CGRectGetMaxY(host) - frame.origin.y);
     frame.size.width = MIN(maxWidth, MAX(50, frame.size.width + delta.x));
     frame.size.height = MIN(maxHeight, MAX(50, frame.size.height + delta.y));
-    self.view.frame = frame;
+    // Clamped at the least size or the host's edge, the
+    // frame stands where it stood however far the finger
+    // travels past it.
+    if (!CGRectEqualToRect(self.view.frame, frame)) {
+        self.view.frame = frame;
+    }
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -1039,7 +1123,6 @@
     // home has no layout to refresh either. The reopen builds
     // the pins as it puts the scene back.
     if (self.appSceneVC && self.appSceneVC.parentViewController != self) return;
-    [self.view layoutIfNeeded];
     void (^changes)(void) = ^{
         if (self.isMaximized) {
             self.appSceneVC.shouldSkipDebounceOnce = YES;
@@ -1064,7 +1147,15 @@
 
         [self.view layoutIfNeeded];
     };
-    if (animated) {
+    // Nothing for the block to change -- not maximized, so
+    // no settings to answer, and the pins already stand:
+    // its whole work was a layout pass, and wrapping that
+    // in a 0.3s animation (a second layout forced before
+    // it) animated pending layout beside whatever frame
+    // transition called this. The layout itself still runs.
+    if (!self.isMaximized && self.activatedVerticalConstraints) {
+        [self.view layoutIfNeeded];
+    } else if (animated) {
         [UIView animateWithDuration:0.3 animations:changes];
     } else {
         // Initial layout is not animated: a maximized window
@@ -1181,12 +1272,20 @@
     if (self.snapSlot != 0 && !self.isMaximized) {
         // A snapped window keeps to its half, as when the screen
         // rotates; the picker in the other half follows.
-        self.view.frame = [self snapFrameForSlot:self.snapSlot];
+        // Every guest diff lands here: a frame already in
+        // its half writes nothing and forces no layout --
+        // the insets and capsule below still answer.
+        CGRect snapFrame = [self snapFrameForSlot:self.snapSlot];
+        BOOL frameMoved = !CGRectEqualToRect(self.view.frame, snapFrame);
+        if (frameMoved) self.view.frame = snapFrame;
         [self updateWindowCornerMask];
         if (self.splitPickerVC) {
-            self.splitPickerVC.view.frame = [self snapFrameForSlot:self.splitPickerSlot];
+            CGRect pickerFrame = [self snapFrameForSlot:self.splitPickerSlot];
+            if (!CGRectEqualToRect(self.splitPickerVC.view.frame, pickerFrame)) {
+                self.splitPickerVC.view.frame = pickerFrame;
+            }
         }
-        [self.view layoutIfNeeded];
+        if (frameMoved) [self.view layoutIfNeeded];
         [self applyWindowedInsetsToSettings:settings];
         [self layoutTrafficLightsAnimated:NO];
         return;
@@ -1198,15 +1297,24 @@
         // half is: a rotation's placement is the
         // coordinator's alongside block, and any other
         // sync has no clock of its own to travel on.
-        self.view.frame = [self stashedFrameIntoLeftSide:self.stashesLeft
-                                              fromFrame:self.view.frame];
+        CGRect stashedFrame = [self stashedFrameIntoLeftSide:self.stashesLeft
+                                                  fromFrame:self.view.frame];
+        if (!CGRectEqualToRect(self.view.frame, stashedFrame)) {
+            self.view.frame = stashedFrame;
+        }
         return;
     }
     // Back where it floated, by travel ratio, wholly on
     // screen — no out-of-bounds allowance: a window the
     // settings sync places is never placed off the edge.
-    // Placed whole for the same reason as above.
-    self.view.frame = [self lc_floatingFrameFromOriginalFrame];
+    // Placed whole for the same reason as above, and only
+    // where it is not already standing there: a diff that
+    // changed nothing else re-wrote the same frame and
+    // re-laid the window out behind it.
+    CGRect floatingFrame = [self lc_floatingFrameFromOriginalFrame];
+    if (!CGRectEqualToRect(self.view.frame, floatingFrame)) {
+        self.view.frame = floatingFrame;
+    }
 }
 
 - (void)updateOriginalFrame {

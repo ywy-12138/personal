@@ -2,6 +2,7 @@
 #import "../../LiveContainer/utils.h"
 #import <ImageIO/ImageIO.h>
 #import <mach/mach.h>
+#import <objc/message.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -63,6 +64,26 @@
 // are never the ones trimmed.
 static const off_t LCSidebarLogMaxBytes = 4 << 20;
 
+// The stage log answers to the same diagnostic switch as every
+// other guest line (Settings > Advanced, LCSharedUtils looked up
+// by name as TweakLoader links none of it): off, which is the
+// default, no line is formatted, no footprint is taken and
+// nothing is written -- the log used to write synchronously on
+// the caller's thread for every app entry read, every row built
+// and every icon decoded, inside a running guest, whether or
+// not anyone had asked for diagnostics. On, the lines below are
+// exactly as they stood, synchronous write and all, so a crash
+// round still reads stage by stage.
+static BOOL LCSidebarDiagnosticLogEnabled(void) {
+    static Class sharedUtils;
+    if (!sharedUtils) {
+        sharedUtils = NSClassFromString(@"LCSharedUtils");
+    }
+    return [sharedUtils respondsToSelector:@selector(diagnosticLogEnabled)]
+        && ((BOOL (*)(id, SEL))objc_msgSend)(sharedUtils,
+                                             @selector(diagnosticLogEnabled));
+}
+
 static double LCSidebarFootprintMB(void) {
     task_vm_info_data_t info;
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
@@ -74,6 +95,9 @@ static double LCSidebarFootprintMB(void) {
 }
 
 void LCSidebarLogF(NSString *format, ...) {
+    if (!LCSidebarDiagnosticLogEnabled()) {
+        return;
+    }
     va_list args;
     va_start(args, format);
     NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
@@ -148,6 +172,9 @@ void LCSidebarLogF(NSString *format, ...) {
 }
 
 void LCSidebarLogFootprint(NSString *stage) {
+    if (!LCSidebarDiagnosticLogEnabled()) {
+        return;
+    }
     task_vm_info_data_t info;
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
     kern_return_t result = task_info(mach_task_self(), TASK_VM_INFO,

@@ -28,19 +28,27 @@ struct AppsLetterSection: Identifiable {
     static func sections(of apps: [LCAppModel], matching query: String) -> [AppsLetterSection] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let shown = query.isEmpty ? apps : apps.filter { $0.displayName.localizedStandardContains(query) }
-        let sorted = shown.sorted { first, second in
-            let left = latinKey(for: first.displayName)
-            let right = latinKey(for: second.displayName)
-            let order = left.localizedStandardCompare(right)
+        // Each name's Latin key and section title are worked out
+        // once, here: the sort used to transliterate both names
+        // again in every comparison (an ICU transform per side,
+        // O(n log n) of them, on every render of the page and
+        // every keystroke in its search), and the grouping then
+        // transliterated each name a further time for its title.
+        let keyed = shown.map { app -> (app: LCAppModel, name: String, key: String) in
+            let name = app.displayName
+            return (app, name, latinKey(for: name))
+        }
+        let sorted = keyed.sorted { first, second in
+            let order = first.key.localizedStandardCompare(second.key)
             if order != .orderedSame {
                 return order == .orderedAscending
             }
-            return first.displayName.localizedStandardCompare(second.displayName) == .orderedAscending
+            return first.name.localizedStandardCompare(second.name) == .orderedAscending
         }
 
         var grouped: [String: [LCAppModel]] = [:]
-        for app in sorted {
-            grouped[title(for: app.displayName), default: []].append(app)
+        for entry in sorted {
+            grouped[title(forLatinKey: entry.key), default: []].append(entry.app)
         }
         return grouped.keys
             .sorted { first, second in
@@ -64,8 +72,8 @@ struct AppsLetterSection: Identifiable {
             .lowercased()
     }
 
-    private static func title(for name: String) -> String {
-        guard let first = latinKey(for: name).first else {
+    private static func title(forLatinKey key: String) -> String {
+        guard let first = key.first else {
             return otherTitle
         }
         let capitals = String(first).uppercased()

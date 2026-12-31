@@ -338,6 +338,13 @@ struct LCAddOnDetailView: View {
 
     private let pages: [LCUIAddOnPage]
     private let builder: LCUISettingsPageBuilder?
+    /// Whether the owning add-on is on, answered once as the
+    /// page opens: every page here has the same owner, and
+    /// asking per row per render re-scanned the UIAddOns folder
+    /// (its whole listing, with a stat per file) for each row.
+    /// The switches that change the answer stand on the page
+    /// behind this one, so it cannot move while this shows.
+    private let ownerEnabled: Bool
     /// Which of its pages' icons the user hid here, read as the
     /// page opens and kept in step by the switches below.
     @State private var hiddenPageIDs: Set<String>
@@ -348,6 +355,7 @@ struct LCAddOnDetailView: View {
             .filter { $0.ownerIdentifier == identifier }
         self.pages = pages
         self.builder = LCUITweakHelper.settingsPage(forAddOn: identifier)
+        self.ownerEnabled = pages.first.map(LCAddOnPages.isOwnerEnabled) ?? false
         _hiddenPageIDs = State(initialValue: Set(
             pages.map(\.pageID).filter { !LCAddOnPages.isIconShown(id: $0) }))
     }
@@ -422,7 +430,7 @@ struct LCAddOnDetailView: View {
                 HomeAddOnArtwork(pageID: page.pageID, size: 29, cornerRadius: 7)
                 Text(page.title)
             }
-            .opacity(LCAddOnPages.isOwnerEnabled(page) ? 1 : 0.4)
+            .opacity(ownerEnabled ? 1 : 0.4)
             Spacer()
             Text("nc.addOns.showIcon".loc)
                 .font(.footnote)

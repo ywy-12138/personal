@@ -35,6 +35,10 @@ struct LCMultiLCManagementView: View {
     @AppStorage("LCMultiAllowGameMode") private var allowGameMode = false
 
     @State private var launchPriorityItems: [LaunchPriorityLC] = []
+    /// Which of the known containers are installed, as last
+    /// reloaded: the install rows asked `canOpenURL` of the
+    /// system again on every render.
+    @State private var installedSchemes: Set<String> = []
 
     /// The name waiting for the install confirmation.
     @State private var pendingName: String?
@@ -135,7 +139,7 @@ struct LCMultiLCManagementView: View {
     }
 
     private func installRow(_ name: String) -> some View {
-        let detected = isInstalled(scheme: name.lowercased())
+        let detected = installedSchemes.contains(name.lowercased())
         return Button {
             askToInstall(name)
         } label: {
@@ -202,6 +206,9 @@ struct LCMultiLCManagementView: View {
         let installed = knownNcontainers.filter { isInstalled(scheme: $0.scheme) }
         let byScheme = Dictionary(uniqueKeysWithValues: installed.map { ($0.scheme, $0) })
         let installedSchemes = Set(installed.map(\.scheme))
+        if installedSchemes != self.installedSchemes {
+            self.installedSchemes = installedSchemes
+        }
         let saved = LCUtils.appGroupUserDefault.array(forKey: multiLCLaunchPriorityKey) as? [String] ?? []
 
         var ordered: [LaunchPriorityLC] = []
@@ -215,7 +222,9 @@ struct LCMultiLCManagementView: View {
         for item in installed where !ordered.contains(item) {
             ordered.append(item)
         }
-        launchPriorityItems = ordered
+        if ordered != launchPriorityItems {
+            launchPriorityItems = ordered
+        }
         savePriority()
     }
 
@@ -225,7 +234,15 @@ struct LCMultiLCManagementView: View {
     }
 
     private func savePriority() {
-        LCUtils.appGroupUserDefault.set(launchPriorityItems.map(\.scheme),
+        // Only where changed: this runs on every appearance
+        // and every return to active, and the app-group write
+        // wakes every reader of the shared defaults.
+        let schemes = launchPriorityItems.map(\.scheme)
+        let saved = LCUtils.appGroupUserDefault.array(forKey: multiLCLaunchPriorityKey) as? [String]
+        guard saved != schemes else {
+            return
+        }
+        LCUtils.appGroupUserDefault.set(schemes,
                                         forKey: multiLCLaunchPriorityKey)
     }
 }

@@ -17,7 +17,7 @@ import SwiftUI
 final class HomeCalendarEvents {
     static let shared = HomeCalendarEvents()
 
-    struct Event: Identifiable, Equatable {
+    struct Event: Identifiable, Equatable, Sendable {
         let id: String
         let title: String
         let isAllDay: Bool
@@ -29,7 +29,7 @@ final class HomeCalendarEvents {
     }
 
     /// A later day and its events.
-    struct Day: Identifiable, Equatable {
+    struct Day: Identifiable, Equatable, Sendable {
         let date: Date
         let events: [Event]
 
@@ -51,6 +51,9 @@ final class HomeCalendarEvents {
     @ObservationIgnored private let store = EKEventStore()
     @ObservationIgnored private var observer: (any NSObjectProtocol)?
     @ObservationIgnored private var loadedMinute: Date?
+    /// Which fetch is the current one: a calendar change landing while
+    /// an earlier fetch is still reading must not be overwritten by it.
+    @ObservationIgnored private var fetchGeneration = 0
 
     /// How many days ahead Up Next looks.
     private static let daysAhead = 7
@@ -89,30 +92,52 @@ final class HomeCalendarEvents {
                 }
             }
         }
+        // The reading itself is off the main thread: `events(matching:)`
+        // over eight days of every calendar, sorted and mapped, ran
+        // synchronously on the minute tick and on every calendar
+        // change, in whatever frame the desktop was drawing. The
+        // widget keeps showing what it has until the new reading
+        // lands, exactly as it did between minutes.
+        fetchGeneration += 1
+        let generation = fetchGeneration
+        let daysAhead = Self.daysAhead
+        Task { [weak self] in
+            let fetched = await Task.detached(priority: .userInitiated) {
+                Self.fetch(for: date, calendar: calendar, daysAhead: daysAhead)
+            }.value
+            guard let self, generation == fetchGeneration, let fetched else { return }
+            if fetched.events != events { events = fetched.events }
+            if fetched.todaysTimed != todaysTimed { todaysTimed = fetched.todaysTimed }
+            if fetched.upcoming != upcoming { upcoming = fetched.upcoming }
+            if fetched.tomorrow != tomorrow { tomorrow = fetched.tomorrow }
+        }
+    }
+
+    /// One reading of the calendars, whole: today's, today's timed,
+    /// the week ahead by day, and tomorrow's. Nil where the dates
+    /// can't be made out. Runs off the main thread on a store of its
+    /// own, so nothing here touches the main actor's.
+    private nonisolated static func fetch(for date: Date, calendar: Calendar, daysAhead: Int)
+        -> (events: [Event], todaysTimed: [Event], upcoming: [Day], tomorrow: [Event])? {
         let today = calendar.startOfDay(for: date)
         guard let tomorrowStart = calendar.date(byAdding: .day, value: 1, to: today),
-              let end = calendar.date(byAdding: .day, value: Self.daysAhead + 1, to: today) else {
-            return
+              let end = calendar.date(byAdding: .day, value: daysAhead + 1, to: today) else {
+            return nil
         }
+        let store = EKEventStore()
         let predicate = store.predicateForEvents(withStart: today, end: end, calendars: nil)
         let all = store.events(matching: predicate)
             .sorted { first, second in
                 first.isAllDay != second.isAllDay ? first.isAllDay : first.startDate < second.startDate
             }
-            .map(Self.event)
+            .map(event)
 
         let todays = all.filter { $0.start < tomorrowStart && $0.end > today }
         let new = todays.filter { $0.isAllDay || $0.end > date }
-        if new != events {
-            events = new
-        }
         let timed = todays.filter { !$0.isAllDay }
-        if timed != todaysTimed {
-            todaysTimed = timed
-        }
 
         var days: [Day] = []
-        for offset in 1...Self.daysAhead {
+        for offset in 1...daysAhead {
             guard let start = calendar.date(byAdding: .day, value: offset, to: today),
                   let next = calendar.date(byAdding: .day, value: 1, to: start) else {
                 continue
@@ -127,16 +152,11 @@ final class HomeCalendarEvents {
                 days.append(Day(date: start, events: dayEvents))
             }
         }
-        if days != upcoming {
-            upcoming = days
-        }
         let tomorrows = all.filter { $0.start < (calendar.date(byAdding: .day, value: 1, to: tomorrowStart) ?? end) && $0.end > tomorrowStart }
-        if tomorrows != tomorrow {
-            tomorrow = tomorrows
-        }
+        return (new, timed, days, tomorrows)
     }
 
-    private static func event(_ event: EKEvent) -> Event {
+    private nonisolated static func event(_ event: EKEvent) -> Event {
         Event(
             id: event.calendarItemIdentifier + "\(event.startDate.timeIntervalSince1970)",
             title: event.title ?? "",
@@ -149,7 +169,7 @@ final class HomeCalendarEvents {
     }
 
     /// The star iOS puts before a holiday, and the gift before a birthday.
-    private static func symbol(for event: EKEvent) -> String? {
+    private nonisolated static func symbol(for event: EKEvent) -> String? {
         switch event.calendar.type {
         case .birthday:
             "gift.circle.fill"

@@ -353,7 +353,11 @@ private struct HomeSearchPanelShadow: UIViewRepresentable {
     final class ShadowView: UIView {
         var cornerRadius = 0.0 {
             didSet {
-                setNeedsLayout()
+                // `updateUIView` restates it on every search redraw
+                // (each keystroke among them); only a move relayouts.
+                if cornerRadius != oldValue {
+                    setNeedsLayout()
+                }
             }
         }
 

@@ -245,11 +245,23 @@ final class LCNotificationManager {
     private static let certificateExpiryKey = "LCNotify.certificateExpiresAt"
     private static let certificateReminderPrefix = "LCNotify.certificate."
 
+    /// The expiry this run last scheduled reminders for, so the
+    /// same expiry noted again (Settings' root reloads the
+    /// certificate on every appearance) neither rewrites the
+    /// defaults nor cancels and re-adds the same four requests.
+    /// Nil until this run schedules; the requests themselves
+    /// stand with the system across runs, and the first
+    /// `refresh()` of a run schedules them again regardless.
+    private var scheduledCertificateExpiry: TimeInterval?
+
     /// Remembers when the stored certificate expires and schedules
     /// reminders ahead of it (a week, three days, a day, and the day
     /// itself). Called whenever the expiry becomes known; scheduling
     /// replaces whatever stood for an earlier certificate.
     func noteCertificateExpiry(_ date: Date?) {
+        let stored = defaults.double(forKey: Self.certificateExpiryKey)
+        let newValue = date?.timeIntervalSince1970 ?? 0
+        guard newValue != stored else { return }
         if let date {
             defaults.set(date.timeIntervalSince1970, forKey: Self.certificateExpiryKey)
         } else {
@@ -263,9 +275,22 @@ final class LCNotificationManager {
     }
 
     private func scheduleCertificateReminders() {
-        cancelCertificateReminders()
         let stored = defaults.double(forKey: Self.certificateExpiryKey)
-        guard stored > 0 else { return }
+        guard stored > 0 else {
+            cancelCertificateReminders()
+            return
+        }
+        guard stored != scheduledCertificateExpiry else { return }
+        // Only a schedule the system can actually deliver is
+        // marked: one made before authorization is known (or
+        // refused) is made again by the next `refresh()`, as
+        // it always was, once permission stands.
+        if authorizationStatus == .authorized
+            || authorizationStatus == .provisional
+            || authorizationStatus == .ephemeral {
+            scheduledCertificateExpiry = stored
+        }
+        cancelCertificateReminders(keepingScheduleMark: true)
         let expiry = Date(timeIntervalSince1970: stored)
         let center = UNUserNotificationCenter.current()
         for days in [7, 3, 1, 0] {
@@ -294,7 +319,10 @@ final class LCNotificationManager {
         NSLog("[LCNotify] certificate reminders scheduled, expiry=%@", "\(expiry)")
     }
 
-    private func cancelCertificateReminders() {
+    private func cancelCertificateReminders(keepingScheduleMark: Bool = false) {
+        if !keepingScheduleMark {
+            scheduledCertificateExpiry = nil
+        }
         let identifiers = [7, 3, 1, 0].map { Self.certificateReminderPrefix + "\($0)" }
         UNUserNotificationCenter.current()
             .removePendingNotificationRequests(withIdentifiers: identifiers)

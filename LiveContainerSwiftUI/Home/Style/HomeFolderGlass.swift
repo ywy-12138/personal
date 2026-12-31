@@ -51,6 +51,18 @@ private struct HomeFolderGlassView: UIViewRepresentable, Animatable {
         set { cornerRadius = newValue }
     }
 
+    /// The radius last stood on the glass, so a redraw that changes
+    /// nothing about the glass writes nothing to it: every folder on
+    /// the desktop carries one, and restating its corner
+    /// configuration on each icon redraw is layout work for a number
+    /// that did not move. The zoom's own frames still write, as the
+    /// radius travels.
+    final class Coordinator {
+        var cornerRadius: Double?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> UIVisualEffectView {
         let view = UIVisualEffectView(effect: UIGlassEffect(style: .clear))
         view.isUserInteractionEnabled = false
@@ -58,8 +70,14 @@ private struct HomeFolderGlassView: UIViewRepresentable, Animatable {
     }
 
     func updateUIView(_ view: UIVisualEffectView, context: Context) {
-        view.cornerConfiguration = .corners(radius: .fixed(cornerRadius))
-        view.overrideUserInterfaceStyle = isDark ? .dark : .light
+        if context.coordinator.cornerRadius != cornerRadius {
+            context.coordinator.cornerRadius = cornerRadius
+            view.cornerConfiguration = .corners(radius: .fixed(cornerRadius))
+        }
+        let style: UIUserInterfaceStyle = isDark ? .dark : .light
+        if view.overrideUserInterfaceStyle != style {
+            view.overrideUserInterfaceStyle = style
+        }
     }
 }
 

@@ -169,15 +169,25 @@ struct NCDownloadsSegment: View {
     }
 
     private func reload() {
-        packages = NCDownloadedPackages.load()
+        let loaded = NCDownloadedPackages.load()
+        if loaded != packages {
+            packages = loaded
+        }
         onCountChange(packages.count)
     }
 
     /// The source catalogue icon for a saved package, matched by bundle id;
     /// nil lets the icon view draw its generic package placeholder.
+    /// Walked in place to the first match: `allApps` built a tuple
+    /// for every app of every source first, per row per render.
     private func sourceIconURL(for package: NCDownloadedPackage) -> URL? {
         guard let bundleID = package.bundleID else { return nil }
-        return sourceStore.allApps.first { $0.app.bundleIdentifier == bundleID }?.app.iconURL
+        for entry in sourceStore.entries where entry.isEnabled {
+            if let app = entry.source?.apps.first(where: { $0.bundleIdentifier == bundleID }) {
+                return app.iconURL
+            }
+        }
+        return nil
     }
 }
 

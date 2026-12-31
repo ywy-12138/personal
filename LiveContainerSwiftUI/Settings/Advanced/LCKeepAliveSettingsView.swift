@@ -97,11 +97,24 @@ struct LCKeepAliveSettingsView: View {
                 states = CZFHostKeepAlive.readAllStates()
             }
         }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+        // One loop while the page shows and the app is active,
+        // rather than a Timer publisher stood up again in the
+        // body on every render (each render replaced the timer
+        // the page was receiving from). The loop is cancelled
+        // with the page, and restarted by the id where showing
+        // or activity changes; coming back refreshes at once
+        // above, as before.
+        .task(id: isShowing && scenePhase == .active) {
             guard isShowing, scenePhase == .active else {
                 return
             }
-            states = CZFHostKeepAlive.readAllStates()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else {
+                    return
+                }
+                states = CZFHostKeepAlive.readAllStates()
+            }
         }
     }
 

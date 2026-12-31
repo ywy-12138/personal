@@ -54,6 +54,27 @@ static PiPManager* sharedInstance = nil;
     return (id)self.displayingVC.delegate;
 }
 
+/// Content back in its window before that window shows
+/// again (unminimize-first faded an empty shell, content
+/// popped in at didStop). All return doors use this;
+/// didStop no longer repeats the insert.
+- (void)lc_returnContentToWindow {
+    // Already back -- several return doors ask in one
+    // stop: re-inserting at index 0 reparented the guest
+    // view and re-laid its layer out for no move.
+    UIView *content = self.displayingVC.contentView;
+    if (content && (content.superview != self.displayingVC.view
+            || self.displayingVC.view.subviews.firstObject != content)) {
+        [self.displayingVC.view insertSubview:content atIndex:0];
+    }
+    // The PiP bounds KVO scaled this view to the PiP rect;
+    // back in its window it stands unscaled from the first
+    // frame, not from didStop.
+    if (!CGAffineTransformIsIdentity(self.pipVideoCallContentView.transform)) {
+        self.pipVideoCallContentView.transform = CGAffineTransformIdentity;
+    }
+}
+
 - (BOOL)isPiP {
     return self.pipController.isPictureInPictureActive;
 }
@@ -100,6 +121,7 @@ static PiPManager* sharedInstance = nil;
         return;
     }
     if (self.displayingVC) {
+        [self lc_returnContentToWindow];
         [self.displayingDecoratedVC unminimizeWindowPiP];
         [self pictureInPictureControllerDidStopPictureInPicture:self.pipController];
     }
@@ -148,14 +170,24 @@ static PiPManager* sharedInstance = nil;
     self.didMinimizeForPiP = YES;
     self.didRestoreForPiPStop = NO;
     [self.displayingDecoratedVC minimizeWindowPiP];
+    CGRect contentFrame = CGRectMake(0, 0, self.displayingVC.view.bounds.size.width, self.displayingVC.view.bounds.size.height);
     if(self.displayingVC.usesHostingControllerAPI) {
-        self.pipVideoCallContentView.frame = CGRectMake(0, 0, self.displayingVC.view.bounds.size.width, self.displayingVC.view.bounds.size.height);
-        self.pipVideoCallViewController.additionalSafeAreaInsets = self.displayingVC.view.safeAreaInsets;
-        [self.pipVideoCallContentView addSubview:self.displayingVC.contentView];
-    } else {
-        self.displayingVC.contentView.frame = CGRectMake(0, 0, self.displayingVC.view.bounds.size.width, self.displayingVC.view.bounds.size.height);
+        if (!CGRectEqualToRect(self.pipVideoCallContentView.frame, contentFrame)) {
+            self.pipVideoCallContentView.frame = contentFrame;
+        }
+        if (!UIEdgeInsetsEqualToEdgeInsets(self.pipVideoCallViewController.additionalSafeAreaInsets,
+                                           self.displayingVC.view.safeAreaInsets)) {
+            self.pipVideoCallViewController.additionalSafeAreaInsets = self.displayingVC.view.safeAreaInsets;
+        }
+        if (self.displayingVC.contentView.superview != self.pipVideoCallContentView) {
+            [self.pipVideoCallContentView addSubview:self.displayingVC.contentView];
+        }
+    } else if (!CGRectEqualToRect(self.displayingVC.contentView.frame, contentFrame)) {
+        self.displayingVC.contentView.frame = contentFrame;
     }
-    [self.pipVideoCallViewController.view addSubview:self.pipVideoCallContentView];
+    if (self.pipVideoCallContentView.superview != self.pipVideoCallViewController.view) {
+        [self.pipVideoCallViewController.view addSubview:self.pipVideoCallContentView];
+    }
     // One observation at a time: willStart can run again for a new
     // controller while the old layer still stands, and an observer
     // left on a layer that deallocates is a crash.
@@ -165,7 +197,10 @@ static PiPManager* sharedInstance = nil;
                                 forKeyPath:@"bounds"
                                    options:NSKeyValueObservingOptionNew
                                    context:NULL];
-    self.pipVideoCallViewController.preferredContentSize = self.displayingVC.view.bounds.size;
+    if (!CGSizeEqualToSize(self.pipVideoCallViewController.preferredContentSize,
+                           self.displayingVC.view.bounds.size)) {
+        self.pipVideoCallViewController.preferredContentSize = self.displayingVC.view.bounds.size;
+    }
     [self.displayingVC setBackgroundNotificationEnabled:false];
     self.displayingVC.shouldIgnoreSceneUpdates = YES;
 }
@@ -197,6 +232,7 @@ static PiPManager* sharedInstance = nil;
         return;
     }
     self.didRestoreForPiPStop = YES;
+    [self lc_returnContentToWindow];
     [decoratedVC unminimizeWindowPiP];
     // After unminimize: its animation block unhides the view
     // synchronously, and raiseWindowForTouch rightly refuses
@@ -214,6 +250,7 @@ static PiPManager* sharedInstance = nil;
     // A plain stop -- PiP's close control, stopPiP -- never
     // restored, so it still unminimizes here as before.
     if (!self.didRestoreForPiPStop) {
+        [self lc_returnContentToWindow];
         [self.displayingDecoratedVC unminimizeWindowPiP];
     }
 }
@@ -222,12 +259,10 @@ static PiPManager* sharedInstance = nil;
     [self stopObservingBounds];
     self.didMinimizeForPiP = NO;
     self.didRestoreForPiPStop = NO;
-    [self.displayingVC.view insertSubview:self.displayingVC.contentView atIndex:0];
+    // Content already handed back above; no second insert.
     [self.displayingVC setBackgroundNotificationEnabled:true];
     // resize if needed (eg orientation differs)
     [self.displayingDecoratedVC updateVerticalConstraints];
-    
-    self.pipVideoCallContentView.transform = CGAffineTransformIdentity;
     if([NSUserDefaults.lcSharedDefaults boolForKey:@"LCAutoEndPiP"]) {
         self.pipController = nil;
         self.pipVideoCallViewController = nil;
@@ -238,7 +273,6 @@ static PiPManager* sharedInstance = nil;
         self.displayingVC = nil;
         [self startPiPWithVC:pending];
     }
-    // FIXME: HostingController path causes a tiny flicker during transition to and from PiP.
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController failedToStartPictureInPictureWithError:(NSError *)error {
@@ -251,10 +285,9 @@ static PiPManager* sharedInstance = nil;
     if (self.didMinimizeForPiP) {
         self.didMinimizeForPiP = NO;
         self.displayingVC.shouldIgnoreSceneUpdates = NO;
-        [self.displayingVC.view insertSubview:self.displayingVC.contentView atIndex:0];
+        [self lc_returnContentToWindow];
         [self.displayingVC setBackgroundNotificationEnabled:true];
         [self.displayingDecoratedVC unminimizeWindowPiP];
-        self.pipVideoCallContentView.transform = CGAffineTransformIdentity;
     }
     self.displayingVC = nil;
     NSLog(@"%@", error.description);
@@ -266,7 +299,12 @@ static PiPManager* sharedInstance = nil;
     if (CGRectIsEmpty(rect) || CGRectIsEmpty(self.displayingVC.contentView.bounds)) return;
     CGFloat scale = self.displayingVC.usesHostingControllerAPI ? self.displayingVC.scaleRatio : 1;
     CGAffineTransform transform1 = CGAffineTransformScale(CGAffineTransformIdentity, rect.size.width / self.displayingVC.contentView.bounds.size.width/scale,rect.size.height /self.displayingVC.contentView.bounds.size.height/scale);
-    self.pipVideoCallContentView.transform = transform1;
+    // Bounds KVO fires for the PiP window's own layout
+    // passes too, at the size it already stands.
+    if (!CGAffineTransformEqualToTransform(self.pipVideoCallContentView.transform,
+                                           transform1)) {
+        self.pipVideoCallContentView.transform = transform1;
+    }
 }
 
 @end

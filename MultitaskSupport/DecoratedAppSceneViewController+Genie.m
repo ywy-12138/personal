@@ -500,14 +500,26 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     NSMutableArray<NSValue *> *positions = [NSMutableArray arrayWithCapacity:samples];
     NSMutableArray<NSValue *> *transforms = [NSMutableArray arrayWithCapacity:samples];
     NSMutableArray<NSNumber *> *opacities = [NSMutableArray arrayWithCapacity:samples];
-    NSMutableArray<NSNumber *> *keyTimes = [NSMutableArray arrayWithCapacity:samples];
+    // The same key times on every trip, built once: a
+    // fresh array of boxed doubles per flight was churn
+    // in front of the first frame.
+    static NSArray<NSNumber *> *standingKeyTimes;
+    static dispatch_once_t keyTimesOnce;
+    dispatch_once(&keyTimesOnce, ^{
+        NSMutableArray<NSNumber *> *times =
+            [NSMutableArray arrayWithCapacity:LCGenieSampleCount];
+        for (NSInteger i = 0; i < LCGenieSampleCount; i++) {
+            [times addObject:@((double)i / (LCGenieSampleCount - 1))];
+        }
+        standingKeyTimes = [times copy];
+    });
+    NSArray<NSNumber *> *keyTimes = standingKeyTimes;
 
     for (NSInteger sample = 0; sample < samples; sample++) {
         CGFloat played = (CGFloat)sample / (samples - 1);
         // Where the picture stands between window (0) and icon (1),
         // whichever way it is travelling.
         CGFloat t = reverse ? 1 - played : played;
-        [keyTimes addObject:@(played)];
         [opacities addObject:@(1 - LCGenieSmooth((t - (1 - fade)) / fade))];
         // The two edges' windows of the duration: the leading edge
         // there by four fifths and standing as the neck, the far
@@ -963,24 +975,46 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     [self lc_releaseLightsAfterFlightAnimated:NO];
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
     [self refreshSplitDivider];
-    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-        self.view.alpha = 0;
-    } completion:^(BOOL finished) {
-        self.view.hidden = YES;
-        [self setTapOutsideScrimVisible:NO];
-        // Away into picture in picture: an open waiting on this
-        // window ends here (its return reports afresh through
-        // unminimize and the zoom sync behind it).
-        [self lc_reportOpenSettled:NO reason:@"window minimized into PiP"];
-    }];
+    // Gone now, not faded: willStart moves the content to
+    // PiP this same turn, so a fade only faded the empty
+    // shell. Alpha 0 under the hide for the return fade.
+    self.view.alpha = 0;
+    self.view.hidden = YES;
+    [self setTapOutsideScrimVisible:NO];
+    // Away into picture in picture: an open waiting on this
+    // window ends here (its return reports afresh through
+    // unminimize and the zoom sync behind it).
+    [self lc_reportOpenSettled:NO reason:@"window minimized into PiP"];
 }
 
 - (void)unminimizeWindowPiP {
-    self.view.layer.masksToBounds = YES;
+    if (!self.view.layer.masksToBounds) {
+        self.view.layer.masksToBounds = YES;
+    }
     [self lc_releaseLightsAfterFlightAnimated:NO];
     [self prepareToReturnToStage];
-    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+    // Content already handed back (PiPManager), so this
+    // fade shows the picture; start at 0 either way.
+    BOOL wasHidden = self.view.hidden;
+    if (wasHidden) {
+        self.view.alpha = 0;
         self.view.hidden = NO;
+    }
+    // Already standing whole -- a second return door
+    // behind the restore tap's: no fade to run, and the
+    // landing below (divider, zoom sync, the settled
+    // report) is owed now, not a fade later. A fade that
+    // does run starts from where the glass stands, so a
+    // re-ask mid-fade cannot snap it whole first.
+    if (!wasHidden && self.view.alpha == 1) {
+        [self refreshSplitDivider];
+        [self lc_syncZoomPresentationForFullScreen];
+        if (!self.isMaximized || self.view.hidden) {
+            [self lc_reportOpenStandingOrFailed:@"PiP unminimize landed"];
+        }
+        return;
+    }
+    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
         self.view.alpha = 1;
     } completion:^(BOOL finished) {
         if (!finished) return;
@@ -1063,27 +1097,43 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         [self updateOriginalFrame];
         self.isMaximized = YES;
         CGRect hostBounds = self.view.superview.bounds;
-        if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
-        self.view.layer.borderWidth = 0;
-        self.resizeHandle.alpha = 0;
+        if (!CGRectIsEmpty(hostBounds)
+            && !CGRectEqualToRect(self.view.frame, hostBounds)) {
+            self.view.frame = hostBounds;
+        }
+        if (self.view.layer.borderWidth != 0) {
+            self.view.layer.borderWidth = 0;
+        }
+        if (self.resizeHandle.alpha != 0) self.resizeHandle.alpha = 0;
         __weak typeof(self) weakSelf = self;
         [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             [weakSelf updateMaximizedFrameWithSettings:settings];
         }];
     } else {
         self.isMaximized = NO;
-        self.view.frame = [self lc_floatingFrameFromOriginalFrame];
-        self.view.layer.borderWidth = 1;
-        self.resizeHandle.alpha = 1;
+        CGRect floatingFrame = [self lc_floatingFrameFromOriginalFrame];
+        if (!CGRectEqualToRect(self.view.frame, floatingFrame)) {
+            self.view.frame = floatingFrame;
+        }
+        if (self.view.layer.borderWidth != 1) {
+            self.view.layer.borderWidth = 1;
+        }
+        if (self.resizeHandle.alpha != 1) self.resizeHandle.alpha = 1;
         __weak typeof(self) weakSelf = self;
         [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
-        self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+        CGRect clampedFrame = [self lc_clampedFloatingFrame:self.view.frame];
+        if (!CGRectEqualToRect(self.view.frame, clampedFrame)) {
+            self.view.frame = clampedFrame;
+        }
         [self updateOriginalFrame];
     }
-    self.view.layer.cornerRadius = settingMaximized
+    CGFloat cornerRadius = settingMaximized
         ? LCMaximizedCornerRadius() : LCWindowCornerRadius;
+    if (self.view.layer.cornerRadius != cornerRadius) {
+        self.view.layer.cornerRadius = cornerRadius;
+    }
     [self updateVerticalConstraints];
     [self updateWindowCornerMask];
     [self.view layoutIfNeeded];
@@ -1183,9 +1233,15 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
             [self updateWindowCornerMask];
             if (self.isMaximized) {
                 CGRect hostBounds = self.view.superview.bounds;
-                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
+                if (!CGRectIsEmpty(hostBounds)
+                    && !CGRectEqualToRect(self.view.frame, hostBounds)) {
+                    self.view.frame = hostBounds;
+                }
             } else if (self.snapSlot == 0) {
-                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+                CGRect clampedFrame = [self lc_clampedFloatingFrame:self.view.frame];
+                if (!CGRectEqualToRect(self.view.frame, clampedFrame)) {
+                    self.view.frame = clampedFrame;
+                }
                 [self updateOriginalFrame];
             }
             [self updateLightsVisibility];
@@ -1239,9 +1295,15 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
             [self updateWindowCornerMask];
             if (self.isMaximized) {
                 CGRect hostBounds = self.view.superview.bounds;
-                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
+                if (!CGRectIsEmpty(hostBounds)
+                    && !CGRectEqualToRect(self.view.frame, hostBounds)) {
+                    self.view.frame = hostBounds;
+                }
             } else if (self.snapSlot == 0) {
-                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+                CGRect clampedFrame = [self lc_clampedFloatingFrame:self.view.frame];
+                if (!CGRectEqualToRect(self.view.frame, clampedFrame)) {
+                    self.view.frame = clampedFrame;
+                }
                 [self updateOriginalFrame];
             }
             [self updateLightsVisibility];

@@ -160,14 +160,25 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     @objc var isCoverUp: Bool { cover != nil }
     /// The next cover's door had the status bar hidden
     /// before the tap (a folder open, edit mode): noted by
-    /// the opening door, consumed by the present, so the
-    /// cover keeps the bar hidden until it settles and
-    /// fades it in once, in its final style, instead of
-    /// UIKit showing it the moment presentation begins in
-    /// whatever style the desktop left standing.
+    /// the opening door, consumed by whichever cover rises
+    /// next -- a guest's present below, or a built-in screen
+    /// (`HomePresentedScreenView`) -- so that cover keeps
+    /// the bar hidden until it settles and fades it in
+    /// once, in its final style, instead of UIKit showing
+    /// it the moment presentation begins in whatever style
+    /// the desktop left standing. Consumed by the built-in
+    /// door too, a note left by a folder or edit-mode tap
+    /// no longer stands over to hide the bar under the next
+    /// guest that happens to open.
     var nextCoverStatusBarHidden = false
     func noteNextCoverStatusBarHidden() {
         nextCoverStatusBarHidden = true
+    }
+    /// Takes the note, clearing it: what it said, said once.
+    @discardableResult
+    func consumeNextCoverStatusBarHidden() -> Bool {
+        defer { nextCoverStatusBarHidden = false }
+        return nextCoverStatusBarHidden
     }
 
     /// Puts the cover up. Refuses when one is already up — one guest cover
@@ -206,10 +217,11 @@ final class LCZoomCoverState: NSObject, ObservableObject {
             HomeWallpaperLayer.prepareDesktopBlurForCover()
         }
         // Cards hide the bar too: a card-raised cover is a
-        // hidden-bar door by construction.
+        // hidden-bar door by construction. The note is taken
+        // first either way, so a card door cannot leave a
+        // folder door's note standing for the cover after it.
         controller.statusBarHiddenUntilSettled =
-            cardGate || nextCoverStatusBarHidden
-        nextCoverStatusBarHidden = false
+            consumeNextCoverStatusBarHidden() || cardGate
         controller.zoomSourceID = sourceID
         nextGeneration += 1
         let generation = nextGeneration

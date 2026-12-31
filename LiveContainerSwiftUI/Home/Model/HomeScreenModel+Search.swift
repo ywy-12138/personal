@@ -50,7 +50,7 @@ extension HomeScreenModel {
 
     /// Follows a pull down on the pages, bringing search in as far as it went.
     func searchPullChanged(_ progress: Double) {
-        guard !isEditing, !isSearching else {
+        guard !isEditing, !isSearching, progress != searchPull else {
             return
         }
         searchPull = progress
@@ -73,12 +73,15 @@ extension HomeScreenModel {
         }
     }
 
-    /// Closes search and forgets what was typed.
+    /// Closes search and forgets what was typed, in the same
+    /// animation: cleared after it, the results snapped back
+    /// to the suggestions in the first frame of the fade out,
+    /// under a search field already empty.
     func closeSearch() {
         withAnimation(HomeDesign.modeChange) {
             isSearching = false
+            searchText = ""
         }
-        searchText = ""
     }
 
     /// The text searched for, without spaces at either end.
@@ -100,16 +103,26 @@ extension HomeScreenModel {
                 .prefix(Self.suggestionCount)
                 .map(\.0)
         }
+        // Whether a name starts with the query is worked out once an
+        // app, not twice a comparison: the comparator re-ran both
+        // anchored, diacritic-insensitive searches on every compare,
+        // and search's body re-asks for the results on changes that
+        // have nothing to do with the text (the keyboard, the panel's
+        // height), so typing paid the sort's whole search bill again
+        // each time.
         return apps.values
             .filter { $0.displayName.localizedStandardContains(query) }
-            .sorted { first, second in
-                let firstIsPrefix = first.displayName.range(of: query, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil
-                let secondIsPrefix = second.displayName.range(of: query, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil
-                if firstIsPrefix != secondIsPrefix {
-                    return firstIsPrefix
-                }
-                return first.displayName.localizedStandardCompare(second.displayName) == .orderedAscending
+            .map { app in
+                (app: app,
+                 isPrefix: app.displayName.range(of: query, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil)
             }
+            .sorted { first, second in
+                if first.isPrefix != second.isPrefix {
+                    return first.isPrefix
+                }
+                return first.app.displayName.localizedStandardCompare(second.app.displayName) == .orderedAscending
+            }
+            .map(\.app)
     }
 
     /// Opens an app found by search, closing search first.
@@ -180,11 +193,18 @@ struct HomeSearchMaterialBackdrop: UIViewRepresentable {
         /// fade starts from the share already on screen, and a
         /// repeated update at the same presence changes nothing.
         private var lastPresence: Double = 0
+        /// The material fraction standing on the view: the
+        /// pull's share of the held fraction, or the whole
+        /// held fraction while an opening or closing fade
+        /// carries the share in alpha instead. With the alpha
+        /// actually on the glass it says what share is showing
+        /// this instant, which is where a fade taken over
+        /// mid-flight has to start from.
+        private var materialFraction: CGFloat = 0
 
         func show(_ presence: Double, on view: UIVisualEffectView, animated: Bool) {
             let presence = min(max(presence, 0), 1)
             guard presence != lastPresence else { return }
-            let shownBefore = lastPresence
             lastPresence = presence
             if animated, presence == 0, animator == nil {
                 // Closing, but the material never stood (the
@@ -195,11 +215,21 @@ struct HomeSearchMaterialBackdrop: UIViewRepresentable {
             if animated {
                 // Opening or closing on search's own clock: the
                 // whole material at its held fraction, faded by
-                // alpha from the share the pull (or rest, or
-                // open) left, over the mode change's length.
+                // alpha from the share actually on the glass --
+                // the alpha the presentation layer shows, scaled
+                // by the fraction standing under it. Starting
+                // from the last presence asked for snapped the
+                // alpha whole whenever a fade was taken over
+                // mid-flight (closing, then reopened: alpha set
+                // to nothing, then faded back), and deepened
+                // the material under a pull's share in the same
+                // write. Over the mode change's length.
+                let onGlass = view.layer.presentation()
+                    .map { CGFloat($0.opacity) } ?? view.alpha
+                view.alpha = onGlass * materialFraction / Self.heldFraction
                 ensureAnimator(on: view)
                 animator?.fractionComplete = Self.heldFraction
-                view.alpha = CGFloat(shownBefore)
+                materialFraction = Self.heldFraction
                 UIView.animate(withDuration: 0.3, delay: 0,
                                usingSpringWithDamping: 1, initialSpringVelocity: 0,
                                options: [.beginFromCurrentState]) {
@@ -214,9 +244,10 @@ struct HomeSearchMaterialBackdrop: UIViewRepresentable {
                 // is the closing search's, and the pull takes
                 // over from where the material stands.
                 view.layer.removeAllAnimations()
-                view.alpha = 1
+                if view.alpha != 1 { view.alpha = 1 }
                 ensureAnimator(on: view)
-                animator?.fractionComplete = Self.heldFraction * CGFloat(presence)
+                materialFraction = Self.heldFraction * CGFloat(presence)
+                animator?.fractionComplete = materialFraction
             } else {
                 teardown(view)
             }
@@ -227,8 +258,9 @@ struct HomeSearchMaterialBackdrop: UIViewRepresentable {
         func teardown(_ view: UIVisualEffectView) {
             animator?.stopAnimation(true)
             animator = nil
+            materialFraction = 0
             view.effect = nil
-            view.alpha = 1
+            if view.alpha != 1 { view.alpha = 1 }
         }
 
         /// The paused animator, built fresh from a clear effect

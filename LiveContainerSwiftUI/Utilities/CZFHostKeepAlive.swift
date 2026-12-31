@@ -60,7 +60,10 @@ enum CZFKeepAliveLog {
         guard isEnabled else { return }
         queue.async {
             let url = fileURL
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            // Made only where missing, not re-created per line.
+            if !FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) {
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            }
             let suffix = details.keys.sorted().compactMap { key in details[key].map { "\(key)=\($0)" } }.joined(separator: " ")
             let line = "\(formatter.string(from: Date())) \(tag) · \(event)\(suffix.isEmpty ? "" : " " + suffix)\n"
             guard let data = line.data(using: .utf8) else { return }

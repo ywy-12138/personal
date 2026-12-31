@@ -37,6 +37,13 @@ struct LCAppSettingsView: View {
     @State private var errorShow = false
     @State private var errorInfo = ""
     @State private var selectUnusedContainerSheetShow = false
+    /// The remark as typed, kept here until it is committed:
+    /// bound straight to the model, every keystroke stood the
+    /// whole form back up and wrote LCAppInfo.plist atomically
+    /// (the model's `didSet` saves), a disk write per character.
+    /// Committed on Return and as the page goes away, as the
+    /// container name is kept in LCContainerView.
+    @State private var typingRemark: String
     
     @EnvironmentObject private var sharedModel : SharedModel
     /// This view's own window, which the JIT script picker opens over: on
@@ -46,6 +53,13 @@ struct LCAppSettingsView: View {
     init(model: LCAppModel) {
         self.appInfo = model.appInfo
         self._model = ObservedObject(wrappedValue: model)
+        self._typingRemark = State(initialValue: model.uiRemark)
+    }
+
+    private func commitRemark() {
+        if typingRemark != model.uiRemark {
+            model.uiRemark = typingRemark
+        }
     }
     
     var body: some View {
@@ -66,9 +80,10 @@ struct LCAppSettingsView: View {
                 HStack {
                     Text("lc.appSettings.remark".loc)
                     Spacer()
-                    TextField("lc.appSettings.remarkPlaceholder".loc, text: $model.uiRemark)
+                    TextField("lc.appSettings.remarkPlaceholder".loc, text: $typingRemark)
                         .foregroundColor(.gray)
                         .multilineTextAlignment(.trailing)
+                        .onSubmit(commitRemark)
                 }
                 if !model.uiIsShared {
                     Menu {
@@ -534,6 +549,7 @@ struct LCAppSettingsView: View {
         .fileImporter(isPresented: $choosingStorage, allowedContentTypes: [.folder]) { result in
             Task { await importDataStorage(result: result) }
         }
+        .onDisappear(perform: commitRemark)
     }
 
     func createFolder() async {
@@ -830,16 +846,21 @@ struct LCAppSettingsView: View {
         }
     }
     
+    /// Built once: `formatDate` runs in the body, twice a
+    /// render, and a DateFormatter is not a cheap thing to
+    /// stand up per row per frame.
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .short
+        formatter.timeStyle = .medium
+        return formatter
+    }()
+
     func formatDate(date: Date?) -> String {
         guard let date else {
             return "lc.common.unknown".loc
         }
-        
-        let formatter1 = DateFormatter()
-        formatter1.dateStyle = .short
-        formatter1.timeStyle = .medium
-        return formatter1.string(from: date)
-    
+        return Self.dateFormatter.string(from: date)
     }
 }
 

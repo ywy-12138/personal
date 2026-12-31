@@ -144,6 +144,21 @@ extension HomeScreenModel {
             withAnimation(HomeDesign.modeChange) {
                 self.showsPageDots = false
             }
+            // Let go of the pages the scroll passed, as this wait was
+            // always meant to: `builtPages` only ever widened, so once
+            // every page had been visited every icon on every page
+            // stayed built for the session, and each later state
+            // change -- a drag crossing a cell, a dot, search's pull
+            // -- re-evaluated all of them. The page showing and its
+            // neighbours stay, so nothing on or beside the glass
+            // unmounts; a drag in hand keeps what it stands on.
+            if drag == nil, !isScrubbingPages {
+                let current = page ?? 0
+                let resting = (current - 1)...(current + 1)
+                if builtPages != resting {
+                    builtPages = resting
+                }
+            }
         }
     }
 

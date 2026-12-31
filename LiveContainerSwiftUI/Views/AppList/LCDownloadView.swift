@@ -47,9 +47,21 @@ public final class DownloadHelper : ObservableObject {
             let bgConfig = URLSessionConfiguration.background(withIdentifier: "com.kdt.ncontainer.download.\(UUID().uuidString)")
             let session = URLSession(configuration: bgConfig, delegate: DownloadDelegate(progressCallback: { progress, downloaded, total in
                 Task{ await MainActor.run {
-                    self.downloadProgress = progress
-                    self.downloadedSize = downloaded
-                    self.totalSize = total
+                    // Assigned only where changed: the total is
+                    // the same in every callback, and each
+                    // assignment publishes to every observer of
+                    // the helper (the card, the ring, the Live
+                    // Activity mirror) however often the session
+                    // reports.
+                    if self.downloadProgress != progress {
+                        self.downloadProgress = progress
+                    }
+                    if self.downloadedSize != downloaded {
+                        self.downloadedSize = downloaded
+                    }
+                    if self.totalSize != total {
+                        self.totalSize = total
+                    }
                 }}
             }, completeCallback: {endedSession, tempFileURL, error in
                 // Cancel already ended this download, or it already ended.
@@ -154,11 +166,17 @@ struct DownloadAlert : View {
         .padding()
     }
     
-    private func formatBytes(_ bytes: Int64) -> String {
+    /// Built once: this runs twice per progress update, and
+    /// the formatter was being stood up again for each.
+    private static let byteFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.allowedUnits = [.useKB, .useMB, .useGB] // Allow KB, MB, and GB
         formatter.countStyle = .file
-        return formatter.string(fromByteCount: bytes)
+        return formatter
+    }()
+
+    private func formatBytes(_ bytes: Int64) -> String {
+        Self.byteFormatter.string(fromByteCount: bytes)
     }
     
     func cancelDownload() {

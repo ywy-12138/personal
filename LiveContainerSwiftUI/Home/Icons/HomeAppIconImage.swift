@@ -19,15 +19,23 @@ struct HomeAppIconImage: View {
     let isDark: Bool
 
     var body: some View {
+        // The placeholder stands at the icon's own size from the first
+        // frame, and the drawn icon crossfades over it when it lands
+        // instead of popping in whole -- in the split picker above
+        // all, whose grid is shown whole or not at all.
+        let icon = app.homeScreenIcon(isDark: isDark)
         ZStack {
-            if let icon = app.homeScreenIcon(isDark: isDark) {
+            if let icon {
                 Image(uiImage: icon)
                     .resizable()
                     .scaledToFill()
+                    .transition(.opacity)
             } else {
                 HomeDesign.iconPlaceholder
+                    .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.2), value: icon != nil)
         .task(id: HomeAppIconKey(app: app, isDark: isDark, generation: app.iconGeneration)) {
             await app.drawHomeScreenIcon(isDark: isDark)
         }

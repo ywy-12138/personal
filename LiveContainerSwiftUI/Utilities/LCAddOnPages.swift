@@ -68,11 +68,10 @@ enum LCAddOnPages {
     /// (its place remembered); shown, it returns to that place.
     static func setIconShown(_ shown: Bool, id: String) {
         var hidden = hiddenPageIDs
-        if shown {
-            hidden.remove(id)
-        } else {
-            hidden.insert(id)
-        }
+        let changed = shown ? hidden.remove(id) != nil : hidden.insert(id).inserted
+        // Already as asked: no defaults write, and no post for
+        // the desktop to reconcile against an unchanged answer.
+        guard changed else { return }
         hiddenPageIDs = hidden
         postEnabledStateDidChange()
     }

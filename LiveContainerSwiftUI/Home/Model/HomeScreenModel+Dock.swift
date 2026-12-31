@@ -186,11 +186,10 @@ extension HomeScreenModel {
     /// Bounces the iPad's dock, once a drag, for not taking what's held over
     /// it: a widget, or anything once it's full, as iPadOS does.
     func bounceDock() {
-        guard !SharedModel.isPhone, var drag, !drag.hasBouncedDock else {
+        guard !SharedModel.isPhone, drag != nil, !dragHasBouncedDock else {
             return
         }
-        drag.hasBouncedDock = true
-        self.drag = drag
+        dragHasBouncedDock = true
         withAnimation(.linear(duration: HomeDockBounce.duration)) {
             dockBounces += 1
         }

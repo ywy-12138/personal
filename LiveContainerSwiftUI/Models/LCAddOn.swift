@@ -50,9 +50,18 @@ final class LCAddOn {
         let fm = FileManager.default
         let root = folderURL
         for directory in [LCPath.tweakPath, root] {
-            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-            guard try fm.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
-                return []
+            // Made only where missing: this list is re-read on
+            // every appearance of the Add-Ons page (and asked of
+            // by the desktop's reconcile), and creating a
+            // directory that stands, then stating it, was two
+            // writes and two stats of pure repetition per ask.
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: directory.path, isDirectory: &isDirectory) {
+                guard isDirectory.boolValue else {
+                    return []
+                }
+            } else {
+                try fm.createDirectory(at: directory, withIntermediateDirectories: true)
             }
         }
 

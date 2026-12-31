@@ -81,7 +81,10 @@ NS_ASSUME_NONNULL_BEGIN
 // is the guest process's own, which the strip shares.
 void LCSidebarLogFootprint(NSString *stage);
 
-// One sidebar stage line, written before it returns: appended to
+// One sidebar stage line, where the diagnostic log is on
+// (Settings > Advanced, the switch every other guest line
+// answers to; off by default, when nothing here formats or
+// writes at all). Written before it returns: appended to
 // Documents/LCSidebar.log under LC_HOME_PATH (the same Documents LCNav.log
 // lives in) with one synchronous O_APPEND write. No fsync and no NSLog
 // mirror: a write that has returned survives the process dying, which

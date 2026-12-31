@@ -15,6 +15,12 @@ import UIKit
 struct HomePresentedScreenView: View {
     /// Which screen to show.
     let screen: HomePresentedScreen
+    /// Whether the door this screen rose from had the status bar
+    /// hidden (a folder open, edit mode): the bar stays hidden
+    /// until the cover settles, then fades in once, as a guest
+    /// cover's does, instead of flashing back over the folder
+    /// the moment the zoom begins.
+    var startsWithStatusBarHidden = false
 
     @Environment(HomeScreenModel.self) private var model
     @Environment(SystemAppearance.self) private var systemAppearance
@@ -29,9 +35,22 @@ struct HomePresentedScreenView: View {
     /// (see `MultitaskDockManager.presentedScreenCount`), so it
     /// gives back exactly what it took.
     @State private var countedForDock = false
+    /// The cover has settled and the bar it kept hidden may show.
+    /// Reset whenever a hidden-bar door raises the screen again,
+    /// since SwiftUI can keep this view's state across
+    /// presentations (as `cardSession`'s keeping shows).
+    @State private var statusBarRevealed = false
 
-    init(screen: HomePresentedScreen) {
+    init(screen: HomePresentedScreen, startsWithStatusBarHidden: Bool = false) {
         self.screen = screen
+        self.startsWithStatusBarHidden = startsWithStatusBarHidden
+        // This cover is the note's consumer, guest or built-in
+        // alike: taken here, it cannot stand over to hide the bar
+        // under a later guest. What it said already stands in
+        // `startsWithStatusBarHidden`, read by the presentation
+        // before this init, so taking it loses nothing even where
+        // SwiftUI builds this value and does not install it.
+        LCZoomCoverState.shared.consumeNextCoverStatusBarHidden()
         _cardSession = State(initialValue: HomeBuiltInCardSession(screen: screen))
     }
     var body: some View {
@@ -86,6 +105,12 @@ struct HomePresentedScreenView: View {
         // HomeNativeZoomHost, so no safe-area strip is ever transparent.
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .preferredColorScheme(systemAppearance.isDark ? .dark : .light)
+        .homeStatusBarHidden(startsWithStatusBarHidden && !statusBarRevealed)
+        .onChange(of: startsWithStatusBarHidden, initial: true) { _, startsHidden in
+            if startsHidden {
+                statusBarRevealed = false
+            }
+        }
         .environment(\.presentedScreenSize, size)
         // A screen presented over the Home Screen doesn't keep the tint given
         // the window's root, so it's given again for buttons and links.
@@ -103,6 +128,18 @@ struct HomePresentedScreenView: View {
             // alike.
             HomeCoverTransitionProbe(screenID: screen.id)
                 .frame(width: 0, height: 0)
+            // The settled signal for the bar above: a controller
+            // of no size whose `viewDidAppear` is the entrance
+            // landed, where SwiftUI's `onAppear` is only it
+            // beginning. Only standing where a bar is being kept.
+            if startsWithStatusBarHidden {
+                HomePresentedStatusBarProbe {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        statusBarRevealed = true
+                    }
+                }
+                .frame(width: 0, height: 0)
+            }
         }
         .onAppear {
             // The edges in here are this screen's — its driver's,
@@ -228,6 +265,46 @@ struct HomePresentedScreenView: View {
         }
     }
 
+}
+
+/// Says when a built-in cover's entrance has landed, for the status
+/// bar it kept hidden on the way in. A controller of no size in the
+/// cover's background, as `HomeCoverTransitionProbe` stands there:
+/// its `viewDidAppear` is the presentation finished -- an unanimated
+/// card door's at once, a zoom's when it lands, a spring-back's when
+/// it is back -- where the SwiftUI view's `onAppear` fires as the
+/// entrance begins and would hand the bar back over the folder
+/// mid-zoom. Reappearing from under a sheet says it again, to a bar
+/// already showing. No timer stands behind it.
+private struct HomePresentedStatusBarProbe: UIViewControllerRepresentable {
+    var onSettled: () -> Void
+
+    func makeUIViewController(context: Context) -> ProbeViewController {
+        let controller = ProbeViewController()
+        controller.onSettled = onSettled
+        return controller
+    }
+
+    func updateUIViewController(_ controller: ProbeViewController, context: Context) {
+        controller.onSettled = onSettled
+    }
+
+    final class ProbeViewController: UIViewController {
+        var onSettled: (() -> Void)?
+
+        override func loadView() {
+            let view = UIView()
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+            view.accessibilityElementsHidden = true
+            self.view = view
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            onSettled?()
+        }
+    }
 }
 
 /// Settings' or Sources' place in the app switcher, and the edge

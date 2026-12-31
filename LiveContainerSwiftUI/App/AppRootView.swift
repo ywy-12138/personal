@@ -33,6 +33,13 @@ struct AppRootView: View {
             // check and any fetch it starts are the store's own, unchanged,
             // just begun here instead of in the first frame.
             try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else {
+                return
+            }
+            // Settings' row icons, drawn off the main thread
+            // before Settings is first opened, so its rows do
+            // not flash their symbol tiles and swap one by one.
+            await SettingsGraphicIcons.shared.prewarm()
             // Off, the built-in add-on does not run: the monitor
             // and the store behind it are not even created, so no
             // catalogue is decoded and no source is fetched.

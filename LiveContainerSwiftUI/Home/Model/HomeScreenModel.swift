@@ -58,6 +58,16 @@ final class HomeScreenModel {
     var isEditing = false
     /// The icon being dragged in edit mode, or nil.
     var drag: HomeDrag?
+    /// Drag bookkeeping no view reads: the grid place the finger is over
+    /// (where the icon goes down, free placement), whether the finger has
+    /// moved past a tap, and whether the iPad's dock already bounced for
+    /// this drag. Kept out of `drag` itself: writing the whole observed
+    /// drag back for a place change alone -- every grid cell the finger
+    /// crossed -- redrew every icon cell, the dock and the folder panel
+    /// for a number only the drop reads.
+    @ObservationIgnored var dragPlace: Int?
+    @ObservationIgnored var dragHasMoved = false
+    @ObservationIgnored var dragHasBouncedDock = false
     /// Where the dragged icon's center is, on screen. Only the dragged icon's
     /// copy reads it, so moving the finger doesn't redraw the other icons.
     var liftedIconCenter: CGPoint = .zero

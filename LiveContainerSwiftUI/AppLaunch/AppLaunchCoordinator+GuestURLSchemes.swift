@@ -20,6 +20,12 @@ extension AppLaunchCoordinator {
         for app in sharedModel.apps {
             schemes.formUnion(app.appInfo.urlSchemes() as? [String] ?? [])
         }
-        UserDefaults.lcShared().set(Array(schemes), forKey: "LCGuestURLSchemes")
+        // Written only where changed, as at launch and in
+        // SharedModel.refreshAppIndexes: the app-group write
+        // wakes every reader of the shared defaults.
+        let saved = Set(UserDefaults.lcShared().stringArray(forKey: "LCGuestURLSchemes") ?? [])
+        if saved != schemes {
+            UserDefaults.lcShared().set(Array(schemes), forKey: "LCGuestURLSchemes")
+        }
     }
 }

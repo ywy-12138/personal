@@ -319,7 +319,10 @@ extension SharedModel {
     /// the app-list-changed notification add-ons observe.
     @MainActor
     func refreshAppIndexes() {
-        arm32EmuApps = (apps + hiddenApps).filter(\.uiIs32bitEmulator)
+        let emuApps = (apps + hiddenApps).filter(\.uiIs32bitEmulator)
+        if emuApps != arm32EmuApps {
+            arm32EmuApps = emuApps
+        }
         if multiLCStatus == 0 {
             let schemes = Set(apps.flatMap { $0.appInfo.urlSchemes() as? [String] ?? [] })
             let saved = Set(UserDefaults.lcShared().stringArray(forKey: "LCGuestURLSchemes") ?? [])

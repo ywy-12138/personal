@@ -406,8 +406,12 @@ final class HomeCrossPageCloneIsolation: NSObject {
     /// container, its exempt views and our picture aside.
     func applyPass() {
         guard !finished else { return }
-        cover?.isHidden = true
-        for entry in held { entry.view.view?.isHidden = true }
+        // This pass runs every frame of the close; a view already
+        // hidden is not hidden again.
+        if cover?.isHidden == false { cover?.isHidden = true }
+        for entry in held where entry.view.view?.isHidden == false {
+            entry.view.view?.isHidden = true
+        }
         // Nothing new is taken once the cover has left, but
         // what is already held keeps being re-hidden until the
         // end, so a copy put back in the last frames is still
@@ -450,7 +454,7 @@ final class HomeCrossPageCloneIsolation: NSObject {
                 if !held.contains(where: { $0.view.view === sub }) {
                     held.append((HeldView(sub), sub.isHidden, isCoverBranch))
                 }
-                sub.isHidden = true
+                if !sub.isHidden { sub.isHidden = true }
             }
         }
         sweep(stage, sparing: nil)

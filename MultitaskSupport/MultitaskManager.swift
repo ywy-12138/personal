@@ -15,19 +15,32 @@ enum MultitaskMode : Int {
     static private var usingMultitaskContainers : [String] = []
     
     @objc class func registerMultitaskContainer(container: String) {
+        // A set, not a count: registering a container that
+        // already stands changed nothing, and saying so
+        // re-ran every listener and the keep-alive refresh.
+        guard !usingMultitaskContainers.contains(container) else { return }
         usingMultitaskContainers.append(container)
         postRunningAppsChangedNotification()
     }
 
     @objc class func unregisterMultitaskContainer(container: String) {
+        guard usingMultitaskContainers.contains(container) else { return }
         usingMultitaskContainers.removeAll(where: { c in
             return c == container
         })
         postRunningAppsChangedNotification()
     }
 
+    /// A change note already queued for this turn: several
+    /// containers registering or leaving together post
+    /// once, and the keep-alive refresh runs once behind it.
+    private static var runningAppsNoteQueued = false
+
     private class func postRunningAppsChangedNotification() {
+        if runningAppsNoteQueued { return }
+        runningAppsNoteQueued = true
         DispatchQueue.main.async {
+            runningAppsNoteQueued = false
             NotificationCenter.default.post(name: NSNotification.MultitaskRunningAppsChanged, object: nil)
             // 游客集合变了，宿主保活重算一次（refresh 只读注册表，
             // 不碰坞管理器，任意时刻可调）。
@@ -302,7 +315,7 @@ private struct SplitScreenPickerCell: View {
             let loaded = await Task.detached(priority: .userInitiated) {
                 appInfo.iconIsDarkIcon(darkIcon)
             }.value
-            if !Task.isCancelled {
+            if !Task.isCancelled, icon !== loaded {
                 icon = loaded
             }
         }

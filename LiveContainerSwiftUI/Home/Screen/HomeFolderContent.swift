@@ -104,10 +104,19 @@ struct HomeFolderContent: View {
                 .opacity(isLetOut ? 0 : 1)
                 .allowsHitTesting(false)
 
+            // The settle hand-over is a short crossfade, not a hard
+            // swap: the panel's icons stand where the zoom's landed,
+            // so the icons themselves neither move nor dim, and what
+            // only the panel has -- the page dots, the minus badges,
+            // an update pie -- fades in instead of popping into
+            // being in the settle's frame. Closing runs it back the
+            // same way as the shrink starts. Scoped to `showsPanel`
+            // alone, so the zoom's own motion keeps its spring and
+            // a drag let out of the folder still hides at once.
             HomeFolderPanel(id: id, folder: folder, metrics: metrics, folderMetrics: folderMetrics, zoomNamespace: zoomNamespace)
                 .position(x: panel.midX, y: panel.midY)
                 .opacity(showsPanel ? 1 : 0)
-                .animation(nil, value: showsPanel)
+                .animation(.easeOut(duration: 0.18), value: showsPanel)
                 // Not while it zooms, but always while an icon from it is dragged.
                 .allowsHitTesting(showsPanel || model.drag != nil)
 
@@ -128,7 +137,7 @@ struct HomeFolderContent: View {
                 totalCount: page == 0 ? folder.items.count : nil
             )
                 .opacity(showsPanel || isLetOut ? 0 : 1)
-                .animation(nil, value: showsPanel)
+                .animation(.easeOut(duration: 0.18), value: showsPanel)
         }
         .frame(width: metrics.size.width, height: metrics.size.height, alignment: .topLeading)
         // While it shows, VoiceOver stays in the folder, as it stays in search.

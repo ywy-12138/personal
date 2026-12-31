@@ -16,8 +16,7 @@ extension HomeScreenModel {
     /// they do for a widget. Nothing is saved until it's let go, and one
     /// folder is resized at a time.
     func folderResizeChanged(_ item: HomeItem, finger: CGPoint) {
-        guard isEditing, drag == nil, let metrics, case .folder(let id) = item,
-              let folder = layout.folders[id], case .page(let page, let index)? = layout.slot(of: item) else {
+        guard isEditing, drag == nil, let metrics, case .folder(let id) = item else {
             return
         }
         if let resize = folderResize {
@@ -31,6 +30,13 @@ extension HomeScreenModel {
             }
         }
         if folderResize == nil {
+            // The folder and its place are read once, as the handle is
+            // first taken: asking `layout.slot(of:)` on every move
+            // scanned the dock, every page and every folder per frame.
+            guard let folder = layout.folders[id],
+                  case .page(let page, let index)? = layout.slot(of: item) else {
+                return
+            }
             let frames = folderFrames(ofPage: page, index: index, folder: folder, on: metrics)
             guard let resize = HomeFolderResize(item: item, id: id, folder: folder, frames: frames,
                                                iconSize: metrics.iconSize) else {
@@ -47,7 +53,7 @@ extension HomeScreenModel {
         withAnimation(HomeWidgetDesign.folderResizeTracking) {
             folderResize = resize
         }
-        if resize.shape != wasShape {
+        if resize.shape != wasShape, case .page(let page, _)? = layout.slot(of: item) {
             // The icons make room on the same short spring the corner moves
             // on, rather than a long one of their own that they'd still be
             // riding when the next shape came: that was what made a fast drag

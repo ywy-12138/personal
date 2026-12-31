@@ -226,8 +226,11 @@ final class HomeMapLocation: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         MainActor.assumeIsolated {
-            isApproximate = manager.accuracyAuthorization == .reducedAccuracy
-            if !isAllowed {
+            let approximate = manager.accuracyAuthorization == .reducedAccuracy
+            if isApproximate != approximate {
+                isApproximate = approximate
+            }
+            if !isAllowed, coordinate != nil {
                 coordinate = nil
             }
             update()
@@ -242,8 +245,18 @@ final class HomeMapLocation: NSObject, CLLocationManagerDelegate {
             return
         }
         MainActor.assumeIsolated {
-            coordinate = location.coordinate
-            isApproximate = manager.accuracyAuthorization == .reducedAccuracy
+            // Only a move to another rounded place (the widget's own
+            // hundred-metre grid) or an accuracy change is news:
+            // restating the coordinate redrew the widget for a map
+            // that cannot have changed.
+            let place = HomeMapSnapshots.Place(location.coordinate)
+            if coordinate.map(HomeMapSnapshots.Place.init) != place {
+                coordinate = location.coordinate
+            }
+            let approximate = manager.accuracyAuthorization == .reducedAccuracy
+            if isApproximate != approximate {
+                isApproximate = approximate
+            }
         }
     }
 
@@ -324,7 +337,12 @@ final class HomeMapSnapshots {
         }
         requested.insert(key)
         let file = Self.cacheURL(key)
-        if let saved = UIImage(contentsOfFile: file.path(percentEncoded: false)) {
+        // The cached map is read and decoded off the main thread: it
+        // stood in the widget's first frame on it.
+        let saved = await Task.detached(priority: .userInitiated) {
+            UIImage(contentsOfFile: file.path(percentEncoded: false))
+        }.value
+        if let saved {
             images[key] = saved
             return
         }
@@ -350,9 +368,13 @@ final class HomeMapSnapshots {
         }
         let image = snapshot.image
         images[key] = image
-        if let png = image.pngData() {
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? png.write(to: file, options: .atomic)
+        // Encoding and writing the cache copy off the main thread:
+        // a full-tile PNG encode stood in the frame the map landed.
+        Task.detached(priority: .utility) {
+            if let png = image.pngData() {
+                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? png.write(to: file, options: .atomic)
+            }
         }
     }
 
