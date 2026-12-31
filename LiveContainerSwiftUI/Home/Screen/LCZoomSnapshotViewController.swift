@@ -1006,6 +1006,20 @@ final class LCZoomSnapshotViewController: UIViewController {
             // and the settled report; reaching a window is the
             // adoption's moment, not the landing's.
             self.installMirror(in: window, from: "didMoveToWindow")
+            // The wallpaper/blur note from here, not
+            // viewWillAppear: there the cover may not stand in
+            // any window yet, its coordinator unresolvable, so
+            // the alongside registration missed and the guest
+            // opened with no wallpaper enlargement travelling
+            // (built-in pages' probe sits inside the presented
+            // hierarchy and never missed). In a window, the
+            // presented chain answers in this same breath.
+            if !self.didPresent, !self.interactionUnsettled {
+                HomeWallpaperLayer.noteCoverTransition(
+                    self.transitionCoordinator
+                        ?? self.coverAncestor.transitionCoordinator,
+                    cover: self)
+            }
             self.onCoverInWindow?()
         }
         view.addSubview(probe)
@@ -1261,22 +1275,12 @@ final class LCZoomSnapshotViewController: UIViewController {
         if let window = view.window {
             installMirror(in: window, from: "viewWillAppear")
         }
-        // The desktop blur follows the root by transition
-        // event, not by timed re-placement. Not on a
-        // spring-back's reappearance: the blur already
-        // stands where the driver's began placed it, wanted
-        // whole, and re-placing it here -- plus the bounded
-        // follow at 60/140/300ms, mid-spring -- reparents
-        // the effect view under the still-scaled picture,
-        // which rebuilds its animator and resamples the
-        // backdrop for a frame: the flash round the picture
-        // on sliding in and back out. The root's return
-        // needs no placement; the blur is under this cover
-        // either way, and the next swipe's began places it
-        // again before anything shrinks.
-        HomeWallpaperLayer.noteCoverTransition(
-            transitionCoordinator ?? coverAncestor.transitionCoordinator,
-            cover: self)
+        // The desktop blur/wallpaper note rides the window
+        // probe above (didMoveToWindow), not this appearance:
+        // here the cover may stand in no window yet. Not on a
+        // spring-back's reappearance either -- the early
+        // return above answers that, and the probe does not
+        // refire while the cover stays in its window.
         // The coordinator's completion beside the appearance
         // report; a cancelled entrance reports nothing, and
         // a spring-back's answers to `didPresent` already true.

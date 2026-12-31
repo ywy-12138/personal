@@ -896,18 +896,18 @@ final class HomeWallpaperLayer {
     /// fades it on the zoom's own duration, curve and finger
     /// progress, reversing whole on a spring-back -- the same
     /// shape as the wallpaper's enlargement, and no frame of
-    /// ours behind it. Opening fades in where the blur is
-    /// wanted; a dismissal fades to wherever it is wanted by
-    /// then (the edge commit may already have asked it down,
-    /// whose own system animation this simply joins). The
-    /// gradual style never comes here.
+    /// ours behind it. Opening fades in, dismissal fades
+    /// clear -- wanted stands through both (it is the cover's
+    /// blur), so the direction alone decides the target; the
+    /// switch off, or nothing wanted, stands no layer at all.
+    /// The gradual style never comes here.
     private func driveDesktopBlurFade(
         opening: Bool,
         coordinator: UIViewControllerTransitionCoordinator?
     ) {
-        guard !Self.isLowPower,
+        guard !Self.isLowPower, Self.zoomBlurEnabled,
               Self.desktopBlurSystemFade || desktopBlurRadiusActive,
-              desktopBlurWanted || !opening,
+              desktopBlurWanted,
               desktopBlurView.superview != nil,
               let coordinator, coordinator.isAnimated else { return }
         desktopBlurFadeGeneration += 1
@@ -933,8 +933,11 @@ final class HomeWallpaperLayer {
                 return
             }
             if desktopBlurView.alpha != 1 { desktopBlurView.alpha = 1 }
-            let radius = opening || desktopBlurWanted
-                ? Self.desktopBlurHeldRadius : 0
+            // Opening blurs in, dismissal clears: wanted still
+            // stands on the way home (nothing has asked it down
+            // yet), so reading it here drove the blur up first
+            // and cleared it after -- the reversed fade.
+            let radius = opening ? Self.desktopBlurHeldRadius : 0
             desktopBlurFadeTarget = radius / Self.desktopBlurHeldRadius
             if travelled > 0.001, travelled < 0.999 {
                 let start = desktopBlurRadiusOnGlass()
@@ -961,7 +964,7 @@ final class HomeWallpaperLayer {
         if desktopBlurView.effect == nil {
             desktopBlurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
         }
-        let target: CGFloat = opening || desktopBlurWanted ? 1 : 0
+        let target: CGFloat = opening ? 1 : 0
         desktopBlurFadeTarget = target
         if travelled > 0.001, travelled < 0.999 {
             let start = desktopBlurView.layer.presentation()
