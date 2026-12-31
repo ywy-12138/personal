@@ -44,7 +44,7 @@ struct HomeJiggle: ViewModifier {
             }
         }
         .onReceive(NotificationCenter.default.publisher(
-            for: ProcessInfo.powerStateDidChangeNotification)) { _ in
+            for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
             isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
     }

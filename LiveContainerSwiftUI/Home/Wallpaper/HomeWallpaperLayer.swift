@@ -323,7 +323,7 @@ final class HomeWallpaperLayer {
         flipHost.addSubview(imageView)
         flipHost.addSubview(dimmingView)
         powerStateObserver = NotificationCenter.default.addObserver(
-            forName: ProcessInfo.powerStateDidChangeNotification,
+            forName: Notification.Name.NSProcessInfoPowerStateDidChange,
             object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -1380,8 +1380,8 @@ final class HomeWallpaperLayer {
         stopBlurLinkIfIdle()
         desktopBlurFadeGeneration += 1
         let generation = desktopBlurFadeGeneration
-        let from = desktopBlurView.layer.presentation()?.opacity
-            .map { CGFloat($0) } ?? desktopBlurView.alpha
+        let from: CGFloat = desktopBlurView.layer.presentation()
+            .map { CGFloat($0.opacity) } ?? desktopBlurView.alpha
         desktopBlurFraction = target
         desktopBlurAnimator?.stopAnimation(true)
         desktopBlurAnimator = nil

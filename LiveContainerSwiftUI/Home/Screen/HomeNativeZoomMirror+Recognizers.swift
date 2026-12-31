@@ -470,7 +470,7 @@ extension HomeNativeZoomMirror {
             let rect = previousAlignment?(context)
             LCNavLog("[LCNav] zoom options alignmentRectProvider zoomed=%@ rect=%@ chained=%@",
                      NSStringFromClass(type(of: context.zoomedViewController)),
-                     rect.map { NSStringFromCGRect($0) } ?? "nil",
+                     rect.map { NSCoder.string(for: -e) } ?? "nil",
                      previousAlignment != nil ? "yes" : "no")
             return rect
         }

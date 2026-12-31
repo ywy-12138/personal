@@ -44,8 +44,13 @@ struct HomeSpringboard: View {
     /// rather than redrawing a whole-page blur each frame.
     @State private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
-    var body: some View {
-        ZStack(alignment: .topLeading) {
+    private var searchBlurRadius: CGFloat {
+        guard searchBackdropStyle == .pageBlur, !isLowPower else { return 0 }
+        return HomeDesign.searchBlur * model.searchBackdropPresence
+    }
+
+    @ViewBuilder
+    private var desktopGroup: some View {
             Group {
                 // On iPhone the pages sink back and blur as search comes in,
                 // as far as a pull down has brought it. iPad's search leaves
@@ -53,8 +58,7 @@ struct HomeSpringboard: View {
                 // sink: the material over them does the blurring.
                 HomePagesView(metrics: metrics, zoomNamespace: zoomNamespace)
                     .scaleEffect(1 - (1 - HomeDesign.searchScale) * model.searchBackdropPresence)
-                    .blur(radius: searchBackdropStyle == .pageBlur && !isLowPower
-                          ? HomeDesign.searchBlur * model.searchBackdropPresence : 0)
+                    .blur(radius: searchBlurRadius)
 
                 // The dock only fades away as search comes in on iPhone, as on
                 // iOS. Blurring or shrinking glass makes it redraw unevenly
@@ -93,6 +97,11 @@ struct HomeSpringboard: View {
             // folder covers it with that live blur, whose fraction
             // travels in and out with the folder zoom.
             .accessibilityHidden(model.isFolderShown)
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            desktopGroup
 
             HomeFolderView(metrics: metrics, zoomNamespace: zoomNamespace)
 
@@ -149,7 +158,7 @@ struct HomeSpringboard: View {
         }
         .onAppear(perform: registerBuiltInCardOpener)
         .onReceive(NotificationCenter.default.publisher(
-            for: ProcessInfo.powerStateDidChangeNotification)) { _ in
+            for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
             isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
     }
