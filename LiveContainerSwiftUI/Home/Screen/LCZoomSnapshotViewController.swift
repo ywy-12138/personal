@@ -14,8 +14,8 @@
 //  only shown once the entrance has finished. A close gesture is the
 //  opposite: the live scene stays standing in the cover and the system
 //  scales it whole under the finger, springing back with no swap at all;
-//  a still is captured only where the direct slide into the
-//  cards finds no standing picture, and never swapped in at
+//  a still is captured at the release decision, home or
+//  cards, never during the follow, and never swapped in at
 //  intent, which was the flash on sliding in and back out.
 //
 //  A touch that starts on the guest scene goes straight to the guest process,
@@ -713,9 +713,8 @@ final class LCZoomSnapshotViewController: UIViewController {
             LCNavLog("[LCNav] guest hold refused: no window under the cover")
             return false
         }
-        // The commit first, whole: a standing picture is
-        // reused as the card's picture, captured only where
-        // none stands.
+        // The commit first, whole: the hold captures the
+        // one still the card then reads.
         // The card's copy then reads the standing tier;
         // nothing is pictured fresh a second time, and
         // nothing under the cards' quarantine pictures black
@@ -802,8 +801,8 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// other page. The shrinking picture is a copy of the
     /// standing still from the last leaving, and with none
     /// standing this answers false and the system close runs
-    /// exactly as accepted. The commit -- minimized word,
-    /// nothing captured --
+    /// exactly as accepted. The commit -- the one still at
+    /// the release decision, minimized word --
     /// lands only once a picture stands to shrink, the cover
     /// hidden in the same transaction, the driver then
     /// cancelled at rest by its caller, the same settle poll
@@ -1458,7 +1457,8 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// This swipe is closing, said once and remembered, so the
     /// teardown that follows closes instead of springing back.
     /// The minimize commit lands in this breath -- word
-    /// posted, nothing captured, video stopped in the guest
+    /// posted, the one still captured, video stopped in
+    /// the guest
     /// -- while the live layer still shrinks whole; hiding
     /// the shell waits for cleanup. Once per gesture:
     /// a second commit word finds the first standing.

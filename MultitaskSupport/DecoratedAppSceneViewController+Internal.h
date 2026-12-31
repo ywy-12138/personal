@@ -642,9 +642,9 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) BOOL lc_deferLaunchPictureRender;
 @property(nonatomic, copy) void (^lc_launchPictureLateBlock)(UIView *picture);
 /// This leaving's commit already landed whole -- minimized
-/// word posted, use noted, and (only where the direct slide
-/// into the cards found no standing picture) the still
-/// captured once. A second
+/// word posted, use noted, and (where a swipe release or
+/// the cards hold decided the leaving) the still captured
+/// once. A second
 /// commit door (cleanup behind the release, a card teardown
 /// behind the cards) captures nothing and posts nothing.
 /// Cleared when the window stands again (reopen, spring-back,
@@ -763,12 +763,11 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_clearGuestMinimizedForReopen;
 /// The maximized commit, whole: minimized word posted
 /// (video stops in the guest, audio and the process keep
-/// running), use noted. `captureStill` is YES only from the
-/// direct slide into the cards with no standing picture:
-/// that leaving captures the card still, and where a
-/// standing picture stands it is reused whole -- the same
-/// picture the desktop door into the cards shows. Every
-/// other leaving captures, samples, encodes and writes
+/// running), use noted. `captureStill` is YES at a swipe
+/// release decided home or cards and at the slow slide's
+/// hold into the cards: one still at that decision, never
+/// during the follow, read by both card doors afterwards.
+/// Code leavings capture, sample, encode and write
 /// nothing. No hiding and no detaching: the scene
 /// controller stays in the shell and the caller owns the
 /// visual leaving. Answers the captured picture where one

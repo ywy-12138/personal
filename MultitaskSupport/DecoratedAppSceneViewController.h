@@ -105,16 +105,17 @@ API_AVAILABLE(ios(16.0))
 - (void)lc_closeFullScreenWithZoomAnimated:(BOOL)animated completion:(void (^)(void))completion NS_SWIFT_NAME(lc_closeFullScreenWithZoom(animated:completion:));
 /// The slow slide into the cards accepted this window: the
 /// maximized commit lands now, before the driver is
-/// cancelled -- standing picture reused whole, captured
-/// only where none stands, minimized word posted -- and
-/// the teardown hides the shell whole with the
+/// cancelled -- the one still captured at the hold,
+/// minimized word posted -- and the teardown hides the
+/// shell whole with the
 /// scene controller still inside it, as official
 /// LiveContainer minimizes. The guest keeps running
 /// true-background; only its video pauses. A small window is
 /// refused here and keeps playing.
 - (void)lc_minimizeGuestForSwitcher;
-/// A cross-page close accepted this window: the same commit
-/// with nothing captured -- the shrinking picture is a
+/// A cross-page close accepted this window: the same commit,
+/// the one still captured at the release decision -- the
+/// shrinking picture is a
 /// standing copy or there is no picture and the close is the
 /// system's. Minimized word posted, video paused, shell
 /// hidden by the teardown.
