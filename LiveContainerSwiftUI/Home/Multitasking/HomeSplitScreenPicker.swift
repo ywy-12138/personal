@@ -13,9 +13,14 @@ import SwiftUI
 /// follow Settings > Appearance (it stood in the desktop's dark
 /// environment, in a window forced dark, so Light never reached it). The
 /// black behind it stays black in either, as the split's gap and its white
-/// divider do -- that ground was chosen as it stands. The first app's window covers the first half. Picking an app
-/// opens it beside the first; the close button ends the split screen, and
-/// the first app fills the screen again.
+/// divider do -- that ground was chosen as it stands. The panel's
+/// background follows the same Settings > Appearance choice as the
+/// split-screen snap preview and the tucked-away window's tab
+/// (`LCSplitPreviewStyle`): system glass, shaped to the panel, where
+/// iOS 26 offers it and that style is picked, and the opaque system
+/// background it always was otherwise. The first app's window covers
+/// the first half. Picking an app opens it beside the first; the close
+/// button ends the split screen, and the first app fills the screen again.
 struct HomeSplitScreenPicker: View {
     /// The whole screen's size.
     let size: CGSize
@@ -26,8 +31,11 @@ struct HomeSplitScreenPicker: View {
 
     @Environment(HomeScreenModel.self) private var model
 
+    @AppStorage("LCSplitPreviewStyle") private var windowStyle = "ultraThin"
+
     var body: some View {
         let panel = Self.secondHalf(of: size)
+        let shape = Self.panelShape(stacksVertically: Self.stacksVertically(size))
         let candidates = model.splitScreenCandidates
 
         ZStack(alignment: .topLeading) {
@@ -58,10 +66,18 @@ struct HomeSplitScreenPicker: View {
             .padding(.trailing, max(panel.maxX - (size.width - safeArea.trailing), 0))
             .padding(.top, max(safeArea.top - panel.minY, 0))
             .frame(width: panel.width, height: panel.height, alignment: .top)
-            .background(Color(uiColor: .secondarySystemBackground))
+            .background {
+                if #available(iOS 26.0, *), windowStyle == "systemGlass" {
+                    Color.clear
+                        .glassEffect(.regular, in: shape)
+                } else {
+                    shape
+                        .fill(Color(uiColor: .secondarySystemBackground))
+                }
+            }
             // Rounded toward the first half, as the app it waits for will be.
             // The outer corners run off the screen, which rounds them itself.
-            .clipShape(Self.panelShape(stacksVertically: Self.stacksVertically(size)))
+            .clipShape(shape)
             .offset(x: panel.minX, y: panel.minY)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)

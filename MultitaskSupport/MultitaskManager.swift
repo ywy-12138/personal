@@ -117,6 +117,8 @@ enum MultitaskMode : Int {
     /// path and name; the window that asked decides whether a running
     /// window just moves into the half or the app opens there.
     @objc class func makeSplitScreenPicker(excludingContainer: String?,
+                                           stacksVertically: Bool,
+                                           pickerIsFirst: Bool,
                                            onPick: @escaping (String?, String, String) -> Void,
                                            onCancel: @escaping () -> Void) -> UIViewController {
         let model = DataManager.shared.model
@@ -124,7 +126,9 @@ enum MultitaskMode : Int {
             app.appInfo.defaultClassicMode == 0
                 && app.uiSelectedContainer?.folderName != excludingContainer
         }
-        let picker = SplitScreenPickerView(apps: candidates, onPick: { app in
+        let picker = SplitScreenPickerView(apps: candidates,
+                                           stacksVertically: stacksVertically,
+                                           pickerIsFirst: pickerIsFirst, onPick: { app in
             onPick(app.uiSelectedContainer?.folderName,
                    app.appInfo.relativeBundlePath,
                    app.displayName)
@@ -159,15 +163,27 @@ enum MultitaskMode : Int {
 /// The empty half of a split screen while it waits for its app: a
 /// header with a close button and a grid of the apps that can open
 /// there, icons and names as on the home screen. The window that
-/// asked shapes and clips the panel; this view only fills it.
+/// asked shapes and clips the panel; this view only fills it. Its
+/// background follows the same Settings > Appearance choice as the
+/// split-screen snap preview and the tucked-away window's tab
+/// (`LCSplitPreviewStyle`): system glass where iOS 26 offers it and
+/// that style is picked, shaped to the panel's rounded side as the
+/// preview's glass is shaped to its half, and the opaque system
+/// background it always was otherwise.
 private struct SplitScreenPickerView: View {
     let apps: [LCAppModel]
+    /// Whether the halves stack top and bottom, as in portrait.
+    let stacksVertically: Bool
+    /// Whether this picker fills the first half.
+    let pickerIsFirst: Bool
     let onPick: (LCAppModel) -> Void
     let onCancel: () -> Void
 
+    @AppStorage("LCSplitPreviewStyle") private var windowStyle = "ultraThin"
+
     var body: some View {
         ZStack {
-            Color(.secondarySystemBackground)
+            panelBackground
                 .ignoresSafeArea()
             VStack(spacing: 0) {
                 header
@@ -196,6 +212,32 @@ private struct SplitScreenPickerView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// The panel's shape: rounded at the corners facing the other
+    /// half, as the app it waits for will be; the outer corners run
+    /// off the screen. The same corners the asking window masks.
+    private var panelShape: UnevenRoundedRectangle {
+        let radius = LCPhoneSplitCornerRadius
+        if stacksVertically {
+            return pickerIsFirst
+                ? UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous)
+                : UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius, style: .continuous)
+        }
+        return pickerIsFirst
+            ? UnevenRoundedRectangle(bottomTrailingRadius: radius, topTrailingRadius: radius, style: .continuous)
+            : UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: radius, style: .continuous)
+    }
+
+    @ViewBuilder
+    private var panelBackground: some View {
+        if #available(iOS 26.0, *), windowStyle == "systemGlass" {
+            Color.clear
+                .glassEffect(.regular, in: panelShape)
+        } else {
+            panelShape
+                .fill(Color(.secondarySystemBackground))
         }
     }
 

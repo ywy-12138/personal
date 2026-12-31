@@ -522,9 +522,16 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// the slow slide into the cards captures. Dropped once the
 /// window is back.
 @property(nonatomic) UIView *lc_geniePicture;
-/// A genie back out of the icon is in flight: the window itself is
-/// still hidden under it, so a second icon tap must not start the
-/// restore again.
+/// The frame a live-window genie trip is flying to or from.
+/// The trip writes the layer's model position, transform and
+/// opacity to its landing, so a trip interrupted mid-flight
+/// (a restore landing on a minimize, a minimize on a restore)
+/// puts the window back at this frame whole before the next
+/// trip reads it.
+@property(nonatomic) CGRect lc_genieFlightRect;
+/// A genie back out of the icon is in flight: the live window
+/// is the thing flying, so a second icon tap must not start
+/// the restore again.
 @property(nonatomic) BOOL lc_genieRestoring;
 /// Which genie trip is the current one, so the completion of a trip
 /// whose animations were pulled out from under it (a restore landing

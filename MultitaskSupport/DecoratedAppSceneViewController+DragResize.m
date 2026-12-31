@@ -657,6 +657,23 @@
     tab.frame = left ? CGRectMake(bounds.size.width - LCStashTabWidth, 0, LCStashTabWidth, bounds.size.height) : CGRectMake(0, 0, LCStashTabWidth, bounds.size.height);
     tab.autoresizingMask = UIViewAutoresizingFlexibleHeight | (left ? UIViewAutoresizingFlexibleLeftMargin : UIViewAutoresizingFlexibleRightMargin);
     tab.layer.maskedCorners = left ? (kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner) : (kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner);
+    if (@available(iOS 26.0, *)) {
+        // Glass takes its shape from cornerConfiguration, not
+        // from the layer: with only maskedCorners set, the
+        // glass kept its own corners and arced where the tab
+        // is square against the screen's edge. Mirror the
+        // masked corners exactly -- the side facing the
+        // desktop rounds at the window's radius, the side
+        // against the edge stays square -- on every show, as
+        // the tab is cached and may tuck to the other side.
+        // The old material keeps the layer's clipping; glass
+        // is not clipped, so its rim is not cut by the layer.
+        UICornerRadius *outer = [UICornerRadius fixedRadius:LCWindowCornerRadius];
+        tab.cornerConfiguration = left
+            ? [UICornerConfiguration configurationWithUniformRightRadius:outer topLeftRadius:nil bottomLeftRadius:nil]
+            : [UICornerConfiguration configurationWithUniformLeftRadius:outer topRightRadius:nil bottomRightRadius:nil];
+        tab.clipsToBounds = ![tab.effect isKindOfClass:UIGlassEffect.class];
+    }
     UIImageView *chevron = (UIImageView *)[tab.contentView viewWithTag:1];
     UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightSemibold];
     chevron.image = [[UIImage systemImageNamed:left ? @"chevron.compact.right" : @"chevron.compact.left"] imageWithConfiguration:configuration];

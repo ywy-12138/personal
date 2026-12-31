@@ -235,6 +235,13 @@ static const void *LCGuestMinimizedSignalKey =
     // the neck has not reached yet.
     self.view.alpha = 0;
     CGRect windowRect = self.view.frame;
+    self.lc_genieFlightRect = windowRect;
+    // The flying picture is the guest's launch picture (or
+    // its ground) alone -- the capsule is no part of it, so
+    // it stands clear through the flight and fades in where
+    // the picture lands, instead of popping in whole in the
+    // landing frame.
+    self.lightsView.alpha = 0;
     UIView *picture = [[UIView alloc] initWithFrame:windowRect];
     picture.userInteractionEnabled = NO;
     UIView *body = [[UIView alloc] initWithFrame:picture.bounds];
@@ -277,11 +284,17 @@ static const void *LCGuestMinimizedSignalKey =
         // away under the animation): nothing to show here; the
         // way back sets its own alpha.
         if (!strongSelf.view.superview || strongSelf.view.hidden) {
+            strongSelf.lightsView.alpha = 1;
             [strongSelf lc_reportOpenSettled:NO
                                       reason:@"genie restore landed with no stage"];
             return;
         }
         strongSelf.view.alpha = 1;
+        [UIView animateWithDuration:0.18 delay:0
+                            options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+            strongSelf.lightsView.alpha = 1;
+        } completion:nil];
         [strongSelf lc_reportOpenStandingOrFailed:@"genie restore landed"];
         [strongSelf refreshSplitDivider];
         [[MultitaskDockManager shared] updateStatusBarFix];
@@ -2043,8 +2056,9 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     // suppressed, and a left swipe had two drivers.
     [self lc_adoptIntoZoomPresentation];
     [self lc_restoreSiblingsAfterZoom];
-    // The capsule was built with the window and hidden under
-    // the cover; the landing only unhides it.
+    // The capsule was built with the window and stood under
+    // the cover's picture through the entrance, glass already
+    // composited; the landing only sinks the picture.
     [self lc_restoreLiveParts];
     self.view.hidden = NO;
     self.view.alpha = 1;

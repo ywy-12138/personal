@@ -490,7 +490,9 @@
     UIView *hostView = self.view.superview;
     if (!hostView || [self isSnapSlotOccupied:otherSlot]) return;
     __weak typeof(self) weakSelf = self;
-    UIViewController *pickerVC = [MultitaskManager makeSplitScreenPickerWithExcludingContainer:self.dataUUID onPick:^(NSString * _Nullable container, NSString *bundlePath, NSString *name) {
+    BOOL stacksVertically = hostView.bounds.size.height >= hostView.bounds.size.width;
+    BOOL pickerIsFirst = otherSlot == 1;
+    UIViewController *pickerVC = [MultitaskManager makeSplitScreenPickerWithExcludingContainer:self.dataUUID stacksVertically:stacksVertically pickerIsFirst:pickerIsFirst onPick:^(NSString * _Nullable container, NSString *bundlePath, NSString *name) {
         [weakSelf splitPickerPickedContainer:container bundlePath:bundlePath slot:otherSlot];
     } onCancel:^{
         [weakSelf cancelSplitPicker];
@@ -502,9 +504,9 @@
     pickerVC.view.layer.cornerCurve = kCACornerCurveContinuous;
     pickerVC.view.clipsToBounds = YES;
     // Rounded toward this window's half, as the app it waits for
-    // will be; the outer corners run off the screen.
-    BOOL stacksVertically = hostView.bounds.size.height >= hostView.bounds.size.width;
-    BOOL pickerIsFirst = otherSlot == 1;
+    // will be; the outer corners run off the screen. The picker
+    // shapes its own background to these same corners, so system
+    // glass there arcs with the panel instead of against it.
     if (stacksVertically) {
         pickerVC.view.layer.maskedCorners = pickerIsFirst
             ? (kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner)

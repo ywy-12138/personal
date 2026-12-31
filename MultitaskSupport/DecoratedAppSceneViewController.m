@@ -428,17 +428,18 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // built with the window as ZContainer builds its capsule
     // in init -- maximized, small and split alike, one set.
     // A maximized window opening through the system zoom
-    // keeps it hidden under the cover; the landing only
-    // unhides it (lc_restoreLiveParts), building nothing.
+    // keeps it standing, as a reopened window's capsule
+    // already stands: the window rides alpha 0, then under
+    // the cover's opaque picture, so the capsule's glass
+    // composites during the entrance and the landing only
+    // sinks the picture over it. Hiding it until the landing
+    // made the unhide the glass's first composite -- one
+    // frame of capsule without its backdrop, the flash.
     BOOL defersToSystemZoom = NO;
     if (@available(iOS 18.0, *)) {
         defersToSystemZoom = _isMaximized && self.snapSlot == 0 && !UIAccessibilityIsReduceMotionEnabled();
     }
     [self lc_buildTrafficLightsIfNeeded];
-    if (defersToSystemZoom) {
-        self.lightsView.hidden = YES;
-        self.lightsView.userInteractionEnabled = NO;
-    }
 
     // A full-screen window does not animate its own entrance: the system's
     // zoom transition does it, out of the icon the user tapped (see
@@ -527,7 +528,8 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// Builds the traffic-light capsule whole, once, with the
 /// window in init -- maximized, small and split alike, as
 /// ZContainer builds its capsule. A maximized zoom opening
-/// hides it under the cover until the landing unhides it.
+/// stands it under the cover's picture from the start, so
+/// the landing reveals a capsule already composited.
 - (void)lc_buildTrafficLightsIfNeeded {
     if (self.lightsView || !self.view) return;
     // The traffic-light capsule, Ncontainer style: a Liquid Glass

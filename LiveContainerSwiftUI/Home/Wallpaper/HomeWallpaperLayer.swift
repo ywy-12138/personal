@@ -92,6 +92,19 @@ final class HomeWallpaperLayer {
     /// noted by an older cover still springing out under a newer one
     /// standing must not settle the wallpaper under the new cover.
     private weak var screenZoomCover: AnyObject?
+    /// A cover drove the wallpaper to its enlargement and no
+    /// dismissal has driven it back: the standing truth a
+    /// seeding call (`setScreenZoom`) must not override. The
+    /// Home Screen's appearance seed knows only the built-in
+    /// screen it can see, so under a guest cover it seeds
+    /// rest -- and a seed landing mid-zoom removed the
+    /// alongside animation whole, which is why a guest open
+    /// never enlarged the wallpaper while a built-in page,
+    /// whose seed agrees with the enlargement, synced.
+    private var screenZoomCoverStanding = false
+    /// Which cover note a deferred coordinator resolution
+    /// belongs to, so a stale one drives nothing.
+    private var coverNoteGeneration = 0
     /// The one live blur over the desktop, shared by every
     /// surface that stands over it: a zoom cover opening or going
     /// home (where the setting allows), an edge pause the instant
@@ -195,6 +208,27 @@ final class HomeWallpaperLayer {
     /// fade taken over mid-flight never clears the layer its
     /// successor is standing.
     private var desktopBlurFadeGeneration = 0
+    /// System-fade / radius style, a cover asked for and its
+    /// transition not yet driving the blur: the layer stands
+    /// placed and clear (alpha nothing, radius nothing) and
+    /// only the cover's alongside block raises it, on the
+    /// zoom's own progress. Before this, the prepare door
+    /// started a plain-clock fade at the tap and the cover
+    /// state's re-ask then rendered the fraction -- already
+    /// set to its target at the travel's start -- whole, so
+    /// the desktop stood deep-blurred before the guest's
+    /// picture had even begun to grow, whenever its launch
+    /// took a beat. Cleared by the alongside drive, by any
+    /// explicit travel, pin, scrub, sleep or clear.
+    private var desktopBlurCoverArmed = false
+    /// The coordinator driving a system-fade / radius blur
+    /// alongside a cover transition, and where it is taking
+    /// it: a placement move mid-transition takes the layer
+    /// animations with it, so the fade is re-registered on
+    /// this same coordinator from the value on the glass
+    /// instead of standing at its model target whole.
+    private weak var desktopBlurFadeCoordinator: AnyObject?
+    private var desktopBlurFadeTarget: CGFloat = 0
     var desktopBlurIsShown: Bool { desktopBlurWanted }
 
     /// Low Power Mode: no live backdrop pass stands at all --
@@ -415,6 +449,33 @@ final class HomeWallpaperLayer {
 
     // MARK: The blurred desktop, one live layer for zoom, pause and cards
 
+    /// The radius share on the glass this instant, read off
+    /// the backdrop layer's presentation, for a move that is
+    /// about to take its animation with it.
+    private func desktopBlurRadiusOnGlass() -> CGFloat? {
+        guard let backdropView = desktopBlurView.subviews.first(where: {
+            NSStringFromClass(type(of: $0)).contains("Backdrop")
+        }), let presentation = backdropView.layer.presentation(),
+              let radius = presentation
+                .value(forKeyPath: "filters.gaussianBlur.inputRadius")
+                as? NSNumber else { return nil }
+        return CGFloat(radius.doubleValue) / Self.desktopBlurHeldRadius
+    }
+
+    /// The blur view's frame in a host of `bounds`: whole,
+    /// except in the radius style, where the view itself
+    /// stands overscanned past every edge. Overscanning the
+    /// backdrop subview inside the effect view (the old
+    /// shape) never survived: UIKit owns that subview's
+    /// frame and the effect view clips to its own bounds,
+    /// so the gaussian kernel ran out of picture at the rim
+    /// and left a ring of sharp, darkened desktop round the
+    /// screen. Overscanned whole, the rim is off the glass
+    /// and the kernel samples real desktop to the edge.
+    private func desktopBlurFrame(in bounds: CGRect) -> CGRect {
+        desktopBlurRadiusActive ? bounds.insetBy(dx: -80, dy: -80) : bounds
+    }
+
     /// Where the layer stands, and the whole of why it can be
     /// seen. Never inside the root hosting view — a foreign
     /// subview there is SwiftUI's to drop, which is where the
@@ -431,6 +492,11 @@ final class HomeWallpaperLayer {
     /// window instead. Moving is placement only: the effect is
     /// never touched here.
     private func placeDesktopBlur() {
+        // The fade value actually on the glass, read before
+        // any move below takes its animation with it.
+        let fadeOnGlass: CGFloat? = desktopBlurFadeCoordinator == nil ? nil
+            : desktopBlurRadiusActive ? desktopBlurRadiusOnGlass()
+            : desktopBlurView.layer.presentation().map { CGFloat($0.opacity) }
         // A foreign host whose window has gone (the switcher
         // taken down by some door this layer never heard of)
         // holds nothing: the ground is placeable again rather
@@ -455,8 +521,9 @@ final class HomeWallpaperLayer {
             } else if window.subviews.last !== desktopBlurView {
                 window.bringSubviewToFront(desktopBlurView)
             }
-            if desktopBlurView.frame != window.bounds {
-                desktopBlurView.frame = window.bounds
+            let frame = desktopBlurFrame(in: window.bounds)
+            if desktopBlurView.frame != frame {
+                desktopBlurView.frame = frame
             }
         } else if let root, let host = root.superview {
             let placed = desktopBlurView.superview === host
@@ -466,12 +533,13 @@ final class HomeWallpaperLayer {
                 host.insertSubview(desktopBlurView, aboveSubview: root)
                 moved = true
             }
-            if desktopBlurView.frame != host.bounds {
-                desktopBlurView.frame = host.bounds
+            let frame = desktopBlurFrame(in: host.bounds)
+            if desktopBlurView.frame != frame {
+                desktopBlurView.frame = frame
             }
         } else if desktopBlurView.window !== window {
             window.insertSubview(desktopBlurView, aboveSubview: container)
-            desktopBlurView.frame = window.bounds
+            desktopBlurView.frame = desktopBlurFrame(in: window.bounds)
             moved = true
         }
         // A move takes the view's layer animations with it
@@ -489,6 +557,7 @@ final class HomeWallpaperLayer {
             // radius filter goes back, its standing radius
             // untouched where it survived.
             ensureDesktopBlurRadiusFilter()
+            resumeDesktopBlurFadeAfterMove(onGlass: fadeOnGlass)
         }
     }
 
@@ -522,6 +591,74 @@ final class HomeWallpaperLayer {
         }
     }
 
+    /// A placement move took a system-fade / radius blur's
+    /// alongside animation with it (a reparent removes the
+    /// layer animations; the model already stands at the
+    /// target, so the first frame in the new host was the
+    /// whole deep blur mid-zoom -- the other half of the
+    /// deep-blur-before-the-app report). The value that was
+    /// on the glass is put back and the same coordinator
+    /// drives the rest, so the fade simply goes on from
+    /// where the hand was looking at it. Radius travels on
+    /// the backdrop layer, whose presentation value is read
+    /// the same way.
+    private func resumeDesktopBlurFadeAfterMove(onGlass: CGFloat?) {
+        guard let coordinator = desktopBlurFadeCoordinator
+                as? UIViewControllerTransitionCoordinator,
+              coordinator.isAnimated, !desktopBlurCoverArmed else { return }
+        let target = desktopBlurFadeTarget
+        if desktopBlurRadiusActive {
+            guard let backdrop = ensureDesktopBlurRadiusFilter() else { return }
+            let radius = Self.desktopBlurHeldRadius * target
+            if let onGlass {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                backdrop.setValue(Self.desktopBlurHeldRadius * onGlass,
+                                  forKeyPath: "filters.gaussianBlur.inputRadius")
+                CATransaction.commit()
+            }
+            let registered = coordinator.animate(alongsideTransition: { _ in
+                backdrop.setValue(radius,
+                                  forKeyPath: "filters.gaussianBlur.inputRadius")
+            })
+            if !registered {
+                backdrop.setValue(radius,
+                                  forKeyPath: "filters.gaussianBlur.inputRadius")
+            }
+            return
+        }
+        guard Self.desktopBlurSystemFade else { return }
+        if let onGlass { desktopBlurView.alpha = onGlass }
+        let registered = coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.desktopBlurView.alpha = target
+        })
+        if !registered { desktopBlurView.alpha = target }
+    }
+
+    /// The transition coordinator for a cover note: the one
+    /// handed in, or the first standing on the cover's own
+    /// ancestor chain. A built-in page's probe sits deep in
+    /// the presented hierarchy and finds its coordinator by
+    /// the time it appears; a guest cover is the presented
+    /// content itself, and at its `viewWillAppear` the
+    /// chain above it may not be complete yet, so the
+    /// coordinator it handed in was nil and the wallpaper
+    /// snapped (or was seeded back) instead of riding the
+    /// zoom alongside. Resolving here, from the cover
+    /// itself, is the one door both kinds share.
+    private func resolveCoverCoordinator(
+        _ coordinator: UIViewControllerTransitionCoordinator?,
+        cover: AnyObject?
+    ) -> UIViewControllerTransitionCoordinator? {
+        if let coordinator { return coordinator }
+        var current = cover as? UIViewController
+        while let controller = current {
+            if let found = controller.transitionCoordinator { return found }
+            current = controller.parent ?? controller.presentingViewController
+        }
+        return nil
+    }
+
     /// A cover transition is starting (its viewWillAppear):
     /// place now, then follow the root on the bounded clock
     /// above as the system moves it into the transition
@@ -531,15 +668,53 @@ final class HomeWallpaperLayer {
                              cover: AnyObject? = nil,
                              screenID: String? = nil) {
         if let cover { screenZoomCover = cover }
+        coverNoteGeneration += 1
+        let note = coverNoteGeneration
         placeDesktopBlur()
         followDesktopBlurPlacement()
-        driveDesktopBlurFade(opening: true, coordinator: coordinator)
-        driveScreenZoom(opening: true, coordinator: coordinator)
-        if let screenID {
-            HomeIconBadgeRegistry.drive(screenID: screenID, opening: true,
-                                        coordinator: coordinator)
+        let resolved = resolveCoverCoordinator(coordinator, cover: cover)
+        if let resolved, resolved.isAnimated {
+            driveDesktopBlurFade(opening: true, coordinator: resolved)
+            driveScreenZoom(opening: true, coordinator: resolved)
+            if let screenID {
+                HomeIconBadgeRegistry.drive(screenID: screenID, opening: true,
+                                            coordinator: resolved)
+            }
+            flushPendingCoverCompletion(resolved)
+            return
         }
-        flushPendingCoverCompletion(coordinator)
+        // No animated coordinator standing yet -- the guest
+        // cover appearing before SwiftUI has finished
+        // putting its zoom transition over it. Snapping the
+        // wallpaper and blur to their targets in this breath
+        // is what left the guest open with no enlargement
+        // travelling with the icon. One runloop on, the
+        // chain is complete and the same alongside
+        // registration joins the transition still in flight;
+        // a cover that truly arrives unanimated (a card
+        // gate) takes its values then, unseen under the
+        // grown card. No clock of ours animates anything:
+        // the transition drives, or nothing does.
+        Task { @MainActor [weak self, weak cover] in
+            guard let self, note == coverNoteGeneration,
+                  screenZoomCover === cover else { return }
+            let late = resolveCoverCoordinator(nil, cover: cover)
+            driveDesktopBlurFade(opening: true, coordinator: late)
+            if desktopBlurCoverArmed, late?.isAnimated != true {
+                // Nothing will drive the armed blur alongside:
+                // it stands whole under the settled cover,
+                // ready for the way home, never clear over a
+                // desktop a dismissal is about to reveal.
+                desktopBlurCoverArmed = false
+                renderDesktopBlur()
+            }
+            driveScreenZoom(opening: true, coordinator: late)
+            if let screenID {
+                HomeIconBadgeRegistry.drive(screenID: screenID, opening: true,
+                                            coordinator: late)
+            }
+            flushPendingCoverCompletion(late)
+        }
     }
 
     /// Work waiting for this cover to finish opening -- the
@@ -583,11 +758,13 @@ final class HomeWallpaperLayer {
         if let cover, let current = screenZoomCover, current !== cover {
             return
         }
-        driveDesktopBlurFade(opening: false, coordinator: coordinator)
-        driveScreenZoom(opening: false, coordinator: coordinator)
+        coverNoteGeneration += 1
+        let resolved = resolveCoverCoordinator(coordinator, cover: cover)
+        driveDesktopBlurFade(opening: false, coordinator: resolved)
+        driveScreenZoom(opening: false, coordinator: resolved)
         if let screenID {
             HomeIconBadgeRegistry.drive(screenID: screenID, opening: false,
-                                        coordinator: coordinator)
+                                        coordinator: resolved)
         }
     }
 
@@ -610,6 +787,7 @@ final class HomeWallpaperLayer {
     /// directions and the wallpaper never moves.
     private func driveScreenZoom(opening: Bool,
                                  coordinator: UIViewControllerTransitionCoordinator?) {
+        screenZoomCoverStanding = opening
         // The same coordinator already driving it -- a spring-back's
         // reappearance -- is the system's reversal of the alongside
         // animation registered at the dismissal; a second registration
@@ -674,6 +852,8 @@ final class HomeWallpaperLayer {
               let coordinator, coordinator.isAnimated else { return }
         desktopBlurFadeGeneration += 1
         let generation = desktopBlurFadeGeneration
+        desktopBlurCoverArmed = false
+        desktopBlurFadeCoordinator = coordinator as AnyObject
         if desktopBlurFraction <= 0 { desktopBlurFraction = Self.desktopBlurHeldFraction }
         if desktopBlurRadiusActive {
             desktopBlurTravel = nil
@@ -685,6 +865,7 @@ final class HomeWallpaperLayer {
             desktopBlurView.alpha = 1
             let radius = opening || desktopBlurWanted
                 ? Self.desktopBlurHeldRadius : 0
+            desktopBlurFadeTarget = radius / Self.desktopBlurHeldRadius
             let registered = coordinator.animate(alongsideTransition: { _ in
                 backdrop.setValue(radius,
                                   forKeyPath: "filters.gaussianBlur.inputRadius")
@@ -698,6 +879,7 @@ final class HomeWallpaperLayer {
         }
         desktopBlurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
         let target: CGFloat = opening || desktopBlurWanted ? 1 : 0
+        desktopBlurFadeTarget = target
         let registered = coordinator.animate(alongsideTransition: { [weak self] _ in
             self?.desktopBlurView.alpha = target
         }) { [weak self] context in
@@ -738,15 +920,24 @@ final class HomeWallpaperLayer {
             desktopBlurRadiusUnavailable = true
             return nil
         }
-        let overscan = desktopBlurView.bounds.insetBy(dx: -40, dy: -40)
-        if backdropView.frame != overscan {
-            backdropView.frame = overscan
+        // The effect view itself stands overscanned (see
+        // `desktopBlurFrame`); the backdrop subview is
+        // UIKit's to lay out inside it, at its bounds.
+        if let host = desktopBlurView.superview {
+            let frame = desktopBlurFrame(in: host.bounds)
+            if desktopBlurView.frame != frame {
+                desktopBlurView.frame = frame
+            }
+        }
+        if backdropView.frame != desktopBlurView.bounds {
+            backdropView.frame = desktopBlurView.bounds
             backdropView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         }
         let backdrop = backdropView.layer
         if let filters = backdrop.filters, filters.count == 1,
            (filters[0] as AnyObject).value(forKey: "name") as? String
                == "gaussianBlur" {
+            normalizeDesktopBlurRadiusEdges(backdrop)
             return backdrop
         }
         guard let filterClass = NSClassFromString("CAFilter") as? NSObject.Type,
@@ -760,9 +951,14 @@ final class HomeWallpaperLayer {
             desktopBlurRadiusUnavailable = true
             return nil
         }
-        let radius = Self.desktopBlurHeldRadius
+        let radius = desktopBlurCoverArmed ? 0 : Self.desktopBlurHeldRadius
             * min(desktopBlurFraction / Self.desktopBlurHeldFraction, 1)
         filter.setValue(radius, forKey: "inputRadius")
+        if filter.responds(to: NSSelectorFromString("inputKeys")),
+           (filter.value(forKey: "inputKeys") as? [String])?
+            .contains("inputNormalizeEdges") == true {
+            filter.setValue(true, forKey: "inputNormalizeEdges")
+        }
         backdrop.filters = [filter]
         guard (backdrop.value(forKeyPath: "filters.gaussianBlur.inputRadius")
                 as? NSNumber)?.doubleValue == Double(radius) else {
@@ -771,6 +967,27 @@ final class HomeWallpaperLayer {
             return nil
         }
         return backdrop
+    }
+
+    /// The gaussian kernel at the backdrop's rim: without
+    /// edge normalisation it samples the nothing past the
+    /// layer and the rim stands sharp and dark against the
+    /// blurred desktop inside it -- the unblurred ring
+    /// round the screen in the radius style. Normalised,
+    /// the edge picture is extended into the kernel, as
+    /// the system's own materials do; with the view
+    /// overscanned past the glass the two together leave
+    /// no rim on screen at all. Asked of the filter's own
+    /// input keys first, so a system without the input
+    /// simply keeps the overscan alone.
+    private func normalizeDesktopBlurRadiusEdges(_ backdrop: CALayer) {
+        guard let filter = backdrop.filters?.first as? NSObject,
+              filter.responds(to: NSSelectorFromString("inputKeys")),
+              (filter.value(forKey: "inputKeys") as? [String])?
+                .contains("inputNormalizeEdges") == true,
+              (filter.value(forKey: "inputNormalizeEdges") as? NSNumber)?
+                .boolValue != true else { return }
+        filter.setValue(true, forKey: "inputNormalizeEdges")
     }
 
     /// `desktopBlurFraction` shown, in whichever style stands:
@@ -804,7 +1021,7 @@ final class HomeWallpaperLayer {
             }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            backdrop.setValue(Self.desktopBlurHeldRadius
+            backdrop.setValue(desktopBlurCoverArmed ? 0 : Self.desktopBlurHeldRadius
                                 * min(desktopBlurFraction
                                         / Self.desktopBlurHeldFraction, 1),
                               forKeyPath: "filters.gaussianBlur.inputRadius")
@@ -816,7 +1033,8 @@ final class HomeWallpaperLayer {
             desktopBlurAnimator = nil
             if desktopBlurFraction > 0 {
                 desktopBlurView.effect = UIBlurEffect(style: .systemUltraThinMaterial)
-                desktopBlurView.alpha = min(desktopBlurFraction / Self.desktopBlurHeldFraction, 1)
+                desktopBlurView.alpha = desktopBlurCoverArmed ? 0
+                    : min(desktopBlurFraction / Self.desktopBlurHeldFraction, 1)
             } else {
                 desktopBlurView.effect = nil
                 desktopBlurView.alpha = 1
@@ -961,7 +1179,7 @@ final class HomeWallpaperLayer {
         desktopBlurPlacement = nil
         desktopBlurForeignHost = host
         still.frame = host.bounds
-        desktopBlurView.frame = host.bounds
+        desktopBlurView.frame = desktopBlurFrame(in: host.bounds)
         host.insertSubview(desktopBlurView, at: 0)
         host.insertSubview(still, at: 0)
         if desktopBlurAnimator != nil { rebuildDesktopBlurAnimator() }
@@ -1141,6 +1359,8 @@ final class HomeWallpaperLayer {
             return
         }
         desktopBlurTravel = nil
+        desktopBlurCoverArmed = false
+        desktopBlurFadeCoordinator = nil
         desktopBlurFraction = Self.desktopBlurHeldFraction
         desktopBlurAnimator?.stopAnimation(true)
         desktopBlurAnimator = nil
@@ -1329,6 +1549,7 @@ final class HomeWallpaperLayer {
     /// door instead.
     private func travelDesktopBlurRadius(to target: CGFloat,
                                          duration: TimeInterval) {
+        desktopBlurCoverArmed = false
         desktopBlurTravel = nil
         stopBlurLinkIfIdle()
         desktopBlurFadeGeneration += 1
@@ -1376,6 +1597,7 @@ final class HomeWallpaperLayer {
     /// to nothing clears whole on completion, unless a newer
     /// travel took the layer over meanwhile.
     private func travelDesktopBlurFade(to target: CGFloat, duration: TimeInterval) {
+        desktopBlurCoverArmed = false
         desktopBlurTravel = nil
         stopBlurLinkIfIdle()
         desktopBlurFadeGeneration += 1
@@ -1514,6 +1736,8 @@ final class HomeWallpaperLayer {
     /// for. A folder standing behind it takes its whole share
     /// back in the same breath, by the sum at `folderBlurShown`.
     private func clearDesktopBlur() {
+        desktopBlurCoverArmed = false
+        desktopBlurFadeCoordinator = nil
         desktopBlurFadeGeneration += 1
         desktopBlurTravel = nil
         desktopBlurPlacement?.cancel()
@@ -1543,6 +1767,7 @@ final class HomeWallpaperLayer {
         let clamped = min(max(progress, 0), 1)
         if !desktopBlurWanted { desktopBlurGeneration += 1 }
         desktopBlurWanted = true
+        desktopBlurCoverArmed = false
         desktopBlurTravel = nil
         stopBlurLinkIfIdle()
         placeDesktopBlur()
@@ -1582,6 +1807,13 @@ final class HomeWallpaperLayer {
             // layer; the fraction is logged so one device log
             // says what the pin found.
             if already {
+                // Armed for a cover whose alongside has not
+                // driven it yet: the cover state's re-ask
+                // places it and nothing more. Rendering the
+                // fraction here -- set to its target when the
+                // arm was laid -- stood the whole deep blur
+                // over the desktop before the app opened.
+                if desktopBlurCoverArmed { return }
                 // Slept under a settled cover, the effect
                 // stands back up at the remembered fraction
                 // in this breath; standing or travelling, it
@@ -1644,6 +1876,17 @@ final class HomeWallpaperLayer {
     /// here, on the entrance's own clock.
     func pinDesktopBlurForSwitcher(duration: TimeInterval) {
         let wasWanted = desktopBlurWanted
+        // The cards' ground stands now, not at a cover's
+        // alongside: an armed clear layer is raised by the
+        // pin's own travel below, never left clear under
+        // the cards.
+        if desktopBlurCoverArmed {
+            // Clear on the glass: the pin's travel starts
+            // from nothing, as a door that never paused.
+            desktopBlurCoverArmed = false
+            desktopBlurWanted = false
+            desktopBlurFraction = 0
+        }
         desktopBlurPinned = true
         setDesktopBlur(true, duration: duration)
         // A peek scrub may have left the layer at the
@@ -1741,7 +1984,33 @@ final class HomeWallpaperLayer {
     /// dismissal gives the root back and the driver's first move
     /// re-places the layer over it.
     func prepareDesktopBlurForCover() {
-        if Self.zoomBlurEnabled { setDesktopBlur(true, duration: 0.38) }
+        guard Self.zoomBlurEnabled else { return }
+        // System fade and radius: placed and clear, raised
+        // only by the cover transition's alongside block
+        // (`desktopBlurCoverArmed`). A plain-clock travel
+        // started here ran ahead of a guest whose launch
+        // took a beat, and the desktop stood deep-blurred
+        // before its picture grew. Gradual keeps its travel:
+        // its fraction is the truth a re-ask renders, so it
+        // cannot snap whole the way the fade's alpha did.
+        // A folder standing, or a blur already standing for
+        // the pause or the cards, is left exactly as it is,
+        // as `setDesktopBlur` leaves both.
+        guard Self.desktopBlurSystemFade || desktopBlurRadiusActive,
+              !desktopBlurWanted, !folderBlurShown,
+              !desktopBlurPinned, desktopBlurForeignHost == nil,
+              !Self.isLowPower else {
+            setDesktopBlur(true, duration: 0.38)
+            return
+        }
+        desktopBlurWanted = true
+        desktopBlurGeneration += 1
+        desktopBlurCoverArmed = true
+        desktopBlurFraction = Self.desktopBlurHeldFraction
+        placeDesktopBlur()
+        followDesktopBlurPlacement()
+        renderDesktopBlur()
+        syncFolderBlurWithDesktopBlur()
     }
 
     /// The same doors, for callers the compiler cannot prove are
@@ -1871,6 +2140,16 @@ final class HomeWallpaperLayer {
     /// on the system transition's own progress. The setting off,
     /// rest is the only value this ever sets.
     func setScreenZoom(progress: CGFloat) {
+        // A seed never overrides a cover standing over the
+        // desktop: the appearance seed knows only the
+        // built-in screen, so under a guest cover it seeds
+        // rest, and landing mid-zoom it removed the
+        // alongside animation and stood the wallpaper back
+        // at rest while the icon was still growing. The one
+        // door that means it -- a cover torn down under the
+        // cards, the switcher standing -- still lands.
+        if screenZoomCoverStanding, !HomeAppSwitcher.isShown { return }
+        screenZoomCoverStanding = false
         let target = Self.wallpaperZoomEnabled ? min(max(progress, 0), 1) : 0
         // Already travelling to (or standing at) this value:
         // the transition's own animation is left whole, never
@@ -1913,6 +2192,9 @@ final class HomeWallpaperLayer {
         window = nil
         image = nil
         screenZoom = 0
+        screenZoomCoverStanding = false
+        desktopBlurCoverArmed = false
+        desktopBlurFadeCoordinator = nil
         screenZoomGeneration += 1
         screenZoomCoordinator = nil
         screenZoomCover = nil

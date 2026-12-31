@@ -41,12 +41,21 @@
 //  that could drift from it.
 //
 //  What a card shows is a still picture by default, as iOS's
-//  own switcher shows snapshots: the standing still from the
-//  last slow slide into the cards -- the only capture any
-//  leaving makes -- copied for the card
-//  (DecoratedAppSceneViewController lc_takeSwitcherPicture --
-//  the copy is the card's own, the clone stays with the
-//  window for the next raise). Settings > Appearance can
+//  own switcher shows snapshots, taken the way build #97
+//  took it: a guest on stage is pictured fresh, directly
+//  from its scene view, and the snapshot view itself stands
+//  in the card; that same snapshot is kept here as the
+//  guest's clone, lent whole to its next card once the
+//  window is hidden and cannot be pictured again. Only a
+//  guest with no clone falls back to a copy of the window's
+//  standing still (DecoratedAppSceneViewController
+//  lc_takeSwitcherPicture). The copy alone was the black
+//  card: it is made by extracting or re-rendering the
+//  standing snapshot's bitmap off the glass, and a remote
+//  scene's snapshot does not survive that trip -- the copy
+//  came back black where the snapshot view itself, lent
+//  whole as #97 lent it, composites the app's interface.
+//  Settings > Appearance can
 //  instead ask for a live picture: a private _UIPortalView
 //  mirroring the guest's hosting view into the card, scaled
 //  by transform alone so the app itself is never resized.
@@ -207,6 +216,72 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         return portal
     }
 
+    /// A fresh picture of a guest on stage, #97's capture
+    /// whole: the scene view alone, snapshotted directly
+    /// while it stands in its window drawing, and the
+    /// snapshot view itself returned -- never a bitmap
+    /// extracted or re-rendered from a standing snapshot,
+    /// which is the trip a remote scene's picture came
+    /// back black from. Nil where the scene cannot be
+    /// pictured this instant: off-window, or any ancestor
+    /// hidden or faded out (a minimized shell, a
+    /// quarantined cover) -- a snapshot of a hidden remote
+    /// scene can come back blank, so the clone or the
+    /// standing still answers instead, whole.
+    static func freshScenePicture(
+        _ decorated: DecoratedAppSceneViewController
+    ) -> UIView? {
+        guard let scene = decorated.appSceneVC?.view,
+              scene.window != nil,
+              scene.bounds.width >= 8, scene.bounds.height >= 8
+        else { return nil }
+        var ancestor: UIView? = scene
+        while let view = ancestor {
+            if view.isHidden || view.alpha < 0.1 { return nil }
+            ancestor = view.superview
+        }
+        guard let snapshot = scene.snapshotView(afterScreenUpdates: false),
+              snapshot.bounds.width >= 8, snapshot.bounds.height >= 8
+        else { return nil }
+        snapshot.autoresizingMask = []
+        return snapshot
+    }
+
+    /// Each guest's clone: the last fresh snapshot its card
+    /// stood, kept here in no hierarchy and lent whole to
+    /// the next card once the window is hidden -- #97's
+    /// switcher clone, held card-side. A snapshot view lent
+    /// whole composites the interface it captured; only
+    /// copying it through a bitmap blacked it. Bounded like
+    /// the standing stills it stands beside, oldest out
+    /// first, and a guest's clone is dropped when its card
+    /// is closed for good or its window's standing picture
+    /// is gone (shed or wiped -- the lend is gated on that
+    /// picture still standing, so a wiped state's clone is
+    /// never resurrected here).
+    private static var clonePictures: [String: UIView] = [:]
+    private static var cloneOrder: [String] = []
+
+    static func clonePicture(for uuid: String) -> UIView? {
+        guard let clone = clonePictures[uuid], clone.superview == nil,
+              clone.bounds.width >= 8, clone.bounds.height >= 8
+        else { return nil }
+        return clone
+    }
+
+    static func keepClonePicture(_ picture: UIView, for uuid: String) {
+        if clonePictures[uuid] == nil { cloneOrder.append(uuid) }
+        clonePictures[uuid] = picture
+        while cloneOrder.count > 6 {
+            clonePictures.removeValue(forKey: cloneOrder.removeFirst())
+        }
+    }
+
+    static func dropClonePicture(for uuid: String) {
+        clonePictures.removeValue(forKey: uuid)
+        cloneOrder.removeAll { $0 == uuid }
+    }
+
     /// The display's corner radius as iOS gives it, read
     /// once the way `HomeMetrics` reads it for the dock, or
     /// nil where it doesn't.
@@ -257,6 +332,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// the note is done.
     func closeCard() {
         if let decorated {
+            // Closed for good: its clone goes with it, so a
+            // later window of the same app never cards the
+            // dead one's screen.
+            if let app { Self.dropClonePicture(for: app.appUUID) }
             decorated.closeWindow()
         } else if let builtInID {
             HomeAppSwitcher.forgetBuiltIn(id: builtInID)
@@ -481,8 +560,9 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// promise to render into.
     private weak var liveSourceView: UIView?
     /// Where the standing picture came from, for the one
-    /// log line that names it: portal, injected,
-    /// fresh/clone, or none where no picture stands at
+    /// log line that names it: portal, fresh, injected,
+    /// clone, standing-copy, noted, or none where no
+    /// picture stands at
     /// all -- the card
     /// face is its plain dark ground then, never the app
     /// icon large in the middle (the header carries the
@@ -643,13 +723,19 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // it always has. Built-in and terminated cards never
         // reach the portal: no live guest stands behind them.
         //
-        // Otherwise handed in first: the front window's scene is hidden under
-        // its cover and its cached picture stands in that cover's
-        // hierarchy, so asking the window would get nothing (or a
-        // genie picture of some earlier screen). Every other
-        // guest's is copied from its window -- this card's own
-        // copy from here, the standing clone left for whoever
-        // asks next. A built-in's is the image it
+        // Otherwise fresh first, #97's way: a guest on stage
+        // -- a small window on the desktop, the front window
+        // live under its cover at the pause -- is pictured
+        // directly from its scene view and the snapshot
+        // itself stands in the card, ahead of the handed-in
+        // copy of the standing still, which is the picture
+        // that came back black. Hidden, the guest cannot be
+        // pictured again, so its clone -- the last fresh
+        // snapshot a card of its stood, lent whole -- stands
+        // next, gated on the window's standing picture still
+        // existing so a shed or wiped still takes the clone
+        // with it; only with no clone does the standing
+        // still's copy answer. A built-in's is the image it
         // was noted with, at that image's own size, so the
         // layout below stands it whole inside the card by
         // transform like any guest's; no picture noted leaves
@@ -657,7 +743,7 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         var picture: UIView? = entry.injectedPicture
         if picture != nil { pictureSource = "injected" }
         switch entry.kind {
-        case .guest(_, let decorated):
+        case .guest(let app, let decorated):
             if Self.wantsLivePicture,
                let sceneVC = decorated.appSceneVC,
                let source = sceneVC.contentView,
@@ -665,9 +751,22 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
                 picture = portal
                 liveSourceView = source
                 pictureSource = "portal"
+            } else if let fresh = Self.freshScenePicture(decorated) {
+                picture = fresh
+                pictureSource = "fresh"
             } else if picture == nil {
-                picture = decorated.lc_takeSwitcherPicture()
-                if picture != nil { pictureSource = "fresh/clone" }
+                let standing = decorated.lc_takeSwitcherPicture()
+                if standing != nil,
+                   let clone = Self.clonePicture(for: app.appUUID) {
+                    picture = clone
+                    pictureSource = "clone"
+                } else {
+                    if standing == nil {
+                        Self.dropClonePicture(for: app.appUUID)
+                    }
+                    picture = standing
+                    if picture != nil { pictureSource = "standing-copy" }
+                }
             }
         case .terminated(let guest):
             // The record's still, lent to this card: teardown
@@ -688,7 +787,7 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         if let picture {
             // A terminated guest's lent still or a built-in's
             // noted image: memory's picture, like a clone.
-            if pictureSource == "none" { pictureSource = "fresh/clone" }
+            if pictureSource == "none" { pictureSource = "noted" }
             // Whole and showing, whatever trip left it as it stands: the
             // genie's picture lands in its icon at no opacity under a
             // perspective transform, the zoom's under its cover's size.
@@ -738,9 +837,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     /// The picture dropped whole, in no hierarchy. A
-    /// running guest's was taken, never lent, and the
-    /// window's next capture clones afresh for its next
-    /// card; a terminated guest's is the record's, lent
+    /// fresh or clone picture of a running guest is kept
+    /// as that guest's clone, normalised, for its next
+    /// card once hidden; every other picture is simply
+    /// let go. A terminated guest's is the record's, lent
     /// to this card and kept for the next raise, so its
     /// geometry is handed back normalised -- the layout's
     /// scale transform and centre are this card's, and
@@ -756,6 +856,10 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             picture.alpha = 1
             picture.isHidden = false
             picture.removeFromSuperview()
+            if pictureSource == "fresh" || pictureSource == "clone",
+               let app {
+                Self.keepClonePicture(picture, for: app.appUUID)
+            }
         }
         picture = nil
         liveSourceView = nil
