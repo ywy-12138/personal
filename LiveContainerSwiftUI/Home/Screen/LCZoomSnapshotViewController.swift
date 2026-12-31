@@ -158,28 +158,6 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         }
     }
     @objc var isCoverUp: Bool { cover != nil }
-    /// The next cover's door had the status bar hidden
-    /// before the tap (a folder open, edit mode): noted by
-    /// the opening door, consumed by whichever cover rises
-    /// next -- a guest's present below, or a built-in screen
-    /// (`HomePresentedScreenView`) -- so that cover keeps
-    /// the bar hidden until it settles and fades it in
-    /// once, in its final style, instead of UIKit showing
-    /// it the moment presentation begins in whatever style
-    /// the desktop left standing. Consumed by the built-in
-    /// door too, a note left by a folder or edit-mode tap
-    /// no longer stands over to hide the bar under the next
-    /// guest that happens to open.
-    var nextCoverStatusBarHidden = false
-    func noteNextCoverStatusBarHidden() {
-        nextCoverStatusBarHidden = true
-    }
-    /// Takes the note, clearing it: what it said, said once.
-    @discardableResult
-    func consumeNextCoverStatusBarHidden() -> Bool {
-        defer { nextCoverStatusBarHidden = false }
-        return nextCoverStatusBarHidden
-    }
 
     /// Puts the cover up. Refuses when one is already up — one guest cover
     /// exists at a time, and a second would tear the first's window down.
@@ -216,12 +194,11 @@ final class LCZoomCoverState: NSObject, ObservableObject {
         if !controller.entranceWasLiveSwap {
             HomeWallpaperLayer.prepareDesktopBlurForCover()
         }
-        // Cards hide the bar too: a card-raised cover is a
-        // hidden-bar door by construction. The note is taken
-        // first either way, so a card door cannot leave a
-        // folder door's note standing for the cover after it.
-        controller.statusBarHiddenUntilSettled =
-            consumeNextCoverStatusBarHidden() || cardGate
+        // Only the cards hide the bar: a card-raised cover
+        // is a hidden-bar door by construction. A folder
+        // icon's cover takes the bar exactly as a desktop
+        // icon's does.
+        controller.statusBarHiddenUntilSettled = cardGate
         controller.zoomSourceID = sourceID
         nextGeneration += 1
         let generation = nextGeneration
@@ -332,11 +309,11 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// guest interface wanting the opposite of the host's
     /// appearance still guesses wrong; that is the limit.
     private let targetStatusBarStyle: UIStatusBarStyle
-    /// This door had the bar hidden before the tap (folder,
-    /// edit mode, cards): keep it hidden until settled,
-    /// then fade it in once, already in the target style.
-    /// A desktop door leaves it standing and only the
-    /// style travels, on the transition coordinator.
+    /// The cards had the bar hidden before the tap: keep it
+    /// hidden until settled, then fade it in once, already
+    /// in the target style. Every icon door -- desktop and
+    /// folder alike -- leaves it standing and only the style
+    /// travels, on the transition coordinator.
     var statusBarHiddenUntilSettled = false
     private var statusBarSettled = false
 

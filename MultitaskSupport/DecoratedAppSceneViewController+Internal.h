@@ -292,12 +292,6 @@ static const CGFloat LCSnapSideZone = 40;
 // dragging toward the lower half. Entering still takes
 // the zones above; only leaving is lazier.
 static const CGFloat LCSnapExitHysteresis = 24;
-// How long the controls stay expanded when a window first opens,
-// before shrinking back to the small capsule on their own. That is
-// the only timed collapse: controls opened by hand stay until
-// something else is touched. Full screen is no different: the
-// small capsule stays showing below the clock, never hidden.
-static const NSTimeInterval LCControlsFirstOpenDuration = 6.0;
 // The resize handle draws itself in the Home indicator's
 // luma-dodging material (ResizeHandleView, as Ncontainer):
 // black over a light guest, white over a dark one, gray
@@ -429,18 +423,11 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// lifting was meant to reveal would be taken off before its
 /// first frame.
 @property(nonatomic) NSMutableIndexSet *trafficPressFadeIndexes;
+/// Expanded controls or the small dots: expanded at every
+/// opening and on growing to full screen, shrunk to the dots
+/// by a touch elsewhere, expanded again by tapping them.
+/// No timer and no orientation stands over this state.
 @property(nonatomic) BOOL lightsExpanded;
-/// The landscape suppression last applied to the capsule by
-/// updateLightsVisibility (see lc_lightsSuppressedForLandscape):
-/// layout compares the host's standing orientation against this
-/// and re-applies visibility only on the flip, so rotation
-/// hides the capsule and turning back restores it without a
-/// visibility pass on every layout.
-@property(nonatomic) BOOL lc_lightsLandscapeSuppressedApplied;
-/// Counts timed collapses/hides, so only the latest one's timer
-/// acts; any interaction with the controls cancels the pending one
-/// by bumping the count.
-@property(nonatomic) NSUInteger lightsTimerGeneration;
 /// When the controls last expanded or shrank, so the several
 /// paths a single touch can take do not undo the transition it
 /// just caused.
@@ -868,8 +855,7 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// The flight landed, or was superseded: the capsule
 /// comes back whole -- faded in at a landing, put back
 /// at once where a minimize/close/plain restore takes
-/// over, and left down where landscape or the stash
-/// stands it down.
+/// over, and left down where the stash stands it down.
 - (void)lc_releaseLightsAfterFlightAnimated:(BOOL)animated;
 /// The same release at the landing's own fade length: the
 /// small window's first-open landing fades its capsule in
@@ -877,24 +863,13 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// the hold must not slow that fade down.
 - (void)lc_releaseLightsAfterFlightAnimated:(BOOL)animated
                                    duration:(NSTimeInterval)duration;
-/// Landscape stands the capsule down whole: not shown, not
-/// answering -- no expand, no dots, no menu, no clock tap, so
-/// no maximize/small-window switch is reachable while the host
-/// is landscape (a guest's video turned it, or the phone did).
-/// Portrait restores it exactly as it stood, closed. The one
-/// predicate every lights door asks; updateLightsVisibility is
-/// the one place that applies it to the glass.
-- (BOOL)lc_lightsSuppressedForLandscape;
 /// The capsule's share of a windowed rotation, called inside
-/// the coordinator's alongside block: alpha to the turned
-/// host's standing (down in landscape, back in portrait),
-/// so the hide/show rides the turn instead of flipping in a
-/// layout pass. The completion's updateLightsVisibility
-/// lands hidden/interaction whole.
+/// the coordinator's alongside block: it stands in every
+/// orientation, so this only re-places it on the turn's own
+/// curve. The completion's updateLightsVisibility lands
+/// hidden/interaction whole.
 - (void)lc_applyLightsWindowedRotationAlongside;
 - (void)dismissLights;
-- (void)scheduleLightsAutoDismissAfter:(NSTimeInterval)duration;
-- (void)cancelLightsAutoDismiss;
 - (CGRect)snapFrameForSlot:(NSInteger)slot;
 - (NSInteger)snapSlotForFingerLocation:(CGPoint)location;
 - (void)hideSnapPreview;

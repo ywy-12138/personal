@@ -28,11 +28,12 @@ extension HomeScreenModel {
             openFolder(id)
             return true
         }
-        // Folder and edit mode hide the status bar on the
-        // desktop: the cover keeps it hidden until settled.
-        if isEditing || isFolderShown {
-            LCZoomCoverState.shared.noteNextCoverStatusBarHidden()
-        }
+        // An icon in the open folder opens exactly as one on
+        // the desktop: the folder backdrop's overscan stands
+        // whole at every moment (HomeFolderContent), so the
+        // zoom shrinking the root needs nothing restored in
+        // the tap's breath, and the cover takes the status
+        // bar as a desktop door's cover does.
         guard !isEditing else {
             LCNavLog("[LCNav] home open refused: editing")
             return false

@@ -38,7 +38,6 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     if (_isAppTerminationRequested) return;
     _isAppTerminationRequested = true;
     [[MultitaskDockManager shared] refreshWindowVisibility];
-    [self cancelLightsAutoDismiss];
     // A flight still running -- pouring back out of its
     // icon, or into it -- is superseded whole before the
     // fade reads the window: generation moved on so its
@@ -154,7 +153,6 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         self.stashTab = nil;
     }
     self.isStashed = NO;
-    [self cancelLightsAutoDismiss];
     [self hideSnapPreview];
     [self dismissSplitPicker];
     self.isOpeningIntoSplitSlot = NO;
@@ -181,11 +179,8 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
 }
 
 - (void)minimizeWindow {
-    // The capsule stays as it was left -- expanded stays expanded
-    // through the dock and back out; only its first-open timer
-    // stops, so nothing shrinks it unseen. A touch anywhere else
-    // still shrinks it, exactly as before.
-    [self cancelLightsAutoDismiss];
+    // The capsule's state is the reopen's to set (expanded,
+    // at the one reopen door); nothing shrinks it unseen.
     [self hideSnapPreview];
     [self dismissSplitPicker];
     if (self.view.hidden || self.isMinimizing) return;
@@ -1086,7 +1081,8 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     // scene settings land whole in this breath, the same
     // values maximizeWindow's animation would land on.
     self.splitLinkagePartnerUUID = nil;
-    [self setLightsExpanded:NO animated:NO];
+    // Re-formed unseen for a reopen, which opens expanded.
+    [self setLightsExpanded:YES animated:NO];
     if (settingMaximized) {
         if (self.isStashed) {
             [self unstashAnimated:NO];
@@ -1170,7 +1166,6 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     // setter, so a paused maximized guest resumes as a small
     // window; growing sends nothing, and only a later maximized
     // leave commits the pause.
-    [self cancelLightsAutoDismiss];
     [self hideSnapPreview];
     [self dismissSplitPicker];
     self.isOpeningIntoSplitSlot = NO;
@@ -1307,10 +1302,15 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
                 [self updateOriginalFrame];
             }
             [self updateLightsVisibility];
-            // Landed: the capsule springs shut now, as
-            // shrinking lands (see there), before the cover
-            // goes up under the settled window.
-            if (finished) [self setLightsExpanded:NO animated:YES];
+            // Landed expanded, as an opening stands: the
+            // capsule only translated in flight, at its
+            // standing size, so a capsule that rode the
+            // flight as dots springs open now, after the
+            // window's travel, and one already expanded
+            // simply stands. A touch elsewhere shrinks it
+            // to the dots. Cut short with no successor, it
+            // still lands expanded, unanimated.
+            [self setLightsExpanded:YES animated:finished];
             [self refreshSplitDivider];
             // Full screen however it was reached: the presentation
             // and its edge swipes go up under the settled window,

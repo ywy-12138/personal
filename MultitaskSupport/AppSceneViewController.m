@@ -650,9 +650,10 @@
     self.sceneLayerCornerRadius = layerCornerRadius;
     [self applySceneCornerLayers];
     // Deferred (the growing window's flight): the layers
-    // above stand at the target and interpolate to it, the
-    // guest keeps its last pushed radii, and the landing's
-    // re-sync -- same values, push asked -- is the push.
+    // above stand at the target under the host layer's
+    // interpolating clip, the guest keeps its last pushed
+    // radii, and the landing's re-sync -- same values, push
+    // asked -- is the push.
     if (!pushToScene) return;
     // Push a real change to the scene now — the hosting
     // path's settings updates never reach it (only the frame

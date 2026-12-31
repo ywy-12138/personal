@@ -701,26 +701,21 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     ((LCWindowView *)self.view).lightsView = lightsView;
     [self.view bringSubviewToFront:self.resizeHandle];
 
-    // A window first opens with the controls expanded, so they are
-    // found, then they shrink to the small capsule on their own
-    // after a few seconds — unless the user touches them or
-    // anything else first. A window that opens maximized is no
-    // different: expanded below the clock at first, then the small
-    // capsule stays there, exactly as maximizing by hand leaves
-    // it. Going through updateLightsVisibility also pins the drag
-    // strip and the guest's top inset to the window's state.
+    // A window opens with the controls expanded, maximized
+    // and small alike, and they stand expanded until a touch
+    // elsewhere shrinks them to the small dots -- no timer
+    // shrinks them on their own. Going through
+    // updateLightsVisibility also pins the drag strip and the
+    // guest's top inset to the window's state.
     self.lightsExpanded = YES;
     lightsView.expanded = YES;
     for (UIButton *button in trafficButtons) {
         button.userInteractionEnabled = YES;
     }
     [self updateLightsVisibility];
-    [self scheduleLightsAutoDismissAfter:LCControlsFirstOpenDuration];
-
 }
 
 - (void)dealloc {
-    self.lightsTimerGeneration++;
     // The menu's anchor can stand in the window itself (a strip
     // over the capsule is outside this view), so a window going
     // away under its own menu must not leave it there.
@@ -790,22 +785,9 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     self.view.frame = hostBounds;
 }
 
-/// A small window's own bounds need not change when the host
-/// turns, so its layout may never run for the rotation that
-/// should stand its capsule down (or bring it back). The trait
-/// change reaches every controller in the hierarchy either way;
-/// the same flip check as layout's, so whichever arrives first
-/// applies it and the other finds nothing to do.
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     [self lc_repinMaximizedWindowToHostIfNeeded];
-    // A windowed rotation's alongside block owns the
-    // capsule's fade; the completion lands visibility.
-    if (!self.lcWindowedRotationInFlight && self.lightsView
-        && [self lc_lightsSuppressedForLandscape]
-            != self.lc_lightsLandscapeSuppressedApplied) {
-        [self updateLightsVisibility];
-    }
 }
 
 /// The host turning, taken part in instead of answered
@@ -1190,17 +1172,6 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.originalFrame =
             [self lc_originalFrameForFloatingFrame:self.view.frame];
     }
-    // A capsule stood down by landscape comes back by
-    // fading in on the turn: unhidden at alpha 0 now, so
-    // the alongside write to 1 has somewhere to travel
-    // from. A half-turn that stays landscape writes 0
-    // back in the same block and the completion hides it
-    // whole again; nothing shows in between.
-    if (!self.isStashed && self.lightsView && self.lightsView.hidden
-        && self.lc_lightsLandscapeSuppressedApplied) {
-        [self lc_setLightsAlpha:0];
-        self.lightsView.hidden = NO;
-    }
     self.lcWindowedRotationInFlight = YES;
     NSUInteger generation = ++self.lcWindowedRotationGeneration;
     if (self.snapSlot != 0
@@ -1329,18 +1300,6 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [self lc_repinMaximizedWindowToHostIfNeeded];
-    // Rotation is a layout pass with a new orientation standing:
-    // the capsule's landscape suppression (hidden and not
-    // answering in landscape, back closed in portrait) is
-    // re-applied on the flip alone, never on every pass. A
-    // window off stage lays out on its return, and the state
-    // transitions already re-apply visibility there, so no
-    // orientation observer stands resident for this.
-    if (!self.lcWindowedRotationInFlight && self.lightsView
-        && [self lc_lightsSuppressedForLandscape]
-            != self.lc_lightsLandscapeSuppressedApplied) {
-        [self updateLightsVisibility];
-    }
     // The capsule's place depends on the safe area and on whether
     // the window reaches the top of the screen, both of which
     // rotation changes.
@@ -1653,17 +1612,20 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// leave black corners where the guest still drew square ones.
 /// Every state change — snap, restore, maximize either way,
 /// drag out of a half, swap, promote — passes through here,
-/// inside its animation where it has one, so the layers
-/// animate with the window. The radius itself is animated
-/// explicitly below while a frame transition stands: a
-/// cornerRadius written inside a UIView animation block is
-/// not interpolated by UIKit (it is not a UIView property),
-/// so the model value landed whole on the first frame and
-/// the corners jumped sharp (or round) ahead of the frame
-/// still travelling -- the switch's pointed corners. One
-/// CABasicAnimation per layer, on the frame's own clock and
-/// curve, from wherever the presentation layer stands, is
-/// the interpolation the block never gave it.
+/// inside its animation where it has one. The radius itself
+/// is animated explicitly below while a frame transition
+/// stands: a cornerRadius written inside a UIView animation
+/// block is not interpolated by UIKit (it is not a UIView
+/// property), so the model value landed whole on the first
+/// frame and the corners jumped sharp (or round) ahead of
+/// the frame still travelling -- the switch's pointed
+/// corners. One CABasicAnimation on the host layer alone, on
+/// the frame's own clock and curve, from wherever its
+/// presentation layer stands, is the interpolation the block
+/// never gave it: the host's masks-to-bounds clip is the
+/// shape on the glass, and the scene and guest content
+/// layers inside it take their model radii from the sync
+/// below with no animation of their own.
 - (void)updateWindowCornerMask {
     CACornerMask all = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
     CACornerMask maskedCorners;
@@ -1721,38 +1683,30 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                 && self.appSceneVC.contentView.clipsToBounds))) {
         return;
     }
-    // Where the corners stand on the glass right now, read
-    // before any model value below is written: after the
+    // Where the host's corners stand on the glass right now,
+    // read before any model value below is written: after the
     // write the presentation layer reads the target whole
     // (nothing animates cornerRadius yet), and an explicit
     // animation from there to there interpolates nothing.
-    NSArray<CALayer *> *cornerLayers = @[self.view.layer,
-                                         self.appSceneVC.view.layer,
-                                         self.appSceneVC.contentView.layer ?: [NSNull null]];
-    NSMutableArray<NSNumber *> *cornerFrom = [NSMutableArray array];
-    for (CALayer *layer in cornerLayers) {
-        CGFloat from = [layer isKindOfClass:CALayer.class]
-            ? (layer.presentationLayer ? layer.presentationLayer.cornerRadius
-                                       : layer.cornerRadius)
-            : radius;
-        // Leaving full screen, a layer standing at the
-        // square rest form (or anywhere below the small
-        // window's radius) is not where the flight starts:
-        // the corners on the glass are the display's own,
-        // the glass rounding the square window itself, so
-        // the interpolation starts at that display radius
-        // and comes back to 28 with the frame, as it did
-        // before the rest form went square. Only the
-        // recorded start changes -- the model value below
-        // still lands on 28 and the animation still runs
-        // on the frame's clock. A layer caught mid-flight
-        // at or above 28 keeps its presentation radius, so
-        // an interrupted flight resumes from the glass.
-        if (self.isWindowFrameTransitioning && !self.isMaximized
-            && from < LCWindowCornerRadius) {
-            from = LCMaximizedCornerRadius();
-        }
-        [cornerFrom addObject:@(from)];
+    CALayer *hostLayer = self.view.layer;
+    CGFloat cornerFrom = hostLayer.presentationLayer
+        ? hostLayer.presentationLayer.cornerRadius
+        : hostLayer.cornerRadius;
+    // Leaving full screen, a host standing at the square rest
+    // form (or anywhere below the small window's radius) is
+    // not where the flight starts: the corners on the glass
+    // are the display's own, the glass rounding the square
+    // window itself, so the interpolation starts at that
+    // display radius and comes back to 28 with the frame, as
+    // it did before the rest form went square. Only the
+    // recorded start changes -- the model value below still
+    // lands on 28 and the animation still runs on the frame's
+    // clock. A host caught mid-flight at or above 28 keeps
+    // its presentation radius, so an interrupted flight
+    // resumes from the glass.
+    if (self.isWindowFrameTransitioning && !self.isMaximized
+        && cornerFrom < LCWindowCornerRadius) {
+        cornerFrom = LCMaximizedCornerRadius();
     }
     if (self.view.layer.maskedCorners != maskedCorners) {
         self.view.layer.maskedCorners = maskedCorners;
@@ -1791,7 +1745,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // the landing: pushed now, the scene would draw display
     // corners inside a window still small, and the cut-outs
     // would show the window's background at all four corners
-    // for the whole flight. The layers here clip at the
+    // for the whole flight. The host layer clips at the
     // interpolating radius, which is the shape on the glass;
     // the completion's re-sync pushes the guest its square
     // corners once the frame stands there. Shrinking pushes
@@ -1805,19 +1759,14 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                                   maskedCorners:maskedCorners
                             layerCornerRadius:radius
                                    pushToScene:!deferGuestRadii];
-    if (self.isWindowFrameTransitioning) {
-        for (NSUInteger i = 0; i < cornerLayers.count; i++) {
-            CALayer *layer = cornerLayers[i];
-            if (![layer isKindOfClass:CALayer.class]) continue;
-            CGFloat from = cornerFrom[i].doubleValue;
-            if (fabs(from - radius) < 0.01) continue;
-            CABasicAnimation *corner = [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
-            corner.fromValue = @(from);
-            corner.toValue = @(radius);
-            corner.duration = LCWindowTransitionDuration;
-            corner.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-            [layer addAnimation:corner forKey:@"lcWindowCornerRadius"];
-        }
+    if (self.isWindowFrameTransitioning
+        && fabs(cornerFrom - radius) >= 0.01) {
+        CABasicAnimation *corner = [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
+        corner.fromValue = @(cornerFrom);
+        corner.toValue = @(radius);
+        corner.duration = LCWindowTransitionDuration;
+        corner.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        [hostLayer addAnimation:corner forKey:@"lcWindowCornerRadius"];
     }
 }
 

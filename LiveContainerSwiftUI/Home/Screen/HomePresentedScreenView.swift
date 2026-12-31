@@ -44,13 +44,6 @@ struct HomePresentedScreenView: View {
     init(screen: HomePresentedScreen, startsWithStatusBarHidden: Bool = false) {
         self.screen = screen
         self.startsWithStatusBarHidden = startsWithStatusBarHidden
-        // This cover is the note's consumer, guest or built-in
-        // alike: taken here, it cannot stand over to hide the bar
-        // under a later guest. What it said already stands in
-        // `startsWithStatusBarHidden`, read by the presentation
-        // before this init, so taking it loses nothing even where
-        // SwiftUI builds this value and does not install it.
-        LCZoomCoverState.shared.consumeNextCoverStatusBarHidden()
         _cardSession = State(initialValue: HomeBuiltInCardSession(screen: screen))
     }
     var body: some View {

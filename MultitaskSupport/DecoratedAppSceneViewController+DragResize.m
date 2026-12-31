@@ -45,7 +45,6 @@
         self.isStashed = NO;
         self.dockFlyer = nil;
 
-        [self cancelLightsAutoDismiss];
         [self dismissSplitPicker];
         [self hideSnapPreview];
         self.view.layer.masksToBounds = NO;
@@ -599,8 +598,7 @@
     // Capsule fades back on the window's spring (unhidden
     // at alpha 0, alpha 1 inside it, visibility pass at
     // the landing), not a hidden flip onto the sliver.
-    // Landscape keeps it down, as that pass decides.
-    if (animated && ![self lc_lightsSuppressedForLandscape]) {
+    if (animated) {
         self.lightsView.hidden = NO;
         [self lc_setLightsAlpha:0];
     }
@@ -631,10 +629,8 @@
     self.isStashed = NO;
     UIView *tab = self.stashTab;
     // Capsule fade as in unstashAnimated: above.
-    if (![self lc_lightsSuppressedForLandscape]) {
-        self.lightsView.hidden = NO;
-        [self lc_setLightsAlpha:0];
-    }
+    self.lightsView.hidden = NO;
+    [self lc_setLightsAlpha:0];
     [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         tab.alpha = 0;
         self.resizeHandle.alpha = 1;

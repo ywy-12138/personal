@@ -444,8 +444,8 @@ static const void *LCGuestMinimizedSignalKey =
         [picture removeFromSuperview];
         strongSelf.view.alpha = 1;
         // The landing fade it always had, through the hold's
-        // release, so landscape or the stash keeps the
-        // capsule down instead of this write standing it up.
+        // release, so the stash keeps the capsule down
+        // instead of this write standing it up.
         [strongSelf lc_releaseLightsAfterFlightAnimated:YES duration:0.18];
         [strongSelf lc_reportOpenStandingOrFailed:@"genie restore landed"];
         [strongSelf refreshSplitDivider];
@@ -1809,6 +1809,10 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     if (self.zoomSnapshotVC || self.zoomPresenting) return;
     self.lc_commitStanding = NO;
     [self lc_signalGuestMinimized:NO];
+    // Opening shows the controls expanded, maximized and
+    // small alike, at this one reopen door every entrance
+    // passes; a touch elsewhere shrinks them to the dots.
+    [self setLightsExpanded:YES animated:NO];
 }
 
 /// The maximized commit, whole, at the moment the hand or

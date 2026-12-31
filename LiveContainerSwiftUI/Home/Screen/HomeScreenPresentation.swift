@@ -27,15 +27,16 @@ struct HomeScreenPresentation: ViewModifier {
     /// way home is the system's dismissal whole -- no UIKit
     /// presenter, no stand-in tile standing in for the icon.
     func body(content: Content) -> some View {
-        // A door that had the bar hidden -- a folder open, edit
-        // mode, or the opening door's note of either -- hands that
-        // to the built-in cover as it rises, as a guest cover is
-        // handed it (`LCZoomCoverState`): the cover keeps the bar
-        // hidden until it settles instead of flashing it back over
-        // the folder the moment the zoom begins. Read here, in the
-        // update that raises the cover, not inside its content.
+        // A door that had the bar hidden -- a folder open or
+        // edit mode, read straight off the model -- hands that
+        // to the built-in cover as it rises: the cover keeps
+        // the bar hidden until it settles instead of flashing
+        // it back over the folder the moment the zoom begins.
+        // Read here, in the update that raises the cover, not
+        // inside its content. (A guest cover takes no such
+        // note: a folder icon's guest opens as a desktop
+        // icon's does, `LCZoomCoverState.present`.)
         let startsWithStatusBarHidden = model.isEditing || model.isFolderShown
-            || guestCover.nextCoverStatusBarHidden
         Group {
         if #available(iOS 18.0, *) {
             // The zoom transition scales the Home Screen view it leaves
