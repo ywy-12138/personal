@@ -379,10 +379,13 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// not redraw every card and re-scrub the blur.
     var lastPeekTravel: CGFloat?
     /// The brief, light share of the system's dimming this
-    /// window holds over the blur (never over the cards) while
-    /// a cover is torn down under them, or nil. See
-    /// `softenCoverTeardown`.
-    var teardownSoftener: UIView?
+    /// window holds over the blur (never over the cards),
+    /// stood in the quarantine before the cards show and
+    /// travelled alongside their entrance, or nil. Its
+    /// alpha has one writer at a time: that fade, handed
+    /// to the exit's progress whole if the ground is
+    /// tapped inside it. See `standDimmingShare`.
+    var dimmingShare: UIView?
 
     // MARK: Cover quarantine (one copy of the app on the glass)
 
@@ -420,16 +423,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         }
     }
     var quarantineCoverProbe: QuarantineCoverProbe?
-    /// The dimming was taken away with the quarantine and its
-    /// share is already being travelled (below), so the
-    /// teardown must not soften a step that no longer exists.
-    var dimmingAlreadyTravelled = false
-    /// The quarantine looked for the system's dimming and
-    /// what it found is the whole truth there is: found, its
-    /// measured share travels; not found, no guessed black
-    /// is stood at the teardown either (see
-    /// `softenCoverTeardown`).
-    var dimmingSearched = false
     /// The dimming view itself where it stood somewhere the
     /// quarantine's container pass does not hide (inside the
     /// presenting wrapper, above all), hidden by name and
@@ -720,8 +713,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
 
     /// The teardown is starting, in the caller's breath: the
     /// shrink's last reading taken while the system still has
-    /// it, the dimming softened as before, and the link told
-    /// to take the shrink over the frame the cover leaves.
+    /// it, and the link told to take the shrink over the
+    /// frame the cover leaves. Nothing for the dimming is
+    /// registered here, late: its share was stood in the
+    /// quarantine, alongside the entrance, before the cards
+    /// showed -- a guessed black dropped on at the teardown
+    /// was itself a dark frame with nothing to soften.
     func noteCoverTeardownStarting() {
         noteDesktopShrink()
         coverTeardownStarted = true
@@ -731,7 +728,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // UIKit resets the root in is never the frame shown.
         armDesktopShrink()
         standDesktopStill()
-        softenCoverTeardown()
     }
 
     /// The root as the render server has it (materials and
@@ -947,9 +943,9 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// plainly: 0.17 is the measured middle of a dimming that
     /// is not uniform over the screen, so a few percent may
     /// still travel visibly on some wallpapers; it cannot step
-    /// in one frame any more. Only where a sibling besides the
-    /// cover branch was actually hidden -- with no dimming view
-    /// found, the old teardown softener stays the fallback.
+    /// in one frame any more. Stood here, before the cards
+    /// show, or not at all: no share is registered late at
+    /// the teardown.
     /// The system's dimming, measured off its own view
     /// instead of guessed: a dark, near-black sibling of
     /// the desktop and the cover (or one level inside it),
@@ -1026,10 +1022,29 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         return best
     }
 
+    /// One view hidden by the quarantine, its hidden
+    /// state as it stood recorded first so the restore
+    /// gives back exactly that. The one step that hides
+    /// the cover branch and its siblings alike -- no
+    /// pre-hide before the measurements (which recorded
+    /// the cover as already hidden and left it so past
+    /// the restore), no second hide after the pass.
+    func quarantineHide(_ view: UIView, isCoverBranch: Bool) {
+        if !quarantined.contains(where: { $0.view.view === view }) {
+            quarantined.append((WeakView(view), view.isHidden, isCoverBranch))
+        }
+        view.isHidden = true
+    }
+
     func quarantine(_ coverView: UIView) {
-        coverView.isHidden = true
         guard isViewLoaded, let window = coverView.window,
-              let root = window.rootViewController?.view else { return }
+              let root = window.rootViewController?.view else {
+            // Nothing else can be quarantined, but the
+            // cover itself still hides -- recorded, so
+            // the teardown gives it back as it stood.
+            quarantineHide(coverView, isCoverBranch: true)
+            return
+        }
         func ancestors(of v: UIView) -> [UIView] {
             var out: [UIView] = []; var cur: UIView? = v
             while let c = cur { out.append(c); cur = c.superview }
@@ -1080,9 +1095,10 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // cover may hold the presenter off the glass, whose
         // snapshot has no visible content at all. At the
         // release the root is rendered, at the geometry the
-        // hand left, and the cards are already up over it:
-        // the one blur pinned first (the entrance's own pin,
-        // a runloop early; already wanted from the pause, so
+        // hand left, and the cards stand staged over it,
+        // window still hidden until this quarantine whole
+        // reveals them in its own transaction: the one blur
+        // pinned first (already wanted from the pause, so
         // placement only, its fraction untouched), the opaque
         // still directly under it, exempt below and reasserted
         // by the same bounded link. The cancelled dismissal's
@@ -1101,6 +1117,9 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         }) else {
             LCNavLog("[LCNav] switcher quarantine: no shared container (rootInWindow=%@); shrink guard link only",
                      root.window != nil ? "yes" : "no")
+            // No container pass to hide it: the cover
+            // branch hides by name, recorded as above.
+            quarantineHide(coverView, isCoverBranch: true)
             // The still already stands undimmed here too: the
             // dimming's share travels the same way, or this door
             // keeps the one-frame step the other lost.
@@ -1109,7 +1128,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             return
         }
         quarantineContainer = container
-        dimmingSearched = true
         let foundDimming = Self.dimming(in: container, root: root, cover: coverView)
         capturedDimmingAlpha = foundDimming?.alpha
         let hidSibling = applyQuarantine()
@@ -1159,20 +1177,19 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// ground lightens continuously to its settled tone while
     /// the cards travel, no one-frame step, no added dark first.
     func standDimmingShare(captured: CGFloat?, hidSibling: Bool) {
-        guard teardownSoftener == nil else { return }
+        guard dimmingShare == nil else { return }
         guard let alpha = captured ?? (desktopStill != nil ? CGFloat(0.18) : nil) else {
             LCNavLog("[LCNav] switcher dimming: captured=none still=no hidSibling=%@; no share",
                      hidSibling ? "yes" : "no")
             return
         }
-        dimmingAlreadyTravelled = true
         let share = UIView(frame: view.bounds)
         share.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         share.backgroundColor = .black
         share.alpha = min(max(alpha, 0.03), 0.45)
         share.isUserInteractionEnabled = false
         view.insertSubview(share, belowSubview: stackView)
-        teardownSoftener = share
+        dimmingShare = share
         LCNavLog("[LCNav] switcher dimming: share=%.3f source=%@ still=%@ hidSibling=%@ fade=0.70 easeInOut",
                  share.alpha, captured != nil ? "measured-view" : "frame-measured",
                  desktopStill != nil ? "yes" : "no", hidSibling ? "yes" : "no")
@@ -1181,7 +1198,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             share.alpha = 0
         } completion: { [weak self] _ in
             share.removeFromSuperview()
-            if self?.teardownSoftener === share { self?.teardownSoftener = nil }
+            if self?.dimmingShare === share { self?.dimmingShare = nil }
         }
     }
 
@@ -1319,7 +1336,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         let unchanged = container.subviews.count == quarantineSignature.count
             && zip(container.subviews, quarantineSignature)
                 .allSatisfy { ObjectIdentifier($0.0) == $0.1 }
-        if unchanged, cover.isHidden,
+        // The recorded branches standing hidden is the
+        // whole test: the cover inside its hidden branch
+        // needs no hidden state of its own, and asking
+        // for one re-swept every frame.
+        if unchanged,
            quarantined.allSatisfy({ $0.view.view?.isHidden != false }) {
             return quarantineHidSibling
         }
@@ -1330,13 +1351,9 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // it here was the one-frame full-size desktop.
             if sub === desktopStill { continue }
             if exempt.contains(where: { $0 === sub || $0.isDescendant(of: sub) }) { continue }
-            if !quarantined.contains(where: { $0.view.view === sub }) {
-                quarantined.append((WeakView(sub), sub.isHidden,
-                                    sub === cover || cover.isDescendant(of: sub)))
-            }
-            sub.isHidden = true
+            quarantineHide(sub,
+                           isCoverBranch: sub === cover || cover.isDescendant(of: sub))
         }
-        cover.isHidden = true
         quarantineSignature = container.subviews.map(ObjectIdentifier.init)
         quarantineHidSibling = quarantined.contains { !$0.isCoverBranch }
         return quarantineHidSibling
@@ -1402,58 +1419,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // queued stage work is answered here, never left
         // behind a link this teardown just killed.
         if !stageWaiters.isEmpty { noteStageReady() }
-    }
-
-    /// The deep-then-light step, lessened and nothing more.
-    /// Frame-measured on device (2026-12-20): the ground held
-    /// steady through the cards' travel and settling, then
-    /// jumped a sixth to a third lighter in the single frame
-    /// the unanimated teardown gave the system's dimming of
-    /// the presenting desktop back -- some 0.3s after the
-    /// cards had landed, at rest, which is why it read as a
-    /// flash. A black share cannot subtract that dimming
-    /// while the cover stands, and holding the whole of it
-    /// afterwards and letting it go slowly was tried and read
-    /// as a darkened ground. So only about half of it is held
-    /// -- 0.08, stood in the teardown's own breath, before
-    /// it, so no frame shows the whole step -- and it is gone
-    /// in 0.32s: half the step at once, the rest travelled
-    /// quickly, the ground never darker than the system had
-    /// it a frame earlier but for the instant the two overlap
-    /// if a teardown takes a turn (a built-in's SwiftUI close
-    /// may). Only an entrance over a standing cover ever had one over
-    /// the desktop; the desktop's own door darkens nothing,
-    /// and a peek, a refusal or a swipe home never reaches
-    /// here. Under the stack, so no card is dimmed.
-    func softenCoverTeardown() {
-        // Where the quarantine searched, its answer stands:
-        // a dimming found is already travelling above, and
-        // none found means this guessed black -- dropped on
-        // whole, flushed to the glass before a teardown
-        // SwiftUI may land a runloop or more later -- was
-        // itself a dark frame with nothing to soften. Only a
-        // door that never quarantined keeps the old share,
-        // and even there nothing is flushed ahead of the
-        // teardown it belongs to.
-        guard coverStillStanding, teardownSoftener == nil, !dimmingAlreadyTravelled,
-              !dimmingSearched, isViewLoaded else { return }
-        let softener = UIView(frame: view.bounds)
-        softener.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        softener.backgroundColor = .black
-        softener.alpha = 0.16
-        softener.isUserInteractionEnabled = false
-        view.insertSubview(softener, belowSubview: stackView)
-        teardownSoftener = softener
-        // Same transaction as the teardown the caller runs
-        // next, never flushed ahead of it: a share committed
-        // first is a dark frame standing alone.
-        UIView.animate(withDuration: 0.32, delay: 0.05,
-                       options: [.curveEaseOut, .allowUserInteraction]) {
-            softener.alpha = 0
-        } completion: { [weak self] _ in
-            softener.removeFromSuperview()
-            if self?.teardownSoftener === softener { self?.teardownSoftener = nil }
-        }
     }
 
     /// The stack drawn in under the finger: the front card's
@@ -1708,8 +1673,8 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // frozen picture has to cover the spring-back from the
         // first frame, and a view fading in would show it through
         // the whole fade. The blur, the dim and the cards are the
-        // entrance.
-        view.alpha = 1
+        // entrance; this view's alpha is the dismiss fade's
+        // alone, and a fresh controller stands whole.
     }
 
     // MARK: The stack's mathematics (crafterm/swiftui-app-switcher, MIT)
@@ -1915,7 +1880,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     func standAtEntranceStart() {
         if tiled {
             for card in cards {
-                card.alpha = 1
                 card.stackOffsetX = 0
                 card.stackScale = 1
                 card.setHeaderAlpha(1, icon: 1)
@@ -1934,7 +1898,6 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // numbers and its animation can simply put the card
             // back where the stack has it.
             applyStack(to: card, index: index, anchor: anchor)
-            card.alpha = 1
             if index == 0, let sourceRect, sourceRect.width > 8, card.bounds.width > 8 {
                 // The picture, not the card, is what stood on the
                 // screen: scale so the picture is the source's
@@ -1972,7 +1935,9 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         return -(card.center.x + half + 40) - CGFloat(min(index, 6)) * 36
     }
 
-    /// The motion, one runloop after the first frame was shown:
+    /// The motion, in the transaction that shows the first
+    /// frame (`HomeAppSwitcher.revealCards` flushes, then
+    /// this):
     /// the front card shrinks continuously from the paused picture
     /// (or travels in from the left, from the desktop) into its
     /// place, the cards behind come in from the left a beat apart,
@@ -2070,32 +2035,25 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         return -(rightmost + 56)
     }
 
-    // MARK: The ground tap, one progress
+    // MARK: The ground tap, one animator
 
-    var exitLink: CADisplayLink?
-    var exitBegan: CFTimeInterval = 0
-    var exitDuration: TimeInterval = 0.46
-    var exitStackFrom: CGAffineTransform = .identity
-    var exitStackToX: CGFloat = 0
-    var exitStill: UIView?
-    /// Whether this exit's still may crossfade into the live
-    /// desktop over its last stretch: only where both the
-    /// still and the live root really stood in the window and
-    /// are being walked home together (see
-    /// `applyExitProgress`). The desktop's own door stands no
-    /// still, so it never fades anything.
-    var exitStillCrossfades = false
-    /// The live root is walking the still content's own rect,
-    /// so the crossfade may run mid-exit; else #68's late fade.
-    var exitStillAligned = false
+    /// The exit's one animator, held only while it runs: it
+    /// carries the cards, the desktop layers, the dimming
+    /// share and the still's crossfade on the system's own
+    /// clock, so no display link scrubs a progress of ours
+    /// and no frame forces a layout to defend geometry the
+    /// animator already owns. Its completion is the
+    /// teardown's door, exactly where the link's last tick
+    /// stood.
+    var exitAnimator: UIViewPropertyAnimator?
+
     /// One desktop layer the exit walks home, from the rect it
     /// measurably stood at on the glass when the ground was
     /// tapped -- never from a record of where it was supposed
-    /// to stand. Its own bounds are kept whole and reasserted
-    /// every tick, so a window layout pass re-framing the root
-    /// view under a transform (frame set to the window's
-    /// bounds, bounds inflated to match, the shrink visually
-    /// gone in one frame) cannot reach the glass either.
+    /// to stand. Its own bounds are stood whole once, before
+    /// the animator starts; centre and scale then travel as
+    /// the animator's own animatable properties, which a
+    /// layout pass has no per-frame chance to re-frame under.
     struct ExitLayer {
         weak var view: UIView?
         let name: String
@@ -2103,20 +2061,27 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         let fromRect: CGRect
         let toRect: CGRect
     }
-    var exitLayers: [ExitLayer] = []
-    var exitBlurFrom: CGFloat = 0
-    var exitShareFrom: CGFloat = 0
-    var exitDone: (() -> Void)?
 
-    /// Cards left, blur out, desktop home: the same eased
-    /// progress in the same tick, so none can run ahead of the
-    /// others (see dismiss). Bounded by its own duration; the
-    /// still is held here and removed only at identity, the
-    /// blur cleared in that same final transaction, teardown
-    /// after. A desktop never shrunk interpolates identity to
-    /// identity -- the desktop door neither shrinks nor darkens.
+    /// Cards left, desktop home, still crossfaded, share
+    /// gone: one `UIViewPropertyAnimator`, one duration, one
+    /// ease-in-out, so none can run ahead of the others (see
+    /// dismiss). The blur is not scrubbed here at all: it is
+    /// handed back to its owner (`HomeWallpaperLayer`) to
+    /// travel down on this same duration and curve, the door
+    /// every other exit already uses -- the fraction, the
+    /// folder's returning share and the final clear are that
+    /// layer's own truth, never a number this exit walks by
+    /// hand. Teardown only in the animator's completion, at
+    /// identity. A desktop never shrunk interpolates identity
+    /// to identity -- the desktop door neither shrinks nor
+    /// darkens.
     func beginUnifiedExit(duration: TimeInterval, completion: @escaping () -> Void) {
-        exitLink?.invalidate()
+        // One exit per controller: dismiss nils its hold and
+        // disables the window's interaction in the breath
+        // that asks for this, so a second ask has no door;
+        // refused rather than stopping an animator whose
+        // completion is the teardown.
+        guard exitAnimator == nil else { return }
         // No guard link may answer this exit: it could hide the
         // still (no longer `desktopStill` below), reassert a
         // shrink, or restand anything mid-travel. Stage
@@ -2126,39 +2091,32 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         if stageWaiters.isEmpty || quarantineCover?.window == nil {
             quarantineLink?.invalidate(); quarantineLink = nil
         }
-        exitDuration = duration
-        exitStackFrom = stackView.transform
-        exitStackToX = leaveLeftTargetX()
+        let stackToX = leaveLeftTargetX()
         // Frame-proven on device under ff13322 (2026-12-20
         // recording, measured): the cards had moved one pixel
         // and the blurred dock was already at its full-size
         // place (icon centre y639 of 720 at rest, y663 the
         // first exit frame, flat after), the blur still whole.
-        // The link was running -- the cards ride the same tick
-        // -- so the jump was in this breath itself, and every
-        // candidate was a way the exit could disagree with the
-        // glass: a recorded transform written over the wrapper
-        // that stood there, a still restood above the root (or
-        // made fresh) swapping the visible desktop for another
-        // geometry, an insert into the main window provoking
-        // the layout pass that re-frames the root view under
-        // its transform and unshrinks it visually. Three
-        // versions guessed which; this one makes all three
-        // impossible instead of picking. Nothing is inserted,
-        // moved, made or swapped here, and no record is read:
-        // every desktop layer actually standing in the main
-        // window -- the still's wrapper and the live root,
-        // whichever of them the eye has, in whichever order
-        // the teardown left them -- is measured where it
-        // stands (presentation layers, bounds inflation and
-        // all) and walked from exactly that rect to the
-        // window's, its own bounds reasserted each tick after
-        // any layout the tap provoked has run. A layer already
+        // Every candidate was a way the exit could disagree
+        // with the glass: a recorded transform written over
+        // the wrapper that stood there, a still restood above
+        // the root (or made fresh) swapping the visible
+        // desktop for another geometry, an insert into the
+        // main window provoking the layout pass that re-frames
+        // the root view under its transform and unshrinks it
+        // visually. Nothing is inserted, moved, made or
+        // swapped here, and no record is read: every desktop
+        // layer actually standing in the main window -- the
+        // still's wrapper and the live root, whichever of them
+        // the eye has, in whichever order the teardown left
+        // them -- is measured where it stands (presentation
+        // layers, bounds inflation and all) and walked from
+        // exactly that rect to the window's. A layer already
         // full size interpolates full to full; the shrunk one
-        // the eye is looking at can only arrive gradually,
-        // on the cards' and the blur's own progress. The log
-        // names each layer's measured rect, so one device log
-        // says outright which layer had been lying.
+        // the eye is looking at can only arrive gradually, on
+        // the cards' own progress. The log names each layer's
+        // measured rect, so one device log says outright which
+        // layer had been lying.
         // Log-convicted 2026-12-20, under the measured-layers
         // exit above: desktop-still scale=1.000, and at the tap
         // still and root both 402x874 at scale 1.0 -- yet the
@@ -2188,8 +2146,8 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                                               : Self.bakedGuestDesktopShrink)
         let coverStill = desktopStill != nil
             && (coverTeardownStarted || quarantineCover != nil || sourceRect != nil)
-        exitLayers = []
-        exitStillAligned = false
+        var layers: [ExitLayer] = []
+        var stillAligned = false
         var layerLog: [String] = []
         if let window = desktopWindow {
             func measure(_ view: UIView?, _ name: String, to toRect: CGRect,
@@ -2206,10 +2164,10 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                     layerLog.append(String(format: "%@=refused %.3f", name, scale))
                     return
                 }
-                exitLayers.append(ExitLayer(view: view, name: name,
-                                            bounds: view.bounds,
-                                            fromRect: fromOverride ?? rect,
-                                            toRect: toRect))
+                layers.append(ExitLayer(view: view, name: name,
+                                        bounds: view.bounds,
+                                        fromRect: fromOverride ?? rect,
+                                        toRect: toRect))
                 layerLog.append(String(
                     format: "%@ rect=%.0f,%.0f %.0fx%.0f scale=%.3f bounds=%.0fx%.0f tf=%.3f to=%.0f,%.0f %.0fx%.0f",
                     name, rect.origin.x, rect.origin.y, rect.width, rect.height,
@@ -2262,108 +2220,112 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // no geometry left wrong). The root is under an
             // opaque still here, so standing it at the baked
             // rect in this breath shows nothing; both then
-            // travel the same linear rect on the same
-            // progress, icons and dock aligned the whole way,
-            // and the still can become the live desktop in
-            // the middle of the exit, under blur still whole
-            // enough to hide the material, leaving the last
-            // stretch nothing but live glass sharpening.
+            // travel the same rect on the same animator, icons
+            // and dock aligned the whole way, and the still
+            // can become the live desktop from the exit's
+            // middle on, under blur still whole enough to
+            // hide the material.
             var rootFrom: CGRect?
-            if coverStill, let still = exitLayers.first(where: { $0.name == "still" }) {
+            if coverStill, let still = layers.first(where: { $0.name == "still" }) {
                 let r = still.fromRect
                 let w = r.width * bakedShrink, h = r.height * bakedShrink
                 rootFrom = CGRect(x: r.midX - w / 2, y: r.midY - h / 2,
                                   width: w, height: h)
             }
-            exitStillAligned = rootFrom != nil
+            stillAligned = rootFrom != nil
             measure(desktopRoot, "root", to: window.bounds, fromOverride: rootFrom)
         }
-        exitStill = desktopStill
-        exitStill?.alpha = 1
-        exitStillCrossfades = exitStill != nil
-            && exitLayers.contains(where: { $0.name == "still" })
-            && exitLayers.contains(where: { $0.name == "root" })
+        let still = desktopStill
+        still?.alpha = 1
+        // Whether this exit's still may crossfade into the
+        // live desktop: only where both the still and the
+        // live root really stood in the window and are being
+        // walked home together. The desktop's own door stands
+        // no still, so it never fades anything.
+        let stillCrossfades = still != nil
+            && layers.contains(where: { $0.name == "still" })
+            && layers.contains(where: { $0.name == "root" })
         desktopShrinkHeld = false
         desktopShrinkTransform = nil
         desktopShrinkReleasing = true
         desktopStill = nil; desktopStillRoot = nil; desktopStillWallpaper = nil; desktopStillTransform = nil; desktopStillBakedShrink = nil
-        exitBlurFrom = HomeWallpaperLayer.takeDesktopBlurForExit()
-        exitShareFrom = 0
-        // A dimming share still travelling (ground tapped inside
-        // its 0.70s) joins this progress too, from the alpha on
-        // the glass -- never cut off at the teardown as a step.
-        if let share = teardownSoftener {
-            exitShareFrom = CGFloat(share.layer.presentation()?.opacity ?? Float(share.alpha))
+        // A dimming share still travelling (ground tapped
+        // inside its 0.70s) joins this animator too, from the
+        // alpha on the glass -- never cut off at the teardown
+        // as a step.
+        let share = dimmingShare
+        if let share {
+            share.alpha = CGFloat(share.layer.presentation()?.opacity ?? Float(share.alpha))
             share.layer.removeAllAnimations()
-            share.alpha = exitShareFrom
         }
-        exitDone = completion
-        exitBegan = CACurrentMediaTime()
-        LCNavLog("[LCNav] switcher exit: measured layers %.2fs blur=%.3f cardsTo=%.0f crossfade=%@ baked=%@ %@",
-                 duration, exitBlurFrom, exitStackToX,
-                 exitStillCrossfades ? "still-to-live" : "none",
-                 coverStill && exitLayers.contains(where: { $0.name == "still" })
+        LCNavLog("[LCNav] switcher exit: measured layers %.2fs cardsTo=%.0f crossfade=%@ baked=%@ %@",
+                 duration, stackToX,
+                 stillCrossfades ? "still-to-live" : "none",
+                 coverStill && layers.contains(where: { $0.name == "still" })
                      ? String(format: "%.3f", bakedShrink) : "none",
                  layerLog.joined(separator: " | "))
-        // Progress nought on the glass first, in this breath:
-        // the frame the tap commits is the frame the hand was
-        // looking at, whatever the link's first tick timing.
-        applyExitProgress(0, raw: 0)
-        let link = CADisplayLink(target: self, selector: #selector(unifiedExitTick))
-        link.add(to: .main, forMode: .common)
-        exitLink = link
-    }
-
-    /// One eased progress, every part in the same call: cards
-    /// left, the still's desktop home, the blur's fraction,
-    /// any share. None can be a frame ahead of another.
-    func applyExitProgress(_ p: CGFloat, raw: CGFloat) {
-        func mix(_ f: CGAffineTransform, _ t: CGAffineTransform) -> CGAffineTransform {
-            CGAffineTransform(a: f.a + (t.a - f.a) * p, b: f.b + (t.b - f.b) * p,
-                              c: f.c + (t.c - f.c) * p, d: f.d + (t.d - f.d) * p,
-                              tx: f.tx + (t.tx - f.tx) * p, ty: f.ty + (t.ty - f.ty) * p)
-        }
-        stackView.transform = mix(exitStackFrom,
-                                  CGAffineTransform(translationX: exitStackToX, y: 0))
-        if tiled { tileScrollView.transform = stackView.transform }
-        // Any layout the tap (or the last tick) provoked runs
-        // first, so the geometry written next is the last
-        // word this frame: a window re-framing its root view
-        // under a transform is answered in the same breath,
-        // before anything renders.
+        // Any layout the tap provoked runs once, here, before
+        // the measured geometry is stood: a window re-framing
+        // its root view under a transform is answered in this
+        // breath, before anything renders, and the stand below
+        // is then the last word. No frame after this forces a
+        // layout or rewrites a bound -- centre and transform
+        // are the animator's properties from here, and nothing
+        // in the exit dirties the desktop window's layout
+        // again (no insert, no resize, no bounds written).
         desktopWindow?.layoutIfNeeded()
+        // The first frame on the glass, stood whole in this
+        // breath: every layer at its measured rect -- bounds
+        // whole, centre and scale from the rect -- whatever
+        // transform or frame produced it, so the animator
+        // starts from exactly the frame the hand was looking
+        // at. The stack stands where it stands (identity;
+        // only this exit ever transforms it).
         if let window = desktopWindow {
-            for layer in exitLayers {
+            for layer in layers {
                 guard let view = layer.view, view.window === window else { continue }
-                let from = layer.fromRect
-                let to = layer.toRect
-                let rect = CGRect(
-                    x: from.origin.x + (to.origin.x - from.origin.x) * p,
-                    y: from.origin.y + (to.origin.y - from.origin.y) * p,
-                    width: from.width + (to.width - from.width) * p,
-                    height: from.height + (to.height - from.height) * p)
-                // Bounds whole, centre and scale from the rect:
-                // at p nought this is the measured glass exactly,
-                // whatever transform or frame produced it.
-                // Same bounds written every tick dirtied
-                // the layout the next tick then forced;
-                // write them only where they differ.
                 if view.bounds != layer.bounds {
                     view.bounds = layer.bounds
                 }
-                let mid = CGPoint(x: rect.midX, y: rect.midY)
+                let mid = CGPoint(x: layer.fromRect.midX, y: layer.fromRect.midY)
                 if let superview = view.superview, superview !== window {
                     view.center = superview.convert(mid, from: window)
                 } else {
                     view.center = mid
                 }
                 view.transform = CGAffineTransform(
-                    scaleX: rect.width / layer.bounds.width,
-                    y: rect.height / layer.bounds.height)
+                    scaleX: layer.fromRect.width / layer.bounds.width,
+                    y: layer.fromRect.height / layer.bounds.height)
             }
         }
-        HomeWallpaperLayer.showDesktopBlurExitFraction(exitBlurFrom * (1 - p))
-        teardownSoftener?.alpha = exitShareFrom * (1 - p)
+        // The one animator. Centre and scale interpolating
+        // under its ease is the old rect interpolation whole:
+        // a rect's centre and size both travelled linearly in
+        // the eased progress, which is centre and transform
+        // travelling in that same progress. The stack whole
+        // off the left edge, the share to nothing, on the
+        // same clock.
+        let animator = UIViewPropertyAnimator(duration: duration, curve: .easeInOut) {
+            [weak self] in
+            guard let self else { return }
+            stackView.transform = CGAffineTransform(translationX: stackToX, y: 0)
+            if tiled { tileScrollView.transform = stackView.transform }
+            if let window = desktopWindow {
+                for layer in layers {
+                    guard let view = layer.view, view.window === window else { continue }
+                    let mid = CGPoint(x: layer.toRect.midX, y: layer.toRect.midY)
+                    if let superview = view.superview, superview !== window {
+                        view.center = superview.convert(mid, from: window)
+                    } else {
+                        view.center = mid
+                    }
+                    view.transform = CGAffineTransform(
+                        scaleX: layer.toRect.width / layer.bounds.width,
+                        y: layer.toRect.height / layer.bounds.height)
+                }
+            }
+            share?.alpha = 0
+        }
         // The material, which no geometry can land. The
         // 2026-12-20 guest recording, frame-measured: the
         // exit stood settled, then the still swapped for the
@@ -2374,60 +2336,60 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // under it, and that pop stands on its own. So the
         // still crossfades into the live desktop standing
         // under it ALIGNED with it (the root walked from the
-        // baked rect, above), over the exit's middle --
-        // raw 0.30 to 0.78, blur fraction still about
-        // 0.64 of 0.78 held where it starts and under a tenth
-        // where it ends -- so the material changes hands
-        // while the one blur can still hide it, and the
-        // final sharpening the eye actually watches is live
-        // glass alone, nothing swapping inside it. A
-        // smoothstep starts and ends the fade gently; the
-        // teardown removes a still long at nothing. One alpha on a view already standing,
-        // written by the link already running: no snapshot,
-        // no second blur, nothing resident. Only where both
-        // layers were measured home together; a still with
-        // no live root under it keeps the old hard swap,
-        // which at least never fades to a hole.
-        if exitStillCrossfades, let still = exitStill {
-            let t: CGFloat
-            if exitStillAligned {
-                t = min(max((raw - 0.30) / (0.78 - 0.30), 0), 1)
-            } else {
-                let fadeStart = exitDuration > 0
-                    ? CGFloat(max(0, 1 - 0.14 / exitDuration)) : 0
-                t = fadeStart < 1
-                    ? min(max((raw - fadeStart) / (1 - fadeStart), 0), 1) : 1
-            }
-            still.alpha = 1 - t * t * (3 - 2 * t)
+        // baked rect, above), starting where the scrubbed
+        // exit started it -- raw 0.30 aligned, the last
+        // 0.14s unaligned -- as this same animator's delayed
+        // block: one alpha on a view already standing, no
+        // snapshot, no second blur, nothing resident. A
+        // delayed block ends with the animator, so the
+        // aligned fade now lands at the teardown instead of
+        // raw 0.78; it is a fade the whole way, never a swap,
+        // and the still it removes at the end is already at
+        // nothing. Only where both layers were measured home
+        // together; a still with no live root under it keeps
+        // the old hard swap, which at least never fades to a
+        // hole.
+        if stillCrossfades, let still {
+            let fadeStart: CGFloat = stillAligned
+                ? 0.30
+                : (duration > 0 ? CGFloat(max(0, 1 - 0.14 / duration)) : 0)
+            animator.addAnimations({ still.alpha = 0 }, delayFactor: fadeStart)
         }
-    }
-
-    @objc func unifiedExitTick() {
-        let raw = min(max((CACurrentMediaTime() - exitBegan) / exitDuration, 0), 1)
-        // Ease in and out, literally shared by all parts.
-        let p = CGFloat(raw < 0.5 ? 2 * raw * raw : 1 - pow(-2 * raw + 2, 2) / 2)
-        applyExitProgress(p, raw: CGFloat(raw))
-        guard raw >= 1 else { return }
-        exitLink?.invalidate(); exitLink = nil
-        // The final transaction whole: the live root, untouched
-        // under the opaque still for the whole travel, takes
-        // identity (and its window's frame, if UIKit re-framed
-        // it under a transform meanwhile) in the same breath
-        // the still leaves and the blur is already nothing.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if let root = desktopRoot {
-            root.transform = .identity
-            if let window = desktopWindow, root.superview === window {
-                root.frame = window.bounds
+        animator.addCompletion { [weak self] _ in
+            guard let self else { completion(); return }
+            exitAnimator = nil
+            // The final transaction whole: the live root,
+            // untouched under the still for the whole travel,
+            // takes identity (and its window's frame, if UIKit
+            // re-framed it under a transform meanwhile) in the
+            // same breath the still leaves. The blur is its
+            // owner's to clear at its travel's end, on this
+            // same duration; nothing here writes its fraction.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if let root = desktopRoot {
+                root.transform = .identity
+                if let window = desktopWindow, root.superview === window {
+                    root.frame = window.bounds
+                }
             }
+            still?.removeFromSuperview()
+            CATransaction.commit()
+            desktopShrinkReleasing = false
+            LCNavLog("[LCNav] switcher exit: landed, desktop identity, teardown now")
+            completion()
         }
-        exitStill?.removeFromSuperview(); exitStill = nil; exitLayers = []
-        HomeWallpaperLayer.showDesktopBlurExitFraction(0)
-        CATransaction.commit()
-        desktopShrinkReleasing = false
-        LCNavLog("[LCNav] switcher exit: landed, desktop identity, blur gone, teardown now")
-        let done = exitDone; exitDone = nil; done?()
+        exitAnimator = animator
+        animator.startAnimation()
+        // The blur down on the exit's own duration and curve,
+        // by its owner's door: the pinned layer travels to
+        // nothing and clears whole there, a standing folder's
+        // share returning on the same travel, exactly as the
+        // Reduce Motion exit already asks. Asked in the same
+        // breath the animator starts, so cards, desktop and
+        // blur leave together; no fraction is read or written
+        // here.
+        HomeWallpaperLayer.setDesktopBlur(false, duration: duration)
     }
 
     /// The handoff's own remains, taken down whole:
@@ -3290,8 +3252,8 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             HomeWallpaperLayer.setDesktopBlur(false, duration: 0)
             growthShadow.removeFromSuperview()
             CATransaction.commit()
-            self.teardownSoftener?.removeFromSuperview()
-            self.teardownSoftener = nil
+            self.dimmingShare?.removeFromSuperview()
+            self.dimmingShare = nil
             LCNavLog("[LCNav] card-handoff: elapsed=%.2fs reason=%@, dissolving still over live app",
                      Date().timeIntervalSince(began), reason)
             UIView.animate(withDuration: duration, delay: 0,

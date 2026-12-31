@@ -44,13 +44,72 @@
         [self setLightsExpanded:NO animated:NO];
         self.lightsView.hidden = NO;
         self.lightsView.userInteractionEnabled = NO;
-        self.lightsView.alpha = 0;
+        [self lc_setLightsAlpha:0];
         return;
     }
     self.lightsView.hidden = NO;
     self.lightsView.userInteractionEnabled = YES;
-    self.lightsView.alpha = 1;
+    [self lc_setLightsAlpha:1];
     [self layoutTrafficLightsAnimated:NO];
+}
+
+#pragma mark - Capsule alpha, one writer
+
+/// The one write of the capsule's alpha (see the
+/// declaration): a capsule held clear of a flight back
+/// from its icon is never raised by a passing visibility
+/// or rotation write -- only its landing, or whatever
+/// supersedes the flight, releases it. Lowering always
+/// runs: landscape stands it down mid-flight too, and
+/// the release then leaves it down.
+- (void)lc_setLightsAlpha:(CGFloat)alpha {
+    if (!self.lightsView) return;
+    if (self.lc_lightsHeldForFlight && alpha > 0) return;
+    self.lightsView.alpha = alpha;
+}
+
+/// A small window flying back from its icon deforms
+/// (genie) or scales (quick bar) whole, capsule and
+/// resident glass included: stretched glass over a
+/// pouring window is the one thing that must not show,
+/// so the capsule stands at alpha 0 for the trip. The
+/// glass itself is untouched -- no effect re-assigned,
+/// no second glass, its frame and alpha stay the
+/// layout's -- the capsule simply is not there until
+/// the window stands whole again.
+- (void)lc_holdLightsForFlight {
+    // Lowered through the one writer first, then held:
+    // from here its guard refuses every raise but the
+    // release's.
+    [self lc_setLightsAlpha:0];
+    self.lc_lightsHeldForFlight = YES;
+}
+
+/// The flight landed or was superseded, so the hold ends
+/// here and nowhere else. Animated is a landing: the
+/// capsule fades in over the settled window, one
+/// animation on the one alpha. Unanimated is a takeover
+/// (minimize, close, plain restore, the dock): the
+/// capsule is put back whole in that breath, unseen or
+/// riding whatever animation the takeover runs. Either
+/// way landscape or the stash keeps it down -- the
+/// release never stands a capsule up against them.
+- (void)lc_releaseLightsAfterFlightAnimated:(BOOL)animated {
+    if (!self.lc_lightsHeldForFlight) return;
+    self.lc_lightsHeldForFlight = NO;
+    CGFloat target = ([self lc_lightsSuppressedForLandscape] || self.isStashed)
+        ? 0 : 1;
+    if (!animated || UIAccessibilityIsReduceMotionEnabled()
+            || target == 0) {
+        [self lc_setLightsAlpha:target];
+        return;
+    }
+    [UIView animateWithDuration:0.25 delay:0
+                        options:UIViewAnimationOptionCurveEaseOut
+                               | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+        [self lc_setLightsAlpha:target];
+    } completion:nil];
 }
 
 #pragma mark - Window menu
@@ -1028,8 +1087,11 @@
     // half), a small or split window points outward (the
     // tap fills the screen). Two cached images, compared by
     // identity, so a layout pass that changes nothing
-    // writes nothing.
-    if (self.trafficGlyphs.count > 2) {
+    // writes nothing. Mid frame-transition it waits for
+    // the landing: the capsule only translates in flight,
+    // glyph included, and the direction it lands with is
+    // written by the landing's own layout pass.
+    if (self.trafficGlyphs.count > 2 && !self.isWindowFrameTransitioning) {
         UIImage *green = LCTrafficGreenGlyph(self.isMaximized);
         if (self.trafficGlyphs[2].image != green) {
             self.trafficGlyphs[2].image = green;
@@ -1042,6 +1104,63 @@
     // guest's top inset covers both.
     CGRect topStripFrame = CGRectMake(0, statusBarClearance, self.view.bounds.size.width, LCWindowTopStripHeight);
     CGRect capsuleFrame = CGRectMake(origin.x, origin.y, capsuleSize.width, capsuleSize.height);
+    // A window frame transition -- maximized to small or
+    // back, into a half -- owns the capsule's travel: it
+    // only translates, at the size it stands, inside the
+    // window's one animation. No size, dot, glyph or
+    // glass write runs beside that animation, and the
+    // collapse is not started here: where the state is
+    // still expanded the landing springs it shut
+    // (maximizeWindow's completion), where a caller
+    // already collapsed it (the menu's small window, a
+    // snap) its spring is taken off whole below, snapped
+    // to the closed model in this first frame, rather
+    // than left shrinking through the flight as a second
+    // animation fighting the window's for the same frame.
+    // The resident glass rides as it is: effect assigned
+    // once at build, never re-assigned or replaced for a
+    // trip. Writes are guarded by inequality, so a pass
+    // mid-flight that finds the model already at the
+    // target writes nothing and cannot snap the travel.
+    if (self.isWindowFrameTransitioning) {
+        // A frame transition taking over from a flight
+        // back (a partner promoted, a snap): the capsule
+        // stands whole for the travel, released here at
+        // the one funnel every such transition lays out
+        // through, or its hold would outlive the trip it
+        // was held for. Inside the window's animation
+        // block this alpha rides that same animation.
+        [self lc_releaseLightsAfterFlightAnimated:NO];
+        if (!expanded) {
+            NSMutableArray<UIView *> *parts = [NSMutableArray array];
+            [parts addObject:self.lightsView];
+            if (self.lightsGlassView) [parts addObject:self.lightsGlassView];
+            [parts addObjectsFromArray:self.trafficButtons];
+            [parts addObjectsFromArray:self.trafficDots];
+            [parts addObjectsFromArray:self.trafficGlyphs];
+            for (UIView *part in parts) {
+                for (NSString *key in @[@"bounds", @"position",
+                                         @"opacity", @"backgroundColor",
+                                         @"cornerRadius"]) {
+                    [part.layer removeAnimationForKey:key];
+                }
+            }
+        }
+        self.hasLaidOutLights = YES;
+        self.lastLightsLayoutExpanded = expanded;
+        if (self.topStripView) {
+            if (!CGRectEqualToRect(self.topStripView.frame, topStripFrame)) {
+                self.topStripView.frame = topStripFrame;
+            }
+            self.topStripView.hidden = self.isMaximized;
+        }
+        CGRect frame = self.lightsView.frame;
+        if (!CGPointEqualToPoint(frame.origin, origin)) {
+            frame.origin = origin;
+            self.lightsView.frame = frame;
+        }
+        return;
+    }
     // Nothing the capsule or the strip depends on has
     // changed since the last layout — same state, same
     // frames, same glass: writing the same frames, colours
@@ -1141,7 +1260,12 @@
     // no door -- tap, clock, a timer, another window's touch --
     // can stand the dots up under a hidden capsule and hand
     // portrait back an expanded one. Collapsing always runs.
-    if (expanded && [self lc_lightsSuppressedForLandscape]) return;
+    // Expanding is likewise refused mid frame-transition:
+    // the capsule only translates in flight, at its
+    // standing size, and a state change there would hand
+    // the landing a size to pop to instead of spring from.
+    if (expanded && ([self lc_lightsSuppressedForLandscape]
+                     || self.isWindowFrameTransitioning)) return;
     if (self.lightsExpanded == expanded) return;
     // A state change under a resting finger (the first-open
     // timer shrinking the controls it holds, say) owes the
@@ -1196,7 +1320,11 @@
     }
     if (self.isStashed) {
         // Tucked into a side: the handle covers the sliver the controls
-        // would sit on; they come back with the window.
+        // would sit on; they come back with the window. A
+        // flight-back hold ends here too (alpha stays down
+        // for the stash), or the unstash's visibility pass
+        // would be refused the raise that brings them back.
+        [self lc_releaseLightsAfterFlightAnimated:NO];
         if (self.topStripView) {
             self.topStripView.hidden = YES;
         }
@@ -1244,7 +1372,7 @@
         return;
     }
     self.lightsView.hidden = NO;
-    self.lightsView.alpha = 1;
+    [self lc_setLightsAlpha:1];
     self.lightsView.userInteractionEnabled = YES;
     // Reorder only where the standing order is wrong: this
     // runs on every landing, and four unconditional

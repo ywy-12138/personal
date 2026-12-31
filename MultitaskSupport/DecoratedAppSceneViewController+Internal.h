@@ -472,6 +472,12 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) BOOL lastLightsLayoutExpanded;
 @property(nonatomic) BOOL hasLaidOutLights;
 @property(nonatomic) BOOL isWindowFrameTransitioning;
+/// Which maximize/small-window transition stands, so the
+/// completion of one reversed mid-flight cannot clear
+/// the flag, collapse the capsule or sync the cover
+/// under its successor -- the successor's landing does
+/// all three, once.
+@property(nonatomic) NSUInteger lc_windowFrameTransitionGeneration;
 /// Which rotation transition stands, so the completion
 /// of a turn superseded by a second turn cannot clear
 /// the flag (appSceneVC.lcRotationTransitionInFlight,
@@ -506,6 +512,12 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) UIViewController *splitPickerVC;
 @property(nonatomic) NSInteger splitPickerSlot;
 @property(nonatomic) bool isAppTerminationRequested;
+/// The close's terminal half (promote, terminate) has run.
+/// Separate from isAppTerminationRequested, which is set when
+/// the close is decided -- before the live window's fade --
+/// so a second close, a dock tap or the guest dying on its
+/// own mid-fade cannot run the terminal half twice.
+@property(nonatomic) BOOL lc_closeFinished;
 @property(nonatomic) BOOL isMinimizing;
 /// Tucked into the left or right screen edge, showing only a sliver with a
 /// glass handle; a tap or pull brings it back out.
@@ -537,6 +549,14 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// whose animations were pulled out from under it (a restore landing
 /// mid-minimize, say) cannot take the picture down for its successor.
 @property(nonatomic) NSUInteger lc_genieGeneration;
+/// A small window is flying back from its icon with the
+/// capsule held at alpha 0 (lc_holdLightsForFlight): the
+/// deforming/scaling window would stretch the resident
+/// glass, so the capsule stands clear of the trip and
+/// fades in whole at the landing. While this stands, the
+/// one alpha writer refuses to raise the capsule; the
+/// landing (or whatever supersedes the trip) releases it.
+@property(nonatomic) BOOL lc_lightsHeldForFlight;
 /// A small window's entrance is running and its icon rect has not
 /// arrived yet (LCUtils sets it on the window it just got back, right
 /// after init). With the quick bar off the entrance is replaced, the
@@ -694,6 +714,9 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_buildTrafficLightsIfNeeded;
 - (void)lc_beginZoomInteraction;
 - (void)lc_finishCloseWindow;
+/// The live window fades itself out (0.28s, maximized
+/// and small alike), then the terminal close runs.
+- (void)lc_fadeLiveWindowThenFinishClose;
 - (void)lc_resumeLiveAfterZoomCancel;
 - (DecoratedAppSceneViewController *)lc_otherZoomPresentedWindow;
 - (void)lc_hideSiblingsForZoom;
@@ -800,6 +823,26 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_layoutTrafficLightsAnimated:(BOOL)animated;
 - (void)setLightsExpanded:(BOOL)expanded animated:(BOOL)animated;
 - (void)updateLightsVisibility;
+/// The capsule's alpha has one writer. Every path that
+/// stands the capsule up or down -- rotation, visibility,
+/// a flight back from the icon, whatever supersedes that
+/// flight -- writes through here, never lightsView.alpha
+/// directly, so no two animations or passes can fight
+/// over the same property. The glass inside is resident
+/// for the window's life, its effect assigned once at
+/// build; nothing here touches the glass or its effect,
+/// the whole capsule fades as the one view it is.
+- (void)lc_setLightsAlpha:(CGFloat)alpha;
+/// Hold the capsule clear of a small window's flight back
+/// from its icon: alpha 0 for the trip, however the
+/// window deforms or scales under it.
+- (void)lc_holdLightsForFlight;
+/// The flight landed, or was superseded: the capsule
+/// comes back whole -- faded in at a landing, put back
+/// at once where a minimize/close/plain restore takes
+/// over, and left down where landscape or the stash
+/// stands it down.
+- (void)lc_releaseLightsAfterFlightAnimated:(BOOL)animated;
 /// Landscape stands the capsule down whole: not shown, not
 /// answering -- no expand, no dots, no menu, no clock tap, so
 /// no maximize/small-window switch is reachable while the host

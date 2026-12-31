@@ -141,6 +141,16 @@ enum HomeAppSwitcher {
     /// glass at the pause haptic, before any card exists (see
     /// `prewarmWindow`). Nil at every other time.
     static var prewarmedWindow: HomeAppSwitcherWindow?
+    /// Cards prepared behind a standing cover, window still
+    /// hidden: the cover door's `present` stages them and
+    /// `quarantineCover` reveals them, so the quarantine --
+    /// cover hidden, still stood, dimming share registered
+    /// alongside the entrance -- is whole before anything
+    /// shows, and reveal, flush and entrance land in that
+    /// same transaction. Never a frame of cards over a
+    /// cover not yet quarantined, which showing first and
+    /// quarantining after the flush made possible.
+    static var stagedForQuarantine = false
 
     static var isShown: Bool { window != nil }
 
@@ -1203,32 +1213,74 @@ enum HomeAppSwitcher {
 
     /// A cover under the cards is about to be taken down
     /// unanimated. Called in the same breath, before the
-    /// teardown itself, so the one frame that gives the
-    /// system's dimming back is met already softened (see
-    /// `softenCoverTeardown`). No cards standing -- a cross-page
-    /// close takes the same teardown -- makes this nothing.
+    /// teardown itself, so the shrink is armed before the
+    /// system lets the desktop go. The dimming's share
+    /// was already stood alongside the entrance, in the
+    /// quarantine before the cards showed -- nothing is
+    /// registered late here. No cards standing -- a
+    /// cross-page close takes the same teardown -- makes
+    /// this nothing.
     static func coverTeardownStarting() {
         controller?.noteCoverTeardownStarting()
     }
 
-    /// The cards are up over a cover mid-dismissal: everything
-    /// the system put in the transition container besides the
-    /// desktop and our blur -- the cover, its zoom clone or
-    /// snapshot, the dimming view -- is hidden in this same
-    /// transaction and kept hidden until the teardown is done
-    /// (see the controller's quarantine). Hiding the cover's
-    /// own view alone left the system's copy springing back
-    /// under the pinned blur: the pale ring spreading round
-    /// the front card, a second copy of the app, frame-proven
+    /// The cards stand staged over a cover mid-dismissal,
+    /// not yet shown: everything the system put in the
+    /// transition container besides the desktop and our
+    /// blur -- the cover, its zoom clone or snapshot, the
+    /// dimming view -- is hidden and kept hidden until
+    /// the teardown is done (see the controller's
+    /// quarantine), and only then, in this same
+    /// transaction, are the cards revealed and their
+    /// entrance begun. Hiding the cover's own view alone
+    /// left the system's copy springing back under the
+    /// pinned blur: the pale ring spreading round the
+    /// front card, a second copy of the app, frame-proven
     /// 2026-12-20 (a light shell round the card from the
     /// release until the teardown frame, when it and the
     /// dimming left together and the ground jumped).
+    /// A nil cover -- its view already gone -- still
+    /// reveals: staged cards are never left hidden for
+    /// want of a cover to quarantine. No cards standing
+    /// is the cross-page door, whose cover simply hides.
     static func quarantineCover(_ coverView: UIView?) {
-        guard let coverView else { return }
-        if let controller {
-            controller.quarantine(coverView)
-        } else {
-            coverView.isHidden = true
+        guard let controller else {
+            coverView?.isHidden = true
+            return
+        }
+        if let coverView { controller.quarantine(coverView) }
+        revealStagedCards()
+    }
+
+    /// The staged cards shown whole: status bar claimed,
+    /// window unhidden, first frame flushed, entrance
+    /// begun -- in the caller's transaction, which on
+    /// the cover door is the quarantine's own, so no
+    /// frame can land between the cover hiding and the
+    /// cards standing over where it was.
+    static func revealStagedCards() {
+        guard stagedForQuarantine else { return }
+        stagedForQuarantine = false
+        revealCards(peek: false)
+    }
+
+    static func revealCards(peek: Bool) {
+        guard let window, let controller else { return }
+        if !peek { setStatusBarHidden(true, duration: 0.42) }
+        window.isHidden = false
+        controller.view.layoutIfNeeded()
+        // The first frame committed to the glass, then the
+        // motion in this same turn: the flush is what stands
+        // the frozen first frame, so the spring mounted
+        // after it still starts from exactly that frame --
+        // and starts at the next vsync, not a runloop (plus
+        // whatever synchronous work queued behind the
+        // release) later. That deferred start was the beat
+        // of stillness after the finger let go before the
+        // cards moved.
+        if !peek {
+            CATransaction.flush()
+            controller.beginEntrance()
         }
     }
 
@@ -1365,19 +1417,16 @@ enum HomeAppSwitcher {
         window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
         window.backgroundColor = .clear
         window.frame = scene.coordinateSpace.bounds
+        // Hidden before the cards stand in it -- the
+        // prewarmed window stands visible and empty, and
+        // filling a visible window showed the cards a
+        // flush before the cover under them was
+        // quarantined. Clear and empty, hiding it moves
+        // nothing on the glass.
+        window.isHidden = true
         window.rootViewController = controller
         self.controller = controller
         self.window = window
-        // Gone for the cards, whichever door raised them, faded
-        // here on the entrance's clock: the pause claimed nothing
-        // while the hand was still deciding, so this is the one
-        // claim, and a pause taken back never switches the bar
-        // at all. After the prewarmed
-        // window is taken or refused above, whose refusal gives
-        // the bar back where no cards stand.
-        // A peek stands under a finger that may take it
-        // back, so the bar stays until it commits.
-        if !peek { setStatusBarHidden(true, duration: 0.42) }
         // Laid out whole and stood at the entrance's first frame
         // while the window is still hidden — frozen picture exactly
         // over the screen it froze, front card exactly over the
@@ -1390,20 +1439,19 @@ enum HomeAppSwitcher {
         window.isUserInteractionEnabled = !peek
         controller.view.frame = window.bounds
         controller.prepareEntrance()
-        window.isHidden = false
-        controller.view.layoutIfNeeded()
-        // The first frame committed to the glass, then the
-        // motion in this same turn: the flush is what stands
-        // the frozen first frame, so the spring mounted
-        // after it still starts from exactly that frame --
-        // and starts at the next vsync, not a runloop (plus
-        // whatever synchronous work queued behind the
-        // release) later. That deferred start was the beat
-        // of stillness after the finger let go before the
-        // cards moved.
-        if !peek {
-            CATransaction.flush()
-            controller.beginEntrance()
+        if coverStanding {
+            // Staged, not shown: the caller's quarantine
+            // completes first and reveals in its own
+            // transaction (`quarantineCover`), the status
+            // bar claimed there on the entrance's clock --
+            // the pause claimed nothing while the hand was
+            // still deciding, so that is the one claim.
+            stagedForQuarantine = true
+        } else {
+            // A peek stands under a finger that may take
+            // it back, so the bar stays until it commits
+            // (`revealCards` claims it only off a peek).
+            revealCards(peek: peek)
         }
         // No haptic here: the pause already tapped once, in the hand.
         // Cards standing hand the screen back to auto-lock; a
@@ -1435,6 +1483,7 @@ enum HomeAppSwitcher {
         }
         self.window = nil
         self.controller = nil
+        stagedForQuarantine = false
         // The cards are leaving from this breath: whatever
         // window stands visible under the exit (a card's app
         // already in hand, a small window beside the desktop)

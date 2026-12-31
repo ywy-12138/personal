@@ -1,8 +1,10 @@
 #import "DecoratedAppSceneViewController+Internal.h"
 
 /// A copy of the standing picture, where one stands in this
-/// window's own shape: the temporary picture a close or
-/// minimize animation flies. Nothing is captured for it --
+/// window's own shape: the temporary picture a maximized or
+/// stashed minimize flies. A close flies nothing -- the live
+/// window itself fades (closeWindow). Nothing is captured
+/// for it --
 /// the one capture is the slow slide into the cards -- and
 /// a standing picture of another shape (a full-screen still
 /// over a small window) answers nil rather than stretching,
@@ -28,56 +30,121 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
 #pragma mark - Close / minimize / maximize
 
 - (void)closeWindow {
-    // Ncontainer 2.0's red dot: the window fades out shrinking a
-    // touch, full screen and small alike. A copy of the
-    // standing picture, where one stands in this window's
-    // shape, does the fading in the window on top of
-    // everything while the real close below runs exactly as
-    // it always did and at once -- no termination delayed
-    // behind an animation, no zoom teardown raced, and the
-    // desktop is simply revealed as the picture goes.
-    // Nothing is captured for the fade: Reduce Motion, or no
-    // standing picture, closes plain.
-    if (!_isAppTerminationRequested && !self.view.hidden
-        && !UIAccessibilityIsReduceMotionEnabled() && self.view.window) {
-        UIView *picture = lc_standingFlyer(self);
-        if (picture) {
-            UIWindow *window = self.view.window;
-            picture.frame = [self.view.superview convertRect:self.view.frame toView:window];
-            [window addSubview:picture];
-            [UIView animateWithDuration:0.28 delay:0
-                                options:UIViewAnimationOptionCurveEaseIn
-                             animations:^{
-                picture.alpha = 0;
-                picture.transform = CGAffineTransformMakeScale(0.94, 0.94);
-            } completion:^(BOOL finished) {
-                [picture removeFromSuperview];
-            }];
+    // The red dot, decided once: dead from this breath
+    // (lc_isDead), so a second tap, a dock tap or a menu
+    // row during the fade below asks for nothing, and the
+    // green dot before its desktop name goes with the
+    // decision, not with the exit report's timing.
+    if (_isAppTerminationRequested) return;
+    _isAppTerminationRequested = true;
+    [[MultitaskDockManager shared] refreshWindowVisibility];
+    [self cancelLightsAutoDismiss];
+    // A flight still running -- pouring back out of its
+    // icon, or into it -- is superseded whole before the
+    // fade reads the window: generation moved on so its
+    // landing cannot hide or report a closing window, its
+    // keyframes off the layer so nothing else writes the
+    // window's position, transform or opacity beside the
+    // one fade, model values back at the standing frame.
+    // The capsule, held clear of a flight back, is put
+    // back whole inside the window that is about to fade.
+    if (self.lc_genieRestoring || self.isMinimizing) {
+        self.lc_genieRestoring = NO;
+        self.isMinimizing = NO;
+        self.lc_genieGeneration++;
+        [self.dockFlyer removeFromSuperview];
+        self.dockFlyer = nil;
+        [self.view.layer removeAllAnimations];
+        self.view.transform = CGAffineTransformIdentity;
+        self.view.alpha = 1;
+        if (!CGRectIsEmpty(self.lc_genieFlightRect)) {
+            self.view.frame = self.lc_genieFlightRect;
         }
     }
-    // The app is leaving: take its zoom presentation down at once, never
-    // animating a picture of something that is about to stop existing —
-    // and only then terminate. Terminating in the same breath raced the
-    // presentation's asynchronous cleanup: the window was still out of
-    // its window with the scene's delegate cleared, so a guest that died
-    // quickly reported its exit to nobody, stayed in the dock's list,
-    // and every later tap brought the corpse back instead of launching.
-    // The unanimated completion is guaranteed (onDismiss, or its
-    // fallback), with the window back on stage and the delegate restored.
+    [self lc_releaseLightsAfterFlightAnimated:NO];
+    // A maximize/small-window flight still running is
+    // superseded the same way: its landing must not
+    // collapse the capsule or sync a cover under the
+    // fade. The fade below takes the layer's animations
+    // off whole, this window's one remaining motion.
+    if (self.isWindowFrameTransitioning) {
+        self.lc_windowFrameTransitionGeneration++;
+        self.isWindowFrameTransitioning = NO;
+    }
+    // Full screen, the zoom cover comes down first and
+    // unanimated, the staying way (goesHome:NO): the live
+    // window is back on the stage visible in that same
+    // turn, delegate restored, and only then does it fade
+    // itself out below. Going home instead would hide the
+    // shell whole at once -- there would be no live window
+    // left to fade, which is how the close used to need a
+    // picture copy standing in for it. Terminating before
+    // this teardown landed raced its asynchronous cleanup
+    // (guest out of its window, delegate cleared, exit
+    // reported to nobody, corpse left in the dock), so the
+    // fade -- and the termination behind it -- wait for
+    // the guaranteed completion, exactly as the terminate
+    // alone used to.
     if (self.zoomSnapshotVC) {
         __weak typeof(self) weakSelf = self;
-        [self lc_closeFullScreenWithZoomAnimated:NO completion:^{
-            [weakSelf lc_finishCloseWindow];
+        [self lc_dismissZoomAnimated:NO goesHome:NO completion:^{
+            [weakSelf lc_fadeLiveWindowThenFinishClose];
         }];
         return;
     }
-    [self lc_finishCloseWindow];
+    [self lc_fadeLiveWindowThenFinishClose];
+}
+
+/// The live window itself fades out, shrinking a touch,
+/// 0.28s, maximized and small alike -- no standing
+/// picture copy, nothing captured, the resident capsule
+/// glass fading inside it as part of the one view. Only
+/// then does the real close run: promotion, termination,
+/// the exit report. A window with nothing on the glass to
+/// fade -- hidden in the dock, off the window, Reduce
+/// Motion -- closes plain in this breath instead of
+/// waiting out an unseen animation.
+- (void)lc_fadeLiveWindowThenFinishClose {
+    if (self.view.hidden || !self.view.window
+            || UIAccessibilityIsReduceMotionEnabled()) {
+        [self lc_finishCloseWindow];
+        return;
+    }
+    // Leaving: nothing under the fade answers a touch,
+    // and no earlier trip -- a grow back, a frame
+    // transition -- writes this window beside the fade:
+    // its animations come off, model values whole, and
+    // the one fade below is the only motion left.
+    self.view.userInteractionEnabled = NO;
+    [self.view.layer removeAllAnimations];
+    self.view.transform = CGAffineTransformIdentity;
+    self.view.alpha = 1;
+    __weak typeof(self) weakSelf = self;
+    [UIView animateWithDuration:0.28 delay:0
+                        options:UIViewAnimationOptionCurveEaseIn
+                               | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+        self.view.alpha = 0;
+        self.view.transform = CGAffineTransformMakeScale(0.94, 0.94);
+    } completion:^(BOOL finished) {
+        // Landed or interrupted, the close was decided at
+        // the tap: the terminal half runs either way, once
+        // (lc_closeFinished), never left for a fade that
+        // something else cut short.
+        (void)finished;
+        [weakSelf lc_finishCloseWindow];
+    }];
 }
 
 - (void)lc_finishCloseWindow {
-    // Once: a second close landing while the first termination is in
-    // flight must not promote partners or terminate twice.
-    if (_isAppTerminationRequested) return;
+    // Once: the fade's completion, a guest that died on
+    // its own mid-fade and reported its exit already, a
+    // second close -- whichever lands second must not
+    // promote partners or terminate twice. The decision
+    // flag was set at the tap (closeWindow); this is the
+    // terminal half's own guard.
+    if (self.lc_closeFinished) return;
+    self.lc_closeFinished = YES;
     // Closing ends any open still waiting on this window: told
     // here, where the close is decided, not left for a deadline
     // in the switcher to guess at.
@@ -98,18 +165,17 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     // The divider goes with the pair; refresh once the window is
     // actually gone too (appSceneVCAppDidExit:).
     [self refreshSplitDivider];
-    _isAppTerminationRequested = true;
-    // Dead from here (lc_isDead), whatever the exit report's
-    // timing: the green dot before its desktop name goes with
-    // the close itself, not whenever the process is heard from.
-    [[MultitaskDockManager shared] refreshWindowVisibility];
     if ([_appSceneVC isAppRunning]) {
         // No wake before SIGTERM: nothing freezes a
         // minimized guest, so terminate's SIGTERM is answered at once;
         // the SIGKILL behind it still stands for a guest
         // that does not go.
         [_appSceneVC terminate];
-    } else {
+    } else if (self.view.superview || !self.view.hidden) {
+        // Dead with its exit unreported: report it here.
+        // Dead, hidden and already detached is the exit
+        // report having landed during the fade and done
+        // this whole teardown itself -- not run twice.
         [self appSceneVCAppDidExit:self.appSceneVC];
     }
 }
@@ -141,7 +207,7 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         if (!CGRectIsEmpty(self.lc_genieFlightRect)) {
             self.view.frame = self.lc_genieFlightRect;
         }
-        self.lightsView.alpha = 1;
+        [self lc_releaseLightsAfterFlightAnimated:NO];
     }
     // A full-screen window has an icon to go back to: it goes home the way the
     // edge swipe does, the system shrinking its picture into that icon.
@@ -156,6 +222,11 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
 - (void)lc_minimizeWindowNow {
     if (self.view.hidden || self.isMinimizing) return;
     self.isOpeningIntoSplitSlot = NO;
+    // A flight back interrupted by this minimize (the
+    // quick-bar grow, whose trip no flag above names):
+    // the capsule held clear of it stands whole again
+    // for the trip out, as it always rode that one.
+    [self lc_releaseLightsAfterFlightAnimated:NO];
     // Full screen with no cover up commits here: the
     // minimized word pauses the video, and nothing is
     // captured, sampled, encoded or written -- the yellow
@@ -548,6 +619,10 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
 /// others, so the dock brings it back in front.
 - (void)hideInDock {
     self.isMinimizing = NO;
+    // In the dock nothing is flying: a capsule hold left
+    // by a superseded trip back ends here, unseen, so
+    // the next restore starts from a whole capsule.
+    [self lc_releaseLightsAfterFlightAnimated:NO];
     // Leaving the hand is use, as at the zoom cover's goes-home
     // landing: the background cap reads this stamp.
     if (self.dataUUID.length > 0) {
@@ -631,7 +706,11 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     UIViewAnimationOptions options = UIViewAnimationOptionAllowUserInteraction;
     if (CGRectIsNull(icon) || reduceMotion) {
         // With nowhere showing to come from, or with Reduce Motion on, it
-        // fades in where it is.
+        // fades in where it is. No flight, so no capsule
+        // hold: a hold left by a superseded trip back is
+        // released whole and the capsule fades in with the
+        // window, the one alpha moving.
+        [self lc_releaseLightsAfterFlightAnimated:NO];
         self.view.alpha = 0;
         if (!reduceMotion) {
             self.view.transform = CGAffineTransformMakeScale(0.85, 0.85);
@@ -656,10 +735,12 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     }
     // The quick bar off: back out of the icon the same way
     // it went in, the live window itself on the genie's
-    // reverse trip -- no picture kept, none needed, and the
-    // capsule rides with the window instead of popping in
-    // at the landing. The quick bar on keeps the live
-    // window growing out of the bar's icon below, which
+    // reverse trip -- no picture kept, none needed. The
+    // capsule does not ride the deforming window: held at
+    // alpha 0 for the trip, it fades in whole at the
+    // landing below, resident glass unstretched. The
+    // quick bar on keeps the live window growing out of
+    // the bar's icon below, which
     // needs no picture either.
     if (!self.isMaximized && !self.isStashed
             && !CGRectIsEmpty(self.view.frame)
@@ -667,6 +748,7 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         CGRect windowRect = self.view.frame;
         self.lc_genieFlightRect = windowRect;
         self.lc_genieRestoring = YES;
+        [self lc_holdLightsForFlight];
         self.view.alpha = 1;
         self.view.hidden = NO;
         __weak typeof(self) weakSelf = self;
@@ -690,6 +772,7 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
             // animation): nothing to show, and an open waiting on
             // this trip is told so instead of waiting forever.
             if (!strongSelf.view.superview) {
+                [strongSelf lc_releaseLightsAfterFlightAnimated:NO];
                 [strongSelf lc_reportOpenSettled:NO
                                           reason:@"genie restore landed with no stage"];
                 return;
@@ -701,6 +784,9 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
             strongSelf.view.alpha = 1;
             strongSelf.view.frame = windowRect;
             strongSelf.view.hidden = NO;
+            // Landed whole: the capsule fades in over the
+            // settled window, the one alpha moving.
+            [strongSelf lc_releaseLightsAfterFlightAnimated:YES];
             [strongSelf lc_reportOpenStandingOrFailed:@"genie restore landed"];
             [strongSelf refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
@@ -729,27 +815,46 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
 /// isn't resized on the way; only the transform moves, never bounds, so
 /// the guest scene is never re-laid out for an animation.
 - (void)lc_growLiveWindowFromRect:(CGRect)icon {
-    UIViewAnimationOptions options = UIViewAnimationOptionAllowUserInteraction;
     CGPoint center = self.view.center;
     self.view.center = CGPointMake(CGRectGetMidX(icon), CGRectGetMidY(icon));
     CGFloat scale = [self scaleIntoRect:icon];
     self.view.transform = CGAffineTransformMakeScale(scale, scale);
     self.view.alpha = 0;
+    // A small window flying back: the capsule stands
+    // clear of the scaling window at alpha 0 and fades
+    // in at the landing, as on the genie trip. Full
+    // screen and stashed grows keep theirs whole.
+    if (!self.isMaximized && !self.isStashed) {
+        [self lc_holdLightsForFlight];
+    }
     self.view.hidden = NO;
-    [UIView animateWithDuration:LCDockAnimationDuration delay:0 options:options | UIViewAnimationOptionCurveEaseInOut animations:^{
-        self.view.center = center;
-    } completion:nil];
-    [UIView animateWithDuration:LCDockAnimationDuration delay:0 options:options | UIViewAnimationOptionCurveEaseIn animations:^{
-        self.view.transform = CGAffineTransformIdentity;
-    } completion:nil];
+    // One keyframe animation owns the whole trip --
+    // centre and transform over its full length, alpha
+    // over its first share -- where three parallel
+    // animations used to write the same view on three
+    // clocks and the shortest of them reported the
+    // landing a third of the way in. The completion
+    // below is the landing itself.
     __weak typeof(self) weakSelf = self;
-    [UIView animateWithDuration:LCDockAnimationDuration * LCDockFadeShare delay:0 options:options | UIViewAnimationOptionCurveEaseOut animations:^{
-        self.view.alpha = 1;
+    [UIView animateKeyframesWithDuration:LCDockAnimationDuration delay:0
+                                 options:UIViewKeyframeAnimationOptionAllowUserInteraction
+                                        | UIViewKeyframeAnimationOptionBeginFromCurrentState
+                              animations:^{
+        [UIView addKeyframeWithRelativeStartTime:0 relativeDuration:1 animations:^{
+            self.view.center = center;
+            self.view.transform = CGAffineTransformIdentity;
+        }];
+        [UIView addKeyframeWithRelativeStartTime:0 relativeDuration:LCDockFadeShare animations:^{
+            self.view.alpha = 1;
+        }];
     } completion:^(BOOL finished) {
-        // Grown out of its icon and faded up: the landing a
-        // plain open settles by, reported like the fade above
-        // -- and only where it landed, for the same reason.
+        // Grown out of its icon: the landing a plain open
+        // settles by, reported like the fade above -- and
+        // only where it landed, for the same reason. Cut
+        // short, whatever superseded the trip owns the
+        // capsule hold and the report alike.
         if (!finished) return;
+        [weakSelf lc_releaseLightsAfterFlightAnimated:YES];
         [weakSelf lc_reportOpenStandingOrFailed:@"plain restore grow landed"];
     }];
 }
@@ -855,6 +960,7 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     // window had. The cover dismissal above already cleared
     // it; this is the same door for a coverless window.
     [self lc_clearGuestMinimizedForStaying];
+    [self lc_releaseLightsAfterFlightAnimated:NO];
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
     [self refreshSplitDivider];
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
@@ -871,6 +977,7 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
 
 - (void)unminimizeWindowPiP {
     self.view.layer.masksToBounds = YES;
+    [self lc_releaseLightsAfterFlightAnimated:NO];
     [self prepareToReturnToStage];
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.hidden = NO;
@@ -1001,7 +1108,10 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
 // landing completion when growing -- so the first edge swipe
 // after maximizing is already the zoom return, never a touch
 // spent arming a cover. Shrinking dismisses the cover first
-// and animates the live window on the stage.
+// and animates the live window on the stage. The capsule
+// only translates inside that animation, at the size it
+// stands; the landing springs it shut, so no second
+// animation ever writes its frame beside the window's.
 - (void)maximizeWindow {
     // No foreground hold either way: the guest is never told it
     // left, and whatever diff the resize or cover swap earns is
@@ -1039,18 +1149,17 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         [self refreshSplitDivider];
         __weak typeof(self) weakSelf = self;
         self.isWindowFrameTransitioning = YES;
+        NSUInteger generation = ++self.lc_windowFrameTransitionGeneration;
         // The guest told its new size inside the animation, not 50ms
         // into it: skipping the debounce once runs the frame sync
         // from layoutIfNeeded inside the animation block, so the
         // guest's frame animates with the window's.
         self.appSceneVC.shouldSkipDebounceOnce = YES;
         [UIView animateWithDuration:LCWindowTransitionDuration delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
-            // The capsule collapses inside the window's own
-            // animation, as growing already did: collapsing
-            // it before the block snapped it shut at the
-            // full-screen origin in one frame, ahead of the
-            // window it belongs to -- the switch's flash.
-            [self setLightsExpanded:NO animated:NO];
+            // The capsule is not collapsed here: layout
+            // inside a frame transition only translates it
+            // at its standing size (see the layout), and
+            // the landing below springs it shut.
             self.view.frame = newFrame;
             self.view.layer.borderWidth = 1;
             self.resizeHandle.alpha = self.snapSlot != 0 ? 0 : 1;
@@ -1061,6 +1170,9 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
             [self.view layoutIfNeeded];
             [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
+            // Reversed mid-flight: the successor transition
+            // owns the flag, the capsule and the landing.
+            if (self.lc_windowFrameTransitionGeneration != generation) return;
             self.isWindowFrameTransitioning = NO;
             // The guest's own corner radii land with the frame:
             // growing held them at the small window's while the
@@ -1077,6 +1189,12 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
                 [self updateOriginalFrame];
             }
             [self updateLightsVisibility];
+            // Landed: now the capsule springs shut, its
+            // one size animation, after the window's travel
+            // is done -- never beside it. Cut short with no
+            // successor, it stands expanded as a capsule
+            // left open does, for the next touch to shrink.
+            if (finished) [self setLightsExpanded:NO animated:YES];
             [self refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
         }];
@@ -1090,12 +1208,12 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
             [self updateOriginalFrame];
         }
         self.isWindowFrameTransitioning = YES;
+        NSUInteger generation = ++self.lc_windowFrameTransitionGeneration;
         // As shrinking above: the resize sync inside the animation,
         // never a debounced jump 50ms into it.
         self.appSceneVC.shouldSkipDebounceOnce = YES;
         [UIView animateWithDuration:LCWindowTransitionDuration delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
             self.isMaximized = YES;
-            [self setLightsExpanded:NO animated:NO];
             [self updateVerticalConstraints];
             [self refreshSplitDivider];
             self.view.layer.borderWidth = 0;
@@ -1108,6 +1226,9 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
             [self.view layoutIfNeeded];
             [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
+            // Reversed mid-flight: the successor transition
+            // owns the flag, the capsule and the landing.
+            if (self.lc_windowFrameTransitionGeneration != generation) return;
             self.isWindowFrameTransitioning = NO;
             // The guest's own corner radii land with the frame:
             // growing held them at the small window's while the
@@ -1124,6 +1245,10 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
                 [self updateOriginalFrame];
             }
             [self updateLightsVisibility];
+            // Landed: the capsule springs shut now, as
+            // shrinking lands (see there), before the cover
+            // goes up under the settled window.
+            if (finished) [self setLightsExpanded:NO animated:YES];
             [self refreshSplitDivider];
             // Full screen however it was reached: the presentation
             // and its edge swipes go up under the settled window,

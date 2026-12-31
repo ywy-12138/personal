@@ -486,13 +486,7 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // Whatever scale the card held it at is the card's, not
         // the copy's: it stands at the full screen inside the
         // growing overlay, which carries the one transform.
-        copy.layer.removeAllAnimations()
-        copy.transform = .identity
-        copy.layer.transform = CATransform3DIdentity
-        copy.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-        copy.bounds.origin = .zero
-        copy.alpha = 1
-        copy.isHidden = false
+        Self.normalizePicture(copy)
         copy.isUserInteractionEnabled = false
         return copy
     }
@@ -714,36 +708,39 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         iconView.image = icon
         iconView.backgroundColor = icon == nil ? UIColor.white.withAlphaComponent(0.22) : .clear
 
-        // Live first where Settings asks for it: a portal
-        // mirroring the guest's hosting view replaces the
-        // still whole, the front window's handed-in picture
-        // included -- a mirror of the guest as it stands
-        // now is the point of the setting. Where the mirror
-        // cannot be stood, the still below stands exactly as
-        // it always has. Built-in and terminated cards never
-        // reach the portal: no live guest stands behind them.
+        // The handed-in picture first, whole: it is a copy
+        // of the cover's own, the very picture the hand was
+        // holding at the pause, and nothing re-pictures over
+        // it -- no fresh capture of a scene hidden under
+        // that cover (the trip that came back black), no
+        // portal mirror of a guest the cover still owns.
+        // Only where none was handed in does the card go
+        // looking: live first where Settings asks for it, a
+        // portal mirroring the guest's hosting view, and
+        // where the mirror cannot be stood the still below
+        // stands exactly as it always has. Built-in and
+        // terminated cards never reach the portal: no live
+        // guest stands behind them.
         //
         // Otherwise fresh first, #97's way: a guest on stage
-        // -- a small window on the desktop, the front window
-        // live under its cover at the pause -- is pictured
+        // -- a small window on the desktop -- is pictured
         // directly from its scene view and the snapshot
-        // itself stands in the card, ahead of the handed-in
-        // copy of the standing still, which is the picture
-        // that came back black. Hidden, the guest cannot be
-        // pictured again, so its clone -- the last fresh
-        // snapshot a card of its stood, lent whole -- stands
-        // next, gated on the window's standing picture still
-        // existing so a shed or wiped still takes the clone
-        // with it; only with no clone does the standing
-        // still's copy answer. A built-in's is the image it
-        // was noted with, at that image's own size, so the
-        // layout below stands it whole inside the card by
-        // transform like any guest's; no picture noted leaves
-        // the card's plain dark ground.
+        // itself stands in the card. Hidden, the guest
+        // cannot be pictured again, so its clone -- the
+        // last fresh snapshot a card of its stood, lent
+        // whole -- stands next, gated on the window's
+        // standing picture still existing so a shed or
+        // wiped still takes the clone with it; only with
+        // no clone does the standing still's copy answer.
+        // A built-in's is the image it was noted with, at
+        // that image's own size, so the layout below stands
+        // it whole inside the card by transform like any
+        // guest's; no picture noted leaves the card's plain
+        // dark ground.
         var picture: UIView? = entry.injectedPicture
         if picture != nil { pictureSource = "injected" }
         switch entry.kind {
-        case .guest(let app, let decorated):
+        case .guest(let app, let decorated) where picture == nil:
             if Self.wantsLivePicture,
                let sceneVC = decorated.appSceneVC,
                let source = sceneVC.contentView,
@@ -754,7 +751,7 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             } else if let fresh = Self.freshScenePicture(decorated) {
                 picture = fresh
                 pictureSource = "fresh"
-            } else if picture == nil {
+            } else {
                 let standing = decorated.lc_takeSwitcherPicture()
                 if standing != nil,
                    let clone = Self.clonePicture(for: app.appUUID) {
@@ -783,26 +780,16 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
                 imageView.clipsToBounds = true
                 picture = imageView
             }
+        default:
+            // A guest with a handed-in picture: it stands
+            // as handed in, nothing looked for over it.
+            break
         }
         if let picture {
             // A terminated guest's lent still or a built-in's
             // noted image: memory's picture, like a clone.
             if pictureSource == "none" { pictureSource = "noted" }
-            // Whole and showing, whatever trip left it as it stands: the
-            // genie's picture lands in its icon at no opacity under a
-            // perspective transform, the zoom's under its cover's size.
-            // Only the transform is ever the card's to change, never the
-            // bounds -- the layout stands it whole by transform alone.
-            // Geometry normalised whole before it stands: a
-            // reused picture carrying another trip's transform,
-            // anchor or bounds origin stood shrunk into the
-            // card's top-left corner on device.
-            picture.layer.removeAllAnimations()
-            picture.transform = .identity
-            picture.layer.transform = CATransform3DIdentity
-            picture.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-            picture.bounds.origin = .zero
-            picture.alpha = 1
+            Self.normalizePicture(picture)
             // No rim of the picture's own either: a genie flyer
             // taken for a card carries the window's shadow on its
             // layer, and a border would stand the same way. The
@@ -811,7 +798,6 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
             // the picture is the card's to drop, not to return.
             picture.layer.shadowOpacity = 0
             picture.layer.borderWidth = 0
-            picture.isHidden = false
             picture.autoresizingMask = []
             picture.isUserInteractionEnabled = false
             pictureView.insertSubview(picture, at: 0)
@@ -846,15 +832,30 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// scale transform and centre are this card's, and
     /// left standing they shrank the next card's picture
     /// into its top-left corner.
+    /// Whole and showing, whatever trip left it as it
+    /// stands: the genie's picture lands in its icon at
+    /// no opacity under a perspective transform, the
+    /// zoom's under its cover's size. Only the transform
+    /// is ever the card's to change, never the bounds --
+    /// the layout stands it whole by transform alone. A
+    /// reused picture carrying another trip's transform,
+    /// anchor or bounds origin stood shrunk into the
+    /// card's top-left corner on device. The one writer
+    /// of a card picture's alpha and hidden state, at
+    /// its standing and at its dropping alike.
+    static func normalizePicture(_ picture: UIView) {
+        picture.layer.removeAllAnimations()
+        picture.transform = .identity
+        picture.layer.transform = CATransform3DIdentity
+        picture.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        picture.bounds.origin = .zero
+        picture.alpha = 1
+        picture.isHidden = false
+    }
+
     func dropPicture() {
         if let picture {
-            picture.layer.removeAllAnimations()
-            picture.transform = .identity
-            picture.layer.transform = CATransform3DIdentity
-            picture.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-            picture.bounds.origin = .zero
-            picture.alpha = 1
-            picture.isHidden = false
+            Self.normalizePicture(picture)
             picture.removeFromSuperview()
             if pictureSource == "fresh" || pictureSource == "clone",
                let app {
