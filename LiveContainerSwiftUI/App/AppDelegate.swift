@@ -61,6 +61,11 @@ import SwiftUI
         // build left in the Tweaks folders (it stopped guests opening), then
         // redeploy a signed one only when signing material exists.
         CZFHostKeepAlive.launchMaintenance()
+        // The host keeper itself: without install() its background/
+        // foreground observers never exist, isBackgrounded never turns
+        // true, and the silent audio never plays -- the container was
+        // killed in the background with keep-alive switched on.
+        CZFHostKeepAlive.shared.install()
 
         // The first frame's ground. The launch screen follows iOS (white in
         // Light, black in Dark), but a window's own background starts unset,
