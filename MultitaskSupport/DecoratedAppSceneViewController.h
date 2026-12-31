@@ -30,9 +30,9 @@ API_AVAILABLE(ios(16.0))
 /// The caller owns what comes back and never gives it back, but it is
 /// a copy of a standing picture only -- the clone, the cached zoom
 /// picture or the genie picture -- so the standing tier stays with
-/// the window. Nothing is captured here, ever: the capture
-/// lands at the leaving's commit, and a window with no
-/// standing picture cards plain.
+/// the window. Nothing is captured here, ever: both card
+/// doors read the same standing picture, and a window with
+/// none cards plain.
 - (nullable UIView *)lc_takeSwitcherPicture;
 /// Drops the still pictures this window keeps cached for the
 /// switcher and the zoom (the switcher clone, the cached zoom
@@ -105,15 +105,16 @@ API_AVAILABLE(ios(16.0))
 - (void)lc_closeFullScreenWithZoomAnimated:(BOOL)animated completion:(void (^)(void))completion NS_SWIFT_NAME(lc_closeFullScreenWithZoom(animated:completion:));
 /// The slow slide into the cards accepted this window: the
 /// maximized commit lands now, before the driver is
-/// cancelled -- card still captured, minimized word
-/// posted -- and the teardown hides the shell whole with the
+/// cancelled -- standing picture reused whole, captured
+/// only where none stands, minimized word posted -- and
+/// the teardown hides the shell whole with the
 /// scene controller still inside it, as official
 /// LiveContainer minimizes. The guest keeps running
 /// true-background; only its video pauses. A small window is
 /// refused here and keeps playing.
 - (void)lc_minimizeGuestForSwitcher;
-/// A cross-page close accepted this window: the same commit,
-/// still captured whole -- the shrinking picture is a
+/// A cross-page close accepted this window: the same commit
+/// with nothing captured -- the shrinking picture is a
 /// standing copy or there is no picture and the close is the
 /// system's. Minimized word posted, video paused, shell
 /// hidden by the teardown.
