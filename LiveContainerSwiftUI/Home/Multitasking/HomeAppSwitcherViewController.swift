@@ -3673,7 +3673,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             UIView.animate(withDuration: 0.18, delay: 0,
                            options: [.curveEaseIn, .beginFromCurrentState]) {
                 card.alpha = 0
-                if self.tiled { self.positionCards() } else { self.layoutStack() }
+                if self.tiled {
+                    self.positionCards()
+                } else {
+                    self.layoutStack()
+                }
             } completion: flown
             return
         }
@@ -3685,7 +3689,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // top never overshoots back into sight.
         UIView.animate(withDuration: 0.28, delay: 0,
                        options: [.curveEaseIn, .beginFromCurrentState]) {
-            if self.tiled { self.positionCards() } else { self.layoutStack() }
+            if self.tiled {
+                    self.positionCards()
+                } else {
+                    self.layoutStack()
+                }
         }
         UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 1.0,
                        initialSpringVelocity: springVelocity(
