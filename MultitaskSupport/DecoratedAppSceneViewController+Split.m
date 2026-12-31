@@ -151,7 +151,7 @@
     [first relayoutSplitFrameAnimated:YES updateInsets:YES];
     [second relayoutSplitFrameAnimated:YES updateInsets:YES];
     if (@available(iOS 17.0, *)) {
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight view:self.view] impactOccurred];
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     } else {
         [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     }

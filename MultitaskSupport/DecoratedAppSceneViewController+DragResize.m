@@ -536,7 +536,7 @@
     CGPoint displacement = CGPointMake(frame.origin.x - self.view.frame.origin.x,
                                        frame.origin.y - self.view.frame.origin.y);
     if (@available(iOS 17.0, *)) {
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight view:self.view] impactOccurred];
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     } else {
         [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     }

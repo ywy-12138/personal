@@ -3629,7 +3629,7 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         cards.remove(at: index)
         departing.append(card)
         card.isUserInteractionEnabled = false
-        UIImpactFeedbackGenerator(style: .light, view: view).impactOccurred()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         // The same card stays centred where one can: a card gone
         // from in front of the centre walks the drag back a step,
         // the centred card itself gone leaves the drag where it is

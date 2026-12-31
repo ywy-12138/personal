@@ -443,7 +443,7 @@ static UIImage *LCSidebarLockImage(void) {
     LCSidebarLogF(@"[LCSidebar] home row tapped");
     @try {
         if (@available(iOS 17.0, *)) {
-            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight view:self] impactOccurred];
+            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
         } else {
             [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
         }
@@ -466,7 +466,7 @@ static UIImage *LCSidebarLockImage(void) {
           app.relativeBundlePath, app.isCurrentApp, app.isLocked);
     @try {
         if (@available(iOS 17.0, *)) {
-            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight view:self] impactOccurred];
+            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
         } else {
             [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
         }
