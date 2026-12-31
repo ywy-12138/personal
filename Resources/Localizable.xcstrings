@@ -33939,19 +33939,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Split Preview & Edge Tab Style"
+            "value": "Split Preview & Edge Handle Style"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "分屏预览和贴边标签样式"
+            "value": "分屏预览和贴边把手样式"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "分屏預覽和貼邊標籤樣式"
+            "value": "分屏預覽和貼邊把手樣式"
           }
         }
       }
@@ -34011,19 +34011,115 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The outline shown while you drag a small window into split screen, and the small tab left when a window is tucked against the screen's edge. System Glass is the default: the system glass material on iOS 26, falling back to the old material on older systems. Old Material is how they have always looked. Compare which feels smoother and looks better."
+            "value": "The outline shown while you drag a small window into split screen, and the handle left when a window is tucked against the screen's edge. System Glass is the default: the system glass material on iOS 26, falling back to the old material on older systems. Old Material is how they have always looked. Compare which feels smoother and looks better."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "拖小窗分屏时显示的落点轮廓，和小窗贴到屏幕边上后留下的小标签，都用这个样式。默认是系统玻璃：iOS 26 上用系统玻璃，旧系统自动用回旧材质。旧材质是原来的样子。可以对比哪个更流畅、更好看。"
+            "value": "拖小窗分屏时显示的落点轮廓，和小窗贴到屏幕边上后留下的把手（整条标签或侧拉小箭头），都用这个样式。默认是系统玻璃：iOS 26 上用系统玻璃，旧系统自动用回旧材质。旧材质是原来的样子。可以对比哪个更流畅、更好看。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "拖小窗分屏時顯示的落點輪廓，和小窗貼到螢幕邊上後留下的小標籤，都用這個樣式。預設是系統玻璃：iOS 26 上用系統玻璃，舊系統自動用回舊材質。舊材質是原來的樣子。可以對比哪個更流暢、更好看。"
+            "value": "拖小窗分屏時顯示的落點輪廓，和小窗貼到螢幕邊上後留下的把手（整條標籤或側拉小箭頭），都用這個樣式。預設是系統玻璃：iOS 26 上用系統玻璃，舊系統自動用回舊材質。舊材質是原來的樣子。可以對比哪個更流暢、更好看。"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.stashMode": {
+      "comment": "Settings > Appearance: picker for how a small window tucked into a side stands.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Small Window Edge Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "小窗贴边模式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "小窗貼邊模式"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.stashModeEdgeLabel": {
+      "comment": "Settings > Appearance: tucked window leaves a full-height label over its exposed sliver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full-Height Label"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整条标签"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整條標籤"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.stashModeSlideOver": {
+      "comment": "Settings > Appearance: tucked window goes wholly offscreen, leaving a small glass arrow, as iPad Slide Over does.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPad Slide Over"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPad 侧拉"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPad 側拉"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.stashModeFooter": {
+      "comment": "Settings > Appearance: footer under the small window edge mode picker.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full-Height Label is how it has always worked: the window tucks into the side leaving a strip, and tapping or dragging the label brings it back. iPad Slide Over tucks the window wholly off the screen, leaving only a small glass arrow: tap it, or pull it inward, to bring the window back. Changing this does not move a window already tucked away; it applies the next time a window tucks."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整条标签是原来的样子：小窗贴到边上留下一条，点一下或拖一下标签就回来。iPad 侧拉是小窗完全滑出屏幕，只留一个小玻璃箭头：点箭头，或把箭头向里拉，小窗就回来。改这个不会动已经贴边的小窗，下次贴边时才生效。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整條標籤是原來的樣子：小窗貼到邊上留下一條，點一下或拖一下標籤就回來。iPad 側拉是小窗完全滑出螢幕，只留一個小玻璃箭頭：點箭頭，或把箭頭向裡拉，小窗就回來。改這個不會動已經貼邊的小窗，下次貼邊時才生效。"
           }
         }
       }

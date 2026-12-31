@@ -124,6 +124,9 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
                                | UIViewAnimationOptionBeginFromCurrentState
                      animations:^{
         self.view.alpha = 0;
+        // A Slide Over arrow stands on the host, outside the
+        // fading window; it leaves on the same clock.
+        self.stashTab.alpha = 0;
         self.view.transform = CGAffineTransformMakeScale(0.94, 0.94);
     } completion:^(BOOL finished) {
         // Landed or interrupted, the close was decided at

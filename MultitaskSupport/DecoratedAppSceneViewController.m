@@ -735,6 +735,14 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             [lightsMenuButton removeFromSuperview];
         });
     }
+    // A Slide Over arrow stands on the host, not inside this
+    // window, so it does not leave with the window view.
+    UIView *stashTab = self.stashTab;
+    if (stashTab && stashTab.superview != self.view) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [stashTab removeFromSuperview];
+        });
+    }
     if (self.hasGuestNavNotifyToken) {
         self.hasGuestNavNotifyToken = NO;
         notify_cancel(self.guestNavNotifyToken);
@@ -1199,6 +1207,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         if (!CGRectEqualToRect(strongSelf.view.frame, frame)) {
             strongSelf.view.frame = frame;
         }
+        [strongSelf lc_layoutStashHandle];
         [strongSelf updateWindowCornerMask];
         // The scene view is pinned to the window by
         // constraints; laying out here, and writing the
@@ -1284,6 +1293,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (!CGRectEqualToRect(self.view.frame, frame)) {
         self.view.frame = frame;
     }
+    [self lc_layoutStashHandle];
     [self updateWindowCornerMask];
     if (self.splitPickerVC) {
         CGRect pickerFrame = [self snapFrameForSlot:self.splitPickerSlot];
@@ -1353,6 +1363,9 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (!self.lcWindowedRotationInFlight
         && self.snapSlot != 0 && !self.view.hidden && !self.isWindowFrameTransitioning) {
         [self refreshSplitDivider];
+    }
+    if (!self.lcWindowedRotationInFlight && !self.stashPullActive) {
+        [self lc_layoutStashHandle];
     }
     [self lc_layoutZoomEdgeStrips];
     // Rotation needs no re-anchoring: SwiftUI's zoom source is the real

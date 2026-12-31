@@ -178,6 +178,15 @@
 /// lightsMenuUp, which is the state that actually says a
 /// menu stands.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer == self.stashPullGesture
+        && self.stashSlideOver) {
+        // The arrow answers only an inward, sideways-dominant
+        // pull; a vertical or outward finger is the desktop's.
+        CGPoint velocity = [(UIPanGestureRecognizer *)gestureRecognizer
+            velocityInView:self.view.superview];
+        BOOL inward = self.stashesLeft ? velocity.x > 0 : velocity.x < 0;
+        return inward && fabs(velocity.x) > fabs(velocity.y);
+    }
     if (gestureRecognizer != self.lightsMenuLongPress) return YES;
     return !self.lightsMenuUp && self.lightsView.window != nil;
 }
@@ -229,8 +238,11 @@
 /// for the strip's pan to fail, which for a stationary
 /// finger is not until it lifts.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    BOOL stashPull = gestureRecognizer == self.stashPullGesture
+        && self.stashSlideOver;
     if (gestureRecognizer != self.topStripGesture
-        && gestureRecognizer != self.lightsMenuLongPress) {
+        && gestureRecognizer != self.lightsMenuLongPress
+        && !stashPull) {
         return NO;
     }
     UIView *otherView = otherGestureRecognizer.view;
@@ -1358,8 +1370,8 @@
 /// app's top-left, below the time.
 - (void)updateLightsVisibility {
     if (self.isStashed) {
-        // Tucked into a side: the handle covers the sliver the controls
-        // would sit on; they come back with the window. A
+        // Tucked into a side: the handle stands where the controls
+        // would sit; they come back with the window. A
         // flight-back hold ends here too (alpha stays down
         // for the stash), or the unstash's visibility pass
         // would be refused the raise that brings them back.

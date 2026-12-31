@@ -503,7 +503,14 @@
     [[MultitaskDockManager shared] toggleDockCollapse];
 }
 
-#pragma mark - Tucking away (Ncontainer side pull)
+#pragma mark - Tucking away
+
+/// The mode Settings picked for the next tuck. Anything but the
+/// Slide Over value -- unset included -- is the standing label.
+- (BOOL)lc_stashSlideOverSelected {
+    return [[NSUserDefaults.standardUserDefaults
+        stringForKey:@"LCSmallWindowStashMode"] isEqualToString:@"slideOver"];
+}
 
 /// The screen's safe area, in the view the windows are in.
 - (CGRect)lc_screenSafeArea {
@@ -541,11 +548,19 @@
     return 0;
 }
 
-/// Where a window tucked into a side sits: past it, all but the handle, at
-/// the same height.
+/// Where a tucked window sits. The label mode leaves its handle's
+/// width inside the safe area; Slide Over leaves nothing on the
+/// host at all, as iPad's window leaves nothing but its arrow.
 - (CGRect)stashedFrameIntoLeftSide:(BOOL)left fromFrame:(CGRect)frame {
     CGRect area = [self stashArea];
-    frame.origin.x = left ? CGRectGetMinX(area) - frame.size.width + LCStashTabWidth : CGRectGetMaxX(area) - LCStashTabWidth;
+    if (self.stashSlideOver) {
+        CGRect host = self.view.superview ? self.view.superview.bounds : area;
+        frame.origin.x = left ? CGRectGetMinX(host) - frame.size.width
+                              : CGRectGetMaxX(host);
+    } else {
+        frame.origin.x = left ? CGRectGetMinX(area) - frame.size.width + LCStashTabWidth
+                              : CGRectGetMaxX(area) - LCStashTabWidth;
+    }
     frame.origin.y = MAX(CGRectGetMinY(area), MIN(frame.origin.y, CGRectGetMaxY(area) - frame.size.height));
     return frame;
 }
@@ -563,12 +578,14 @@
     return frame;
 }
 
-/// Tucks the window into a side, as iPadOS tucks away a Stage Manager window.
-/// The spring leaves at the throw's own speed where the hand
-/// flung it there; a window let go past half way with the
-/// finger already travelling back reads zero and settles in
-/// from rest (LCSpringVelocityForThrow).
+/// Tucks the window into a side. The spring leaves at the throw's
+/// own speed where the hand flung it there; a window let go past
+/// half way with the finger already travelling back reads zero
+/// and settles in from rest (LCSpringVelocityForThrow).
 - (void)stashIntoLeftSide:(BOOL)left velocity:(CGPoint)velocity {
+    self.stashSlideOver = [self lc_stashSlideOverSelected];
+    self.stashPullActive = NO;
+    self.stashPullDistance = 0;
     self.isStashed = YES;
     self.stashesLeft = left;
     [self showStashTab];
@@ -593,6 +610,21 @@
         return;
     }
     self.isStashed = NO;
+    self.stashPullActive = NO;
+    self.stashPullDistance = 0;
+    // A pull's travel rides the transform; bake it before the
+    // frame out is read, so an outside door mid-pull (the dock
+    // minimizing every window) lands from where the glass is.
+    if (!CGAffineTransformIsIdentity(self.view.transform)) {
+        CGRect standing = CGRectMake(
+            self.view.center.x - self.view.bounds.size.width / 2
+                + self.view.transform.tx,
+            self.view.center.y - self.view.bounds.size.height / 2
+                + self.view.transform.ty,
+            self.view.bounds.size.width, self.view.bounds.size.height);
+        self.view.transform = CGAffineTransformIdentity;
+        self.view.frame = standing;
+    }
     CGRect frame = [self frameOutOfStash:self.view.frame];
     UIView *tab = self.stashTab;
     // Capsule fades back on the window's spring (unhidden
@@ -605,12 +637,18 @@
     void (^changes)(void) = ^{
         self.view.frame = frame;
         tab.alpha = 0;
+        if (self.stashSlideOver) {
+            // The arrow gives way inward as the window lands.
+            tab.transform = CGAffineTransformMakeTranslation(
+                tab.transform.tx + (self.stashesLeft ? 14 : -14), 0);
+        }
         self.resizeHandle.alpha = self.isMaximized ? 0 : 1;
         [self lc_setLightsAlpha:1];
     };
     void (^completion)(BOOL) = ^(BOOL finished) {
         if (!self.isStashed) {
             [tab removeFromSuperview];
+            tab.transform = CGAffineTransformIdentity;
             [self updateLightsVisibility];
         }
     };
@@ -624,7 +662,9 @@
     [self layoutTrafficLightsAnimated:NO];
 }
 
-/// A drag on the handle pulls the window out wherever the finger takes it.
+/// A drag on the label pulls the window out wherever the finger
+/// takes it, as it always has. Slide Over's pull is its own
+/// finger-following road below.
 - (void)leaveStashForDrag {
     self.isStashed = NO;
     UIView *tab = self.stashTab;
@@ -644,25 +684,92 @@
 }
 
 - (void)stashTabTapped {
+    if (self.stashPullActive) return;
     [self unstashAnimated:YES];
 }
 
-/// The handle over the sliver of a tucked-away window left on screen: glass,
-/// with a chevron pointing back onto the screen.
+/// The handle's place and shape for the mode this tuck captured.
+/// The label stands inside the window over its exposed sliver;
+/// the arrow stands on the host at the physical edge, centred on
+/// the tucked window, its glass pill flush with the edge and
+/// rounded toward the desktop. Layout only: alpha and transform
+/// belong to whoever is animating or pulling.
+- (void)lc_layoutStashHandle {
+    UIView *tab = self.stashTab;
+    if (!tab || !self.isStashed) return;
+    UIVisualEffectView *glass =
+        (UIVisualEffectView *)[tab viewWithTag:2];
+    BOOL left = self.stashesLeft;
+    CGRect tabFrame;
+    CGRect glassFrame;
+    CGFloat radius;
+    if (self.stashSlideOver) {
+        UIView *host = self.view.superview;
+        if (!host) return;
+        CGRect hostBounds = host.bounds;
+        CGFloat y = CGRectGetMidY(self.view.frame) - LCStashArrowHeight / 2;
+        y = MAX(CGRectGetMinY(hostBounds),
+                MIN(y, CGRectGetMaxY(hostBounds) - LCStashArrowHeight));
+        tabFrame = CGRectMake(left ? CGRectGetMinX(hostBounds)
+                                   : CGRectGetMaxX(hostBounds) - LCStashArrowHitWidth,
+                              y, LCStashArrowHitWidth, LCStashArrowHeight);
+        glassFrame = CGRectMake(left ? 0 : LCStashArrowHitWidth - LCStashArrowWidth,
+                                0, LCStashArrowWidth, LCStashArrowHeight);
+        radius = 18;
+        tab.autoresizingMask = UIViewAutoresizingNone;
+    } else {
+        CGRect bounds = self.view.bounds;
+        tabFrame = left ? CGRectMake(bounds.size.width - LCStashTabWidth, 0,
+                                     LCStashTabWidth, bounds.size.height)
+                        : CGRectMake(0, 0, LCStashTabWidth, bounds.size.height);
+        glassFrame = CGRectMake(0, 0, tabFrame.size.width, tabFrame.size.height);
+        radius = LCWindowCornerRadius;
+        tab.autoresizingMask = UIViewAutoresizingFlexibleHeight
+            | (left ? UIViewAutoresizingFlexibleLeftMargin
+                    : UIViewAutoresizingFlexibleRightMargin);
+    }
+    if (!CGRectEqualToRect(tab.frame, tabFrame)) tab.frame = tabFrame;
+    if (!CGRectEqualToRect(glass.frame, glassFrame)) glass.frame = glassFrame;
+    CACornerMask corners = left
+        ? (kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner)
+        : (kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner);
+    BOOL shapeChanged = glass.layer.maskedCorners != corners
+        || glass.layer.cornerRadius != radius;
+    if (shapeChanged) {
+        glass.layer.maskedCorners = corners;
+        glass.layer.cornerRadius = radius;
+    }
+    if (@available(iOS 26.0, *)) {
+        // Glass takes its shape from cornerConfiguration, not
+        // the layer: mirror the masked corners exactly, the
+        // desktop side rounded and the edge side square.
+        if (shapeChanged) {
+            UICornerRadius *outer = [UICornerRadius fixedRadius:radius];
+            glass.cornerConfiguration = left
+                ? [UICornerConfiguration configurationWithUniformRightRadius:outer topLeftRadius:nil bottomLeftRadius:nil]
+                : [UICornerConfiguration configurationWithUniformLeftRadius:outer topRightRadius:nil bottomRightRadius:nil];
+        }
+        BOOL glassClips = ![glass.effect isKindOfClass:UIGlassEffect.class];
+        if (glass.clipsToBounds != glassClips) glass.clipsToBounds = glassClips;
+    }
+    UIImageView *chevron = (UIImageView *)[glass.contentView viewWithTag:1];
+    NSString *symbol = left ? @"chevron.compact.right" : @"chevron.compact.left";
+    if (!chevron.image || shapeChanged) {
+        UIImageSymbolConfiguration *configuration =
+            [UIImageSymbolConfiguration configurationWithPointSize:22
+                                                            weight:UIImageSymbolWeightSemibold];
+        chevron.image = [[UIImage systemImageNamed:symbol]
+            imageWithConfiguration:configuration];
+    }
+}
+
+/// The standing handle, built once and cached between tucks:
+/// a touch container carrying the glass and its chevron. The
+/// style is Settings > Appearance's (`LCSplitPreviewStyle`,
+/// shared with the split preview): system glass regular where
+/// iOS 26 offers it, or the thin dark material, read at every
+/// tuck so a changed setting lands on the next one.
 - (void)showStashTab {
-    // The style Settings > Appearance picked (`LCSplitPreviewStyle`,
-    // shared with the split-screen snap preview): system glass
-    // (regular, the same glass the preview defaults to) where
-    // iOS 26 offers it, or the thin dark material it always
-    // was, falling back to the old material on older systems.
-    // Glass is the default, so an unset key reads as glass and
-    // only a choice of the old material, made in Settings,
-    // reads as thin -- the same default the Settings picker
-    // declares, never written here. Read on every show, as the
-    // preview reads it at every drag start, so a changed
-    // setting lands on the next tuck; the tab itself is cached
-    // between tucks and only its effect is swapped, while it
-    // still stands faded out.
     UIVisualEffect *effect;
     if (@available(iOS 26.0, *)) {
         BOOL systemGlass = ![[NSUserDefaults.standardUserDefaults stringForKey:@"LCSplitPreviewStyle"] isEqualToString:@"ultraThin"];
@@ -672,91 +779,182 @@
         effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
     }
     if (!self.stashTab) {
-        UIVisualEffectView *tab = [[UIVisualEffectView alloc] initWithEffect:effect];
+        UIView *tab = [[UIView alloc] init];
+        tab.alpha = 0;
+        UIVisualEffectView *glass =
+            [[UIVisualEffectView alloc] initWithEffect:effect];
+        glass.tag = 2;
         // A dark handle in either appearance, as the old dark
         // material always was, so the white chevron stays
         // readable on the glass over a bright desktop too.
-        tab.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-        tab.clipsToBounds = YES;
-        tab.layer.cornerRadius = LCWindowCornerRadius;
-        tab.layer.cornerCurve = kCACornerCurveContinuous;
-        tab.alpha = 0;
+        glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        glass.clipsToBounds = YES;
+        glass.autoresizingMask = UIViewAutoresizingFlexibleWidth
+            | UIViewAutoresizingFlexibleHeight;
+        glass.layer.cornerCurve = kCACornerCurveContinuous;
+        [tab addSubview:glass];
 
         UIImageView *chevron = [[UIImageView alloc] init];
         chevron.translatesAutoresizingMaskIntoConstraints = NO;
         chevron.tintColor = [UIColor colorWithWhite:1.0 alpha:0.9];
         chevron.tag = 1;
-        [tab.contentView addSubview:chevron];
+        [glass.contentView addSubview:chevron];
         [NSLayoutConstraint activateConstraints:@[
-            [chevron.centerXAnchor constraintEqualToAnchor:tab.contentView.centerXAnchor],
-            [chevron.centerYAnchor constraintEqualToAnchor:tab.contentView.centerYAnchor],
+            [chevron.centerXAnchor constraintEqualToAnchor:glass.contentView.centerXAnchor],
+            [chevron.centerYAnchor constraintEqualToAnchor:glass.contentView.centerYAnchor],
         ]];
 
         [tab addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(stashTabTapped)]];
-        UIPanGestureRecognizer *pull = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveWindow:)];
+        UIPanGestureRecognizer *pull = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(stashHandlePanned:)];
         pull.maximumNumberOfTouches = 1;
+        pull.delegate = self;
         [tab addGestureRecognizer:pull];
+        self.stashPullGesture = pull;
 
         tab.isAccessibilityElement = YES;
         tab.accessibilityTraits = UIAccessibilityTraitButton;
+        tab.accessibilityLabel = @"Show Window";
         self.stashTab = tab;
     }
-    UIVisualEffectView *tab = self.stashTab;
+    UIView *tab = self.stashTab;
+    UIVisualEffectView *glass =
+        (UIVisualEffectView *)[tab viewWithTag:2];
     // Swapped only when the picked kind changed: a fresh effect
     // of the same kind would reset the standing material for
     // nothing, mid-fade if a tuck follows a pull straight back.
-    BOOL effectKindChanged = [tab.effect class] != [effect class];
-    if (effectKindChanged) {
-        tab.effect = effect;
+    if ([glass.effect class] != [effect class]) {
+        glass.effect = effect;
+        // The corner shape is re-mirrored for the new effect
+        // kind by forcing the layout's shape check.
+        glass.layer.cornerRadius = -1;
     }
-    BOOL left = self.stashesLeft;
-    CGRect bounds = self.view.bounds;
-    // Over the part left on screen, rounded on that side as the window is.
-    CGRect tabFrame = left ? CGRectMake(bounds.size.width - LCStashTabWidth, 0, LCStashTabWidth, bounds.size.height) : CGRectMake(0, 0, LCStashTabWidth, bounds.size.height);
-    if (!CGRectEqualToRect(tab.frame, tabFrame)) tab.frame = tabFrame;
-    UIViewAutoresizing tabMask = UIViewAutoresizingFlexibleHeight | (left ? UIViewAutoresizingFlexibleLeftMargin : UIViewAutoresizingFlexibleRightMargin);
-    if (tab.autoresizingMask != tabMask) tab.autoresizingMask = tabMask;
-    CACornerMask tabCorners = left ? (kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner) : (kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner);
-    // The side the cached tab last stood on, read off its
-    // masked corners: same side and same effect kind, the
-    // corner configuration and chevron below already stand
-    // as this show wants them, and rebuilding both -- a
-    // fresh symbol image included -- was per-tuck churn
-    // in front of the stash spring.
-    BOOL sideChanged = tab.layer.maskedCorners != tabCorners;
-    if (sideChanged) tab.layer.maskedCorners = tabCorners;
-    if (@available(iOS 26.0, *)) {
-        // Glass takes its shape from cornerConfiguration, not
-        // from the layer: with only maskedCorners set, the
-        // glass kept its own corners and arced where the tab
-        // is square against the screen's edge. Mirror the
-        // masked corners exactly -- the side facing the
-        // desktop rounds at the window's radius, the side
-        // against the edge stays square -- on every show, as
-        // the tab is cached and may tuck to the other side.
-        // The old material keeps the layer's clipping; glass
-        // is not clipped, so its rim is not cut by the layer.
-        if (sideChanged || effectKindChanged) {
-            UICornerRadius *outer = [UICornerRadius fixedRadius:LCWindowCornerRadius];
-            tab.cornerConfiguration = left
-                ? [UICornerConfiguration configurationWithUniformRightRadius:outer topLeftRadius:nil bottomLeftRadius:nil]
-                : [UICornerConfiguration configurationWithUniformLeftRadius:outer topRightRadius:nil bottomRightRadius:nil];
-        }
-        BOOL tabClips = ![tab.effect isKindOfClass:UIGlassEffect.class];
-        if (tab.clipsToBounds != tabClips) tab.clipsToBounds = tabClips;
-    }
-    UIImageView *chevron = (UIImageView *)[tab.contentView viewWithTag:1];
-    if (sideChanged || !chevron.image) {
-        UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightSemibold];
-        chevron.image = [[UIImage systemImageNamed:left ? @"chevron.compact.right" : @"chevron.compact.left"] imageWithConfiguration:configuration];
-    }
-    if (![tab.accessibilityLabel isEqualToString:@"Show Window"]) {
-        tab.accessibilityLabel = @"Show Window";
-    }
-    if (tab.superview != self.view) {
+    tab.transform = CGAffineTransformIdentity;
+    [self lc_layoutStashHandle];
+    if (self.stashSlideOver) {
+        UIView *host = self.view.superview;
+        if (host) [host insertSubview:tab aboveSubview:self.view];
+    } else if (tab.superview != self.view) {
         [self.view addSubview:tab];
     } else if (self.view.subviews.lastObject != tab) {
         [self.view bringSubviewToFront:tab];
+    }
+}
+
+/// The handle's pan. In label mode it is the standing window
+/// drag whole. In Slide Over mode the window follows the finger
+/// in from the edge on its transform -- no frame, layout or
+/// scene writes per move -- and letting go past the distance,
+/// or flicking inward, lands it out; anything less springs it
+/// back behind its arrow.
+- (void)stashHandlePanned:(UIPanGestureRecognizer *)sender {
+    if (!self.stashSlideOver) {
+        [self moveWindow:sender];
+        return;
+    }
+    if (!self.isStashed || !self.view.superview) return;
+    UIView *host = self.view.superview;
+    BOOL left = self.stashesLeft;
+    if (sender.state == UIGestureRecognizerStateBegan) {
+        // Grabbed mid-tuck, the window is taken over where it
+        // stands on the glass, not where the spring was headed.
+        CALayer *presentation = self.view.layer.presentationLayer;
+        if (presentation && self.view.layer.animationKeys.count) {
+            CGRect standing = presentation.frame;
+            [self.view.layer removeAllAnimations];
+            [self.stashTab.layer removeAllAnimations];
+            self.view.transform = CGAffineTransformIdentity;
+            self.view.frame = standing;
+        }
+        self.stashPullActive = YES;
+        self.stashPullDistance = 0;
+        CGRect out = [self frameOutOfStash:self.view.frame];
+        self.stashPullMaxDistance = fabs(out.origin.x - self.view.frame.origin.x);
+        [self raiseWindowForTouch];
+        // The arrow rides over the window it is pulling out.
+        [host insertSubview:self.stashTab aboveSubview:self.view];
+        self.stashTab.alpha = 1;
+        self.stashTab.transform = CGAffineTransformIdentity;
+        [self lc_layoutStashHandle];
+        return;
+    }
+    if (!self.stashPullActive) return;
+    CGPoint translation = [sender translationInView:host];
+    CGFloat inward = left ? translation.x : -translation.x;
+    CGFloat distance = MAX(0, MIN(inward, self.stashPullMaxDistance));
+    if (sender.state == UIGestureRecognizerStateChanged) {
+        self.stashPullDistance = distance;
+        CGFloat travel = left ? distance : -distance;
+        self.view.transform = CGAffineTransformMakeTranslation(travel, 0);
+        self.stashTab.transform = CGAffineTransformMakeTranslation(travel, 0);
+        self.stashTab.alpha =
+            1 - MIN(distance / LCStashPullDistance, 1) * 0.85;
+        return;
+    }
+    if (sender.state != UIGestureRecognizerStateEnded
+        && sender.state != UIGestureRecognizerStateCancelled
+        && sender.state != UIGestureRecognizerStateFailed) {
+        return;
+    }
+    CGPoint velocity = [sender velocityInView:host];
+    CGFloat inwardVelocity = left ? velocity.x : -velocity.x;
+    BOOL landsOut = sender.state == UIGestureRecognizerStateEnded
+        && (distance >= LCStashPullDistance
+            || (distance >= LCStashPullFlickDistance
+                && inwardVelocity >= LCStashPullFlickVelocity));
+    // Bake the finger's travel into the frame; the spring
+    // below is then the one writer of frame and arrow alike.
+    CGRect standing = CGRectMake(
+        self.view.center.x - self.view.bounds.size.width / 2
+            + self.view.transform.tx,
+        self.view.center.y - self.view.bounds.size.height / 2,
+        self.view.bounds.size.width, self.view.bounds.size.height);
+    self.view.transform = CGAffineTransformIdentity;
+    self.view.frame = standing;
+    self.stashPullActive = NO;
+    self.stashPullDistance = 0;
+    UIView *tab = self.stashTab;
+    if (landsOut) {
+        self.isStashed = NO;
+        self.lightsView.hidden = NO;
+        [self lc_setLightsAlpha:0];
+        CGRect frame = [self frameOutOfStash:standing];
+        CGPoint displacement = CGPointMake(frame.origin.x - standing.origin.x, 0);
+        [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.85
+            initialSpringVelocity:LCSpringVelocityForThrow(
+                CGPointMake(velocity.x, 0), displacement)
+            options:UIViewAnimationOptionBeginFromCurrentState
+                | UIViewAnimationOptionAllowUserInteraction
+            animations:^{
+                self.view.frame = frame;
+                tab.alpha = 0;
+                tab.transform = CGAffineTransformMakeTranslation(
+                    tab.transform.tx + (left ? 14 : -14), 0);
+                self.resizeHandle.alpha = 1;
+                [self lc_setLightsAlpha:1];
+            } completion:^(BOOL finished) {
+                if (!self.isStashed) {
+                    [tab removeFromSuperview];
+                    tab.transform = CGAffineTransformIdentity;
+                    [self updateLightsVisibility];
+                }
+            }];
+        [self updateOriginalFrame];
+        [self layoutTrafficLightsAnimated:NO];
+    } else {
+        CGRect frame = [self stashedFrameIntoLeftSide:left fromFrame:standing];
+        CGPoint displacement = CGPointMake(frame.origin.x - standing.origin.x, 0);
+        [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.85
+            initialSpringVelocity:LCSpringVelocityForThrow(
+                CGPointMake(velocity.x, 0), displacement)
+            options:UIViewAnimationOptionBeginFromCurrentState
+                | UIViewAnimationOptionAllowUserInteraction
+            animations:^{
+                self.view.frame = frame;
+                tab.transform = CGAffineTransformIdentity;
+                tab.alpha = 1;
+            } completion:^(BOOL finished) {
+                if (self.isStashed) [self updateLightsVisibility];
+            }];
     }
 }
 
@@ -1303,6 +1501,7 @@
         if (!CGRectEqualToRect(self.view.frame, stashedFrame)) {
             self.view.frame = stashedFrame;
         }
+        [self lc_layoutStashHandle];
         return;
     }
     // Back where it floated, by travel ratio, wholly on

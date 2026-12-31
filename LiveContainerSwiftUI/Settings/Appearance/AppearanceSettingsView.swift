@@ -60,6 +60,14 @@ struct AppearanceSettingsView: View {
     /// match this default.
     @AppStorage("LCSplitPreviewStyle") private var windowStyle = "systemGlass"
 
+    /// How a small window tucked into a side stands: the
+    /// full-height label over its exposed sliver, as it always
+    /// has, or wholly offscreen behind a small glass arrow,
+    /// as iPad Slide Over leaves it. Read by the window only
+    /// when it tucks, so a change lands on the next tuck and
+    /// never moves a window already tucked away.
+    @AppStorage("LCSmallWindowStashMode") private var stashMode = "edgeLabel"
+
     /// The experimental swipe up from the bottom rim of a
     /// maximized app: fast home, slow into the multitask
     /// cards, the edge swipes' own reading. Off until turned
@@ -173,6 +181,18 @@ struct AppearanceSettingsView: View {
                 }
             } footer: {
                 Text("nc.settings.appearance.windowStyleFooter".loc)
+            }
+
+            Section {
+                Picker("nc.settings.appearance.stashMode".loc,
+                       selection: $stashMode) {
+                    Text("nc.settings.appearance.stashModeEdgeLabel".loc)
+                        .tag("edgeLabel")
+                    Text("nc.settings.appearance.stashModeSlideOver".loc)
+                        .tag("slideOver")
+                }
+            } footer: {
+                Text("nc.settings.appearance.stashModeFooter".loc)
             }
 
             Section {

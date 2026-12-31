@@ -187,10 +187,20 @@ static inline CGFloat LCMaximizedCornerRadius(void) {
     CGFloat display = LCDisplayCornerRadius();
     return display > 0 ? display : LCWindowCornerRadius;
 }
-// Tucking a floating window into the screen edge (Ncontainer side pull): past
-// half the window out of the safe area, or flung sideways, it tucks away
-// leaving a sliver with a glass handle; a tap or pull brings it back.
+// Tucking a floating window into the screen edge: past half the
+// window out of the safe area, or flung sideways, it tucks away.
+// The standing mode leaves a sliver covered by a full-height glass
+// label; iPad Slide Over mode takes the window wholly offscreen
+// and leaves only a small glass arrow on the host. The mode is
+// captured at each tuck, so changing Settings never moves a
+// window already tucked away.
 static const CGFloat LCStashTabWidth = 30.0;
+static const CGFloat LCStashArrowWidth = 30.0;
+static const CGFloat LCStashArrowHeight = 72.0;
+static const CGFloat LCStashArrowHitWidth = 44.0;
+static const CGFloat LCStashPullDistance = 56.0;
+static const CGFloat LCStashPullFlickDistance = 12.0;
+static const CGFloat LCStashPullFlickVelocity = 600.0;
 static const CGFloat LCStashFlingVelocity = 1100.0;
 static const CGFloat LCStashOffscreenShare = 0.5;
 static const CGFloat LCStashReturnMargin = 6.0;
@@ -521,13 +531,27 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// own mid-fade cannot run the terminal half twice.
 @property(nonatomic) BOOL lc_closeFinished;
 @property(nonatomic) BOOL isMinimizing;
-/// Tucked into the left or right screen edge, showing only a sliver with a
-/// glass handle; a tap or pull brings it back out.
+/// Tucked into the left or right screen edge; a tap or pull on
+/// its handle brings it back out.
 @property(nonatomic, readwrite) BOOL isStashed;
 /// Whether a tucked-away window is tucked into the left side.
 @property(nonatomic) BOOL stashesLeft;
-/// The handle over the sliver left on screen while stashed.
-@property(nonatomic) UIVisualEffectView *stashTab;
+/// Whether this tuck captured iPad Slide Over mode. Read from
+/// Settings only when the window tucks, never while it stands.
+@property(nonatomic) BOOL stashSlideOver;
+/// The standing handle: the full-height label inside the window,
+/// or the small arrow standing on the host while the window is
+/// wholly offscreen. The glass itself is its tagged subview.
+@property(nonatomic) UIView *stashTab;
+/// The handle's pan: the standing drag in label mode, the
+/// finger-following pull in Slide Over mode.
+@property(nonatomic) UIPanGestureRecognizer *stashPullGesture;
+/// A Slide Over pull is under the finger.
+@property(nonatomic) BOOL stashPullActive;
+/// Inward travel of that pull, and the travel that would land
+/// the window wholly back on screen from where it was grabbed.
+@property(nonatomic) CGFloat stashPullDistance;
+@property(nonatomic) CGFloat stashPullMaxDistance;
 /// The picture of the window while it flies into the multitask dock.
 @property(nonatomic, weak) UIView *dockFlyer;
 /// The standing picture copy a genie into its Home Screen
@@ -841,6 +865,8 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)leaveStashForDrag;
 - (void)stashTabTapped;
 - (void)showStashTab;
+- (void)lc_layoutStashHandle;
+- (void)stashHandlePanned:(UIPanGestureRecognizer *)sender;
 + (DecoratedAppSceneViewController *)windowInSnapSlot:(NSInteger)slot hostView:(UIView *)hostView excluding:(DecoratedAppSceneViewController *)excluded;
 + (CGFloat)clampedSplitRatio:(CGFloat)ratio length:(CGFloat)length;
 /// Declarations the fixed14 merge dropped, restored by systematic

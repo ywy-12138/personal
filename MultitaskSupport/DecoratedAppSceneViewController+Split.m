@@ -428,6 +428,10 @@
         }];
         return;
     }
+    // A window picked out of a side (the split picker's road)
+    // leaves its handle behind before it takes the half, and
+    // the frame it returns to is the one out of the side.
+    if (self.isStashed) [self unstashAnimated:NO];
     self.isOpeningIntoSplitSlot = NO;
     // Snapping again ends any promotion this window itself was
     // under; the pair it forms now is the one that counts.
