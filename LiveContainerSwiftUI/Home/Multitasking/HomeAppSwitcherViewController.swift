@@ -3671,14 +3671,15 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
             // Reduce Motion flies nothing anywhere: the card
             // goes down by alpha, the stack settles beside it.
             UIView.animate(withDuration: 0.18, delay: 0,
-                           options: [.curveEaseIn, .beginFromCurrentState]) {
+                           options: [.curveEaseIn, .beginFromCurrentState],
+                           animations: {
                 card.alpha = 0
                 if self.tiled {
                     self.positionCards()
                 } else {
                     self.layoutStack()
                 }
-            } completion: flown
+            }, completion: flown)
             return
         }
         // The neighbours settle as they always have; the
@@ -3690,19 +3691,20 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         UIView.animate(withDuration: 0.28, delay: 0,
                        options: [.curveEaseIn, .beginFromCurrentState]) {
             if self.tiled {
-                    self.positionCards()
-                } else {
-                    self.layoutStack()
-                }
+                self.positionCards()
+            } else {
+                self.layoutStack()
+            }
         }
         UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 1.0,
                        initialSpringVelocity: springVelocity(
                            throw: velocity, over: flownY - card.swipeY),
-                       options: [.beginFromCurrentState]) {
+                       options: [.beginFromCurrentState],
+                       animations: {
             // Off the top at full strength, never faded out
             // on the way.
             card.swipeY = flownY
             card.applyCardTransform()
-        } completion: flown
+        }, completion: flown)
     }
 }
