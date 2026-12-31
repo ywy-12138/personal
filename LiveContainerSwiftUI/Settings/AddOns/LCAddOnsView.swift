@@ -78,6 +78,7 @@ struct LCAddOnsView: View {
     @State private var errorMessage: String?
     @State private var choosingAddOn = false
     @State private var isImporting = false
+    @State private var isSigning = false
     @State private var addOnPendingDeletion: LCAddOn?
 
     var body: some View {
@@ -142,6 +143,23 @@ struct LCAddOnsView: View {
         .navigationTitle("nc.addOns.title".loc)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // The module page's own sign button, same function:
+            // force-sign everything in UIAddOns, only where a
+            // certificate stands, progress in its place. Zero
+            // standing cost; signing runs on the tap alone.
+            ToolbarItem(placement: .topBarTrailing) {
+                if isSigning {
+                    ProgressView()
+                } else if LCSharedUtils.certificatePassword() != nil {
+                    Button {
+                        Task { await signAddOns() }
+                    } label: {
+                        Label("sign".loc, systemImage: "signature")
+                            .foregroundStyle(.primary)
+                    }
+                    .tint(.primary)
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 if isImporting {
                     ProgressView()
@@ -226,7 +244,17 @@ struct LCAddOnsView: View {
             Group {
                 if hasDetail {
                     ZStack {
-                        NavigationLink(value: SettingsPage.addOnSettings(addOn.identifier)) {
+                        // Destination form, as official presents
+                        // it: the detail page is built from the
+                        // row itself, not named on Settings'
+                        // typed path -- a value link here pushed
+                        // and reconciled straight back to the
+                        // root on device, the one third-level
+                        // page whose destination is a live
+                        // add-on view controller.
+                        NavigationLink {
+                            LCAddOnDetailView(identifier: addOn.identifier)
+                        } label: {
                             EmptyView()
                         }
                         .opacity(0)
@@ -311,6 +339,22 @@ struct LCAddOnsView: View {
         }
         if let firstError {
             errorMessage = firstError
+        }
+    }
+
+    /// Force-signs UIAddOns whole, the module page's sign
+    /// button over its folder: same call, same force, the
+    /// progress standing in the button's place.
+    @MainActor
+    private func signAddOns() async {
+        guard !isSigning else { return }
+        isSigning = true
+        defer { isSigning = false }
+        do {
+            try await LCUtils.signTweaks(tweakFolderUrl: LCAddOn.folderURL,
+                                         force: true) { _ in }
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
