@@ -968,7 +968,7 @@ extension HomeScreenModel {
         // the dock where the glass would be with it inside, one place wider.
         // A widget stays on the pages, and so does an icon when the dock is
         // full.
-        if !drag.item.isWidget, metrics.dockContains(center, dockContentsHolding(oneMoreThan: others)) {
+        if !drag.item.isWidget, metrics.dockContains(center, dockContentsHolding(oneMoreThan: others.dock.count)) {
             guard others.dock.count < HomeLayout.dockCapacity else {
                 return drag.target
             }
