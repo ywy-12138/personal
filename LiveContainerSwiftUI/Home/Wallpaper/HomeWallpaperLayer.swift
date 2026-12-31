@@ -298,11 +298,8 @@ final class HomeWallpaperLayer {
     /// one number to move after a device look.
     private static let desktopBlurHeldRadius: CGFloat = 24
 
-    /// Set where the private filter route proved missing on
-    /// this system; radius style then renders gradual.
-    private var desktopBlurRadiusUnavailable = false
     private var desktopBlurRadiusActive: Bool {
-        Self.desktopBlurRadiusStyle && !desktopBlurRadiusUnavailable
+        Self.desktopBlurRadiusStyle
     }
 
     /// Settings > Appearance: the wallpaper growing slightly while a
@@ -1008,7 +1005,6 @@ final class HomeWallpaperLayer {
         guard let backdropView = desktopBlurView.subviews.first(where: {
             NSStringFromClass(type(of: $0)).contains("Backdrop")
         }) else {
-            desktopBlurRadiusUnavailable = true
             return nil
         }
         // The effect view itself stands overscanned (see
@@ -1039,21 +1035,19 @@ final class HomeWallpaperLayer {
                 .takeUnretainedValue() as? NSObject,
               filter.value(forKey: "name") as? String == "gaussianBlur"
         else {
-            desktopBlurRadiusUnavailable = true
             return nil
         }
         let radius = desktopBlurCoverArmed ? 0 : Self.desktopBlurHeldRadius
             * min(desktopBlurFraction / Self.desktopBlurHeldFraction, 1)
         filter.setValue(radius, forKey: "inputRadius")
-        if filter.responds(to: NSSelectorFromString("inputKeys")),
-           (filter.value(forKey: "inputKeys") as? [String])?
-            .contains("inputNormalizeEdges") == true {
-            filter.setValue(true, forKey: "inputNormalizeEdges")
-        }
         backdrop.filters = [filter]
+        // Edge normalisation is set after mounting, on the
+        // standing filter, and read back: set before mounting
+        // it was dropped with the mount, which left the rim
+        // sharp round the screen.
+        normalizeDesktopBlurRadiusEdges(backdrop)
         guard (backdrop.value(forKeyPath: "filters.gaussianBlur.inputRadius")
                 as? NSNumber)?.doubleValue == Double(radius) else {
-            desktopBlurRadiusUnavailable = true
             desktopBlurView.effect = nil
             return nil
         }
@@ -1075,10 +1069,14 @@ final class HomeWallpaperLayer {
         guard let filter = backdrop.filters?.first as? NSObject,
               filter.responds(to: NSSelectorFromString("inputKeys")),
               (filter.value(forKey: "inputKeys") as? [String])?
-                .contains("inputNormalizeEdges") == true,
-              (filter.value(forKey: "inputNormalizeEdges") as? NSNumber)?
-                .boolValue != true else { return }
+                .contains("inputNormalizeEdges") == true else { return }
+        // Unconditional, every ensure: a value read back true
+        // on the model filter does not prove the mounted
+        // backdrop kept it, and the set is one KVC write on
+        // a layer already being rendered this breath.
         filter.setValue(true, forKey: "inputNormalizeEdges")
+        _ = (filter.value(forKey: "inputNormalizeEdges") as? NSNumber)?
+            .boolValue
     }
 
     /// `desktopBlurFraction` shown, in whichever style stands:
@@ -1109,9 +1107,11 @@ final class HomeWallpaperLayer {
                 return
             }
             guard let backdrop = ensureDesktopBlurRadiusFilter() else {
-                // The private route is missing here; gradual
-                // below shows the same fraction instead.
-                renderDesktopBlur()
+                // The private route is missing here; the radius
+                // style stands no blur rather than falling back
+                // to another style the user did not pick -- the
+                // fade style is its own Settings option.
+                desktopBlurView.effect = nil
                 return
             }
             CATransaction.begin()
