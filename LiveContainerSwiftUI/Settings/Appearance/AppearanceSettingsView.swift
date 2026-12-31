@@ -48,13 +48,25 @@ struct AppearanceSettingsView: View {
 
     /// How a small window's split-screen snap preview and the
     /// tab a tucked-away window leaves at the screen's edge are
-    /// drawn, one choice for both: the old material each has
-    /// always used, or system glass where iOS 26 offers it.
-    /// Old material until changed; the window code reads the
-    /// same key (`LCSplitPreviewStyle`, named for the preview
-    /// it first styled, kept so a choice already made carries
-    /// over) when a drag starts and when a window tucks away.
-    @AppStorage("LCSplitPreviewStyle") private var windowStyle = "ultraThin"
+    /// drawn, one choice for both: system glass (regular, with
+    /// its blur) where iOS 26 offers it, or the old material
+    /// each has always used. System glass until changed -- a
+    /// choice already made stands, since only the default
+    /// moved and nothing writes the key here; the window code
+    /// reads the same key (`LCSplitPreviewStyle`, named for
+    /// the preview it first styled, kept so a choice already
+    /// made carries over) when a drag starts and when a
+    /// window tucks away, reading an unset key as glass to
+    /// match this default.
+    @AppStorage("LCSplitPreviewStyle") private var windowStyle = "systemGlass"
+
+    /// The experimental swipe up from the bottom rim of a
+    /// maximized app: fast home, slow into the multitask
+    /// cards, the edge swipes' own reading. Off until turned
+    /// on; off, no bottom sensor stands and no system
+    /// gesture is deferred (see `LCBottomSwipeHome`).
+    @AppStorage(LCBottomSwipeHome.settingKey)
+    private var bottomSwipeHome = false
 
     /// Multitask card style: the overlapping stack, or tiled
     /// cards in a system scroll view. Stack until changed.
@@ -161,6 +173,13 @@ struct AppearanceSettingsView: View {
                 }
             } footer: {
                 Text("nc.settings.appearance.windowStyleFooter".loc)
+            }
+
+            Section {
+                Toggle("nc.settings.appearance.bottomSwipeHome".loc,
+                       isOn: $bottomSwipeHome)
+            } footer: {
+                Text("nc.settings.appearance.bottomSwipeHomeFooter".loc)
             }
 
             if !SharedModel.isPhone {

@@ -651,16 +651,21 @@
 /// with a chevron pointing back onto the screen.
 - (void)showStashTab {
     // The style Settings > Appearance picked (`LCSplitPreviewStyle`,
-    // shared with the split-screen snap preview): the thin dark
-    // material it always was, or system glass where iOS 26 offers
-    // it, falling back to the old material on older systems. Read
-    // on every show, as the preview reads it at every drag start,
-    // so a changed setting lands on the next tuck; the tab itself
-    // is cached between tucks and only its effect is swapped,
-    // while it still stands faded out.
+    // shared with the split-screen snap preview): system glass
+    // (regular, the same glass the preview defaults to) where
+    // iOS 26 offers it, or the thin dark material it always
+    // was, falling back to the old material on older systems.
+    // Glass is the default, so an unset key reads as glass and
+    // only a choice of the old material, made in Settings,
+    // reads as thin -- the same default the Settings picker
+    // declares, never written here. Read on every show, as the
+    // preview reads it at every drag start, so a changed
+    // setting lands on the next tuck; the tab itself is cached
+    // between tucks and only its effect is swapped, while it
+    // still stands faded out.
     UIVisualEffect *effect;
     if (@available(iOS 26.0, *)) {
-        BOOL systemGlass = [[NSUserDefaults.standardUserDefaults stringForKey:@"LCSplitPreviewStyle"] isEqualToString:@"systemGlass"];
+        BOOL systemGlass = ![[NSUserDefaults.standardUserDefaults stringForKey:@"LCSplitPreviewStyle"] isEqualToString:@"ultraThin"];
         effect = systemGlass ? [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular]
                              : [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
     } else {

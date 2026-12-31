@@ -192,7 +192,7 @@ private struct SplitScreenPickerView: View {
     let onPick: (LCAppModel) -> Void
     let onCancel: () -> Void
 
-    @AppStorage("LCSplitPreviewStyle") private var windowStyle = "ultraThin"
+    @AppStorage("LCSplitPreviewStyle") private var windowStyle = "systemGlass"
 
     var body: some View {
         ZStack {

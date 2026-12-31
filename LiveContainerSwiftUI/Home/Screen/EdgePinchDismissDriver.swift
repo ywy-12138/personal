@@ -39,6 +39,10 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     var claimsOnlyStrips = false
     weak var leftStrip: LCEdgeSensorView?
     weak var rightStrip: LCEdgeSensorView?
+    /// The experimental bottom strip, where the switch made
+    /// one (see `LCBottomSwipeHome`); nil the standing way,
+    /// and a nil strip claims nothing.
+    weak var bottomStrip: LCEdgeSensorView?
     var isTrackingEnabled = true
     /// Guest entrance only (see the mirror's `entranceInProgress`):
     /// a touch on the window's own edge counts too, since the strips
@@ -172,7 +176,8 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// for the entire swipe, keeping the leading edge under the finger and
     /// the far edge pinned inside the screen, instead of the translation
     /// saturating a sixth of the way across.
-    func anchorX(for edge: LCEdgeSide, width: CGFloat) -> CGFloat {
+    func pivot(for edge: LCEdgeSide, width: CGFloat,
+               height: CGFloat) -> CGPoint {
         // One pivot for guest and Settings: the very edge. Settings
         // has always reported x = 0 / width and is accepted on
         // device, so a centroid on the rim cannot be what ran the
@@ -186,7 +191,34 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // kept. The driver math is now Settings' verbatim; the only
         // guest difference left is touch arbitration (the strips),
         // which decides whose finger this is, never what is reported.
-        edge == .left ? 0 : width
+        // The bottom swipe's pivot is the same rule turned: the
+        // bottom rim itself, at the height the finger landed
+        // across -- the picture shrinks toward the rim it came
+        // from and travels up with the hand, exactly as a left
+        // swipe's shrinks toward the left rim and travels right.
+        switch edge {
+        case .left: return CGPoint(x: 0, y: startPoint.y)
+        case .right: return CGPoint(x: width, y: startPoint.y)
+        case .bottom: return CGPoint(x: startPoint.x, y: height)
+        }
+    }
+
+    /// How far the hand has travelled inboard from the rim it
+    /// came in by, signed: positive across, negative pulled
+    /// back past where it landed. One reading for every door
+    /// that asks -- intent, the direction gate's travel, the
+    /// dwell, the release and its velocity samples -- so the
+    /// bottom swipe's up is the left swipe's right by
+    /// construction and no site can drift into its own axis.
+    /// The left and right answers are the formulas those
+    /// sites always computed, verbatim.
+    func outwardTravel(edge: LCEdgeSide, from start: CGPoint,
+                       to point: CGPoint) -> CGFloat {
+        switch edge {
+        case .left: return point.x - start.x
+        case .right: return start.x - point.x
+        case .bottom: return start.y - point.y
+        }
     }
     /// Drive diagnostics, guest and Settings in the same format,
     /// buffered and written as one line when the
@@ -1061,7 +1093,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // began line below still paid a format and a
         // dispatch on every edge swipe's first frames.
         logAsync("[LCNav] driver touchesBegan edge=%@ guest=%@ x=%.0f pinchTargets=%@ index=%@ hit=%@",
-              startEdge == .left ? "left" : "right", claimsOnlyStrips ? "yes" : "no",
+              startEdge?.name ?? "none", claimsOnlyStrips ? "yes" : "no",
               point.x, pinchTargetsInstalled ? "installed" : "MISSING",
               startOverSectionIndex ? "yes" : "no",
               touch.view.map { NSStringFromClass(type(of: $0)) } ?? "none")
@@ -1075,8 +1107,8 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         diagFrames = []
         diagGetters = []
         diagnosticEnabledThisTouch = LCSharedUtils.diagnosticLogEnabled()
-        let anchorX = anchorX(for: startEdge ?? .left, width: startWidth)
-        reportedPoint = CGPoint(x: anchorX, y: point.y)
+        reportedPoint = pivot(for: startEdge ?? .left, width: startWidth,
+                              height: max(window.bounds.height, 320))
         samples = [(timestamp, point)]
         translationSamples = [(timestamp, currentTranslation)]
         hasBegun = false
@@ -1277,9 +1309,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // it must not fire the pause off geometry no
             // finger reported.
             cancelDwell(reason: "rejected frame")
-            let travel = max(0, edge == .left
-                ? latestPoint.x - startPoint.x
-                : startPoint.x - latestPoint.x)
+            let travel = max(0, outwardTravel(edge: edge,
+                                              from: startPoint,
+                                              to: latestPoint))
             recordDiagFrame(point: latestPoint, rawPoint: reading.rawPoint,
                             coalescedIndex: coalescedIndex,
                             coalescedCount: coalescedCount,
@@ -1311,15 +1343,19 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // move. The owner arms its swap here; a tap that
         // never travels this far never arms anything.
         if claimsOnlyStrips, !hasBegun, !intentReported {
-            let inboard = edge == .left ? dx : -dx
-            if inboard > Self.intentTravel, abs(dx) > abs(dy) * 0.8 {
+            let inboard = outwardTravel(edge: edge, from: startPoint,
+                                        to: point)
+            let angled = edge == .bottom
+                ? abs(dy) > abs(dx) * 0.8
+                : abs(dx) > abs(dy) * 0.8
+            if inboard > Self.intentTravel, angled {
                 intentReported = true
                 onTouchIntent?()
             }
         }
         let width = max(window.bounds.width, 320)
         let height = max(window.bounds.height, 320)
-        let anchorX = anchorX(for: edge, width: width)
+        let pivotPoint = pivot(for: edge, width: width, height: height)
         // The centroid never moves for the whole swipe: the edge the
         // finger came from, at the height it landed. On device the
         // interaction plainly anchors on the centroid it is handed at
@@ -1331,9 +1367,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // input proven to move the picture (see `fittedTranslation`),
         // and a centroid that stays put is also the fixed pivot that
         // translation is fitted against.
-        reportedPoint = CGPoint(x: anchorX, y: startPoint.y)
+        reportedPoint = pivotPoint
 
-        let isHorizontal: Bool
+        let isInboard: Bool
         switch edge {
         case .right:
             // Over the section index, the ANGLE is the ordinary
@@ -1375,15 +1411,21 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                         indexDiagDyAtMax = dy
                     }
                 }
-                isHorizontal = (dx < -3 && abs(dx) > abs(dy) * 0.8)
+                isInboard = (dx < -3 && abs(dx) > abs(dy) * 0.8)
                     || (dx < -28 && abs(dx) > abs(dy) * 0.55)
             } else {
-                isHorizontal = dx < -Self.beginTravel && abs(dx) > abs(dy) * 0.8
+                isInboard = dx < -Self.beginTravel && abs(dx) > abs(dy) * 0.8
             }
         case .left:
-            isHorizontal = dx > Self.beginTravel && abs(dx) > abs(dy) * 0.8
+            isInboard = dx > Self.beginTravel && abs(dx) > abs(dy) * 0.8
+        case .bottom:
+            // Up from the bottom rim at the edges' own angle:
+            // a tab bar's sideways scrub or a scroll starting
+            // in the rim travels across or down and never
+            // begins this; a hand coming up plainly does.
+            isInboard = dy < -Self.beginTravel && abs(dy) > abs(dx) * 0.8
         }
-        if !isHorizontal, !hasBegun {
+        if !isInboard, !hasBegun {
             currentTranslation = CGPoint(x: dx * zoomTuning.followRatio,
                                          y: dy * zoomTuning.followRatio)
             return .gated
@@ -1460,7 +1502,8 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // back past where it landed now reads as no travel and a
         // scale of 1, instead of shrinking the screen again on the
         // wrong side of its own starting point.
-        let travel = max(0, edge == .left ? dx : -dx)
+        let travel = max(0, outwardTravel(edge: edge, from: startPoint,
+                                          to: point))
         // Constant, modest shrink: the screen follows the finger through the
         // translation, and the pivot adds a steady fraction of opposite-side
         // drift for the whole swipe.
@@ -1475,13 +1518,20 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             dx: dx,
             dy: dy,
             scale: currentScale,
-            anchorX: anchorX, anchorY: startPoint.y,
+            edge: edge,
+            anchorX: pivotPoint.x, anchorY: pivotPoint.y,
             width: width, height: height)
         if let last = samples.last, let first = samples.first, last.time - first.time > 0.008 {
             // Signed by the swipe direction so pulling back toward the edge
             // reports opening velocity and can cancel the dismissal.
-            let deltaX = last.point.x - first.point.x
-            let outward = edge == .left ? deltaX : -deltaX
+            // The span the speed is read against stays the width
+            // on every rim, the tuning's own unit (shrink per
+            // screen-width, release line in widths a second), so
+            // the same hand at the same speed in points reads
+            // the same velocity -- and the same release decision
+            // -- from the bottom as from either edge.
+            let outward = outwardTravel(edge: edge, from: first.point,
+                                        to: last.point)
             let dt = CGFloat(last.time - first.time)
             let speed = outward / dt
             currentVelocity = -(speed / width) * shrinkPerWidth
@@ -1529,7 +1579,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 HomeAppSwitcher.prewarmWindow()
             }
             logAsync("[LCNav] driver began edge=%@ pinchTargets=%@ state=%d scale=%.3f gen=%d",
-                  edge == .left ? "left" : "right",
+                  edge.name,
                   pinchTargetsInstalled ? "installed" : "MISSING",
                   state.rawValue, currentScale, touchGeneration)
             // A new swipe invalidates the last one's held
@@ -1638,6 +1688,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     /// horizontal swipe reports y = 0 at every scale and the screen
     /// never drifts toward the middle on its own.
     func fittedTranslation(dx: CGFloat, dy: CGFloat, scale: CGFloat,
+                                   edge: LCEdgeSide,
                                    anchorX: CGFloat, anchorY: CGFloat,
                                    width: CGFloat, height: CGFloat) -> CGPoint {
         // The follow ratio first, the fit after: past 1 the
@@ -1645,6 +1696,40 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
         // under 1 it trails the finger the whole way.
         let dx = dx * zoomTuning.followRatio
         let dy = dy * zoomTuning.followRatio
+        if edge == .bottom {
+            // The same fit turned: vertically with the margin
+            // (the picture parks a margin off the top on a
+            // deep pull, a margin off the bottom pulled back
+            // to its rim, the margin growing with the shrink
+            // as the edges' does), horizontally the finger's
+            // own `dx` scale-weighted and clamped inside the
+            // display, so a thumb arcing sideways on its way
+            // up does not carry the small picture into a
+            // corner -- the corner fix, transposed whole.
+            // `anchorY` is the bottom rim, fixed at began
+            // like the edges' `anchorX`; no horizontal margin,
+            // so a purely vertical swipe reports x = 0 at
+            // every scale and the picture never drifts
+            // sideways on its own.
+            let marginY = zoomTuning.margin(width: width)
+                + (1 - scale) * height * 0.05
+                    * min(zoomTuning.marginPoints
+                          / HomeZoomAnimationSettings.defaultMarginPoints, 1)
+            let minY = marginY - anchorY * (1 - scale)
+            let maxY = (height - anchorY) * (1 - scale) - marginY
+            let y: CGFloat
+            if zoomTuning.allowOffscreen {
+                // Only the far side (the top) is let go; the
+                // bottom stays parked at the margin.
+                y = min(dy, maxY)
+            } else {
+                y = minY <= maxY ? min(max(dy, minY), maxY) : (minY + maxY) / 2
+            }
+            let minX = -anchorX * (1 - scale)
+            let maxX = (width - anchorX) * (1 - scale)
+            let x = min(max(dx * max(scale, 0.35), minX), maxX)
+            return CGPoint(x: x, y: y)
+        }
         // The shrink's own step inboard, scaled by the margin
         // slider against its default: at the default (and above)
         // it stands whole as it always has, under it it gives
@@ -1724,7 +1809,8 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // for a hand that had plainly carried on.
             if let edge = startEdge {
                 let point = point(of: touch) ?? latestPoint
-                let travel = edge == .left ? point.x - startPoint.x : startPoint.x - point.x
+                let travel = outwardTravel(edge: edge, from: startPoint,
+                                           to: point)
                 // The rim line as `updateDwell` reads it: the
                 // edge-trigger slider's proportion, 10 at default.
                 // One reading of this release, both directions,
@@ -1786,9 +1872,9 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
             // A rejected release frame: the last good frame
             // is the release geometry whole, and only the
             // diagnostic records what the system reported.
-            let travel = max(0, startEdge == .right
-                ? startPoint.x - latestPoint.x
-                : latestPoint.x - startPoint.x)
+            let travel = max(0, outwardTravel(edge: startEdge ?? .left,
+                                              from: startPoint,
+                                              to: latestPoint))
             recordDiagFrame(point: latestPoint,
                             rawPoint: releaseReading.rawPoint,
                             coalescedIndex: 0, coalescedCount: 1,
@@ -1821,11 +1907,12 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                 let height = max(window.bounds.height, 320)
                 let dx = latestPoint.x - startPoint.x
                 let dy = latestPoint.y - startPoint.y
-                let outward: CGFloat = edge == .left ? 1 : -1
                 // Outward, signed, as in touchesMoved: a hand pulled
                 // back to the edge it came from has travelled nothing,
                 // whatever side of its landing point it stops on.
-                let travel = max(0, outward * dx)
+                let travel = max(0, outwardTravel(edge: edge,
+                                                  from: startPoint,
+                                                  to: latestPoint))
                 // The natural values where the finger actually left,
                 // which a fast hand can be a frame past its last moved
                 // event: the same scale and fitted translation the
@@ -1841,8 +1928,10 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                    let last = samples.last, let first = samples.first,
                    last.time - first.time > 0.008 {
                     let dt = CGFloat(last.time - first.time)
-                    let deltaX = last.point.x - first.point.x
-                    currentVelocity = -((outward * deltaX / dt) / width) * shrinkPerWidth
+                    let outwardDelta = outwardTravel(edge: edge,
+                                                     from: first.point,
+                                                     to: last.point)
+                    currentVelocity = -((outwardDelta / dt) / width) * shrinkPerWidth
                     releaseVelocity = currentVelocity
                 } else {
                     // One point, or a span too short to
@@ -1852,10 +1941,12 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     releaseVelocity = 0
                 }
                 currentScale = max(zoomTuning.minimumScale, 1 - travel / width * shrinkPerWidth)
+                let pivotPoint = pivot(for: edge, width: width, height: height)
                 currentTranslation = fittedTranslation(
                     dx: dx, dy: dy, scale: currentScale,
-                    anchorX: anchorX(for: edge, width: width),
-                    anchorY: startPoint.y, width: width, height: height)
+                    edge: edge,
+                    anchorX: pivotPoint.x, anchorY: pivotPoint.y,
+                    width: width, height: height)
                 // Translation velocity from the fitted
                 // translation actually shown, the release
                 // frame appended unconditionally -- a
@@ -1936,7 +2027,7 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                     crossPageTook = onCrossPageClose?(heldRect()) == true
                     if crossPageTook {
                         logAsync("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f decision=cross-page-shrink-fade",
-                                 diagnosticLabel, edge == .left ? "left" : "right",
+                                 diagnosticLabel, edge.name,
                                  travel, currentScale)
                     } else {
                         // The final geometry stands until the
@@ -1963,18 +2054,28 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
                         // at -2.5 is speed 2.5*width/shrink.
                         let forcedSpeed = 2.5 * width
                             / max(zoomTuning.shrinkPerWidth, 0.01)
-                        currentTranslationVelocity.x = outward
-                            * max(outward * currentTranslationVelocity.x,
-                                  forcedSpeed)
+                        switch edge {
+                        case .left:
+                            currentTranslationVelocity.x = max(
+                                currentTranslationVelocity.x, forcedSpeed)
+                        case .right:
+                            currentTranslationVelocity.x = -max(
+                                -currentTranslationVelocity.x, forcedSpeed)
+                        case .bottom:
+                            // Up is the closing direction, said in
+                            // the axis the hand actually travelled.
+                            currentTranslationVelocity.y = -max(
+                                -currentTranslationVelocity.y, forcedSpeed)
+                        }
                         logAsync("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f tv=(%.0f,%.0f) decision=close-now",
-                                 diagnosticLabel, edge == .left ? "left" : "right",
+                                 diagnosticLabel, edge.name,
                                  travel, currentScale, currentVelocity,
                                  currentTranslationVelocity.x, currentTranslationVelocity.y)
                     }
                 } else {
                     outcome = .springBack
                     logAsync("[LCNav] %@ release edge=%@ travel=%.0f scale=%.3f v=%.2f decision=spring-back",
-                             diagnosticLabel, edge == .left ? "left" : "right",
+                             diagnosticLabel, edge.name,
                              travel, currentScale, currentVelocity)
                 }
             } else {

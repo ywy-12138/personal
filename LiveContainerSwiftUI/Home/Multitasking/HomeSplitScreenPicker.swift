@@ -31,7 +31,7 @@ struct HomeSplitScreenPicker: View {
 
     @Environment(HomeScreenModel.self) private var model
 
-    @AppStorage("LCSplitPreviewStyle") private var windowStyle = "ultraThin"
+    @AppStorage("LCSplitPreviewStyle") private var windowStyle = "systemGlass"
 
     var body: some View {
         let panel = Self.secondHalf(of: size)

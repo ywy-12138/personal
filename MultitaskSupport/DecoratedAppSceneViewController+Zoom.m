@@ -465,6 +465,13 @@ static const void *LCGuestMinimizedSignalKey =
             [self lc_restoreLiveParts];
             self.view.hidden = NO;
             [self lc_adoptIntoZoomPresentation];
+            // The bottom sensor re-synced with the pair's
+            // re-layout: the switch may have been flipped in
+            // a Settings cover standing over this guest, and
+            // the cover's deferral already reads it live --
+            // a deferral with no strip under it would hand
+            // the first bottom swipe to the guest whole.
+            [self lc_syncZoomBottomStrip];
             [self lc_layoutZoomEdgeStrips];
             [self lc_applyLeftEdgeStripVisibility];
             // Already up and settled, the finish is in the past:
@@ -1576,6 +1583,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     if (self.zoomEdgeStrips.count == 2
         && self.zoomEdgeStrips.firstObject == strips.firstObject
         && self.zoomEdgeStrips.lastObject == strips.lastObject) {
+        [self lc_syncZoomBottomStrip];
         [self lc_layoutZoomEdgeStrips];
         [self lc_applyLeftEdgeStripVisibility];
         return;
@@ -1591,6 +1599,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         ((LCWindowView *)self.view).leftStrip = strips.firstObject;
         ((LCWindowView *)self.view).rightStrip = strips.lastObject;
     }
+    [self lc_syncZoomBottomStrip];
     [self lc_layoutZoomEdgeStrips];
     if (self.tapOutsideScrim) [self.view bringSubviewToFront:self.tapOutsideScrim];
     if (self.lightsView) [self.view bringSubviewToFront:self.lightsView];
@@ -1601,10 +1610,55 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     [self lc_applyLeftEdgeStripVisibility];
 }
 
+/// The experimental bottom sensor, synced with the pair's
+/// install and asked of the standing cover by identity the
+/// same way: the cover made it only where the switch is
+/// on, so nil here is the whole instruction -- no strip
+/// placed, none left standing from an earlier cover, the
+/// window exactly as it always was. This runs only from
+/// the pair's install, which only a maximized guest's
+/// cover ever asks for, so the bottom door stands exactly
+/// while a maximized guest does.
+- (void)lc_syncZoomBottomStrip {
+    UIView *bottom = [self.zoomSnapshotVC bottomEdgeSensorView];
+    if (bottom != self.zoomBottomStrip) {
+        [self.zoomBottomStrip removeFromSuperview];
+        self.zoomBottomStrip = bottom;
+        // Above the scene, below the chrome, as the pair
+        // stands: added whole on top it would cover the
+        // resize handle's corner (hit-testing routes that
+        // corner to the handle first either way, but the
+        // standing order is the pair's and stays it).
+        if (bottom) {
+            if (self.appSceneVC.view.superview == self.view) {
+                [self.view insertSubview:bottom
+                            aboveSubview:self.appSceneVC.view];
+            } else {
+                [self.view addSubview:bottom];
+            }
+        }
+    }
+    if ([self.view isKindOfClass:LCWindowView.class]) {
+        ((LCWindowView *)self.view).bottomStrip = bottom;
+    }
+}
+
 - (void)lc_layoutZoomEdgeStrips {
-    if (self.zoomEdgeStrips.count != 2) return;
     CGFloat width = self.view.bounds.size.width;
     CGFloat height = self.view.bounds.size.height;
+    // The bottom sensor along the bottom rim, whole width:
+    // the corners are the pair's by hit-test order, so the
+    // frame may stand under them whole. Laid out whether
+    // or not the pair stands, so a rotation never leaves
+    // it at the old size; nil where the switch is off.
+    if (self.zoomBottomStrip) {
+        CGRect bottomFrame = CGRectMake(0, MAX(0, height - LCZoomBottomStripHeight),
+                                        width, LCZoomBottomStripHeight);
+        if (!CGRectEqualToRect(self.zoomBottomStrip.frame, bottomFrame)) {
+            self.zoomBottomStrip.frame = bottomFrame;
+        }
+    }
+    if (self.zoomEdgeStrips.count != 2) return;
     // Every layout pass asks; only a changed window size
     // moves the strips.
     CGRect leftFrame = CGRectMake(0, 0, LCZoomEdgeStripWidth, height);
@@ -1622,9 +1676,12 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         [strip removeFromSuperview];
     }
     self.zoomEdgeStrips = nil;
+    [self.zoomBottomStrip removeFromSuperview];
+    self.zoomBottomStrip = nil;
     if ([self.view isKindOfClass:LCWindowView.class]) {
         ((LCWindowView *)self.view).leftStrip = nil;
         ((LCWindowView *)self.view).rightStrip = nil;
+        ((LCWindowView *)self.view).bottomStrip = nil;
     }
 }
 
@@ -1759,7 +1816,16 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         NSInteger lightsIndex = self.lightsView
             ? [subviews indexOfObject:self.lightsView] : NSNotFound;
         BOOL stripsPlaced = sceneIndex != NSNotFound;
-        for (UIView *strip in self.zoomEdgeStrips) {
+        // The bottom sensor stands or falls with the pair:
+        // checked and re-placed in the same breath, so a
+        // restore can never leave it under the scene while
+        // the pair stands above it. Nil where the switch is
+        // off, and the list is then the pair alone, exactly
+        // as it always was.
+        NSArray<UIView *> *sensors = self.zoomBottomStrip
+            ? [self.zoomEdgeStrips arrayByAddingObject:self.zoomBottomStrip]
+            : self.zoomEdgeStrips;
+        for (UIView *strip in sensors) {
             NSInteger stripIndex = [subviews indexOfObject:strip];
             if (stripIndex == NSNotFound || stripIndex < sceneIndex
                 || (lightsIndex != NSNotFound
@@ -1768,7 +1834,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
             }
         }
         if (!stripsPlaced) {
-            for (UIView *strip in self.zoomEdgeStrips) {
+            for (UIView *strip in sensors) {
                 [self.view insertSubview:strip aboveSubview:self.appSceneVC.view];
             }
             if (self.tapOutsideScrim) [self.view bringSubviewToFront:self.tapOutsideScrim];

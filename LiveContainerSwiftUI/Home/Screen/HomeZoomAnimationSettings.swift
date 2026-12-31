@@ -5,7 +5,47 @@
 
 import Foundation
 
-enum LCEdgeSide { case left, right }
+/// Which rim a dismissal swipe came in from. Left and right
+/// are the standing edges, guest and built-in screen alike;
+/// bottom is the experimental swipe up from the bottom rim,
+/// a maximized guest's alone (see `LCBottomSwipeHome`) -- no
+/// built-in screen claims it, and the entrance's window-edge
+/// door does not either.
+enum LCEdgeSide {
+    case left, right, bottom
+
+    /// The edge's name in the drive log, said as itself: a
+    /// bottom swipe logged as an old edge would hide exactly
+    /// the door a device log is read to convict.
+    var name: String {
+        switch self {
+        case .left: return "left"
+        case .right: return "right"
+        case .bottom: return "bottom"
+        }
+    }
+}
+
+/// Settings > Appearance > Bottom Swipe Home (Experimental),
+/// off until turned on. On, a maximized guest gets a bottom
+/// sensor strip beside its two edge strips and its cover
+/// defers the bottom system gesture, so a swipe up from the
+/// bottom rim drives the same dismissal the edges drive --
+/// fast home, slow (or paused) into the cards, the one
+/// release reading whole. Off, no bottom strip is made and
+/// no deferral is declared: the maximized guest stands
+/// exactly as it did before the switch existed. Read where
+/// a cover's strips are made and where its deferral is
+/// asked, never per frame; a change lands on the next
+/// maximized open, which is where Settings is left from
+/// anyway.
+enum LCBottomSwipeHome {
+    static let settingKey = "LCBottomSwipeHomeEnabled"
+
+    static var isEnabled: Bool {
+        UserDefaults.standard.bool(forKey: settingKey)
+    }
+}
 
 /// Settings > Appearance > Adjust System Animation. The picture,
 /// its corners and its flight into the icon are drawn by iOS's own

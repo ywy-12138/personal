@@ -203,10 +203,11 @@ extension EdgePinchDismissDriver {
         // bottom corner, and the front card faithfully sprang
         // from there. The picture the hand held was on the
         // glass; its rect is too, by construction now.
-        return CGRect(x: min(max(anchorX(for: edge, width: width) * (1 - scale)
+        let pivotPoint = pivot(for: edge, width: width, height: height)
+        return CGRect(x: min(max(pivotPoint.x * (1 - scale)
                                      + currentTranslation.x, 0),
                              max(width - size.width, 0)),
-                      y: min(max(startPoint.y * (1 - scale)
+                      y: min(max(pivotPoint.y * (1 - scale)
                                      + currentTranslation.y, 0),
                              max(height - size.height, 0)),
                       width: size.width, height: size.height)
@@ -235,8 +236,8 @@ extension EdgePinchDismissDriver {
                      trackedTouch != nil ? "yes" : "no", state.rawValue)
             return
         }
-        let travel = startEdge == .right
-            ? startPoint.x - latestPoint.x : latestPoint.x - startPoint.x
+        let travel = outwardTravel(edge: startEdge ?? .left,
+                                   from: startPoint, to: latestPoint)
         holdArmed = true
         armedRect = liveHeldRect()
         lastArmedRectSent = armedRect
@@ -259,7 +260,7 @@ extension EdgePinchDismissDriver {
         // to them (pinDesktopBlurForSwitcher), so a committed
         // pause loses nothing but the early start.
         LCNavLog("[LCNav] %@ hold armed edge=%@ travel=%.0f scale=%.3f gen=%d; picture still the finger's",
-                 diagnosticLabel, startEdge == .left ? "left" : "right",
+                 diagnosticLabel, startEdge?.name ?? "none",
                  travel, currentScale, touchGeneration)
     }
 
@@ -305,7 +306,6 @@ extension EdgePinchDismissDriver {
                             travel: CGFloat) -> HoldReleaseReading {
         guard hasBegun, let window else { return .cards }
         let width = max(window.bounds.width, 320)
-        let outward: CGFloat = edge == .left ? 1 : -1
         // Freshness whole: one point in the window, or a
         // span too short to read, is velocity zero --
         // never the standing velocity of an older frame
@@ -318,7 +318,8 @@ extension EdgePinchDismissDriver {
            let last = windowSamples.last, let first = windowSamples.first,
            last.time - first.time > 0.008 {
             let dt = CGFloat(last.time - first.time)
-            velocity = -((outward * (last.point.x - first.point.x) / dt) / width)
+            velocity = -((outwardTravel(edge: edge, from: first.point,
+                                        to: last.point) / dt) / width)
                 * shrinkPerWidth
         }
         let delta = travel - armedTravel
@@ -338,7 +339,7 @@ extension EdgePinchDismissDriver {
         let opening = delta <= -40
             && decisionVelocity(velocity) >= 0.35
         logAsync("[LCNav] %@ hold release edge=%@ armedTravel=%.0f travel=%.0f delta=%.0f v=%.2f line=%.2f decision=%@ gen=%d",
-                 diagnosticLabel, edge == .left ? "left" : "right",
+                 diagnosticLabel, edge.name,
                  armedTravel, travel, delta, velocity,
                  zoomTuning.releaseVelocity,
                  goesHome ? "home-fast"
@@ -398,7 +399,7 @@ extension EdgePinchDismissDriver {
         // separates the doors and proves which edge each took.
         logAsync("[LCNav] %@ hold commit source=%@ edge=%@ state=%d begun=%@ armedScale=%.3f",
                  diagnosticLabel, source,
-                 armedEdge == .right ? "right" : armedEdge == .left ? "left" : "none",
+                 armedEdge?.name ?? "none",
                  state.rawValue,
                  hasBegun ? "yes" : "no", armedScale)
         // The held geometry, said once more at the commit
@@ -527,6 +528,7 @@ extension EdgePinchDismissDriver {
     func stripEdge(for touch: UITouch) -> LCEdgeSide? {
         if let leftStrip, touch.view === leftStrip { return .left }
         if let rightStrip, touch.view === rightStrip { return .right }
+        if let bottomStrip, touch.view === bottomStrip { return .bottom }
         return nil
     }
 

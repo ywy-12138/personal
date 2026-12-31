@@ -34011,19 +34011,67 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The outline shown while you drag a small window into split screen, and the small tab left when a window is tucked against the screen's edge. Old Material is how they have always looked; System Glass uses the system glass material on iOS 26 and falls back to the old material on older systems. Compare which feels smoother and looks better."
+            "value": "The outline shown while you drag a small window into split screen, and the small tab left when a window is tucked against the screen's edge. System Glass is the default: the system glass material on iOS 26, falling back to the old material on older systems. Old Material is how they have always looked. Compare which feels smoother and looks better."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "拖小窗分屏时显示的落点轮廓，和小窗贴到屏幕边上后留下的小标签，都用这个样式。旧材质是原来的样子；系统玻璃在 iOS 26 上用系统玻璃，旧系统自动用回旧材质。可以对比哪个更流畅、更好看。"
+            "value": "拖小窗分屏时显示的落点轮廓，和小窗贴到屏幕边上后留下的小标签，都用这个样式。默认是系统玻璃：iOS 26 上用系统玻璃，旧系统自动用回旧材质。旧材质是原来的样子。可以对比哪个更流畅、更好看。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "拖小窗分屏時顯示的落點輪廓，和小窗貼到螢幕邊上後留下的小標籤，都用這個樣式。舊材質是原來的樣子；系統玻璃在 iOS 26 上用系統玻璃，舊系統自動用回舊材質。可以對比哪個更流暢、更好看。"
+            "value": "拖小窗分屏時顯示的落點輪廓，和小窗貼到螢幕邊上後留下的小標籤，都用這個樣式。預設是系統玻璃：iOS 26 上用系統玻璃，舊系統自動用回舊材質。舊材質是原來的樣子。可以對比哪個更流暢、更好看。"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.bottomSwipeHome": {
+      "comment": "Settings > Appearance: experimental switch for swiping up from the bottom edge of a maximized app to go home or open the multitask cards.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bottom Swipe Home (Experimental)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "底部上滑回桌面（实验）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "底部上滑回桌面（實驗）"
+          }
+        }
+      }
+    },
+    "nc.settings.appearance.bottomSwipeHomeFooter": {
+      "comment": "Settings > Appearance: footer under the Bottom Swipe Home switch.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In a maximized app, swipe up from the very bottom edge: a fast swipe returns to the desktop, a slow swipe or a pause opens the multitask cards, just like the edge swipes. The first swipe is deferred from the system, so returning home from the bottom takes this swipe instead of the system one. Off by default; takes effect the next time an app opens maximized."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在最大化的 app 里从屏幕最底部上滑：快滑回桌面，慢滑或停顿打开多任务卡片，和左右边缘滑动一样。第一次上滑会先交给容器，不再是系统回桌面。默认关闭，下次最大化打开 app 时生效。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在最大化的 app 裡從螢幕最底部上滑：快滑回桌面，慢滑或停頓打開多工卡片，和左右邊緣滑動一樣。第一次上滑會先交給容器，不再是系統回桌面。預設關閉，下次最大化打開 app 時生效。"
           }
         }
       }

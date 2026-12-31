@@ -112,6 +112,16 @@ CGFloat LCSplitRatio = 0.5;
                          withEvent:event]) {
         return rightStrip;
     }
+    // The experimental bottom sensor after the pair, so a
+    // corner touch is the standing edge's exactly as it
+    // always was, and only the bottom rim between them is
+    // the new door's. Nil where its switch is off.
+    UIView *bottomStrip = self.bottomStrip;
+    if ([self lc_chromeViewCanTakeTouch:bottomStrip]
+        && [bottomStrip pointInside:[self convertPoint:point toView:bottomStrip]
+                          withEvent:event]) {
+        return bottomStrip;
+    }
     UIView *hit = [super hitTest:point withEvent:event];
     // Nobody inside claimed it (the guest scene defers its
     // touches past host hit-testing): the window itself

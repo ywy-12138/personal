@@ -287,6 +287,12 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     static let cardStyleKey = "LCCardStyle"
     let tiled = UserDefaults.standard.string(forKey: cardStyleKey) == "tiled"
     let tileScrollView = UIScrollView()
+    /// The tiled entrance's own shell round the scroll view:
+    /// its alpha and transform are the entrance's alone, so
+    /// the exit sliding the scroll view itself off the left
+    /// edge never fights an entrance still running, and the
+    /// scroll view's offset stays the finger's the whole way.
+    let tileEntranceView = UIView()
     let stackPan = UIPanGestureRecognizer()
     let groundTap = UITapGestureRecognizer()
     /// Where the front app's picture stood at the pause, in window
@@ -1630,12 +1636,15 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         stackView.cardsProvider = { [weak self] in self?.cards ?? [] }
         view.addSubview(stackView)
         if tiled {
-            tileScrollView.frame = view.bounds
+            tileEntranceView.frame = view.bounds
+            tileEntranceView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(tileEntranceView)
+            tileScrollView.frame = tileEntranceView.bounds
             tileScrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             tileScrollView.showsHorizontalScrollIndicator = false
             tileScrollView.decelerationRate = .fast
             tileScrollView.alwaysBounceHorizontal = true
-            view.addSubview(tileScrollView)
+            tileEntranceView.addSubview(tileScrollView)
         }
 
         // A tap on the ground goes home. On the stack view, which is
@@ -1855,9 +1864,11 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     var entranceBegun = false
 
     /// The entrance's first frame, stood while the window is
-    /// still hidden (`HomeAppSwitcher.present`). No card fades in
-    /// from nothing — a fade over a frozen screen is the flash
-    /// this entrance is built to not have. From inside an app the
+    /// still hidden (`HomeAppSwitcher.present`). No stacked card
+    /// fades in from nothing — a fade over a frozen screen is
+    /// the flash this entrance is built to not have; the tiled
+    /// cards are the one exception, fading in whole as one
+    /// layer (`standAtEntranceStart`). From inside an app the
     /// front card stands whole and opaque exactly over the picture
     /// the finger paused on, its title the only thing
     /// withheld (a title at that scale would stand huge; its
@@ -1885,6 +1896,19 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
                 card.setHeaderAlpha(1, icon: 1)
                 card.setBodyDim(0)
                 card.applyCardTransform()
+            }
+            // The whole row as one layer, a touch small and
+            // not yet there: `beginEntrance` fades and grows
+            // it the rest of the way in one short ease, no
+            // card travelling on its own clock. Reduce Motion
+            // stands it settled, as the stack does.
+            if UIAccessibility.isReduceMotionEnabled {
+                tileEntranceView.alpha = 1
+                tileEntranceView.transform = .identity
+            } else {
+                tileEntranceView.alpha = 0
+                tileEntranceView.transform =
+                    CGAffineTransform(scaleX: 0.96, y: 0.96)
             }
             return
         }
@@ -1963,7 +1987,31 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         // and a live blur samples that share too.
         HomeWallpaperLayer.pinDesktopBlurForSwitcher(
             duration: UIAccessibility.isReduceMotionEnabled ? 0.18 : 0.42)
-        if tiled || UIAccessibility.isReduceMotionEnabled { return }
+        if tiled {
+            // One light fade-and-grow for the whole row, over
+            // well before the blur settles: entering the
+            // background is a soft arrival, never the cards
+            // popping in whole over a ground still travelling.
+            // Interaction stays live through it — the scroll,
+            // a card tap and the ground tap all answer from
+            // the first frame, and the exit slides the scroll
+            // view inside this shell, so leaving mid-entrance
+            // composes with the fade instead of cutting it.
+            if UIAccessibility.isReduceMotionEnabled {
+                tileEntranceView.alpha = 1
+                tileEntranceView.transform = .identity
+            } else {
+                UIView.animate(withDuration: 0.26, delay: 0,
+                               options: [.curveEaseOut,
+                                         .allowUserInteraction,
+                                         .beginFromCurrentState]) {
+                    self.tileEntranceView.alpha = 1
+                    self.tileEntranceView.transform = .identity
+                }
+            }
+            return
+        }
+        if UIAccessibility.isReduceMotionEnabled { return }
         let anchor = anchorShift
         for (index, card) in cards.enumerated() {
             // Damping 1.0, one segment: from where the hand held

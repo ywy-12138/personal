@@ -1083,8 +1083,11 @@ enum HomeAppSwitcher {
         // the front card rests centred instead: the entrance
         // continues from where the hand held it, shrinking
         // into the middle, and the stack's own drag still
-        // reaches every card from there.
-        let centred = edge == .right ? 0 : 1
+        // reaches every card from there. From the bottom
+        // (the experimental swipe up) the hand held the
+        // picture centred across the glass, so centred is
+        // its rest place for the same reason.
+        let centred = edge == .right || edge == .bottom ? 0 : 1
         let shown = present(entries: entries,
                             coverStanding: true, sourceRect: sourceRect,
                             centredIndex: centred)
@@ -1093,7 +1096,7 @@ enum HomeAppSwitcher {
                  // "none" said as itself, never as left: a nil edge
                  // here is a door that lost it, and logging it as
                  // the left edge hid exactly that loss.
-                 edge == .right ? "right" : edge == .left ? "left" : "none",
+                 edge?.name ?? "none",
                  shown ? "yes" : "no")
         return shown
     }
@@ -1132,7 +1135,7 @@ enum HomeAppSwitcher {
                  // "none" said as itself, never as left: a nil edge
                  // here is a door that lost it, and logging it as
                  // the left edge hid exactly that loss.
-                 edge == .right ? "right" : edge == .left ? "left" : "none",
+                 edge?.name ?? "none",
                  shown ? "yes" : "no")
         return shown
     }

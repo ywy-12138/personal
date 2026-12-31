@@ -281,13 +281,17 @@
 /// view's creation mid-drag.
 - (void)lc_ensureSnapPreviewView {
     // The style Settings > Appearance picked (`LCSplitPreviewStyle`):
-    // the ultra-thin blur it always was, or system glass where
-    // iOS 26 offers it. Read here, once per drag start, so a
-    // changed setting lands on the next drag without rebuilding
-    // the cached preview mid-drag.
+    // system glass (regular) where iOS 26 offers it, or the
+    // ultra-thin blur it always was. Glass is the default, so
+    // an unset key reads as glass and only a choice of the old
+    // material, made in Settings, reads as ultra-thin -- the
+    // same default the Settings picker declares, never written
+    // here. Read here, once per drag start, so a changed
+    // setting lands on the next drag without rebuilding the
+    // cached preview mid-drag.
     UIVisualEffect *effect;
     if (@available(iOS 26.0, *)) {
-        BOOL systemGlass = [[NSUserDefaults.standardUserDefaults stringForKey:@"LCSplitPreviewStyle"] isEqualToString:@"systemGlass"];
+        BOOL systemGlass = ![[NSUserDefaults.standardUserDefaults stringForKey:@"LCSplitPreviewStyle"] isEqualToString:@"ultraThin"];
         effect = systemGlass ? [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular]
                              : [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
     } else {
