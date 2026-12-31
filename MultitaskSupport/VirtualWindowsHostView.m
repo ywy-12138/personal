@@ -612,11 +612,7 @@ static const CGFloat LCSplitDetentReach = 0.05;
 - (void)splitDividerDidBeginMoving:(LCSplitDividerView *)divider {
     self.splitRatioAtDragStart = DecoratedAppSceneViewController.splitRatio;
     if (!self.splitSelectionFeedback) {
-        if (@available(iOS 17.0, *)) {
-            self.splitSelectionFeedback = [[UISelectionFeedbackGenerator alloc] initWithView:self];
-        } else {
-            self.splitSelectionFeedback = [UISelectionFeedbackGenerator new];
-        }
+        self.splitSelectionFeedback = [UISelectionFeedbackGenerator new];
     }
     [self.splitSelectionFeedback prepare];
 }
