@@ -528,7 +528,6 @@ extension EdgePinchDismissDriver {
     func stripEdge(for touch: UITouch) -> LCEdgeSide? {
         if let leftStrip, touch.view === leftStrip { return .left }
         if let rightStrip, touch.view === rightStrip { return .right }
-        if let bottomStrip, touch.view === bottomStrip { return .bottom }
         return nil
     }
 

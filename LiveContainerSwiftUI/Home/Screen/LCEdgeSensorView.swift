@@ -15,14 +15,7 @@ import UIKit
 /// The right strip always claims its touch (going home). The left strip asks
 /// its gate first — synchronously, inside the hit test — and declining means
 /// the touch falls through to the scene below untouched, so the guest's own
-/// interactive pop runs exactly as if the strip were not there. The bottom
-/// strip, where the experimental bottom swipe is on (see
-/// `LCBottomSwipeHome`), claims like the right: it stands in the bottom
-/// rim, under where a tab bar's buttons sit, so a tap on the bar itself
-/// never lands on it -- only a finger starting in the rim itself is its,
-/// and a tap there begins nothing (the driver's intent and direction
-/// gates see to that), though the host cannot hand that tap on to the
-/// guest afterwards, exactly as a tap inside either edge rim cannot.
+/// interactive pop runs exactly as if the strip were not there.
 ///
 /// The strip only *claims* the touch; it carries no recognizer of its own.
 /// The driver lives on the window, exactly as it does for Settings, and

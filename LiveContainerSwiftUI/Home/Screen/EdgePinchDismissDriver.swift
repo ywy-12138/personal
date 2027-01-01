@@ -39,10 +39,6 @@ final class EdgePinchDismissDriver: UIPinchGestureRecognizer {
     var claimsOnlyStrips = false
     weak var leftStrip: LCEdgeSensorView?
     weak var rightStrip: LCEdgeSensorView?
-    /// The experimental bottom strip, where the switch made
-    /// one (see `LCBottomSwipeHome`); nil the standing way,
-    /// and a nil strip claims nothing.
-    weak var bottomStrip: LCEdgeSensorView?
     var isTrackingEnabled = true
     /// Guest entrance only (see the mirror's `entranceInProgress`):
     /// a touch on the window's own edge counts too, since the strips

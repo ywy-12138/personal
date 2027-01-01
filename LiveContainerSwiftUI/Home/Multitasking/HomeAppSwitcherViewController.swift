@@ -221,6 +221,14 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         /// with the card. Guests only; a
         /// built-in carries its picture in its record.
         var injectedPicture: UIView? = nil
+        /// The guest-still generation `injectedPicture` was
+        /// taken at. The still this leaving asked for lands
+        /// behind the cards' entrance; a card whose picture
+        /// generation is behind the window's swaps it in
+        /// place when the installed word arrives, and one
+        /// materialising after it landed reads the standing
+        /// still instead of the handed-in copy.
+        var injectedGeneration: UInt64 = 0
 
         var decorated: DecoratedAppSceneViewController? {
             if case .guest(_, let decorated) = kind { return decorated }
@@ -274,6 +282,9 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
     /// stack, and dragging right sends it away to the right and
     /// walks the older cards in behind it, as iOS's stack moves.
     var cards: [HomeAppSwitcherCard]
+    /// The guest-still installed word's ear, for this
+    /// raising's life alone.
+    private var stillInstalledObserver: NSObjectProtocol?
     /// Cards swiped away and still flying: out of the stack already,
     /// their apps closed when they land, or at once if the switcher
     /// goes first.
@@ -1499,7 +1510,50 @@ final class HomeAppSwitcherViewController: UIViewController, UIGestureRecognizer
         drag = CGFloat(min(max(centredIndex, 0), max(cards.count - 1, 0)))
             * Self.dragPerCard
         super.init(nibName: nil, bundle: nil)
+        // The guest still this leaving asked for lands
+        // behind the entrance: heard here, before any face
+        // materialises, so no arrival falls between the
+        // handed-in copy and the observer.
+        stillInstalledObserver = NotificationCenter.default
+            .addObserver(forName: Notification.Name("LCGuestStillInstalled"),
+                         object: nil, queue: .main) { [weak self] note in
+                guard let self,
+                      let uuid = note.userInfo?["dataUUID"] as? String,
+                      let generation = (note.userInfo?["generation"]
+                          as? NSNumber)?.uint64Value
+                else { return }
+                self.guestStillInstalled(dataUUID: uuid,
+                                         generation: generation)
+            }
         materializeNearCards()
+    }
+
+    deinit {
+        if let stillInstalledObserver {
+            NotificationCenter.default
+                .removeObserver(stillInstalledObserver)
+        }
+    }
+
+    /// A guest still landed while the cards stand: the
+    /// matching card swaps its previous leaving's copy for
+    /// this leaving's bitmap in place -- the front card
+    /// first of all, whose handed-in picture is the frame
+    /// the hand held, a leaving behind the one it just
+    /// made. A card showing a fresh or live picture of a
+    /// window still on stage keeps it whole; the still is
+    /// for the hidden card that window becomes.
+    private func guestStillInstalled(dataUUID: String,
+                                     generation: UInt64) {
+        for (index, card) in cards.enumerated()
+        where card.decorated?.dataUUID == dataUUID {
+            if card.swapGuestStill(generation: generation) {
+                LCNavLog("[LCNav] switcher %@ card still swapped dataUUID=%@ gen=%llu",
+                         index == 0 ? "front" : "back",
+                         dataUUID, generation)
+            }
+            return
+        }
     }
 
     /// Faces for the cards the glass can show, and no

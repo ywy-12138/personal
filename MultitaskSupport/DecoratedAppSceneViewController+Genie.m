@@ -1,14 +1,16 @@
 #import "DecoratedAppSceneViewController+Internal.h"
 
-/// A copy of the standing picture, where one stands in this
-/// window's own shape: the temporary picture a maximized or
-/// stashed minimize flies. A close flies nothing -- the live
-/// window itself fades (closeWindow). Nothing is captured
-/// for it --
-/// the one capture is the slow slide into the cards -- and
-/// a standing picture of another shape (a full-screen still
-/// over a small window) answers nil rather than stretching,
-/// so the leaving simply has no picture.
+/// A copy of the standing still, where one stands in this
+/// window's own shape: the temporary picture a maximized
+/// or stashed minimize flies, over the shared guest
+/// bitmap, and the genie minimize's fallback kept picture
+/// where no transient snapshot could be taken. A close
+/// flies nothing -- the live window itself fades
+/// (closeWindow). A standing still of another shape (a
+/// full-screen still over a small window), or a host-lent
+/// snapshot, which is never copied, answers nil rather
+/// than stretching or flying black, so the leaving
+/// simply has no picture.
 static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     UIView *picture = [window lc_standingPictureCopy];
     if (!picture) return nil;
@@ -23,6 +25,36 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     }
     picture.userInteractionEnabled = NO;
     return picture;
+}
+
+/// The kept genie picture in the window's own shape: the
+/// standing copy clipped to the window's corners inside a
+/// container carrying its shadow, framed at the window's
+/// rect -- #97's flyer shape. The container is what flies
+/// back out of the icon; the copy inside never stretches
+/// past the rect it was captured at.
+static UIView *lc_geniePictureContainer(
+        DecoratedAppSceneViewController *window,
+        UIView *picture, CGRect windowRect) {
+    UIView *container = [[UIView alloc] initWithFrame:windowRect];
+    container.userInteractionEnabled = NO;
+    picture.frame = container.bounds;
+    picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
+        | UIViewAutoresizingFlexibleHeight;
+    CALayer *windowLayer = window.view.layer;
+    picture.layer.cornerRadius = windowLayer.cornerRadius;
+    picture.layer.cornerCurve = kCACornerCurveContinuous;
+    picture.layer.maskedCorners = windowLayer.maskedCorners;
+    picture.clipsToBounds = YES;
+    [container addSubview:picture];
+    container.layer.shadowColor = windowLayer.shadowColor;
+    container.layer.shadowOpacity = windowLayer.shadowOpacity;
+    container.layer.shadowRadius = windowLayer.shadowRadius;
+    container.layer.shadowOffset = windowLayer.shadowOffset;
+    container.layer.shadowPath = [UIBezierPath
+        bezierPathWithRoundedRect:container.bounds
+                     cornerRadius:windowLayer.cornerRadius].CGPath;
+    return container;
 }
 
 @implementation DecoratedAppSceneViewController (Genie)
@@ -56,10 +88,17 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         [self.view.layer removeAllAnimations];
         self.view.transform = CGAffineTransformIdentity;
         self.view.alpha = 1;
+        // A picture restore kept the live window hidden
+        // under the flying picture: shown whole again
+        // before the fade, or there is nothing to fade.
+        self.view.hidden = NO;
         if (!CGRectIsEmpty(self.lc_genieFlightRect)) {
             self.view.frame = self.lc_genieFlightRect;
         }
     }
+    self.lc_geniePicture = nil;
+    [self.lc_coldLaunchPicture removeFromSuperview];
+    self.lc_coldLaunchPicture = nil;
     [self lc_releaseLightsAfterFlightAnimated:NO];
     // A maximize/small-window flight still running is
     // superseded the same way: its landing must not
@@ -67,7 +106,8 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     // fade. The fade below takes the layer's animations
     // off whole, this window's one remaining motion.
     if (self.isWindowFrameTransitioning) {
-        self.lc_windowFrameTransitionGeneration++;
+        // The fade below takes its animations off; its
+        // completion reads finished NO and lands nothing.
         self.isWindowFrameTransitioning = NO;
     }
     // Full screen, the zoom cover comes down first and
@@ -116,6 +156,7 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     // the one fade below is the only motion left.
     self.view.userInteractionEnabled = NO;
     [self.view.layer removeAllAnimations];
+    self.isWindowFrameTransitioning = NO;
     self.view.transform = CGAffineTransformIdentity;
     self.view.alpha = 1;
     __weak typeof(self) weakSelf = self;
@@ -187,8 +228,10 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     [self hideSnapPreview];
     [self dismissSplitPicker];
     if (self.view.hidden || self.isMinimizing) return;
-    // Still pouring out of its icon -- a restore, the live
-    // window itself flying: that trip ends here, whole,
+    // Still pouring out of its icon -- a first open (the live
+    // window flying, its launch picture inside it) or a
+    // restore (the kept picture, or the live window where
+    // none stands): that trip ends here, whole,
     // or its superseded completion would never clear the flag and
     // no restore would ever bring this window back. The model
     // values go back at the standing frame before the minimize
@@ -198,9 +241,12 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         self.lc_genieGeneration++;
         [self.dockFlyer removeFromSuperview];
         self.dockFlyer = nil;
+        [self.lc_coldLaunchPicture removeFromSuperview];
+        self.lc_coldLaunchPicture = nil;
         [self.view.layer removeAllAnimations];
         self.view.transform = CGAffineTransformIdentity;
         self.view.alpha = 1;
+        self.view.hidden = NO;
         if (!CGRectIsEmpty(self.lc_genieFlightRect)) {
             self.view.frame = self.lc_genieFlightRect;
         }
@@ -224,15 +270,21 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     // the capsule held clear of it stands whole again
     // for the trip out, as it always rode that one.
     [self lc_releaseLightsAfterFlightAnimated:NO];
-    // Full screen with no cover up commits here: the
-    // minimized word pauses the video, and nothing is
-    // captured -- the yellow dot is a trip home, and the
-    // standing picture stays for the card. A small or split
-    // window is never committed and captures nothing either:
-    // it keeps playing, video included, wherever it goes,
-    // and its card reads the standing still or plain ground.
+    // Full screen with no cover up commits here: the still
+    // asked for, the minimized word pausing the video --
+    // the yellow dot is a trip home like any other
+    // maximized leaving. A small or split window is never
+    // committed and never told to pause: it keeps playing,
+    // video included, wherever it goes, and its still is
+    // asked for by capture request alone, so its hidden
+    // card reads this leaving's frame and not an earlier
+    // one's. Both asks land at the decision, before the
+    // flight; the guest captures in its own process and
+    // the bitmap lands when it lands.
     if (self.isMaximized) {
-        [self lc_commitGuestMinimizedCaptureStill:NO];
+        [self lc_commitGuestMinimized];
+    } else {
+        [self lc_requestGuestStillCapture];
     }
     // Minimizing one half: the other takes the whole screen until this
     // window comes back to its half.
@@ -242,6 +294,7 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     // still goes as a standing picture copy where one stands,
     // hiding at once under it.
     [self.view.layer removeAllAnimations];
+    self.isWindowFrameTransitioning = NO;
     self.view.transform = CGAffineTransformIdentity;
     self.view.alpha = 1;
     UIView *hostView = self.view.superview;
@@ -267,21 +320,22 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     if (crossPage) icon = crossPageRect;
     CGRect windowRect = self.view.frame;
     // The live window itself is the flyer for a small or
-    // split window. It used to be a picture of the window,
-    // and when the true-background cleanup took every
-    // capture but the slow slide's still, a small window --
-    // never captured -- had no picture to fly: it hid in
-    // one frame, and the way back had no trip to reverse.
-    // The window needs no picture: only its layer's
-    // position, transform and opacity move, the guest is
-    // never re-laid out and keeps playing (video included,
-    // as a small window does wherever it goes), and the
-    // capsule rides with it instead of vanishing at the
-    // first frame and popping back at the landing. The
-    // shell hides whole at the landing, as official
-    // LiveContainer minimizes, and its model values are put
-    // back under that hide so the reopen reads the frame
-    // the window actually stands in.
+    // split window going in: only its layer's position,
+    // transform and opacity move, the guest is never
+    // re-laid out and keeps playing (video included, as a
+    // small window does wherever it goes), and the capsule
+    // rides with it instead of vanishing at the first frame
+    // and popping back at the landing. The shell hides
+    // whole at the landing, as official LiveContainer
+    // minimizes, and its model values are put back under
+    // that hide so the reopen reads the frame the window
+    // actually stands in. The way back out is #97's shape
+    // instead: a genie minimize first takes the one
+    // transient picture (`lc_geniePicture`, below) and the restore
+    // flies that picture while the live shell stays hidden
+    // until it lands -- unhiding the shell at the flight's
+    // start, its remote layer re-compositing over the
+    // neck, is the reopen flash.
     if (hostView && !self.isMaximized && !self.isStashed
             && !CGRectIsEmpty(windowRect)) {
         BOOL genie = !reduceMotion && !CGRectIsNull(icon)
@@ -321,6 +375,28 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         // (siblings, edge strips, the minimize a small window
         // must never get) with it.
         if (genie) {
+            // The kept picture for the way back out, before
+            // takeoff while the guest still shows: a
+            // transient host snapshot, lent whole into the
+            // flyer container and dropped when the restore
+            // lands -- never copied, and never the card
+            // still, which the capture request above asked
+            // the guest for beside it. Fresh at this
+            // minimize, as the flyer has always been, so
+            // the restore flies this leaving's frame and
+            // not the previous still's; where no snapshot
+            // can be taken, a copy of the standing bitmap
+            // in this window's shape stands instead, and
+            // where neither answers the restore falls back
+            // to flying the live window. The picture stands
+            // in the window's corners and shadow at its
+            // rect; the trip in itself still flies the
+            // live window, and stands still under it.
+            UIView *kept = [self lc_transientSceneSnapshot]
+                ?: lc_standingFlyer(self);
+            self.lc_geniePicture = kept
+                ? lc_geniePictureContainer(self, kept, windowRect)
+                : nil;
             // Into the Home Screen icon as a Mac window goes
             // into the Dock, the trip restoreFromDock reverses.
             [self lc_animateGeniePicture:self.view
@@ -332,6 +408,11 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
             generation = self.lc_genieGeneration;
             return;
         }
+        // No genie trip, no kept picture: a picture an
+        // earlier genie minimize kept does not outlive a
+        // leaving it did not picture. The card still was
+        // asked for above either way.
+        self.lc_geniePicture = nil;
         if (CGRectIsNull(icon) || reduceMotion) {
             // With nowhere showing to go, or with Reduce
             // Motion on, it fades away where it is.
@@ -374,9 +455,13 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         } completion:nil];
         return;
     }
-    // The flyer is a copy of the standing picture in this
-    // window's shape, or there is none and the window simply
-    // hides: nothing is captured for the trip.
+    // The flyer is a copy of the standing still in this
+    // window's shape, or there is none -- no still yet, a
+    // still of another shape, a host-lent snapshot -- and
+    // the window simply hides. The still this leaving
+    // asked for lands behind the trip for the card; no
+    // genie picture is kept from this road.
+    self.lc_geniePicture = nil;
     UIView *flyer = hostView ? lc_standingFlyer(self) : nil;
     if (flyer) flyer.frame = windowRect;
     if (flyer) {
@@ -692,6 +777,7 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         }
     }
     [self.view.layer removeAllAnimations];
+    self.isWindowFrameTransitioning = NO;
     self.view.transform = CGAffineTransformIdentity;
     UIView *hostView = self.view.superview;
     // Reduce Motion fades in place whatever the icon
@@ -719,6 +805,7 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         // released whole and the capsule fades in with the
         // window, the one alpha moving.
         [self lc_releaseLightsAfterFlightAnimated:NO];
+        self.lc_geniePicture = nil;
         self.view.alpha = 0;
         if (!reduceMotion) {
             self.view.transform = CGAffineTransformMakeScale(0.85, 0.85);
@@ -742,29 +829,64 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         return;
     }
     // The quick bar off: back out of the icon the same way
-    // it went in, the live window itself on the genie's
-    // reverse trip -- no picture kept, none needed. The
-    // capsule does not ride the deforming window: held at
-    // alpha 0 for the trip, it fades in whole at the
-    // landing below, resident glass unstretched. The
-    // quick bar on keeps the live window growing out of
-    // the bar's icon below, which
-    // needs no picture either.
+    // it went in, on the genie's reverse trip. Where the
+    // minimize kept its picture (`lc_geniePicture`, #97's
+    // shape) and the window still stands in that picture's
+    // shape, the picture flies and the live window stays
+    // hidden whole until the landing breath swaps them:
+    // unhiding the shell at the flight's start put its
+    // whole rectangle, remote layer re-compositing, where
+    // the neck had not reached yet -- the reopen flash.
+    // No kept picture (quick-bar or fade minimize, a blank
+    // capture, a shape changed while away) flies the live
+    // window itself, alpha standing whole for the trip.
+    // Either way the capsule does not ride the deforming
+    // shape: held at alpha 0, it fades in whole at the
+    // landing, resident glass unstretched. The quick bar
+    // on keeps the live window growing out of the bar's
+    // icon below.
     if (!self.isMaximized && !self.isStashed
             && !CGRectIsEmpty(self.view.frame)
             && ![MultitaskDockManager shared].isQuickBarEnabled) {
         CGRect windowRect = self.view.frame;
         self.lc_genieFlightRect = windowRect;
+        UIView *picture = self.lc_geniePicture;
+        if (picture) {
+            CGSize kept = picture.bounds.size;
+            CGFloat keptAspect = kept.height > 0
+                ? kept.width / kept.height : 0;
+            CGFloat shapeAspect = windowRect.size.height > 0
+                ? windowRect.size.width / windowRect.size.height : 0;
+            if (kept.width < 8 || kept.height < 8
+                    || shapeAspect <= 0
+                    || fabs(keptAspect - shapeAspect) / shapeAspect > 0.10) {
+                picture = nil;
+                self.lc_geniePicture = nil;
+            }
+        }
         self.lc_genieRestoring = YES;
         [self lc_holdLightsForFlight];
-        self.view.alpha = 1;
-        self.view.hidden = NO;
         __weak typeof(self) weakSelf = self;
-        LCNavLogF(@"[LCNav] small genie restore crossPage=%@ snap=%ld source=%.0f,%.0f %.0fx%.0f fade=%.2f uuid=%@",
+        LCNavLogF(@"[LCNav] small genie restore crossPage=%@ snap=%ld picture=%@ source=%.0f,%.0f %.0fx%.0f fade=%.2f uuid=%@",
                   crossPage ? @"yes" : @"no", (long)self.snapSlot,
+                  picture ? @"kept" : @"live",
                   icon.origin.x, icon.origin.y, icon.size.width, icon.size.height,
                   crossPage ? LCGenieCrossPageFadeShare : LCGenieIconFadeShare, self.dataUUID);
-        [self lc_animateGeniePicture:self.view
+        UIView *flyer = picture ?: self.view;
+        if (picture) {
+            // Hidden whole under the picture, alpha whole:
+            // the landing unhide is the one reveal.
+            self.view.alpha = 1;
+            self.view.hidden = YES;
+            picture.transform = CGAffineTransformIdentity;
+            picture.alpha = 1;
+            [hostView addSubview:picture];
+            self.dockFlyer = picture;
+        } else {
+            self.view.alpha = 1;
+            self.view.hidden = NO;
+        }
+        [self lc_animateGeniePicture:flyer
                           windowRect:windowRect
                             iconRect:icon
                              reverse:YES
@@ -774,8 +896,22 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
             // generation guard in lc_animateGeniePicture:), so a
             // trip that superseded this one is never undone here.
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
+            if (!strongSelf) {
+                [picture removeFromSuperview];
+                return;
+            }
             strongSelf.lc_genieRestoring = NO;
+            if (picture) {
+                // The picture leaves and the live window
+                // stands in the same breath, below.
+                [picture removeFromSuperview];
+                if (strongSelf.dockFlyer == picture) {
+                    strongSelf.dockFlyer = nil;
+                }
+                if (strongSelf.lc_geniePicture == picture) {
+                    strongSelf.lc_geniePicture = nil;
+                }
+            }
             // Gone from the stage meanwhile (the app exited under the
             // animation): nothing to show, and an open waiting on
             // this trip is told so instead of waiting forever.
@@ -785,25 +921,20 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
                                           reason:@"genie restore landed with no stage"];
                 return;
             }
-            // The model values already stand where the trip
-            // landed -- identity transform, alpha 1, the
-            // standing frame, unhidden -- so nothing is
-            // rewritten here: a same-value write in the
-            // animation-removal frame is one more writer
-            // beside the landing. The capsule fades in over the
+            // The model values the trip landed on, put back
+            // whole: identity transform at the standing frame,
+            // so no later layout reads the flight's leavings.
+            strongSelf.view.transform = CGAffineTransformIdentity;
+            strongSelf.view.alpha = 1;
+            strongSelf.view.frame = windowRect;
+            strongSelf.view.hidden = NO;
+            // Landed whole: the capsule fades in over the
             // settled window, the one alpha moving.
             [strongSelf lc_releaseLightsAfterFlightAnimated:YES];
             [strongSelf lc_reportOpenStandingOrFailed:@"genie restore landed"];
             [strongSelf refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
         }];
-        // The model alpha stands at 1, where the keyframes
-        // land: writing 0 here made the animation-removal
-        // frame fall to model 0 before this completion could
-        // restore it -- the desktop flash on reopen. A
-        // second tap reads lc_genieRestoring, the one state
-        // truth for a window mid-trip, and lands on the
-        // guard above instead of bouncing it.
         return;
     }
     if (crossPage) {
@@ -813,6 +944,7 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         LCNavLogF(@"[LCNav] small restore crossPage=yes no picture, growing from %.0f,%.0f uuid=%@",
                   icon.origin.x, icon.origin.y, self.dataUUID);
     }
+    self.lc_geniePicture = nil;
     [self lc_growLiveWindowFromRect:icon];
 }
 
@@ -1063,12 +1195,7 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
             && [[PiPManager sharedIfCreated] isPiPWithDecoratedVC:self]) {
         skip = @"pip";
     } else if (self.zoomSnapshotVC || self.zoomPresenting
-            || self.isWindowFrameTransitioning
-            || self.lc_genieRestoring) {
-        // Mid-flight back from its icon counts with the
-        // zooming doors: the form it is pouring into is
-        // already decided, and re-forming it under the
-        // keyframes would move the landing.
+            || self.isWindowFrameTransitioning) {
         skip = @"zooming";
     } else if (!self.view.hidden && self.view.alpha >= 0.1) {
         skip = @"visible";
@@ -1084,7 +1211,9 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     }
     // Unseen, so no animation: the frame, the chrome and the
     // scene settings land whole in this breath, the same
-    // values maximizeWindow's animation would land on.
+    // values maximizeWindow's animation would land on. A
+    // picture kept in the old form does not fly in the new.
+    self.lc_geniePicture = nil;
     self.splitLinkagePartnerUUID = nil;
     // Re-formed unseen for a reopen, which opens expanded.
     [self setLightsExpanded:YES animated:NO];
@@ -1157,24 +1286,25 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
 // frame). The menu's 小窗 always lands on the small window
 // (`restoreSmallWindow`, the same mechanism).
 //
-// One clock either way, one ordering: the transition flag and
-// its generation stand first, before isMaximized flips, so no
-// layout pass can read the new form with the old flag and snap
-// the frame or capsule ahead of the travel. Inside the one
-// animation block the frame, handle, corners (border
-// with them), insets,
-// the guest's one settings push and the capsule's target --
-// expanded growing, as an opening stands; the small dots
-// shrinking, until a tap on the dots expands it or a touch
-// elsewhere is what shrinks it -- all write together, so the
-// capsule morphs on the window's clock instead of snapping to
-// its landing size first. The completion writes no corner,
-// frame or capsule value again: the model already stands
-// where the travel landed. The zoom cover goes up in the
-// landing completion when growing, so the first edge swipe
-// after maximizing is already the zoom return, never a touch
-// spent arming a cover. Shrinking dismisses the cover first
-// and animates the live window on the stage.
+// e304590's shape, the one that stood smooth on device: one
+// 0.3s ease-in-out frame animation either way, the state
+// decided inside that one block -- expanded growing, as an
+// opening stands and with no timer to shrink it; the small
+// dots shrinking, until a tap on the dots expands it or a
+// touch elsewhere shrinks an expanded capsule -- the frame,
+// constraints, border, handle, corners, the guest's one
+// settings push and the capsule all writing together there.
+// Nothing is pre-decided before the travel, no second clock
+// re-writes the frame or the capsule, and the completion
+// only writes the landed frame back, stands the capsule's
+// visibility, the divider and the status bar, and puts the
+// zoom cover up when growing -- so the first edge swipe
+// after maximizing is already the zoom return, never a
+// touch spent arming a cover. Shrinking dismisses the cover
+// first and animates the live window on the stage. A travel
+// reversed or superseded mid-flight lands nothing: its
+// completion reads finished NO and the successor (or the
+// close/minimize that took the window) owns the landing.
 - (void)maximizeWindow {
     // No foreground hold either way: the guest is never told it
     // left, and whatever diff the resize or cover swap earns is
@@ -1186,6 +1316,7 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
     [self hideSnapPreview];
     [self dismissSplitPicker];
     self.isOpeningIntoSplitSlot = NO;
+    [self.view layoutIfNeeded];
     if (self.isMaximized && self.zoomSnapshotVC) {
         // The green dot out of full screen (and a promoted partner put back in
         // its half, which comes through here): presentation down first, app
@@ -1202,42 +1333,42 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
         // (Restoring a promoted partner clears the marker
         // before calling this, so that path is unaffected.)
         self.splitLinkagePartnerUUID = nil;
-        self.isWindowFrameTransitioning = YES;
-        NSUInteger generation = ++self.lc_windowFrameTransitionGeneration;
-        self.isMaximized = NO;
         CGRect newFrame = self.snapSlot != 0
             ? [self snapFrameForSlot:self.snapSlot]
             : [self lc_floatingFrameFromOriginalFrame];
         [self refreshSplitDivider];
-        // The guest told its new size inside the animation, not 50ms
-        // into it: the one settings push below, with the frame
-        // sync a layout pass would queue standing down while
-        // the transition flag stands.
-        self.appSceneVC.shouldSkipDebounceOnce = YES;
         __weak typeof(self) weakSelf = self;
-        [UIView animateWithDuration:LCWindowTransitionDuration delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
-            if (!CGRectEqualToRect(self.view.frame, newFrame)) {
-                self.view.frame = newFrame;
-            }
+        self.isWindowFrameTransitioning = YES;
+        // The guest told its new size inside the animation, not 50ms
+        // into it: skipping the debounce once runs the frame sync
+        // from layoutIfNeeded inside the animation block, so the
+        // guest's frame animates with the window's.
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            self.isMaximized = NO;
+            [self setLightsExpanded:NO animated:NO];
+            self.view.frame = newFrame;
+            self.view.layer.borderWidth = 1;
+            self.view.layer.cornerRadius = LCWindowCornerRadius;
             self.resizeHandle.alpha = self.snapSlot != 0 ? 0 : 1;
             [self updateWindowCornerMask];
-            // The drag strip's inset moves with the frame,
-            // written here so the guest's safe area travels
-            // instead of stepping a beat after it.
-            self.appSceneVC.additionalSafeAreaInsets =
-                UIEdgeInsetsMake(self.snapSlot == 0 ? LCWindowTopStripHeight : 0, 0, 0, 0);
+            [self updateVerticalConstraints];
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
                 [weakSelf applyWindowedInsetsToSettings:settings];
             }];
-            // The dots, decided in this block: the capsule
-            // morphs to them on the travel's clock.
-            [self setLightsExpanded:NO animated:NO];
             [self.view layoutIfNeeded];
+            [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
-            // Reversed mid-flight: the successor transition
-            // owns the flag, the capsule and the landing.
-            if (self.lc_windowFrameTransitionGeneration != generation) return;
+            if (!finished) return;
             self.isWindowFrameTransitioning = NO;
+            if (self.isMaximized) {
+                CGRect hostBounds = self.view.superview.bounds;
+                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
+            } else if (self.snapSlot == 0) {
+                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+                [self updateOriginalFrame];
+            }
+            [self updateLightsVisibility];
             [self refreshSplitDivider];
             [[MultitaskDockManager shared] updateStatusBarFix];
         }];
@@ -1250,41 +1381,39 @@ static UIView *lc_standingFlyer(DecoratedAppSceneViewController *window) {
             self.frameBeforeSnap = self.view.frame;
             [self updateOriginalFrame];
         }
-        self.isWindowFrameTransitioning = YES;
-        NSUInteger generation = ++self.lc_windowFrameTransitionGeneration;
-        self.isMaximized = YES;
         CGRect hostBounds = self.view.superview ? self.view.superview.bounds : CGRectZero;
         CGRect newFrame = CGRectIsEmpty(hostBounds) ? self.view.window.frame : hostBounds;
         [self refreshSplitDivider];
-        // As shrinking above: the one settings push inside
-        // the animation, never a debounced jump into it.
+        self.isWindowFrameTransitioning = YES;
+        // As shrinking above: the resize sync inside the animation,
+        // never a debounced jump 50ms into it.
         self.appSceneVC.shouldSkipDebounceOnce = YES;
         __weak typeof(self) weakSelf = self;
-        [UIView animateWithDuration:LCWindowTransitionDuration delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
-            // The frame written here, by the travel itself:
-            // the settings push below answers the safe area
-            // and finds the frame already standing, so no
-            // second writer moves it on another clock.
-            if (!CGRectEqualToRect(self.view.frame, newFrame)) {
-                self.view.frame = newFrame;
-            }
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            self.isMaximized = YES;
+            [self setLightsExpanded:YES animated:NO];
+            self.view.frame = newFrame;
+            self.view.layer.borderWidth = 0;
+            self.view.layer.cornerRadius = 0;
             self.resizeHandle.alpha = 0;
             [self updateWindowCornerMask];
-            self.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsZero;
+            [self updateVerticalConstraints];
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
                 [weakSelf updateMaximizedFrameWithSettings:settings];
             }];
-            // Expanded, decided in this block, as an opening
-            // stands: the capsule morphs whole on the
-            // travel's clock, and its transition time stands
-            // from here even where it already stood expanded.
-            [self setLightsExpanded:YES animated:NO];
             [self.view layoutIfNeeded];
+            [self layoutTrafficLightsAnimated:NO];
         } completion:^(BOOL finished) {
-            // Reversed mid-flight: the successor transition
-            // owns the flag, the capsule and the landing.
-            if (self.lc_windowFrameTransitionGeneration != generation) return;
+            if (!finished) return;
             self.isWindowFrameTransitioning = NO;
+            if (self.isMaximized) {
+                CGRect hostBounds = self.view.superview.bounds;
+                if (!CGRectIsEmpty(hostBounds)) self.view.frame = hostBounds;
+            } else if (self.snapSlot == 0) {
+                self.view.frame = [self lc_clampedFloatingFrame:self.view.frame];
+                [self updateOriginalFrame];
+            }
+            [self updateLightsVisibility];
             [self refreshSplitDivider];
             // Full screen however it was reached: the presentation
             // and its edge swipes go up under the settled window,

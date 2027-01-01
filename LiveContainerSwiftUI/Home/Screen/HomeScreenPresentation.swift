@@ -66,14 +66,6 @@ struct HomeScreenPresentation: ViewModifier {
                 LCZoomCoverView(controller: cover.controller)
                     .preferredColorScheme(LCZoomSnapshotViewController.hostColorScheme)
                     .ignoresSafeArea()
-                    // No bottom-gesture deferral is declared
-                    // on this content: UIKit asks the
-                    // presented hosting controller, which
-                    // never forwards the question here or
-                    // to the cover child. The one
-                    // declaration is the gated base getter
-                    // (`LCBottomSwipeDeferral`), standing
-                    // exactly while a guest cover does.
                     .navigationTransition(.zoom(sourceID: cover.sourceID, in: zoomNamespace))
                     .presentationBackground(.clear)
             }

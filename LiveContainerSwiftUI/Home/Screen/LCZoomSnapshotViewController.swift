@@ -14,8 +14,9 @@
 //  only shown once the entrance has finished. A close gesture is the
 //  opposite: the live scene stays standing in the cover and the system
 //  scales it whole under the finger, springing back with no swap at all;
-//  a still is captured at the release decision, home or
-//  cards, never during the follow, and never swapped in at
+//  a still is asked for at the release decision, home or
+//  cards, never during the follow -- the guest captures
+//  it on the minimized word -- and never swapped in at
 //  intent, which was the flash on sliding in and back out.
 //
 //  A touch that starts on the guest scene goes straight to the guest process,
@@ -107,11 +108,10 @@ final class LCZoomCoverState: NSObject, ObservableObject {
                                         generation: old.generation,
                                         cardGate: old.cardGate))
             }
-            // The bottom deferral's gate stands exactly
-            // while a guest cover does (see
-            // LCBottomSwipeDeferral): refreshed at this one
-            // funnel every present and dismissal passes.
-            LCBottomSwipeDeferral.refresh(reason: "cover")
+            // The bottom door's gate reads this cover whole:
+            // armed and deferred as it rises, disarmed as it
+            // leaves, whichever door took it down.
+            LCBottomSwipeHome.refresh(reason: "cover")
         }
     }
     /// Controllers whose cover has left and whose onDismiss has not been
@@ -283,139 +283,6 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     }
 }
 
-/// The experimental bottom swipe's system-gesture
-/// deferral, declared at the one place UIKit actually
-/// asks. The cover content's SwiftUI declaration was on a
-/// controller UIKit never asks -- the presented hosting
-/// controller answers for the cover, and the child
-/// snapshot controller's own declaration was never read
-/// either -- so the first bottom swipe stayed the
-/// system's home gesture whole. This hooks the
-/// UIViewController base getter itself, host process
-/// only (guests never load it), narrowly gated on a
-/// cached flag: the switch on, a guest cover up, the
-/// cards not shown, no built-in cover over the guest.
-/// Gate on, the answer is .bottom; gate off, the
-/// original implementation answers untouched, so the
-/// desktop, Settings and every other screen stand
-/// exactly as they did before the experiment. The flag
-/// is refreshed at its change points alone -- cover
-/// present/dismiss, cards show/hide, a built-in cover
-/// coming or going, the switch itself -- never per
-/// frame, and each refresh asks the root and the
-/// presented chain's top to re-ask. Installed once, on
-/// the first refresh with the switch on; off, nothing
-/// is hooked and nothing is asked.
-enum LCBottomSwipeDeferral {
-    private static var installed = false
-    /// The cached gate the hooked getter reads. Written
-    /// only by refresh and the spring-back reset.
-    private(set) static var gateOn = false
-    private static var queryCount = 0
-
-    static func refresh(reason: String) {
-        // Off and standing off: nothing installed, nothing
-        // asked -- the experiment leaves no trace at all
-        // until its switch is turned on. Turning it off
-        // under a standing gate still passes here, gateOn
-        // being on, and stands the gate down.
-        guard LCBottomSwipeHome.isEnabled || gateOn else { return }
-        installIfNeeded()
-        let on = LCBottomSwipeHome.isEnabled
-            && LCZoomCoverState.shared.isCoverUp
-            && !HomeAppSwitcher.isShown
-            && MultitaskDockManager.shared.presentedScreenCount == 0
-        if on != gateOn {
-            gateOn = on
-            LCNavLog("[LCNav] bottom deferral gate=%@ reason=%@ queries=%d",
-                     on ? "on" : "off", reason, queryCount)
-        }
-        askUpdate()
-    }
-
-    /// A bottom swipe sprang back: the deferral is one
-    /// swipe deep, and the next swipe up would be the
-    /// system's again. The gate toggles off and back on
-    /// across a runloop turn, each with its update ask,
-    /// so UIKit re-reads the declaration whole instead
-    /// of holding the spent one. Only the bottom
-    /// spring-back calls this; an edge rebound spends
-    /// nothing. The re-on recomputes the gate, so a
-    /// cover dismissed in between stays off.
-    static func resetAfterBottomSpringBack() {
-        guard gateOn else { return }
-        gateOn = false
-        LCNavLog("[LCNav] bottom deferral reset: gate off, re-asking")
-        askUpdate()
-        DispatchQueue.main.async {
-            refresh(reason: "bottom-spring-back-reset")
-        }
-    }
-
-    /// Asked of the root and the presented chain's top,
-    /// the controllers UIKit may hold controlling; asking
-    /// both is nothing, and no other door re-asks.
-    private static func askUpdate() {
-        for scene in UIApplication.shared.connectedScenes {
-            guard let windowScene = scene as? UIWindowScene else { continue }
-            for window in windowScene.windows
-            where window.windowLevel == .normal {
-                guard let root = window.rootViewController else { continue }
-                root.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-                var top = root
-                while let presented = top.presentedViewController {
-                    top = presented
-                }
-                if top !== root {
-                    top.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-                }
-            }
-        }
-    }
-
-    private static func installIfNeeded() {
-        guard !installed else { return }
-        installed = true
-        guard let original = class_getInstanceMethod(
-                UIViewController.self,
-                #selector(getter: UIViewController.preferredScreenEdgesDeferringSystemGestures)),
-              let hook = class_getInstanceMethod(
-                UIViewController.self,
-                #selector(UIViewController.lc_preferredScreenEdgesDeferringSystemGestures)),
-              method_getImplementation(original) != method_getImplementation(hook)
-        else {
-            LCNavLog("[LCNav] bottom deferral hook: getter not found, not installed")
-            return
-        }
-        method_exchangeImplementations(original, hook)
-        LCNavLog("[LCNav] bottom deferral hook installed")
-    }
-
-    /// One getter query, counted and answered by the
-    /// hook below; logged only with diagnostics on, so
-    /// the standing state pays a counter increment.
-    static func noteQuery() -> Bool {
-        queryCount += 1
-        if LCSharedUtils.diagnosticLogEnabled() {
-            LCNavLog("[LCNav] bottom deferral query=%d answer=%@",
-                     queryCount, gateOn ? "bottom" : "original")
-        }
-        return gateOn
-    }
-}
-
-extension UIViewController {
-    /// Exchanged with the base getter at install: gate
-    /// on answers .bottom, gate off calls through to the
-    /// original implementation this selector then holds.
-    @objc func lc_preferredScreenEdgesDeferringSystemGestures() -> UIRectEdge {
-        if LCBottomSwipeDeferral.noteQuery() {
-            return .bottom
-        }
-        return lc_preferredScreenEdgesDeferringSystemGestures()
-    }
-}
-
 /// The guest cover's content: the snapshot controller itself, live window
 /// adopted inside it, edge strips and all.
 struct LCZoomCoverView: UIViewControllerRepresentable {
@@ -468,8 +335,10 @@ final class LCZoomSnapshotViewController: UIViewController {
     // controller is a child of the SwiftUI cover's hosting
     // controller, and UIKit asks the presented controller
     // without forwarding to the child, so a declaration
-    // here was never read. The one declaration is the
-    // gated base getter (`LCBottomSwipeDeferral`).
+    // here was never read -- nor was the SwiftUI modifier
+    // on the cover content. The bottom door's deferral is
+    // the hook in `LCBottomSwipeHome`, on the classes the
+    // system actually asks.
     /// The host's chosen appearance as a color scheme, for
     /// the SwiftUI cover content to declare beside this
     /// controller's own style, so the two never disagree.
@@ -595,12 +464,6 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// swipe the fallback still owes a close. Nil until the
     /// finger lifts; cleared wherever the gesture settles.
     private var releaseOutcome: HomeEdgeReleaseOutcome?
-    /// Which rim the released swipe came from, captured at
-    /// the release beside the outcome: the driver's own
-    /// startEdge may be cleared by UIKit's recognizer
-    /// reset before the settle reads it, and the bottom
-    /// spring-back's deferral reset keys on exactly this.
-    private var releaseEdge: LCEdgeSide?
     /// The system took the standing close gesture (read at
     /// began, a runloop on, and again at ended; never
     /// polled). Reset at every began.
@@ -794,11 +657,14 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// window to name, no card to show) answers false with nothing
     /// changed, and the swipe goes on under the same finger.
     ///
-    /// The front card's picture is captured at this commit from
-    /// the live scene, which stood visible under the finger the
-    /// whole swipe; the cover's entrance picture is only the
-    /// fallback, copied in its own bounds — where the system has
-    /// scaled this cover to does not enter into it either way.
+    /// The front card's picture at this commit is a copy of
+    /// the standing still -- the previous leaving's bitmap,
+    /// or a host snapshot lent whole -- because the still
+    /// this leaving asks for is captured by the guest on
+    /// the minimized word and lands behind the cards'
+    /// entrance, swapping into the front card in place.
+    /// Nothing is captured synchronously here, under the
+    /// finger or at its lift.
     /// Where the picture stood under the finger on the last
     /// moved frame of an armed pause. The card starts here and
     /// nowhere else: at release the presentation layers are
@@ -848,12 +714,16 @@ final class LCZoomSnapshotViewController: UIViewController {
             LCNavLog("[LCNav] guest hold refused: no window under the cover")
             return false
         }
-        // The commit first, whole: the hold captures the
-        // one still the card then reads.
-        // The card's copy then reads the standing tier;
-        // nothing is pictured fresh a second time, and
-        // nothing under the cards' quarantine pictures black
-        // over it. No standing tier, the card stands plain.
+        // The commit first, whole: the hold asks for the
+        // one still and posts the minimized word the guest
+        // captures it on.
+        // The card's copy then reads the standing tier as
+        // it stands -- the previous leaving's bitmap --
+        // and swaps this leaving's in when it lands;
+        // nothing is pictured fresh here, and nothing
+        // under the cards' quarantine pictures black over
+        // it. No standing tier, the card stands plain
+        // until the still arrives.
         decorated.lc_minimizeGuestForSwitcher()
         let picture = decorated.lc_takeSwitcherPicture()
         let cardPicture = (picture?.bounds.width ?? 0) >= 8 && (picture?.bounds.height ?? 0) >= 8
@@ -930,6 +800,90 @@ final class LCZoomSnapshotViewController: UIViewController {
         return true
     }
 
+    /// The guest's bottom swipe, committed there and judged
+    /// here: the trigger word carried the hand (velocity in
+    /// points a second upward, travel in points, kind 0 the
+    /// finger lifted, 1 it dwelt), and the verdict is this
+    /// cover's, read against the same release line the edge
+    /// driver reads -- fast home through the system's zoom
+    /// shrink whole, slow or dwelt into the cards through
+    /// the hold's own door, still ask and minimize included.
+    /// Trigger-only: no finger followed this picture, so
+    /// the card starts from a bottom-anchored rect sized by
+    /// the travel's scale, the geometry the hand would have
+    /// held, and the home shrink starts from the standing
+    /// picture as a code dismissal's does. Where the cards
+    /// cannot stand -- an iPad, no hold door -- a slow swipe
+    /// goes home instead of nowhere. Cards refused, the
+    /// cover stands exactly as it was and only the deferral
+    /// is reset, re-armed for the next swipe.
+    @objc(lc_bottomSwipeCommittedWithVelocity:travel:kind:)
+    func lc_bottomSwipeCommitted(velocity: CGFloat, travel: CGFloat,
+                                 kind: Int) {
+        guard didPresent, !switcherTeardownPending, !isDismissing,
+              !interactionCommittedToClose, !interactionUnsettled,
+              LCBottomSwipeHome.isEnabled,
+              LCZoomCoverState.shared.cover?.controller === self,
+              let window = viewIfLoaded?.window else {
+            LCNavLog("[LCNav] bottomSwipe trigger refused at cover: presented=%@ teardown=%@ dismissing=%@ committed=%@ unsettled=%@",
+                     didPresent ? "yes" : "no",
+                     switcherTeardownPending ? "yes" : "no",
+                     isDismissing ? "yes" : "no",
+                     interactionCommittedToClose ? "yes" : "no",
+                     interactionUnsettled ? "yes" : "no")
+            LCBottomSwipeHome.resetDeferral(reason: "triggerRefused")
+            return
+        }
+        let width = max(window.bounds.width, 1)
+        let tuning = HomeZoomAnimationSettings.tuning
+        let widthsPerSecond = velocity / width
+        let holdSupported = SharedModel.isPhone
+            && mirror.onEdgeInteractionHeld != nil
+        let fast = kind == 0 && widthsPerSecond >= tuning.releaseVelocity
+        LCNavLog("[LCNav] bottomSwipe commit kind=%d velocity=%.0f widths=%.2f line=%.2f travel=%.0f verdict=%@",
+                 kind, velocity, widthsPerSecond, tuning.releaseVelocity,
+                 travel, fast || !holdSupported ? "home" : "cards")
+        if fast || !holdSupported {
+            LCBottomSwipeHome.noteHomeByTrigger()
+            noteCommittedToClose()
+            // Home through the window's own close door, which
+            // is `dismissZoom(animated:)` with the cleanup
+            // completion standing behind it: the cover's bare
+            // dismissal clears `onDismissed` and would strand
+            // the window's teardown -- strips, siblings and
+            // the shell's hiding -- on a cover nobody owns.
+            // The commit above already asked for the one still
+            // and posted the word; the door's own commit is
+            // the idempotent second ask and captures nothing.
+            if let decorated = children
+                    .compactMap({ $0 as? DecoratedAppSceneViewController })
+                    .first
+                    ?? DecoratedAppSceneViewController
+                        .lc_zoomPresentedWindow() {
+                decorated.lc_closeFullScreenWithZoom(animated: true,
+                                                     completion: nil)
+            } else if !LCZoomCoverState.shared.dismiss(self,
+                                                        animated: true) {
+                onInteractionCancelled?()
+            }
+            LCBottomSwipeHome.resetDeferral(reason: "triggerHome")
+            return
+        }
+        let scale = max(tuning.minimumScale,
+                        1 - travel / width * tuning.shrinkPerWidth)
+        let size = CGSize(width: window.bounds.width * scale,
+                          height: window.bounds.height * scale)
+        noteHeldRect(CGRect(x: (window.bounds.width - size.width) / 2,
+                            y: window.bounds.height - size.height,
+                            width: size.width, height: size.height))
+        if edgeInteractionHeld(driverScale: scale, edge: .bottom) {
+            LCBottomSwipeHome.noteCardsOpenedByTrigger()
+        } else {
+            LCNavLog("[LCNav] bottomSwipe cards refused; cover stands, deferral reset only")
+        }
+        LCBottomSwipeHome.resetDeferral(reason: "triggerCards")
+    }
+
     /// Home to a page this app's icon is not on: the picture
     /// shrinks to the middle of the glass, a third down, and
     /// fades (`HomeCrossPageClose`), never flown across to the
@@ -953,7 +907,12 @@ final class LCZoomSnapshotViewController: UIViewController {
               LCZoomCoverState.shared.cover?.landingCrossPage == true,
               let decorated = children.compactMap({ $0 as? DecoratedAppSceneViewController }).first
                 ?? DecoratedAppSceneViewController.lc_zoomPresentedWindow(),
-              let picture = decorated.lc_takeSwitcherPicture(),
+              // A copy over the shared bitmap, never the
+              // standing view lent whole: the shrink mutates
+              // what it flies, and a host-lent snapshot
+              // copied is the black trip -- with no bitmap
+              // standing, the system close runs instead.
+              let picture = decorated.lc_standingPictureCopy(),
               picture.bounds.width >= 8, picture.bounds.height >= 8
         else { return false }
         decorated.lc_minimizeGuestHome()
@@ -1266,19 +1225,9 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// the moment it arrives.
     @objc func keepLiveWindowUnderSnapshot(_ live: UIView) {
         guard isViewLoaded, live.superview === view else { return }
-        // Reorder only where the standing order is wrong:
-        // adoption already lands the live window in place,
-        // and re-inserting it in that same transaction
-        // reparented its layer for no change of place.
         if let snapshot, snapshot.superview === view, !snapshot.isHidden {
-            let subviews = view.subviews
-            if let liveIndex = subviews.firstIndex(of: live),
-               let snapshotIndex = subviews.firstIndex(of: snapshot),
-               liveIndex < snapshotIndex {
-                return
-            }
             view.insertSubview(live, belowSubview: snapshot)
-        } else if view.subviews.last !== live {
+        } else {
             view.bringSubviewToFront(live)
         }
     }
@@ -1373,17 +1322,6 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// container above the guest scene and below its traffic lights.
     @objc func edgeSensorViews() -> [UIView] {
         mirror.sensorViews { [weak self] in self?.leftEdgeShouldClaim?() ?? false }
-    }
-
-    /// The experimental bottom sensor, asked after
-    /// `edgeSensorViews` (which is where it is made, switch
-    /// permitting): nil where the switch is off, and the
-    /// window then places nothing and stands as it always
-    /// has. The window lays it along the bottom rim inside
-    /// its own container, above the scene and below its
-    /// chrome, exactly as it places the pair.
-    @objc func bottomEdgeSensorView() -> UIView? {
-        mirror.bottomSensorView()
     }
 
     /// The entrance landed, said once by whichever signal
@@ -1581,6 +1519,12 @@ final class LCZoomSnapshotViewController: UIViewController {
         // own work, once -- a gesture flush behind this
         // report finds the flag and does not scan again.
         reportMirrorSettledOnce()
+        // The cover stands settled and its presented top
+        // controller is discoverable whole now, which the
+        // cover-state refresh at the present could not yet
+        // name: the bottom door's hook and update ask land
+        // on it here.
+        LCBottomSwipeHome.refresh(reason: "coverSettled")
     }
 
     // MARK: - How a close gesture settled
@@ -1602,7 +1546,7 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// This swipe is closing, said once and remembered, so the
     /// teardown that follows closes instead of springing back.
     /// The minimize commit lands in this breath -- word
-    /// posted, the one still captured, video stopped in
+    /// posted, the one still asked for, video stopped in
     /// the guest
     /// -- while the live layer still shrinks whole; hiding
     /// the shell waits for cleanup. Once per gesture:
@@ -1688,7 +1632,6 @@ final class LCZoomSnapshotViewController: UIViewController {
         // terminal now: only a deep travel is ever forced.
         _ = velocity
         releaseOutcome = outcome
-        releaseEdge = mirror.driver?.startEdge
         let meantToClose = outcome != .springBack
         // Said before the decision below, not after it: the driver's
         // commit already said this for an ordinary swipe, and this
@@ -1766,20 +1709,6 @@ final class LCZoomSnapshotViewController: UIViewController {
             // settle, so the next swipe is never answered
             // by a flag standing over a dead attach.
             mirror.rearmAfterRebound(in: viewIfLoaded?.window)
-            // The deferral is one swipe deep: a bottom swipe
-            // that sprang back spent it, and the next swipe
-            // up would be the system's home gesture again
-            // instead of this cover's. Reset here, at the
-            // settle, where the cover stands whole -- the
-            // gate toggled off and on with its update asks
-            // (`LCBottomSwipeDeferral`), only where this
-            // rebound came from the bottom rim; an edge
-            // rebound spends nothing and resets nothing.
-            if releaseEdge == .bottom
-                || mirror.driver?.startEdge == .bottom {
-                LCBottomSwipeDeferral.resetAfterBottomSpringBack()
-            }
-            releaseEdge = nil
             onInteractionCancelled?()
             // After the restore, and reading the entrance
             // flag before it is cleared: an entrance that

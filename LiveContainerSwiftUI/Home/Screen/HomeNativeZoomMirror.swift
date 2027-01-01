@@ -16,14 +16,6 @@ final class HomeNativeZoomMirror {
     /// The one driver, on the window, guest and Settings alike.
     var driver: EdgePinchDismissDriver?
     var strips: [LCEdgeSensorView] = []
-    /// The experimental bottom sensor, beside the two edge
-    /// strips and never counted among them: every standing
-    /// check that asks the pair its count, its first or its
-    /// last answers exactly as it did before this existed.
-    /// Made only where the switch is on, in `sensorViews`;
-    /// nil -- the standing way -- claims nothing and defers
-    /// nothing.
-    var bottomStrip: LCEdgeSensorView?
     /// A close gesture has begun: whoever put a live view above the presented
     /// picture must step it aside now, or the system's scaling would be
     /// hidden under it. Nil for Settings/Sources, which have nothing above.
@@ -288,7 +280,6 @@ final class HomeNativeZoomMirror {
     /// is untouched.
     func setStripTintVisible(_ visible: Bool) {
         for strip in strips { strip.backgroundColor = visible ? LCEdgeSensorView.tint : .clear }
-        bottomStrip?.backgroundColor = visible ? LCEdgeSensorView.tint : .clear
     }
 
     func ancestorRecognizers() -> [UIGestureRecognizer] {
@@ -412,41 +403,7 @@ final class HomeNativeZoomMirror {
             strips.first?.shouldClaim = leftGate
         }
         for strip in strips { strip.isUserInteractionEnabled = true }
-        refreshBottomStrip()
         return strips
-    }
-
-    /// The bottom sensor as the switch stands now, made or
-    /// taken down whole: read at every ask -- the pair's
-    /// install, and the window's re-sync of a cover already
-    /// standing -- so off makes no strip at all, on makes
-    /// exactly one beside the pair, and a switch flipped in
-    /// a Settings cover over this guest lands on the return
-    /// instead of leaving the cover's deferral -- its gate
-    /// refreshed at that cover's change -- with no strip
-    /// under it. A strip under the switch now
-    /// off is removed, never merely hidden: a hidden strip
-    /// the window still routes around is one more
-    /// difference from the standing shape.
-    func refreshBottomStrip() {
-        if LCBottomSwipeHome.isEnabled {
-            if bottomStrip == nil {
-                bottomStrip = LCEdgeSensorView(side: .bottom)
-            }
-            bottomStrip?.isUserInteractionEnabled = true
-        } else if let bottomStrip {
-            bottomStrip.removeFromSuperview()
-            self.bottomStrip = nil
-        }
-        driver?.bottomStrip = bottomStrip
-    }
-
-    /// The bottom sensor for the window to place: nil where
-    /// the switch is off, which is the window's whole
-    /// instruction to stand exactly as it always has.
-    func bottomSensorView() -> UIView? {
-        refreshBottomStrip()
-        return bottomStrip
     }
 
     /// The guest's one window driver, made at `install` whether or not the
@@ -456,11 +413,6 @@ final class HomeNativeZoomMirror {
     /// cover animated on release instead of doing nothing. Settings keeps
     /// its old shape — its driver is made in `attempt`, with the targets.
     func ensureWindowDriver(in window: UIWindow) {
-        // The bottom strip as it stands now, said to a driver
-        // made before it existed (or after it went): the pair
-        // never changes under a cover, the experiment's strip
-        // is the one thing that can.
-        driver?.bottomStrip = bottomStrip
         if let driver {
             // A driver whose pause became the cards, or one
             // still carrying targets this mirror no longer
@@ -537,7 +489,6 @@ final class HomeNativeZoomMirror {
             gesture.claimsOnlyStrips = true
             gesture.leftStrip = strips.first
             gesture.rightStrip = strips.last
-            gesture.bottomStrip = bottomStrip
         }
         gesture.onBegan = { [weak self] in
             self?.onEdgeInteractionBegan?()
@@ -1151,8 +1102,6 @@ final class HomeNativeZoomMirror {
         if detachingStrips {
             for strip in strips { strip.removeFromSuperview() }
             strips = []
-            bottomStrip?.removeFromSuperview()
-            bottomStrip = nil
         }
         // The bound system pans keep their failure requirement:
         // they belong to the presentation that is coming down, and

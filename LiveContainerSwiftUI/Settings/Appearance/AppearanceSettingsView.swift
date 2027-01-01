@@ -70,9 +70,10 @@ struct AppearanceSettingsView: View {
 
     /// The experimental swipe up from the bottom rim of a
     /// maximized app: fast home, slow into the multitask
-    /// cards, the edge swipes' own reading. Off until turned
-    /// on; off, no bottom sensor stands and no system
-    /// gesture is deferred (see `LCBottomSwipeHome`).
+    /// cards, the edge swipes' own reading, recognised in
+    /// the app itself and committed whole at the trigger.
+    /// Off until turned on; off, no deferral is declared
+    /// and the app is never armed (see `LCBottomSwipeHome`).
     @AppStorage(LCBottomSwipeHome.settingKey)
     private var bottomSwipeHome = false
 
@@ -199,12 +200,7 @@ struct AppearanceSettingsView: View {
                 Toggle("nc.settings.appearance.bottomSwipeHome".loc,
                        isOn: $bottomSwipeHome)
                     .onChange(of: bottomSwipeHome) { _, _ in
-                        // The deferral gate re-reads the
-                        // switch at its change (see
-                        // LCBottomSwipeDeferral); the strip
-                        // under a standing cover re-syncs
-                        // on the return from Settings.
-                        LCBottomSwipeDeferral.refresh(reason: "switch")
+                        LCBottomSwipeHome.refresh(reason: "settings")
                     }
             } footer: {
                 Text("nc.settings.appearance.bottomSwipeHomeFooter".loc)

@@ -52,6 +52,7 @@
     // the other half as filled meanwhile). frameBeforeSnap
     // survives, so 小窗 still returns it to its small window.
     partner.snapSlot = 0;
+    [partner updateWindowCornerMask];
     [partner refreshSplitDivider];
 }
 
@@ -410,11 +411,11 @@
     [self snapToSlot:slot showPicker:showPicker velocity:CGPointZero];
 }
 
-/// As above, with the dragging finger's release velocity
-/// where a drag is what snapped it: the spring into the
-/// half leaves at the throw's own speed. Every other door
-/// -- the capsule menu, the picker -- throws nothing and
-/// comes in from rest, as it always has.
+/// As above. The dragging finger's release velocity is
+/// carried in the signature but no longer spent: the
+/// travel into the half is the one 0.3s ease-in-out every
+/// frame transition takes, from rest, whichever door --
+/// drag, capsule menu, picker -- asked for it.
 - (void)snapToSlot:(NSInteger)slot showPicker:(BOOL)showPicker velocity:(CGPoint)velocity {
     if (slot != 1 && slot != 2) return;
     if (self.zoomSnapshotVC) {
@@ -475,68 +476,60 @@
     if (self.snapSlot == 0 && !self.isMaximized) {
         self.frameBeforeSnap = self.view.frame;
     }
+    BOOL wasMaximized = self.isMaximized;
     // Picked out of hiding: fade in on the spring instead
     // of standing whole at the old place first. Alpha 0.1
     // is the pair read's threshold, so divider/backdrop
     // below see the pair and start with the window.
     BOOL wasHidden = self.view.hidden || self.view.alpha < 0.1;
-    // The transition stands before the slot and maximized
-    // flips, as in maximizeWindow: no layout pass reads
-    // the half with the old flag and snaps frame or
-    // capsule ahead of the travel.
-    self.isWindowFrameTransitioning = YES;
-    NSUInteger generation = ++self.lc_windowFrameTransitionGeneration;
     self.snapSlot = slot;
     self.isMaximized = NO;
     self.view.hidden = NO;
     if (wasHidden) self.view.alpha = 0.1;
+    if (wasMaximized) {
+        [self updateVerticalConstraints];
+    }
     if (self.view.superview.subviews.lastObject != self.view) {
         [self.view.superview bringSubviewToFront:self.view];
     }
     CGRect frame = [self snapFrameForSlot:slot];
-    // Read off the centres: the half also resizes the
-    // window, and the throw only ever moved its middle.
-    CGPoint displacement = CGPointMake(CGRectGetMidX(frame) - CGRectGetMidX(self.view.frame),
-                                       CGRectGetMidY(frame) - CGRectGetMidY(self.view.frame));
-    // Damping whole on the transition's own clock: the
-    // landing still overshoots nothing at rest, and a
-    // thrown window carries its speed into the half
-    // instead of stopping dead at the finger's lift.
-    // Before the spring: backdrop/divider fade with the
-    // travel, not a turn behind it.
+    (void)velocity;
+    self.isWindowFrameTransitioning = YES;
+    // Before the animation: backdrop/divider fade with the
+    // travel, not a turn behind it. Inside the one block
+    // the capsule's state is decided with the frame --
+    // the small dots in a half, as a shrink lands -- and
+    // everything writes together on the one 0.3s clock
+    // (e304590's shape); a travel superseded mid-flight
+    // lands nothing, its completion reading finished NO.
     [self refreshSplitDivider];
-    self.appSceneVC.shouldSkipDebounceOnce = YES;
-    __weak typeof(self) weakSelf = self;
-    [UIView animateWithDuration:LCWindowTransitionDuration delay:0 usingSpringWithDamping:1.0 initialSpringVelocity:LCSpringVelocityForThrow(velocity, displacement) options:UIViewAnimationOptionBeginFromCurrentState animations:^{
-        if (!CGRectEqualToRect(self.view.frame, frame)) {
-            self.view.frame = frame;
-        }
+    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        [self setLightsExpanded:NO animated:NO];
+        self.view.frame = frame;
         self.view.alpha = 1;
+        self.view.layer.borderWidth = 1;
+        self.view.layer.cornerRadius = LCWindowCornerRadius;
         self.resizeHandle.alpha = 0;
         [self updateWindowCornerMask];
+        [self updateVerticalConstraints];
         self.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsZero;
-        // The guest's one settings push, in the block: the
-        // safe area the half covers is known from the slot
-        // already, and a second push at the landing only
-        // re-told it a beat after the frame arrived.
+        self.appSceneVC.shouldSkipDebounceOnce = YES;
+        [self.view layoutIfNeeded];
+        [self layoutTrafficLightsAnimated:NO];
+    } completion:^(BOOL finished) {
+        if (!finished) return;
+        self.isWindowFrameTransitioning = NO;
+        // No second frame write: the animation's model frame is
+        // the landed frame, and a host that changed size under
+        // it is answered by viewDidLayoutSubviews pinning a
+        // snapped window back to its half on the next layout.
+        [self updateLightsVisibility];
+        // Now the frame is final, the safe area it covers is
+        // known; tell the guest.
+        __weak typeof(self) weakSelf = self;
         [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
-        // The dots, decided in this block, morphing on the
-        // travel's clock -- no spring started before it
-        // for the travel to strip.
-        [self setLightsExpanded:NO animated:NO];
-        [self.view layoutIfNeeded];
-    } completion:^(BOOL finished) {
-        // Reversed mid-flight: the successor transition
-        // owns the flag and the landing. No second frame,
-        // corner or capsule write: the model already
-        // stands where the travel landed, and a host that
-        // changed size under it is answered by
-        // viewDidLayoutSubviews pinning a snapped window
-        // back to its half on the next layout.
-        if (self.lc_windowFrameTransitionGeneration != generation) return;
-        self.isWindowFrameTransitioning = NO;
     }];
     if (showPicker) {
         [self showSplitPickerForOtherHalf];
@@ -637,6 +630,7 @@
     if ([self windowInSnapSlot:3 - self.snapSlot]) return;
     [self maximizeWindow];
     self.snapSlot = 0;
+    [self updateWindowCornerMask];
     [self refreshSplitDivider];
 }
 
@@ -660,14 +654,14 @@
 // Back to the floating small window: the frame from before it
 // snapped or maximized, or a default centred small window when
 // there is none. The menu's 小窗 is the green dot's shrink by
-// another name and runs the same mechanism whole: the
-// transition flag before the flips, one animation block
-// writing frame, handle, corners, insets, the guest's one
-// settings push and the capsule's dots together, and a
-// completion that rewrites none of them. Only the door
-// differs -- this one always lands floating (a split partner
-// is promoted first), where the green dot returns a half to
-// its half.
+// another name and runs the same mechanism whole (e304590's
+// shape): one 0.3s ease-in-out block deciding the capsule's
+// state -- the small dots -- and writing frame, constraints,
+// border, handle and corners together, the guest told its
+// new size inside the same block. Only the door differs -- this one
+// always lands floating (a split partner is promoted first),
+// where the green dot returns a half to its half. A travel
+// superseded mid-flight lands nothing.
 - (void)restoreSmallWindow {
     // Leaving maximized clears any minimized word at the
     // setter below, so video resumes in the small window.
@@ -689,10 +683,12 @@
     // screen (unless this window is only floating to make room
     // for another window snapping into its half).
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
-    self.isWindowFrameTransitioning = YES;
-    NSUInteger generation = ++self.lc_windowFrameTransitionGeneration;
+    BOOL wasMaximized = self.isMaximized;
     self.snapSlot = 0;
     self.isMaximized = NO;
+    if (wasMaximized) {
+        [self updateVerticalConstraints];
+    }
     CGRect frame = self.frameBeforeSnap;
     if (CGRectIsEmpty(frame)) {
         BOOL isLandscape = UIInterfaceOrientationIsLandscape(UIApp.statusBarOrientation);
@@ -711,33 +707,37 @@
         [self.view.superview bringSubviewToFront:self.view];
     }
     [self refreshSplitDivider];
+    self.isWindowFrameTransitioning = YES;
     // The guest told its new size inside the animation, not
     // debounced into it (see maximizeWindow).
     self.appSceneVC.shouldSkipDebounceOnce = YES;
     __weak typeof(self) weakSelf = self;
-    [UIView animateWithDuration:LCWindowTransitionDuration delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
-        if (!CGRectEqualToRect(self.view.frame, frame)) {
-            self.view.frame = frame;
-        }
+    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        [self setLightsExpanded:NO animated:NO];
+        self.view.frame = frame;
+        self.view.layer.borderWidth = 1;
+        self.view.layer.cornerRadius = LCWindowCornerRadius;
         self.resizeHandle.alpha = 1;
         [self updateWindowCornerMask];
-        // The drag strip's inset moves with the frame, as
-        // the green shrink writes it.
+        [self updateVerticalConstraints];
+        // The drag strip's inset moves with the frame, the
+        // value updateLightsVisibility stands at the
+        // landing, so the guest's safe area travels instead
+        // of stepping a beat after it.
         self.appSceneVC.additionalSafeAreaInsets =
             UIEdgeInsetsMake(LCWindowTopStripHeight, 0, 0, 0);
         [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
-        // The dots, decided in this block, as the green
-        // shrink decides them.
-        [self setLightsExpanded:NO animated:NO];
         [self.view layoutIfNeeded];
+        [self layoutTrafficLightsAnimated:NO];
     } completion:^(BOOL finished) {
-        // Reversed mid-flight: the successor transition
-        // owns the flag, the capsule and the landing. The
-        // landed frame is remembered, nothing rewritten.
-        if (self.lc_windowFrameTransitionGeneration != generation) return;
+        if (!finished) return;
         self.isWindowFrameTransitioning = NO;
+        // No second frame write: the target was clamped
+        // before the animation and the model frame is the
+        // landed one.
+        [self updateLightsVisibility];
         [self updateOriginalFrame];
         [self refreshSplitDivider];
         [[MultitaskDockManager shared] updateStatusBarFix];

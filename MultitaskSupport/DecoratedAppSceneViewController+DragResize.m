@@ -41,6 +41,8 @@
         }
         self.isStashed = NO;
         self.dockFlyer = nil;
+        [self.lc_geniePicture removeFromSuperview];
+        self.lc_geniePicture = nil;
 
         [self dismissSplitPicker];
         [self hideSnapPreview];
@@ -614,10 +616,13 @@
     }
     CGRect frame = [self frameOutOfStash:self.view.frame];
     UIView *tab = self.stashTab;
-    // The capsule stands back up through the one
-    // visibility door, riding the window's spring whole;
-    // no paired alpha writes beside it.
-    [self updateLightsVisibility];
+    // Capsule fades back on the window's spring (unhidden
+    // at alpha 0, alpha 1 inside it, visibility pass at
+    // the landing), not a hidden flip onto the sliver.
+    if (animated) {
+        self.lightsView.hidden = NO;
+        [self lc_setLightsAlpha:0];
+    }
     void (^changes)(void) = ^{
         self.view.frame = frame;
         tab.alpha = 0;
@@ -627,6 +632,7 @@
                 tab.transform.tx + (self.stashesLeft ? 14 : -14), 0);
         }
         self.resizeHandle.alpha = self.isMaximized ? 0 : 1;
+        [self lc_setLightsAlpha:1];
     };
     void (^completion)(BOOL) = ^(BOOL finished) {
         if (!self.isStashed) {
@@ -651,12 +657,13 @@
 - (void)leaveStashForDrag {
     self.isStashed = NO;
     UIView *tab = self.stashTab;
-    // Capsule back through the one visibility door, as in
-    // unstashAnimated: above.
-    [self updateLightsVisibility];
+    // Capsule fade as in unstashAnimated: above.
+    self.lightsView.hidden = NO;
+    [self lc_setLightsAlpha:0];
     [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         tab.alpha = 0;
         self.resizeHandle.alpha = 1;
+        [self lc_setLightsAlpha:1];
     } completion:^(BOOL finished) {
         if (!self.isStashed) {
             [tab removeFromSuperview];
@@ -898,6 +905,7 @@
         if (presentation && self.view.layer.animationKeys.count) {
             CGRect standing = presentation.frame;
             [self.view.layer removeAllAnimations];
+            self.isWindowFrameTransitioning = NO;
             [self.stashTab.layer removeAllAnimations];
             self.view.transform = CGAffineTransformIdentity;
             self.view.frame = standing;
@@ -952,7 +960,8 @@
     UIView *tab = self.stashTab;
     if (landsOut) {
         self.isStashed = NO;
-        [self updateLightsVisibility];
+        self.lightsView.hidden = NO;
+        [self lc_setLightsAlpha:0];
         CGRect frame = [self frameOutOfStash:standing];
         CGPoint displacement = CGPointMake(frame.origin.x - standing.origin.x, 0);
         [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.85
@@ -966,6 +975,7 @@
                 tab.transform = CGAffineTransformMakeTranslation(
                     tab.transform.tx + (left ? 14 : -14), 0);
                 self.resizeHandle.alpha = 1;
+                [self lc_setLightsAlpha:1];
             } completion:^(BOOL finished) {
                 if (!self.isStashed) {
                     [tab removeFromSuperview];
@@ -1022,6 +1032,9 @@
         // drag is about to drive.
         if (self.view.layer.animationKeys.count) {
             [self.view.layer removeAllAnimations];
+            // The drag owns the frame now; the transition it
+            // interrupted lands nothing (finished NO).
+            self.isWindowFrameTransitioning = NO;
         }
         if (self.isStashed) {
             // Pulling a tucked-away window out: it comes fully on screen
@@ -1258,15 +1271,11 @@
     CGPoint displacement = CGPointMake(settled.origin.x - self.view.frame.origin.x,
                                        settled.origin.y - self.view.frame.origin.y);
     self.isWindowFrameTransitioning = YES;
-    NSUInteger generation = ++self.lc_windowFrameTransitionGeneration;
     [UIView animateWithDuration:0.25 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:LCSpringVelocityForThrow(velocity, displacement) options:UIViewAnimationOptionBeginFromCurrentState animations:^{
         self.view.frame = settled;
     } completion:^(BOOL finished) {
-        // Superseded mid-settle (a maximize, a snap): the
-        // successor transition owns the flag and the frame;
-        // this completion rewrites neither.
-        if (self.lc_windowFrameTransitionGeneration != generation) return;
         self.isWindowFrameTransitioning = NO;
+        self.view.frame = [self lc_clampedFloatingFrame:settled];
         [self updateOriginalFrame];
         [self layoutTrafficLightsAnimated:NO];
     }];
@@ -1321,12 +1330,26 @@
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesBegan:touches withEvent:event];
-    // Raising alone: shrinking the controls for an outside
-    // touch is the host observer's and the guest touch
-    // report's, each with its own gate. This duplicate
-    // dismissal read the same touch a second time and,
-    // where the presentation had left the transition time
-    // stale, shrank a just-opened capsule to dots.
+    // A touch on the window but not its controls — the drag strip
+    // included — closes them, as a touch on the app does. The
+    // host's touch observer runs for the same touch too, so a
+    // transition it just made is not undone here.
+    if (NSDate.timeIntervalSinceReferenceDate - self.lastLightsTransitionTime < 0.35) {
+        [self raiseWindowForTouch];
+        return;
+    }
+    for (UITouch *touch in touches) {
+        CGPoint location = [touch locationInView:self.view];
+        CGRect capsuleGround = CGRectMake(CGRectGetMinX(self.lightsView.frame) - LCLightsExpandedSlopX,
+                                          CGRectGetMinY(self.lightsView.frame) - LCLightsExpandedSlopY,
+                                          CGRectGetWidth(self.lightsView.frame) + LCLightsExpandedSlopX + LCLightsExpandedSlopRight,
+                                          CGRectGetHeight(self.lightsView.frame) + LCLightsExpandedSlopY + LCLightsExpandedSlopBottom);
+        if (!self.lightsView || self.lightsView.hidden
+            || !CGRectContainsPoint(capsuleGround, location)) {
+            [self dismissLights];
+            break;
+        }
+    }
     [self raiseWindowForTouch];
 }
 
@@ -1441,12 +1464,6 @@
     // the model value a presentation animation is flying
     // to can cut the flight short.
     if (self.appSceneVC.lcRotationTransitionInFlight) return;
-    // A maximize travel owns the frame the same way: its
-    // model value already stands at the host's bounds, and
-    // a diff answering here re-writing it outside the
-    // travel's block could cut the flight. The safe area
-    // above still answers; the landing needs no rewrite.
-    if (self.isWindowFrameTransitioning) return;
     CGRect hostBounds = self.view.superview ? self.view.superview.bounds : CGRectZero;
     CGRect frame = CGRectIsEmpty(hostBounds) ? self.view.window.frame : hostBounds;
     if (!CGRectEqualToRect(self.view.frame, frame)) {

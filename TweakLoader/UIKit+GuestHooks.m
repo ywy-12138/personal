@@ -1875,6 +1875,304 @@ static void LCGuestResumeVideoAfterMinimize(void) {
     });
 }
 
+// MARK: - Guest card still (self-capture)
+//
+// The card's standing picture is captured here, in the
+// guest, of its own key window -- the one process whose
+// draw of that window is a real bitmap. Host-side, a
+// remote scene's snapshot composites whole when lent
+// whole, but extracting or re-rendering a bitmap from it
+// comes back black, which is how both card doors went
+// black when they started copying the standing snapshot.
+// So the bitmap crosses as a transfer file in this
+// container's Caches and a Darwin word (utils.h): the
+// host decodes it, stands it in memory as the one still,
+// and deletes the file. Nothing is sampled, gated on
+// brightness, or kept on disk, and no resign word is
+// synthesized to make the app cover itself: a privacy
+// mask the app already stands is captured as it stands,
+// and one it does not stand is not invented here.
+//
+// Triggers are leaving decisions only: the maximized
+// commit's minimized word (captured before video pauses,
+// so the frame is the one the hand left, not a paused
+// decoder's), and the host's capture-request post for a
+// small or split minimize, which carries no minimized
+// semantics -- video keeps playing, only the still is
+// taken. Entering the cards captures nothing anywhere.
+
+static const char *LCGuestStillName(BOOL captureRequest) {
+    // One buffer per prefix, built once: the container
+    // name is the minimized word's own (LC_DATA_UUID, HOME
+    // only as the fallback), so every channel names the
+    // same container the same way.
+    static char captureRequestName[256];
+    static char stillWrittenName[256];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *uuid = getenv("LC_DATA_UUID");
+        const char *home = getenv("HOME");
+        NSString *folder = (uuid && uuid[0]) ? @(uuid)
+            : (home ? @(home).lastPathComponent : @"");
+        snprintf(captureRequestName, sizeof(captureRequestName),
+                 "%s%s",
+                 LC_GUEST_STILL_CAPTURE_REQUEST_NOTIFICATION_PREFIX,
+                 folder.UTF8String);
+        snprintf(stillWrittenName, sizeof(stillWrittenName),
+                 "%s%s",
+                 LC_GUEST_STILL_WRITTEN_NOTIFICATION_PREFIX,
+                 folder.UTF8String);
+    });
+    return captureRequest ? captureRequestName : stillWrittenName;
+}
+
+/// The pending write's identity, under the pause lock: a
+/// newer capture supersedes an older write whole, and a
+/// foreground clear invalidates a minimized capture's
+/// write that has not posted yet (the reopen beat it).
+/// A small-window request's write is no minimize's, so a
+/// clear never invalidates it.
+static uint64_t LCGuestStillWriteToken = 0;
+static BOOL LCGuestStillWriteFromMinimize = NO;
+/// The last capture-request generation answered, so a
+/// post heard twice (or a state re-read) captures once.
+static uint64_t LCGuestStillRequestAnswered = 0;
+static int LCGuestStillCaptureRequestToken = 0;
+
+/// Whether a captured frame is fully uniform -- every
+/// channel's spread across an 8x8 draw-down under 10 --
+/// judged on uniformity alone, never brightness: a dark
+/// interface with anything in it stands, and only a frame
+/// with nothing in it at all (a blank draw, a decoder's
+/// empty frame) is refused, so it can never overwrite
+/// the last good still host-side. The honest tradeoff: a
+/// genuinely uniform screen -- a pure-black or pure-white
+/// full-screen picture -- is refused with the blanks and
+/// the previous still stands for that card.
+static BOOL LCGuestStillIsUniform(UIImage *image) {
+    if (!image || image.size.width < 1 || image.size.height < 1) {
+        return YES;
+    }
+    enum { kProbe = 8 };
+    uint8_t pixels[kProbe * kProbe * 4] = {0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(
+        pixels, kProbe, kProbe, 8, kProbe * 4, space,
+        kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!context) return NO;
+    CGContextDrawImage(context,
+                       CGRectMake(0, 0, kProbe, kProbe),
+                       image.CGImage);
+    CGContextRelease(context);
+    for (int channel = 0; channel < 3; channel++) {
+        int low = 255, high = 0;
+        for (int i = channel; i < kProbe * kProbe * 4; i += 4) {
+            if (pixels[i] < low) low = pixels[i];
+            if (pixels[i] > high) high = pixels[i];
+        }
+        if (high - low >= 10) return NO;
+    }
+    return YES;
+}
+
+/// The key window drawn whole at a scale capped at 2: a
+/// card and a cover read it shrunk, and a full @3x bitmap
+/// per leaving is memory and encode time for pixels no
+/// door shows. drawHierarchy first -- it draws what the
+/// window stands, remote layers in this process included
+/// -- and the layer render behind it where the hierarchy
+/// draw answers empty or uniform (a surface only the
+/// layer tree carries). Nil where both answer uniform:
+/// the refusal the caller logs, never a blank shipped.
+static UIImage *LCGuestCaptureStillImage(void) {
+    UIWindow *window = LCNavMainWindow();
+    if (!window || window.bounds.size.width < 8
+            || window.bounds.size.height < 8) {
+        return nil;
+    }
+    CGSize size = window.bounds.size;
+    CGFloat displayScale = window.traitCollection.displayScale;
+    if (!(displayScale > 0) || !isfinite(displayScale)) {
+        displayScale = UIScreen.mainScreen.scale;
+    }
+    UIGraphicsImageRendererFormat *format =
+        [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = MIN(2.0, displayScale);
+    format.opaque = YES;
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:size
+                                               format:format];
+    UIColor *ground = window.backgroundColor;
+    UIImage *drawn = [renderer imageWithActions:
+        ^(UIGraphicsImageRendererContext *context) {
+        if (ground) {
+            [ground setFill];
+            UIRectFill(CGRectMake(0, 0, size.width, size.height));
+        }
+        [window drawViewHierarchyInRect:
+            CGRectMake(0, 0, size.width, size.height)
+                    afterScreenUpdates:NO];
+    }];
+    if (!LCGuestStillIsUniform(drawn)) return drawn;
+    UIImage *rendered = [renderer imageWithActions:
+        ^(UIGraphicsImageRendererContext *context) {
+        if (ground) {
+            [ground setFill];
+            UIRectFill(CGRectMake(0, 0, size.width, size.height));
+        }
+        [window.layer renderInContext:context.CGContext];
+    }];
+    return LCGuestStillIsUniform(rendered) ? nil : rendered;
+}
+
+/// One capture, whole: the frame taken on the main queue
+/// in this breath (the leaving decision's frame, before
+/// any pause), then the JPEG encode and the transfer
+/// write in the background, so neither stands in front of
+/// the minimize or the cards. The generation is the
+/// host's word where it named one; a capture with no
+/// generation named (a host that set none) counts its
+/// own, and the host's check simply will not match it --
+/// the previous still stands rather than a wrong one.
+static void LCGuestCaptureStill(uint64_t generation,
+                                BOOL fromMinimize) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LCGuestCaptureStill(generation, fromMinimize);
+        });
+        return;
+    }
+    static uint64_t ownGeneration = 0;
+    if (generation == 0) generation = ++ownGeneration;
+    UIImage *image = LCGuestCaptureStillImage();
+    if (!image) {
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest still refused uniform gen=%llu fromMinimize=%@",
+            generation, fromMinimize ? @"yes" : @"no"]);
+        return;
+    }
+    uint64_t token;
+    @synchronized (LCGuestPauseLock()) {
+        token = ++LCGuestStillWriteToken;
+        LCGuestStillWriteFromMinimize = fromMinimize;
+    }
+    CGSize size = image.size;
+    dispatch_async(dispatch_get_global_queue(
+            QOS_CLASS_UTILITY, 0), ^{
+        NSData *jpeg = UIImageJPEGRepresentation(image, 0.8);
+        const char *home = getenv("HOME");
+        if (!jpeg.length || !home || !home[0]) return;
+        NSString *caches = [@(home) stringByAppendingPathComponent:
+            @"Library/Caches"];
+        [NSFileManager.defaultManager
+            createDirectoryAtPath:caches
+      withIntermediateDirectories:YES
+                       attributes:nil
+                            error:nil];
+        NSString *path = [caches stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"LCGuestStill-%llu.jpg",
+                                       generation]];
+        if (![jpeg writeToFile:path atomically:YES]) return;
+        @synchronized (LCGuestPauseLock()) {
+            if (token != LCGuestStillWriteToken) {
+                // Superseded, or a foreground clear took the
+                // leaving back before this write posted: the
+                // transfer file goes with the refusal, so
+                // no still outlives its leaving on disk.
+                [NSFileManager.defaultManager removeItemAtPath:path
+                                                         error:nil];
+                return;
+            }
+        }
+        static int writtenToken = 0;
+        static BOOL writtenRegistered = NO;
+        @synchronized (LCGuestPauseLock()) {
+            if (!writtenRegistered) {
+                writtenRegistered = notify_register_check(
+                    LCGuestStillName(NO),
+                    &writtenToken) == NOTIFY_STATUS_OK;
+            }
+            if (!writtenRegistered) return;
+            notify_set_state(writtenToken, generation);
+        }
+        notify_post(LCGuestStillName(NO));
+        LCGuestNavLog([NSString stringWithFormat:
+            @"[LCNav] guest still written gen=%llu size=%.0fx%.0f bytes=%lu",
+            generation, size.width, size.height,
+            (unsigned long)jpeg.length]);
+    });
+}
+
+/// The generation the host expects, read standing off the
+/// capture-request word: a maximized commit sets it and
+/// posts only the minimized word, so the minimized
+/// capture reads it here. Zero where no word stands.
+static uint64_t LCGuestStillRequestedGeneration(void) {
+    int token = 0;
+    @synchronized (LCGuestPauseLock()) {
+        token = LCGuestStillCaptureRequestToken;
+    }
+    if (token == 0) {
+        if (notify_register_check(LCGuestStillName(YES),
+                &token) != NOTIFY_STATUS_OK) {
+            return 0;
+        }
+        @synchronized (LCGuestPauseLock()) {
+            if (LCGuestStillCaptureRequestToken == 0) {
+                LCGuestStillCaptureRequestToken = token;
+            } else {
+                token = LCGuestStillCaptureRequestToken;
+            }
+        }
+    }
+    uint64_t generation = 0;
+    if (notify_get_state(token, &generation) != NOTIFY_STATUS_OK) {
+        return 0;
+    }
+    return generation;
+}
+
+/// Listen for the small/split minimize's capture request:
+/// the post is the trigger, the state the generation.
+/// No minimized word rides it and nothing here pauses,
+/// resumes or flags anything -- the still alone. One
+/// dispatch registration for the process's life, retried
+/// where a first attempt failed.
+static void LCInstallGuestStillCaptureRequest(void) {
+    static BOOL installed = NO;
+    @synchronized (LCGuestPauseLock()) {
+        if (installed) return;
+    }
+    int token = 0;
+    if (notify_register_dispatch(
+            LCGuestStillName(YES),
+            &token, dispatch_get_main_queue(),
+            ^(int receivedToken) {
+                uint64_t generation = 0;
+                if (notify_get_state(receivedToken, &generation)
+                        != NOTIFY_STATUS_OK
+                        || generation == 0) {
+                    return;
+                }
+                @synchronized (LCGuestPauseLock()) {
+                    if (generation
+                            == LCGuestStillRequestAnswered) {
+                        return;
+                    }
+                    LCGuestStillRequestAnswered = generation;
+                }
+                LCGuestCaptureStill(generation, NO);
+            }) != NOTIFY_STATUS_OK) {
+        LCGuestNavLog(@"[LCNav] guest still capture request: notify registration failed, will retry");
+        return;
+    }
+    @synchronized (LCGuestPauseLock()) {
+        installed = YES;
+        LCGuestStillCaptureRequestToken = token;
+    }
+}
+
 /// The host's word, read off the state so a post this process
 /// was not yet listening for is still obeyed. Minimized: the
 /// flag set in the one lock hold before any pause below --
@@ -1892,6 +2190,17 @@ static void LCGuestApplyMinimizedState(uint64_t state) {
         if (minimized) LCGuestResumePending = NO;
     }
     if (minimized) {
+        if (changed) {
+            // The leaving decision's frame, before the
+            // video pause below can change it. Once per
+            // transition: an unchanged re-apply (becoming
+            // active under the cards) captures nothing, so
+            // the still is the commit's, never a later
+            // sync's. The generation is the host's standing
+            // capture-request word.
+            LCGuestCaptureStill(
+                LCGuestStillRequestedGeneration(), YES);
+        }
         // Even unchanged: becoming active under the cards can
         // restart a video player a handler owns, and the
         // minimize standing is the answer to that too. Pausing
@@ -1900,6 +2209,19 @@ static void LCGuestApplyMinimizedState(uint64_t state) {
         // host's cap reads this spell's truth.
         LCGuestPauseVideoForMinimize();
     } else if (changed) {
+        // The leaving taken back before its still posted:
+        // the pending write is invalidated whole, file
+        // included, so the reopen is never answered with
+        // a still from a leaving that did not stand. A
+        // write already posted stands -- it is the last
+        // leaving's still, and the next leaving replaces
+        // it at its own commit.
+        @synchronized (LCGuestPauseLock()) {
+            if (LCGuestStillWriteFromMinimize) {
+                LCGuestStillWriteToken++;
+                LCGuestStillWriteFromMinimize = NO;
+            }
+        }
         LCGuestPublishGuestAudioPlaying();
         LCGuestResumeVideoAfterMinimize();
     } else {
@@ -1983,6 +2305,7 @@ static void LCInstallGuestMinimizedState(void) {
     LCGuestInstallAudioPlayingEndObserver();
     LCGuestPublishGuestAudioPlaying();
     LCGuestRegisterMinimizedState(NO);
+    LCInstallGuestStillCaptureRequest();
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         void (^becameActive)(NSNotification *) = ^(NSNotification *note) {
@@ -1995,6 +2318,10 @@ static void LCInstallGuestMinimizedState(void) {
             // the apply itself; syncing an unchanged clear does
             // nothing, and a resume left pending by a clear
             // that landed before activation is run below.
+            // A capture-request registration that failed at
+            // launch is retried here too; installed, it
+            // answers with one flag read.
+            LCInstallGuestStillCaptureRequest();
             BOOL synced = LCGuestMinimizedStateTokenValue() != 0
                 ? LCGuestSyncMinimizedStateFromStanding()
                 : LCGuestRegisterMinimizedState(YES);
@@ -2313,6 +2640,512 @@ static void LCGuestPauseVideoPlayerIfMinimized(id player) {
 }
 @end
 
+// MARK: - Bottom swipe up (experimental, guest side)
+//
+// The host cannot see a finger that starts on this scene, so
+// the swipe up from the bottom rim is recognised here, on
+// this app's own windows, and only its verdict crosses to
+// the host as a Darwin trigger word (see utils.h): fast
+// home, slow or dwelt into the cards, judged host-side.
+// Trigger-only by construction -- a Darwin post is not a
+// queue and posts merge, so no position stream rides it and
+// the picture never follows the finger. The host arms this
+// door only while this guest stands maximized under its
+// cover with the switch on, and defers the bottom system
+// gesture in the same breath, so the first swipe up is this
+// pan's to read and the second -- over the desktop or the
+// cards, where the gate is off -- is the system's home
+// gesture again, no extra mechanism. Disarmed, the pan
+// receives nothing and this app stands exactly as it did.
+//
+// The pan stands on the window itself, no overlay view: an
+// overlay would have to claim the bottom rim whole, tab bar
+// included, and could never hand a tap back. Instead the
+// recognizer delays the touches it is offered and a 42ms
+// hold timeout fails it if the hand has not plainly swiped
+// up by then, which returns the delayed touch to the app
+// whole -- a tab tap in the bottom zone lands about 42ms
+// late, and that delay is the price of the door, stated
+// plainly. A hand that does swipe up inside the window
+// begins the pan, which steals the touch: every other
+// recognizer tracking it is cancelled in that breath, the
+// scroll pan included, so the app does not scroll or tap
+// under a swipe that is leaving it. Tab-bar and toolbar
+// recognizers are waited on (the pan must see them fail),
+// the scroll pan is not: waiting on it would hand every
+// bottom-origin scroll the swipe, and competing with it is
+// what the direction gate and the steal are for.
+//
+// Known limit, by construction: this file is injected into
+// every LiveProcess guest, so the door stands wherever the
+// host arms it -- but a guest the user marked dontInject,
+// or a classic (non-LiveProcess) guest, has no pan and no
+// bottom door; its first swipe up stays the system's.
+
+/// The host's armed word, as last heard or read standing.
+/// Main queue only: the listener, the observers and every
+/// recognizer callback land there.
+static BOOL LCGuestBottomSwipeArmed = NO;
+static int LCGuestBottomSwipeStateToken = 0;
+static uint16_t LCGuestBottomSwipeSequence = 0;
+
+static const char *LCGuestBottomSwipeStateName(void) {
+    static char name[256];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *uuid = getenv("LC_DATA_UUID");
+        const char *home = getenv("HOME");
+        NSString *folder = (uuid && uuid[0]) ? @(uuid)
+            : (home ? @(home).lastPathComponent : @"");
+        snprintf(name, sizeof(name), "%s%s",
+                 LC_GUEST_BOTTOM_SWIPE_STATE_NOTIFICATION_PREFIX,
+                 folder.UTF8String);
+    });
+    return name;
+}
+
+static const char *LCGuestBottomSwipeTriggerName(void) {
+    static char name[256];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *uuid = getenv("LC_DATA_UUID");
+        const char *home = getenv("HOME");
+        NSString *folder = (uuid && uuid[0]) ? @(uuid)
+            : (home ? @(home).lastPathComponent : @"");
+        snprintf(name, sizeof(name), "%s%s",
+                 LC_GUEST_BOTTOM_SWIPE_TRIGGER_NOTIFICATION_PREFIX,
+                 folder.UTF8String);
+    });
+    return name;
+}
+
+/// One recognised swipe, packed and posted whole (the
+/// packing is utils.h's). The sequence counts every
+/// trigger this process sends, so the host can tell a
+/// fresh swipe from the same word heard twice.
+static void LCGuestBottomSwipePostTrigger(uint64_t kind,
+                                          CGFloat velocityY,
+                                          CGFloat travel) {
+    static int token = 0;
+    static BOOL registered = NO;
+    if (!registered) {
+        registered = notify_register_check(
+            LCGuestBottomSwipeTriggerName(), &token)
+            == NOTIFY_STATUS_OK;
+        if (!registered) return;
+    }
+    uint64_t travelByte = (uint64_t)MIN(MAX(travel, 0), 255);
+    uint64_t velocityByte =
+        (uint64_t)MIN(fabs(velocityY) / 10.0, 255.0);
+    uint64_t sequence = ++LCGuestBottomSwipeSequence;
+    uint64_t word = travelByte
+        | (velocityByte << 8)
+        | ((kind & 0xFF) << 16)
+        | (sequence << 24);
+    notify_set_state(token, word);
+    notify_post(LCGuestBottomSwipeTriggerName());
+    LCGuestNavLog([NSString stringWithFormat:
+        @"[LCNav] bottomSwipe guest trigger seq=%llu kind=%llu "
+         "vy=%.0f travel=%.0f",
+        sequence, kind, velocityY, travel]);
+}
+
+/// The pan itself, a subclass only so the hold timeout can
+/// fail it from outside: a recognizer's state is writable
+/// by its subclass alone, and failing is how the delayed
+/// touch is handed back to the app.
+@interface LCBottomSwipePan : UIPanGestureRecognizer
+- (void)lc_failIfPossible;
+@end
+
+@implementation LCBottomSwipePan
+- (void)lc_failIfPossible {
+    if (self.state == UIGestureRecognizerStatePossible) {
+        self.state = UIGestureRecognizerStateFailed;
+    }
+}
+@end
+
+@interface LCBottomSwipePanDelegate : NSObject <UIGestureRecognizerDelegate>
+/// Which touch the hold timeout and the dwell belong to,
+/// counted at every touch the pan is offered: a timer
+/// armed under an older touch may not fail or fire under
+/// the one that replaced it.
+@property(nonatomic) NSUInteger touchGeneration;
+@property(nonatomic) BOOL triggered;
+@property(nonatomic) BOOL dwellArmed;
+@property(nonatomic) CGPoint dwellAnchor;
+- (void)lc_panChanged:(LCBottomSwipePan *)pan;
+@end
+
+@implementation LCBottomSwipePanDelegate
+
++ (instancetype)shared {
+    static LCBottomSwipePanDelegate *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [LCBottomSwipePanDelegate new]; });
+    return shared;
+}
+
+/// The bottom 64 points of the window, and only while the
+/// host has armed the door. Every other touch is not this
+/// pan's at all -- not delayed, not waited on, untouched.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+       shouldReceiveTouch:(UITouch *)touch {
+    if (!LCGuestBottomSwipeArmed) return NO;
+    if (touch.type != UITouchTypeDirect) return NO;
+    UIView *window = gestureRecognizer.view;
+    if (!window) return NO;
+    CGPoint point = [touch locationInView:window];
+    if (point.y < window.bounds.size.height - 64) return NO;
+    self.triggered = NO;
+    self.dwellArmed = NO;
+    NSUInteger generation = ++self.touchGeneration;
+    LCBottomSwipePan *pan = (LCBottomSwipePan *)gestureRecognizer;
+    // The hold timeout: a hand that has not plainly swiped
+    // up within 42ms is the app's -- a tab tap, a scroll
+    // starting, a press -- and failing returns its delayed
+    // touch whole. A swipe that begins inside the window
+    // has already taken the touch by then, and this timer
+    // finds nothing possible left to fail.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(0.042 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (generation == self.touchGeneration) {
+            [pan lc_failIfPossible];
+        }
+    });
+    return YES;
+}
+
+/// Up, and plainly more up than across: |dy| past twice
+/// |dx|, read off the pan's own translation at the moment
+/// it would begin. A sideways or downward hand fails here
+/// and its touch returns to the app.
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (!LCGuestBottomSwipeArmed) return NO;
+    CGPoint translation =
+        [(UIPanGestureRecognizer *)gestureRecognizer
+            translationInView:gestureRecognizer.view];
+    return translation.y < 0
+        && fabs(translation.y) > 2 * fabs(translation.x);
+}
+
+/// Tab-bar and toolbar recognizers are waited on: a tap
+/// the bar recognises is the bar's, and this pan begins
+/// only once that tap has failed under a travelling hand.
+/// The scroll pan is the one exception, by name: it is
+/// competed with, never waited on, or every scroll that
+/// starts in the bottom zone would own the swipe whole.
+/// Recognizers standing in the bottom zone on small
+/// controls (a bottom bar the app drew itself) are waited
+/// on the same way; a full-screen content view's are not,
+/// or the pan would wait on the app whole.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldBeRequiredToFailByGestureRecognizer:
+        (UIGestureRecognizer *)other {
+    if (other == gestureRecognizer) return NO;
+    UIView *otherView = other.view;
+    if (!otherView) return NO;
+    if ([otherView isKindOfClass:UIScrollView.class]
+            && other == [(UIScrollView *)otherView panGestureRecognizer]) {
+        return NO;
+    }
+    for (UIView *view = otherView; view; view = view.superview) {
+        if ([view isKindOfClass:UITabBar.class]
+                || [view isKindOfClass:UIToolbar.class]) {
+            return YES;
+        }
+    }
+    UIView *window = otherView.window;
+    if (window && otherView != window) {
+        CGRect frame = [otherView convertRect:otherView.bounds
+                                       toView:window];
+        CGFloat zoneTop = window.bounds.size.height - 64;
+        if (frame.origin.y >= zoneTop - 44
+                && frame.size.height <= 120) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:
+        (UIGestureRecognizer *)other {
+    return NO;
+}
+
+/// The swipe began: the touch is this door's now, so every
+/// other recognizer tracking it is cancelled in the same
+/// breath -- enabled off and back on, the one cancel that
+/// leaves each recognizer standing for the next touch.
+/// Only recognizers whose view the finger is actually in
+/// (the window itself included) are touched; a recognizer
+/// elsewhere in the hierarchy keeps its own touch, which
+/// is not this one.
+- (void)lc_stealTouch:(LCBottomSwipePan *)pan {
+    UIView *window = pan.view;
+    if (!window) return;
+    CGPoint point = [pan locationInView:window];
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:window];
+    while (stack.count) {
+        UIView *view = stack.lastObject;
+        [stack removeLastObject];
+        if (view.hidden || view.alpha <= 0.01) continue;
+        CGPoint local = [window convertPoint:point toView:view];
+        if (view == window
+                || CGRectContainsPoint(view.bounds, local)) {
+            for (UIGestureRecognizer *recognizer
+                     in view.gestureRecognizers) {
+                if (recognizer == pan || !recognizer.enabled) continue;
+                UIGestureRecognizerState state = recognizer.state;
+                if (state == UIGestureRecognizerStateEnded
+                        || state == UIGestureRecognizerStateCancelled
+                        || state == UIGestureRecognizerStateFailed) {
+                    continue;
+                }
+                recognizer.enabled = NO;
+                recognizer.enabled = YES;
+            }
+        }
+        [stack addObjectsFromArray:view.subviews];
+    }
+}
+
+/// The dwell, checked on its own clock because a held hand
+/// sends no moved events to check it on: travelled 48
+/// points in and still there 0.12 seconds later, within a
+/// hand's small wander of where the dwell anchored, is
+/// the pause -- cards, early, while the finger is still
+/// down, as the edge pause commits under the hand. A hand
+/// still travelling re-anchors and dwells afresh; a hand
+/// that came back inside 48 ends the dwell whole.
+- (void)lc_armDwellCheck:(LCBottomSwipePan *)pan
+              generation:(NSUInteger)generation {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(0.12 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (generation != self.touchGeneration || self.triggered
+                || !self.dwellArmed) {
+            return;
+        }
+        if (pan.state != UIGestureRecognizerStateBegan
+                && pan.state != UIGestureRecognizerStateChanged) {
+            self.dwellArmed = NO;
+            return;
+        }
+        CGPoint translation = [pan translationInView:pan.view];
+        CGFloat travel = -translation.y;
+        if (travel < 48) {
+            self.dwellArmed = NO;
+            return;
+        }
+        CGPoint point = [pan locationInView:pan.view];
+        if (hypot(point.x - self.dwellAnchor.x,
+                  point.y - self.dwellAnchor.y) > 12) {
+            self.dwellAnchor = point;
+            [self lc_armDwellCheck:pan generation:generation];
+            return;
+        }
+        self.triggered = YES;
+        self.dwellArmed = NO;
+        CGPoint velocity = [pan velocityInView:pan.view];
+        LCGuestBottomSwipePostTrigger(
+            LC_GUEST_BOTTOM_SWIPE_KIND_HOLD, velocity.y, travel);
+    });
+}
+
+- (void)lc_panChanged:(LCBottomSwipePan *)pan {
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        [self lc_stealTouch:pan];
+    }
+    switch (pan.state) {
+        // Began reads the dwell exactly as Changed does: the
+        // began frame can already stand past the dwell line
+        // on a fast hand.
+        case UIGestureRecognizerStateBegan:
+        case UIGestureRecognizerStateChanged: {
+            if (self.triggered || self.dwellArmed) break;
+            CGPoint translation = [pan translationInView:pan.view];
+            if (-translation.y >= 48) {
+                self.dwellArmed = YES;
+                self.dwellAnchor = [pan locationInView:pan.view];
+                [self lc_armDwellCheck:pan
+                            generation:self.touchGeneration];
+            }
+            break;
+        }
+        case UIGestureRecognizerStateEnded: {
+            self.dwellArmed = NO;
+            if (self.triggered) break;
+            CGPoint translation = [pan translationInView:pan.view];
+            CGFloat travel = -translation.y;
+            if (travel >= 12) {
+                self.triggered = YES;
+                CGPoint velocity = [pan velocityInView:pan.view];
+                LCGuestBottomSwipePostTrigger(
+                    LC_GUEST_BOTTOM_SWIPE_KIND_ENDED,
+                    velocity.y, travel);
+            }
+            break;
+        }
+        default:
+            // Cancelled or failed: the system or the app took
+            // the hand back, and no verdict is this door's to
+            // send.
+            self.dwellArmed = NO;
+            break;
+    }
+}
+
+@end
+
+/// The pan on one window, once: a window already carrying
+/// it keeps the one it has. Keyboard windows never carry
+/// it -- a swipe over the keyboard is the keyboard's, and
+/// the door stands on the app's own windows alone.
+static void LCGuestBottomSwipeInstallOnWindow(UIWindow *window) {
+    if (!window) return;
+    NSString *className = NSStringFromClass(window.class);
+    if ([className containsString:@"Keyboard"]
+            || [className containsString:@"TextEffects"]) {
+        return;
+    }
+    for (UIGestureRecognizer *recognizer in window.gestureRecognizers) {
+        if ([recognizer isKindOfClass:LCBottomSwipePan.class]) return;
+    }
+    LCBottomSwipePan *pan = [[LCBottomSwipePan alloc]
+        initWithTarget:[LCBottomSwipePanDelegate shared]
+                action:@selector(lc_panChanged:)];
+    pan.delegate = [LCBottomSwipePanDelegate shared];
+    pan.maximumNumberOfTouches = 1;
+    // The delay is the door's whole arbitration: touches
+    // the pan is offered wait the 42ms hold, and return
+    // whole when it fails. Began, the touch is cancelled
+    // in the view, so no button stays lit under a swipe
+    // that is leaving.
+    pan.delaysTouchesBegan = YES;
+    pan.delaysTouchesEnded = YES;
+    pan.cancelsTouchesInView = YES;
+    [window addGestureRecognizer:pan];
+}
+
+static void LCGuestBottomSwipeInstallOnAllWindows(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in [(UIWindowScene *)scene windows]) {
+            LCGuestBottomSwipeInstallOnWindow(window);
+        }
+    }
+}
+
+/// Listen for the host's armed word. Retryable, not
+/// dispatch_once: a registration that failed at launch
+/// would leave the door disarmed for the life of the
+/// process, so becoming active asks again. The word
+/// standing before this process listened is read at the
+/// registration itself: a guest relaunched under an armed
+/// cover reads it here, not at its first swipe.
+static BOOL LCGuestBottomSwipeRegisterArmedState(void) {
+    if (LCGuestBottomSwipeStateToken != 0) return YES;
+    int token = 0;
+    if (notify_register_dispatch(
+            LCGuestBottomSwipeStateName(), &token,
+            dispatch_get_main_queue(), ^(int receivedToken) {
+                uint64_t state =
+                    LC_GUEST_BOTTOM_SWIPE_STATE_DISARMED;
+                if (notify_get_state(receivedToken, &state)
+                        != NOTIFY_STATUS_OK) {
+                    return;
+                }
+                BOOL armed =
+                    state == LC_GUEST_BOTTOM_SWIPE_STATE_ARMED;
+                if (armed != LCGuestBottomSwipeArmed) {
+                    LCGuestBottomSwipeArmed = armed;
+                    LCGuestNavLog([NSString stringWithFormat:
+                        @"[LCNav] bottomSwipe guest armed=%@",
+                        armed ? @"yes" : @"no"]);
+                }
+            }) != NOTIFY_STATUS_OK) {
+        LCGuestNavLog(@"[LCNav] bottomSwipe guest: armed-state "
+                       "registration failed, will retry on "
+                       "becoming active");
+        return NO;
+    }
+    LCGuestBottomSwipeStateToken = token;
+    uint64_t state = LC_GUEST_BOTTOM_SWIPE_STATE_DISARMED;
+    if (notify_get_state(token, &state) == NOTIFY_STATUS_OK) {
+        LCGuestBottomSwipeArmed =
+            state == LC_GUEST_BOTTOM_SWIPE_STATE_ARMED;
+    }
+    return YES;
+}
+
+/// The standing armed word, read now: a post is not a
+/// queue, so becoming active asks the state itself rather
+/// than trusting the last post heard. The same breath
+/// stands the pan on any window that appeared while this
+/// app was away.
+static void LCGuestBottomSwipeResync(void) {
+    if (LCGuestBottomSwipeStateToken == 0) {
+        LCGuestBottomSwipeRegisterArmedState();
+    }
+    if (LCGuestBottomSwipeStateToken != 0) {
+        uint64_t state = LC_GUEST_BOTTOM_SWIPE_STATE_DISARMED;
+        if (notify_get_state(LCGuestBottomSwipeStateToken, &state)
+                == NOTIFY_STATUS_OK) {
+            BOOL armed = state == LC_GUEST_BOTTOM_SWIPE_STATE_ARMED;
+            if (armed != LCGuestBottomSwipeArmed) {
+                LCGuestBottomSwipeArmed = armed;
+                LCGuestNavLog([NSString stringWithFormat:
+                    @"[LCNav] bottomSwipe guest armed=%@ (resync)",
+                    armed ? @"yes" : @"no"]);
+            }
+        }
+    }
+    LCGuestBottomSwipeInstallOnAllWindows();
+}
+
+static void LCInstallGuestBottomSwipe(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // The sequence starts wherever chance puts it, not
+        // at one: this process relaunched under the same
+        // host window would otherwise recount the numbers
+        // its last run already sent, and the host's
+        // heard-before check would refuse its first swipes.
+        LCGuestBottomSwipeSequence =
+            (uint16_t)arc4random_uniform(0xFFFF);
+        LCGuestBottomSwipeRegisterArmedState();
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:UIWindowDidBecomeVisibleNotification
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification *note) {
+                        if ([note.object isKindOfClass:UIWindow.class]) {
+                            LCGuestBottomSwipeInstallOnWindow(note.object);
+                        }
+                    }];
+        void (^becameActive)(NSNotification *) =
+            ^(NSNotification *note) {
+                (void)note;
+                LCGuestBottomSwipeResync();
+            };
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:UIApplicationDidBecomeActiveNotification
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:becameActive];
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:UISceneDidActivateNotification
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:becameActive];
+        LCGuestBottomSwipeInstallOnAllWindows();
+    });
+}
+
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
@@ -2404,6 +3237,12 @@ static void UIKitGuestHooksInit() {
         // loads -- now, if it already has, and on each image
         // after, for a guest that only loads it at first play.
         LCInstallGuestMinimizedState();
+        // The experimental bottom swipe's guest half: the pan
+        // on this app's windows and the host's armed word.
+        // LiveProcess only, like the rest of this branch -- a
+        // classic guest is the app on screen itself and its
+        // first swipe up is already the system's home.
+        LCInstallGuestBottomSwipe();
         LCInstallGuestSceneProbe();
         LCInstallGuestPlayerHooks();
         _dyld_register_func_for_add_image(LCGuestImageLoaded);

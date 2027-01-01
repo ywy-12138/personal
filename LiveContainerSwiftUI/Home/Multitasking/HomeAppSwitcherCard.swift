@@ -46,9 +46,13 @@
 //  (DecoratedAppSceneViewController lc_takeSwitcherPicture):
 //  a hidden guest's card -- from the desktop door and the
 //  app-edge door alike, where no picture was handed in --
-//  reads a copy of that one still, captured at the leaving
-//  decision and never overwritten by a later capture. A
-//  guest still on stage in a small or split window is
+//  reads a copy of that one still, a bitmap the guest
+//  captured of its own window at the leaving decision
+//  (a host snapshot lent whole where the guest cannot
+//  capture itself, never copied -- copying a remote
+//  snapshot is the black trip). The still lands behind
+//  the entrance and swaps into a standing card in place.
+//  A guest still on stage in a small or split window is
 //  pictured fresh, directly from its scene view, and that
 //  snapshot stands in this card only: taken and used in
 //  the same breath, stored nowhere, so no second card-side
@@ -429,7 +433,11 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// picture with no bitmap to share (a composed view)
     /// snapshots, as before.
     func growthPictureCopy(screenSize: CGSize) -> UIView? {
-        guard let picture, picture.bounds.width >= 8, picture.bounds.height >= 8,
+        // A host-lent snapshot is never copied, growth
+        // included: extracting its bitmap is the black
+        // trip, so that card opens by the ordinary door.
+        guard pictureSource != "standing-lent",
+              let picture, picture.bounds.width >= 8, picture.bounds.height >= 8,
               screenSize.width > 0, screenSize.height > 0 else { return nil }
         let pictureAspect = picture.bounds.width / picture.bounds.height
         let screenAspect = screenSize.width / screenSize.height
@@ -529,13 +537,22 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     private weak var liveSourceView: UIView?
     /// Where the standing picture came from, for the one
     /// log line that names it: portal, fresh, injected,
-    /// standing-copy, noted, or none where no
+    /// standing-copy, standing-lent (a host snapshot lent
+    /// whole, never copied), guest-still (swapped in when
+    /// the leaving's bitmap landed), noted, or none where no
     /// picture stands at
     /// all -- the card
     /// face is its plain dark ground then, never the app
     /// icon large in the middle (the header carries the
     /// icon, as iOS's cards do).
     private var pictureSource = "none"
+    /// The guest-still generation the standing picture
+    /// answers, so a still landing behind the entrance
+    /// swaps exactly the cards a leaving behind.
+    private var pictureGeneration: UInt64 = 0
+    /// The picture was dropped at the teardown: a still
+    /// landing behind the exit swaps nothing back in.
+    private var pictureDropped = false
     /// The entry this card was raised from, kept so the face
     /// (icon and picture, below) can be stood when the stack
     /// brings the card near the centre instead of for every
@@ -549,7 +566,7 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
     /// name, gestures) is every card's from the start, so
     /// the stack's mathematics never asks which cards have
     /// faces yet.
-    private let entry: HomeAppSwitcherViewController.Entry
+    private var entry: HomeAppSwitcherViewController.Entry
     private var faceMaterialized = false
 
     init(_ entry: HomeAppSwitcherViewController.Entry) {
@@ -709,7 +726,22 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         // guest's; no picture noted leaves the card's plain
         // dark ground.
         var picture: UIView? = entry.injectedPicture
-        if picture != nil { pictureSource = "injected" }
+        if picture != nil {
+            pictureSource = "injected"
+            pictureGeneration = entry.injectedGeneration
+        }
+        // The still this leaving asked for may already have
+        // landed behind the entrance, before this face
+        // materialised: the handed-in copy is then a leaving
+        // behind, and the standing still answers instead.
+        if picture != nil, let decorated,
+           decorated.lc_guestStillGeneration != 0,
+           decorated.lc_guestStillGeneration != pictureGeneration,
+           let standing = decorated.lc_takeSwitcherPicture() {
+            picture = standing
+            pictureSource = "standing-copy"
+            pictureGeneration = decorated.lc_guestStillGeneration
+        }
         switch entry.kind {
         case .guest(_, let decorated) where picture == nil:
             if Self.wantsLivePicture,
@@ -724,7 +756,11 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
                 pictureSource = "fresh"
             } else {
                 picture = decorated.lc_takeSwitcherPicture()
-                if picture != nil { pictureSource = "standing-copy" }
+                if picture != nil {
+                    pictureSource = decorated.lc_switcherPictureIsHostLent
+                        ? "standing-lent" : "standing-copy"
+                    pictureGeneration = decorated.lc_guestStillGeneration
+                }
             }
         case .terminated(let guest):
             // The record's still, lent to this card: teardown
@@ -822,6 +858,55 @@ final class HomeAppSwitcherCard: UIView, UIGestureRecognizerDelegate {
         picture = nil
         liveSourceView = nil
         pictureSource = "none"
+        pictureGeneration = 0
+        pictureDropped = true
+    }
+
+    /// The guest still this leaving asked for, landed
+    /// behind the entrance: swapped in place over the
+    /// previous leaving's copy, normalised and laid out
+    /// in this same breath so no frame stands it at full
+    /// size in the card's corner. A face not yet
+    /// materialised keeps it as its handed-in picture for
+    /// when the stack brings it near. A fresh or live
+    /// picture of a window still on stage is never swapped
+    /// over -- that window's card is its live self, and
+    /// the still waits for the hidden card it becomes.
+    /// False where this card already answers the
+    /// generation, or no bitmap stands to swap in.
+    func swapGuestStill(generation: UInt64) -> Bool {
+        guard let decorated,
+              !pictureDropped,
+              generation != 0,
+              generation != pictureGeneration,
+              pictureSource != "fresh",
+              pictureSource != "portal",
+              let copy = decorated.lc_takeSwitcherPicture(),
+              copy.bounds.width >= 8, copy.bounds.height >= 8
+        else { return false }
+        pictureGeneration = generation
+        guard faceMaterialized else {
+            entry.injectedPicture = copy
+            entry.injectedGeneration = generation
+            return true
+        }
+        if let picture {
+            Self.normalizePicture(picture)
+            picture.removeFromSuperview()
+        }
+        Self.normalizePicture(copy)
+        copy.layer.shadowOpacity = 0
+        copy.layer.borderWidth = 0
+        copy.autoresizingMask = []
+        copy.isUserInteractionEnabled = false
+        pictureView.insertSubview(copy, at: 0)
+        picture = copy
+        pictureSource = "guest-still"
+        if bounds.width > 0 {
+            setNeedsLayout()
+            layoutIfNeeded()
+        }
+        return true
     }
 
     override func layoutSubviews() {

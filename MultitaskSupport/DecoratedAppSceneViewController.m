@@ -112,16 +112,6 @@ CGFloat LCSplitRatio = 0.5;
                          withEvent:event]) {
         return rightStrip;
     }
-    // The experimental bottom sensor after the pair, so a
-    // corner touch is the standing edge's exactly as it
-    // always was, and only the bottom rim between them is
-    // the new door's. Nil where its switch is off.
-    UIView *bottomStrip = self.bottomStrip;
-    if ([self lc_chromeViewCanTakeTouch:bottomStrip]
-        && [bottomStrip pointInside:[self convertPoint:point toView:bottomStrip]
-                          withEvent:event]) {
-        return bottomStrip;
-    }
     UIView *hit = [super hitTest:point withEvent:event];
     // Nobody inside claimed it (the guest scene defers its
     // touches past host hit-testing): the window itself
@@ -435,16 +425,12 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     [MultitaskDockManager.shared addRunningApp:windowName appUUID:dataUUID view:self.view];
 
     // The traffic-light capsule is the window's own chrome,
-    // built with the window as ZContainer builds its capsule
-    // in init -- maximized, small and split alike, one set.
-    // A maximized window opening through the system zoom
-    // keeps it standing, as a reopened window's capsule
-    // already stands: the window rides alpha 0, then under
-    // the cover's opaque picture, so the capsule's glass
-    // composites during the entrance and the landing only
-    // sinks the picture over it. Hiding it until the landing
-    // made the unhide the glass's first composite -- one
-    // frame of capsule without its backdrop, the flash.
+    // built expanded with the window in init -- maximized,
+    // small and split alike, one set, as ZContainer builds
+    // its capsule. A maximized window opening through the
+    // system zoom stands hidden whole until the cover
+    // adopts it (below), capsule included, as e304590 had
+    // it; the landing unhides a capsule already expanded.
     BOOL defersToSystemZoom = NO;
     if (@available(iOS 18.0, *)) {
         defersToSystemZoom = _isMaximized && self.snapSlot == 0 && !UIAccessibilityIsReduceMotionEnabled();
@@ -459,20 +445,23 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // the zoom -- stands the live window direct: no entrance
     // cover over the guest waiting for a first-frame word, so
     // nothing opaque can outstay that frame as a white or black
-    // window with no picture. A floating small window stands
-    // direct at alpha 1, identity transform, from this breath:
-    // no icon layer, no launch picture and no fade stand in
-    // front of its first frame, and its own ground shows
-    // until that frame arrives. The genie is the minimize /
-    // restore trip alone, never a cold open.
+    // window with no picture. A small window pours out of its
+    // icon as itself on the genie, the guest's own launch
+    // picture inside it where it declared one and none where
+    // it declared none; the other doors show the window's own
+    // ground until the guest's frame arrives.
 
-    // A split half, and a full-screen window without the zoom
-    // (an old system, say; Reduce Motion is already out),
-    // keep the gentle in-place entrance. A window brought
-    // back from the dock or the home screen grows out of the
-    // tapped icon by the dock's appearance animation instead.
-    if (!defersToSystemZoom && !UIAccessibilityIsReduceMotionEnabled()
-            && (_isMaximized || self.snapSlot != 0)) {
+    // The window grows in gently, and a window
+    // brought back from the dock or the home screen grows out
+    // of the tapped icon (the dock's appearance animation).
+    // A first launch has no icon rect to grow from here — the
+    // launch path does not pass one — so it scales up in place.
+    if (!defersToSystemZoom && !UIAccessibilityIsReduceMotionEnabled()) {
+        // A floating small window may yet grow out of its icon instead
+        // (see entranceAwaitingIconRect); a half is placed by layout
+        // and a full-screen window without the zoom (Reduce Motion is
+        // already out; an old system, say) keeps this entrance.
+        self.entranceAwaitingIconRect = !_isMaximized && self.snapSlot == 0;
         self.view.alpha = 0;
         self.view.transform = CGAffineTransformMakeScale(0.92, 0.92);
         __weak typeof(self) weakSelf = self;
@@ -485,14 +474,15 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             // — a window that just opened is visible: never
             // leave it at the entrance's alpha or scale.
             typeof(self) strongSelf = weakSelf;
+            strongSelf.entranceAwaitingIconRect = NO;
             if (!strongSelf || strongSelf.isMinimizing) return;
             // A close fade that took the window over owns
             // its alpha now: standing it whole here cut
             // that fade back to full for a frame.
             if (strongSelf.isAppTerminationRequested) return;
-            // A restore trip that took the window over shows
-            // it where it lands; this entrance must not put
-            // it up whole first.
+            // Pouring out of its icon instead (the first-open
+            // genie): that trip shows the window where it lands,
+            // and this entrance must not put it up whole first.
             if (strongSelf.lc_genieRestoring) return;
             if (!strongSelf.view.hidden) {
                 if (strongSelf.view.alpha != 1) {
@@ -511,14 +501,17 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // addRunningApp above; this covers the window's own
     // state, so no entrance or layout path can leave a
     // running guest invisible.
-    // Born in the hierarchy and never hidden, as official
-    // LiveContainer's window is: alpha 0 only until the cover
-    // adopts it (onCoverInWindow restores alpha under the
-    // opaque picture), so the scene renders while it spawns
-    // and the remote layer never leaves the window.
-    self.view.hidden = NO;
+    // A maximized window deferring to the system zoom
+    // stands hidden whole, as e304590 had it, until the
+    // cover adopts it: onCoverInWindow unhides it under
+    // the opaque picture, the finish and the cancel's
+    // resume unhide it standing, and every refusal,
+    // dismissal and watchdog exit unhides it plain -- no
+    // path strands it behind this flag. Every other
+    // window is born visible in the hierarchy.
+    self.view.hidden = defersToSystemZoom;
     if (defersToSystemZoom) {
-        self.view.alpha = 0;
+        self.view.alpha = 1;
         self.view.transform = CGAffineTransformIdentity;
         self.pendingZoomOpen = YES;
         __weak typeof(self) weakSelf = self;
@@ -708,12 +701,14 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // A window opens with the controls expanded, maximized
     // and small alike, and they stand expanded until a touch
     // elsewhere shrinks them to the small dots -- no timer
-    // shrinks them on their own. Through the one setter, so
-    // the transition time stands from the open and a
-    // duplicate touch report cannot shrink it at once;
-    // updateLightsVisibility then pins the drag strip and
-    // the guest's top inset to the window's state.
-    [self setLightsExpanded:YES animated:NO];
+    // shrinks them on their own. Going through
+    // updateLightsVisibility also pins the drag strip and the
+    // guest's top inset to the window's state.
+    self.lightsExpanded = YES;
+    lightsView.expanded = YES;
+    for (UIButton *button in trafficButtons) {
+        button.userInteractionEnabled = YES;
+    }
     [self updateLightsVisibility];
 }
 
@@ -751,22 +746,18 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.hasGuestAudioNotifyToken = NO;
         notify_cancel(self.guestAudioNotifyToken);
     }
+    if (self.hasGuestStillWrittenNotifyToken) {
+        self.hasGuestStillWrittenNotifyToken = NO;
+        notify_cancel(self.guestStillWrittenNotifyToken);
+    }
+    if (self.hasGuestStillCaptureRequestNotifyToken) {
+        self.hasGuestStillCaptureRequestNotifyToken = NO;
+        notify_cancel(self.guestStillCaptureRequestNotifyToken);
+    }
     if (self.isListeningForGuestTouches) {
         self.isListeningForGuestTouches = NO;
         notify_cancel(self.guestTouchNotifyToken);
     }
-}
-
-/// The one funnel every frame-transition flag write
-/// passes: the scene controller reads the same standing
-/// fact to stand its plain frame sync down while a travel
-/// owns the geometry (its one settings push already went
-/// in the travel's block), instead of a mirrored copy
-/// each door had to write beside this one.
-- (void)setIsWindowFrameTransitioning:(BOOL)isWindowFrameTransitioning {
-    _isWindowFrameTransitioning = isWindowFrameTransitioning;
-    self.appSceneVC.lcWindowFrameTransitionInFlight =
-        isWindowFrameTransitioning;
 }
 
 /// A maximized window fills its host -- the stage, or the zoom
@@ -1643,18 +1634,11 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// where the guest still drew square ones. Every state change
 /// -- snap, restore, maximize either way, drag out of a half,
 /// swap, promote -- passes through here, inside its animation
-/// where it has one, and the radius is written direct there,
-/// as #97 wrote it: maximized 0, small the window radius, in
-/// the same breath as the frame. A separate CABasicAnimation
-/// interpolating the host layer's radius was a third clock
-/// beside the travel -- re-added whole by every layout or
-/// settings pass that re-asked this mid-flight, restarting
-/// the corners while the frame travelled on -- and the
-/// display-radius flight endpoint it travelled to only had
-/// to snap square at the landing. Direct, the maximized
-/// corners stand square the whole way and the landing writes
-/// nothing; the small radius stands from the first frame of
-/// the shrink, as it did in #97.
+/// where it has one, and every value is written direct there,
+/// as e304590 wrote it: maximized 0, small the window radius,
+/// border and guest radii in the same breath as the frame.
+/// No deferred guest radii and no landing re-sync: the guest
+/// is told its corners when the window is told its own.
 - (void)updateWindowCornerMask {
     CACornerMask all = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
     CACornerMask maskedCorners;
@@ -1675,62 +1659,15 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         }
     }
     CGFloat radius = self.isMaximized ? 0 : LCWindowCornerRadius;
-    // Standing whole outside a transition: every layout,
-    // settings diff and divider move re-asked this, and
-    // each ask allocated the layer walk, re-read the
-    // presentation layers and re-wrote the same corners,
-    // border and guest radii. Anything not already as it
-    // should stand -- a fresh content view, a turned
-    // split, an exit path's masks -- falls through whole.
-    if (!self.isWindowFrameTransitioning
-        && self.view.layer.maskedCorners == maskedCorners
-        && self.view.layer.cornerRadius == radius
-        && self.view.layer.borderWidth == (self.isMaximized ? 0 : 1)
-        && self.view.layer.masksToBounds
-        && self.appSceneVC.view.layer.cornerRadius == radius
-        && self.appSceneVC.view.layer.maskedCorners == maskedCorners
-        && self.appSceneVC.view.clipsToBounds
-        && (!self.appSceneVC.contentView
-            || (self.appSceneVC.contentView.layer.cornerRadius == radius
-                && self.appSceneVC.contentView.layer.maskedCorners == maskedCorners
-                && self.appSceneVC.contentView.clipsToBounds))) {
-        return;
-    }
-    if (self.view.layer.maskedCorners != maskedCorners) {
-        self.view.layer.maskedCorners = maskedCorners;
-    }
-    // Mid-transition this method owns the host's radius,
-    // written direct inside the travel's own block;
-    // outside one a windowed window's radius is not
-    // reset here, so an entrance animation growing it out
-    // of an icon keeps the radius it is animating. A
-    // full-screen window's square corners are re-asserted
-    // at every pass, transition or not: every door into
-    // full screen passes through here, and no door may
-    // leave a rounded radius standing full screen.
-    // The border is this method's too, for the same
-    // reason: the small window's white hairline was
-    // cleared only inside the maximize toggle's
-    // animation, so any other door that stood a window
-    // full screen with it still on drew that white frame
-    // round all four edges. Full screen has no border;
-    // windowed, the hairline stands.
+    self.view.layer.maskedCorners = maskedCorners;
+    self.view.layer.cornerRadius = radius;
+    // The border is this method's too: full screen has no
+    // border, windowed the hairline stands, whichever door
+    // stood the window in its state.
+    self.view.layer.borderWidth = self.isMaximized ? 0 : 1;
     // Masks-to-bounds is re-asserted: the exit path turns
     // it off, and no window may come back without it.
-    if ((self.isWindowFrameTransitioning || self.isMaximized)
-        && self.view.layer.cornerRadius != radius) {
-        self.view.layer.cornerRadius = radius;
-    }
-    CGFloat borderWidth = self.isMaximized ? 0 : 1;
-    if (self.view.layer.borderWidth != borderWidth) {
-        self.view.layer.borderWidth = borderWidth;
-    }
-    if (!self.view.layer.masksToBounds) {
-        self.view.layer.masksToBounds = YES;
-    }
-    // The guest's own radii go with this one write, in the
-    // travel's block where there is one: no landing re-sync
-    // pushes them a second time after the frame arrives.
+    self.view.layer.masksToBounds = YES;
     [self.appSceneVC setSceneCornerRadiiTopLeft:(maskedCorners & kCALayerMinXMinYCorner) ? radius : 0
                                      bottomLeft:(maskedCorners & kCALayerMinXMaxYCorner) ? radius : 0
                                     bottomRight:(maskedCorners & kCALayerMaxXMaxYCorner) ? radius : 0

@@ -12,6 +12,23 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 static const void *LCPictureWipeBlockedKey = &LCPictureWipeBlockedKey;
 static const void *LCGuestMinimizedSignalKey =
     &LCGuestMinimizedSignalKey;
+static const void *LCBottomSwipeArmedSignalKey =
+    &LCBottomSwipeArmedSignalKey;
+static const void *LCBottomSwipeArmedTokenKey =
+    &LCBottomSwipeArmedTokenKey;
+static const void *LCBottomSwipeTriggerTokenKey =
+    &LCBottomSwipeTriggerTokenKey;
+static const void *LCBottomSwipeLastSequenceKey =
+    &LCBottomSwipeLastSequenceKey;
+static const void *LCBottomSwipeLastTriggerKey =
+    &LCBottomSwipeLastTriggerKey;
+
+
+@interface DecoratedAppSceneViewController (LCBottomSwipePrivate)
+- (void)lc_installBottomSwipeTriggerListener;
+- (void)lc_handleBottomSwipeTriggerWord:(uint64_t)word;
+@end
+
 @implementation DecoratedAppSceneViewController (Zoom)
 
 #pragma mark - System zoom open / close (full screen)
@@ -167,6 +184,138 @@ static const void *LCGuestMinimizedSignalKey =
         [self lc_openFullScreenWithZoomAnimated:YES];
         return;
     }
+    // A small window just launched: it comes out of the icon just
+    // tapped, quick bar on or off -- the icon tapped is on the Home
+    // Screen either way -- instead of fading up in the middle. The
+    // rect arrives synchronously right after init (LCUtils), before
+    // the plain entrance has shown a frame worth keeping; no icon
+    // on screen (a URL, a link), a split half, full screen or
+    // Reduce Motion leaves that entrance alone.
+    if (!self.entranceAwaitingIconRect) return;
+    self.entranceAwaitingIconRect = NO;
+    if (self.isMaximized || self.snapSlot != 0 || self.view.hidden
+        || UIAccessibilityIsReduceMotionEnabled()) return;
+    UIView *hostView = self.view.superview;
+    CGRect icon = [self lc_desktopIconRectInHost:hostView];
+    if (CGRectIsNull(icon)) return;
+    // The live window itself pours out of the icon, on the
+    // genie's reverse trip -- the same trip a warm restore
+    // takes, so the first open and every later one read as
+    // one motion, and the guest spawning inside it (already
+    // under way from init; nothing synchronous stands in
+    // front of this trip) is simply there when its first
+    // frame lands. Inside it, above the scene and below the
+    // drag strip, stands the guest's own launch picture
+    // where it declared one, for the trip only: where it
+    // declared none, no picture stands at all -- never the
+    // app icon centred in a container, never a synthesised
+    // ground; the window's own ground shows until the
+    // guest's frame arrives, as iOS has it. A launch
+    // picture that misses every cache renders a runloop
+    // into the trip instead of in front of its first frame
+    // and stands inside the window when it lands, only
+    // while the trip still flies; after the landing it is
+    // discarded whole, the live window already the picture.
+    __weak typeof(self) weakSelf = self;
+    void (^installLaunchPicture)(UIView *) = ^(UIView *picture) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf || !picture || picture.window
+            || strongSelf.lc_coldLaunchPicture) return;
+        picture.frame = strongSelf.view.bounds;
+        picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
+            | UIViewAutoresizingFlexibleHeight;
+        picture.userInteractionEnabled = NO;
+        if (strongSelf.topStripView.superview == strongSelf.view) {
+            [strongSelf.view insertSubview:picture
+                              belowSubview:strongSelf.topStripView];
+        } else if (strongSelf.appSceneVC.view.superview == strongSelf.view) {
+            [strongSelf.view insertSubview:picture
+                              aboveSubview:strongSelf.appSceneVC.view];
+        } else {
+            [strongSelf.view addSubview:picture];
+        }
+        strongSelf.lc_coldLaunchPicture = picture;
+    };
+    self.lc_deferLaunchPictureRender = YES;
+    self.lc_launchPictureLateBlock = ^(UIView *picture) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf.lc_genieRestoring) return;
+        installLaunchPicture(picture);
+        if (strongSelf.lc_coldLaunchPicture != picture) return;
+        picture.alpha = 0;
+        [UIView animateWithDuration:0.15 delay:0
+                            options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{ picture.alpha = 1; }
+                         completion:nil];
+    };
+    UIView *launchPicture = [self lc_launchScreenPicture];
+    self.lc_deferLaunchPictureRender = NO;
+    self.lc_launchPictureLateBlock = nil;
+    // Standing on the glass already (a zoom cover's
+    // picture): not this trip's to steal.
+    if (!launchPicture.window) installLaunchPicture(launchPicture);
+    // Said before the entrance's animations come off, so its
+    // completion -- whenever it lands -- leaves the window to
+    // this trip (see the entrance), and a second tap mid-flight
+    // leaves the trip to land (restoreFromDock).
+    self.lc_genieRestoring = YES;
+    [self.view.layer removeAllAnimations];
+    self.view.transform = CGAffineTransformIdentity;
+    CGRect windowRect = self.view.frame;
+    self.lc_genieFlightRect = windowRect;
+    // The capsule does not ride the deforming window: held
+    // clear through the flight, it fades in where the
+    // window lands, as on a warm restore. Held, not just
+    // lowered: a visibility or rotation pass mid-flight
+    // would otherwise raise it back over the trip.
+    [self lc_holdLightsForFlight];
+    self.view.alpha = 1;
+    self.view.hidden = NO;
+    [self lc_animateGeniePicture:self.view
+                      windowRect:windowRect
+                        iconRect:icon
+                         reverse:YES
+                       fadeShare:LCGenieIconFadeShare
+                      completion:^{
+        // Only the current trip's completion runs (the generation
+        // guard in lc_animateGeniePicture:).
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.lc_genieRestoring = NO;
+        // The launch picture was the trip's alone: it leaves
+        // in the landing breath, first guest frame landed or
+        // not, so nothing opaque can outstay that frame.
+        [strongSelf.lc_coldLaunchPicture removeFromSuperview];
+        strongSelf.lc_coldLaunchPicture = nil;
+        // Gone or hidden meanwhile (the app exited, or was put
+        // away under the animation): nothing to show here; the
+        // way back sets its own alpha.
+        if (!strongSelf.view.superview || strongSelf.view.hidden) {
+            [strongSelf lc_releaseLightsAfterFlightAnimated:NO];
+            [strongSelf lc_reportOpenSettled:NO
+                                      reason:@"genie restore landed with no stage"];
+            return;
+        }
+        // The model values the trip landed on, put back
+        // whole, as a warm restore lands.
+        strongSelf.view.transform = CGAffineTransformIdentity;
+        strongSelf.view.alpha = 1;
+        strongSelf.view.frame = windowRect;
+        strongSelf.view.hidden = NO;
+        // The landing fade it always had, through the hold's
+        // release, so the stash keeps the capsule down
+        // instead of this write standing it up.
+        [strongSelf lc_releaseLightsAfterFlightAnimated:YES duration:0.18];
+        [strongSelf lc_reportOpenStandingOrFailed:@"genie restore landed"];
+        [strongSelf refreshSplitDivider];
+        [[MultitaskDockManager shared] updateStatusBarFix];
+    }];
+    // The model alpha stands at 0 for the flight (the
+    // keyframes drive the presentation), as on a warm
+    // restore: a second tap reads the window as still away
+    // and lands on the lc_genieRestoring guard above. The
+    // landing puts it back.
+    self.view.alpha = 0;
 }
 
 - (void)lc_openFullScreenWithZoomFromRect:(CGRect)rect {
@@ -181,14 +330,6 @@ static const void *LCGuestMinimizedSignalKey =
             [self lc_restoreLiveParts];
             self.view.hidden = NO;
             [self lc_adoptIntoZoomPresentation];
-            // The bottom sensor re-synced with the pair's
-            // re-layout: the switch may have been flipped in
-            // a Settings cover standing over this guest, and
-            // the deferral gate was refreshed at that cover's
-            // change -- a deferral with no strip under it
-            // would hand the first bottom swipe to the
-            // guest whole.
-            [self lc_syncZoomBottomStrip];
             [self lc_layoutZoomEdgeStrips];
             [self lc_applyLeftEdgeStripVisibility];
             // Already up and settled, the finish is in the past:
@@ -299,18 +440,16 @@ static const void *LCGuestMinimizedSignalKey =
     }
 }
 
-/// The switcher clone as an image, for a borrower copy: a raw
-/// clone carries its bitmap as its layer's contents, wrapped
-/// at the scale the pixels stand at over the bounds. Wrapping
-/// only -- no encode, no redraw -- so the copy pays a retain.
-/// Where neither shape answers (a snapshot whose contents are
-/// not a plain CGImage), the picture is rendered into an image
-/// instead: that redraw is the expensive path and is paid only
-/// where wrapping failed. The render reads the bounds
-/// whole, transform aside, at the clone's own @2x cap; the
-/// standing picture's alpha/hidden are lent back exactly as
-/// found, in the same turn, so nothing on the glass moves.
-/// Nil only where even the render comes back empty.
+/// The standing still's bitmap, for a borrower copy: an
+/// image view's image whole (the guest-captured still), or
+/// a raw picture's layer contents wrapped at the scale the
+/// pixels stand at over the bounds. Wrapping only -- no
+/// encode, no redraw -- so the copy pays a retain. There
+/// is deliberately no render fallback: rendering a remote
+/// scene's snapshot view into a bitmap is the trip that
+/// came back black, and a picture with no bitmap to share
+/// (a host-lent snapshot) answers nil here and is lent
+/// whole by the doors that may, never copied.
 static UIImage *lc_imageFromSwitcherPicture(UIView *picture) {
     if ([picture isKindOfClass:UIImageView.class]) {
         UIImage *image = ((UIImageView *)picture).image;
@@ -327,104 +466,32 @@ static UIImage *lc_imageFromSwitcherPicture(UIView *picture) {
                                    scale:scale
                              orientation:UIImageOrientationUp];
     }
-    CGRect bounds = picture.bounds;
-    if (bounds.size.width < 8 || bounds.size.height < 8) return nil;
-    UIGraphicsImageRendererFormat *format =
-        [UIGraphicsImageRendererFormat preferredFormat];
-    format.scale = MIN(2.0, UIScreen.mainScreen.scale);
-    format.opaque = YES;
-    UIGraphicsImageRenderer *renderer =
-        [[UIGraphicsImageRenderer alloc] initWithSize:bounds.size
-                                               format:format];
-    CGFloat standingAlpha = picture.alpha;
-    BOOL standingHidden = picture.hidden;
-    picture.alpha = 1;
-    picture.hidden = NO;
-    UIImage *rendered = [renderer imageWithActions:
-        ^(UIGraphicsImageRendererContext *context) {
-        CGRect rect = CGRectMake(0, 0, bounds.size.width,
-                                 bounds.size.height);
-        if (![picture drawViewHierarchyInRect:rect
-                           afterScreenUpdates:NO]) {
-            [picture.layer renderInContext:context.CGContext];
-        }
-    }];
-    picture.alpha = standingAlpha;
-    picture.hidden = standingHidden;
-    if (!rendered || rendered.size.width < 1
-            || rendered.size.height < 1) {
-        LCNavLogF(@"[LCNav] switcher still render fallback failed bounds=%.0fx%.0f",
-                  bounds.size.width, bounds.size.height);
-        return nil;
-    }
-    LCNavLogF(@"[LCNav] switcher still render fallback used bounds=%.0fx%.0f",
-              bounds.size.width, bounds.size.height);
-    return rendered;
+    return nil;
 }
 
 static BOOL lc_pictureIsUsable(UIView *picture) {
     return picture.bounds.size.width >= 8 && picture.bounds.size.height >= 8;
 }
 
-/// Whether a fresh capture is blank in itself -- empty or
-/// fully transparent -- judged on the picture alone, never
-/// on brightness: a real dark or light interface, the app's
-/// own privacy mask included, is a picture and stands. The
-/// alpha is read off a 16x16 draw-down of the layer, so the
-/// check costs a thumbnail, not a full-frame scan. A layer
-/// that will not draw into the probe answers not blank: the
-/// capture stands rather than a good frame being refused on
-/// the probe's failure.
-static BOOL lc_pictureIsBlank(UIView *picture) {
-    if (!lc_pictureIsUsable(picture)) return YES;
-    id contents = picture.layer.contents;
-    if (contents && CFGetTypeID((__bridge CFTypeRef)contents) == CGImageGetTypeID()) {
-        CGImageAlphaInfo alpha = CGImageGetAlphaInfo((__bridge CGImageRef)contents);
-        if (alpha == kCGImageAlphaNone || alpha == kCGImageAlphaNoneSkipFirst
-                || alpha == kCGImageAlphaNoneSkipLast) {
-            return NO;
-        }
-    }
-    enum { kProbe = 16 };
-    uint8_t pixels[kProbe * kProbe * 4] = {0};
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = CGBitmapContextCreate(
-        pixels, kProbe, kProbe, 8, kProbe * 4, space,
-        kCGImageAlphaPremultipliedLast);
-    CGColorSpaceRelease(space);
-    if (!context) return NO;
-    CGContextScaleCTM(context,
-                      kProbe / picture.bounds.size.width,
-                      kProbe / picture.bounds.size.height);
-    [picture.layer renderInContext:context];
-    CGContextRelease(context);
-    for (size_t i = 3; i < sizeof(pixels); i += 4) {
-        if (pixels[i] > 0) return NO;
-    }
-    return YES;
-}
-
-/// A copy of a standing picture the cover or a card may own:
-/// the switcher clone itself stays where the card reads it, so
-/// the borrower takes the same image in its own view (shared
-/// bitmap, no redraw), or a snapshot of the picture where it
-/// carries no image shape to share. Bounds are the whole
-/// check: a picture already standing -- the app's own blur
-/// cover included -- is handed out as captured.
+/// A copy of a standing picture a borrower may own: the
+/// same bitmap in its own view (shared, no redraw), at
+/// the bounds the still was captured at. Bounds are the
+/// whole check: a picture already standing -- the app's
+/// own privacy mask included -- is handed out as
+/// captured. Nil where the picture carries no bitmap to
+/// share; nothing snapshots or renders it into one.
 static UIView *lc_copyOfPicture(UIView *picture) {
     if (!lc_pictureIsUsable(picture)) return nil;
     UIImage *image = lc_imageFromSwitcherPicture(picture);
-    if (image) {
-        UIImageView *copy = [[UIImageView alloc] initWithFrame:picture.bounds];
-        copy.image = image;
-        copy.contentMode = UIViewContentModeScaleToFill;
-        copy.backgroundColor = picture.backgroundColor;
-        copy.opaque = picture.opaque;
-        copy.autoresizingMask = UIViewAutoresizingNone;
-        return copy;
-    }
-    UIView *copy = [picture snapshotViewAfterScreenUpdates:NO];
-    return lc_pictureIsUsable(copy) ? copy : nil;
+    if (!image) return nil;
+    UIImageView *copy = [[UIImageView alloc] initWithFrame:picture.bounds];
+    copy.image = image;
+    copy.contentMode = UIViewContentModeScaleToFill;
+    copy.backgroundColor = picture.backgroundColor;
+    copy.opaque = picture.opaque;
+    copy.autoresizingMask = UIViewAutoresizingNone;
+    copy.userInteractionEnabled = NO;
+    return copy;
 }
 
 /// The rendered launch picture, cached across windows: what a
@@ -1069,15 +1136,15 @@ static NSDictionary *lc_launchDefaultDefinition(
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-/// The cover picture when no fresh capture can be taken -- a
-/// hidden scene (reopening, cold): the last zoom still, then
-/// a copy of the switcher picture (the standing picture
-/// itself stays for the card), then the guest's own launch
-/// screen. Bounds are the whole check on a standing tier:
-/// the frame captured at the slow slide into the cards
-/// answers as captured. Nil where no tier answers and the
-/// guest declared no launch picture of its own: no picture
-/// stands, never a synthesised ground.
+/// The cover picture for an entrance: a copy of the
+/// standing still (the guest's own last frame, grown back
+/// out of the icon), then the guest's own launch screen.
+/// Bounds are the whole check on the standing tier. Nil
+/// where no tier answers and the guest declared no launch
+/// picture of its own: no picture stands, never a
+/// synthesised ground. A host-lent snapshot answers no
+/// copy here -- the launch picture or the plain ground
+/// stands instead of a black extraction.
 - (UIView * _Nullable)lc_cachedCoverPicture {
     if ([self lc_pictureWipeBlocked]) {
         // Wiped: no cached tier answers --
@@ -1087,13 +1154,9 @@ static NSDictionary *lc_launchDefaultDefinition(
         self.lc_lastCoverPictureWasLaunchScreen = launch != nil;
         return launch;
     }
-    if (lc_pictureIsUsable(self.lastZoomSnapshotView)) {
-        self.lc_lastCoverPictureWasLaunchScreen = NO;
-        return self.lastZoomSnapshotView;
-    }
-    UIView *copy = lc_copyOfPicture(self.lc_switcherPictureView);
+    UIView *copy = self.lc_switcherPictureIsHostLent
+        ? nil : lc_copyOfPicture(self.lc_switcherPictureView);
     if (copy) {
-        self.lastZoomSnapshotView = copy;
         self.lc_lastCoverPictureWasLaunchScreen = NO;
         return copy;
     }
@@ -1102,14 +1165,15 @@ static NSDictionary *lc_launchDefaultDefinition(
     return launch;
 }
 
-/// Whether the scene can be pictured at all this instant:
-/// in a window, with no ancestor hidden or faded out. The
-/// old guard read the window's and scene's own flags alone,
-/// so a capture taken under a quarantined cover or a hidden
-/// host -- the second commit behind the cards -- pictured
-/// black and wrote it over the standing picture. An
-/// off-window or covered scene answers no here,
-/// and the standing tiers answer instead, whole.
+/// Whether the scene can be pictured host-side at all
+/// this instant: in a window, with no ancestor hidden or
+/// faded out. Only the transient flyer and the host-lent
+/// fallback ask -- a guest that captures itself needs no
+/// host picture of its scene. An off-window or covered
+/// scene answers no, and the standing still answers
+/// instead, whole: a snapshot taken under a quarantined
+/// cover or a hidden host is exactly the black frame
+/// that must never stand over a good still.
 static BOOL lc_sceneCanBePictured(UIView *scene) {
     if (!scene || !scene.window
         || scene.bounds.size.width < 8
@@ -1122,62 +1186,339 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     return YES;
 }
 
-/// A copy of the standing still for a borrower to own: the
-/// switcher clone first (it is never lent whole), then the
-/// zoom picture. Nil where no tier stands.
+/// A copy of the standing still for a borrower to own,
+/// over the shared guest bitmap. Nil where no bitmap
+/// stands -- a host-lent snapshot is never copied.
 - (UIView * _Nullable)lc_standingPictureCopy {
-    if ([self lc_pictureWipeBlocked]) return nil;
-    UIView *copy = lc_copyOfPicture(self.lc_switcherPictureView);
-    if (copy) return copy;
-    return lc_copyOfPicture(self.lastZoomSnapshotView);
+    if ([self lc_pictureWipeBlocked]
+            || self.lc_switcherPictureIsHostLent) {
+        return nil;
+    }
+    return lc_copyOfPicture(self.lc_switcherPictureView);
 }
 
-/// A picture of the guest scene as it is this instant, taken
-/// at the release decision -- the hand let go and the
-/// leaving is decided, home or cards -- never during the
-/// follow itself. One still per leaving, read by both card
-/// doors afterwards. The scene view alone, which is
-/// full-bleed in every state: no traffic lights, no sensor
-/// strips, no scrim can be in it by construction, and
-/// nothing has to be hidden to take it. Capture timing: at
-/// that commit, before the minimized word and before
-/// hiding, with the scene still in its window drawing. A
-/// hidden, covered or off-window scene keeps the standing
-/// picture whole rather than replacing it with a blank.
-/// The frame stands in memory as captured -- no sampling,
-/// no downscale, no encode, no disk: a card reads a copy
-/// of it, a reopen copies it for the cover, and it dies
-/// with the container, as the cards themselves do.
-- (UIView * _Nullable)lc_captureZoomSnapshot {
+/// A transient picture of the scene as it stands, for the
+/// genie minimize's kept flyer alone: the scene view
+/// itself snapshotted while it stands in its window
+/// drawing -- full-bleed in every state, so no traffic
+/// lights, sensor strips or scrim can be in it -- and
+/// the snapshot view lent whole to the flyer, which
+/// composites whole as a whole-lent snapshot does. It is
+/// never copied and never stands as the card still: the
+/// card's picture is the guest's own bitmap, asked for
+/// beside this at the same minimize, and the flyer is
+/// dropped when the restore lands. Nil where the scene
+/// cannot be pictured; the restore then flies the live
+/// window, as it does with no kept picture.
+- (UIView * _Nullable)lc_transientSceneSnapshot {
     UIView *scene = self.appSceneVC.view;
-    if (!lc_sceneCanBePictured(scene)) {
-        // Hidden, covered or off-window (a cold maximized
-        // window before its cover adopts it, a second commit
-        // under the cards): no guest frame can be pictured,
-        // so the cached tiers answer -- the launch picture
-        // on a cold open, never a snapshot of the opaque
-        // ground or of a quarantined cover's black.
-        return [self lc_cachedCoverPicture];
-    }
+    if (!lc_sceneCanBePictured(scene)) return nil;
     UIView *snapshot = [scene snapshotViewAfterScreenUpdates:NO];
-    if (lc_pictureIsBlank(snapshot)) {
-        // Blank in itself (empty or fully transparent): the
-        // standing picture stays whole rather than a blank
-        // frame replacing the last good one.
-        return [self lc_cachedCoverPicture];
+    return lc_pictureIsUsable(snapshot) ? snapshot : nil;
+}
+
+/// Where a guest's transfer file can stand: the container
+/// roots the dock's app-info search already walks (the
+/// app group's Ncontainer, the group's Containers, and
+/// this app's Documents), each with the guest's own
+/// Library/Caches under it -- the guest wrote to its
+/// $HOME, and which root that was is the launch's
+/// business, not the still's. A bookmarked external
+/// container stands under none of them; its still simply
+/// never lands and the previous one stands.
+static NSArray<NSString *> *lc_guestStillCandidatePaths(
+        NSString *dataUUID, uint64_t generation) {
+    NSString *leaf = [NSString stringWithFormat:
+        @"Library/Caches/LCGuestStill-%llu.jpg", generation];
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    NSString *appGroup = [LCSharedUtils appGroupPath].path;
+    if (appGroup.length) {
+        [paths addObject:[[appGroup stringByAppendingPathComponent:
+            [NSString stringWithFormat:
+                @"Ncontainer/Data/Application/%@", dataUUID]]
+            stringByAppendingPathComponent:leaf]];
+        [paths addObject:[[appGroup stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"Containers/%@", dataUUID]]
+            stringByAppendingPathComponent:leaf]];
     }
-    self.lc_lastCoverPictureWasLaunchScreen = NO;
-    if ([self lc_pictureWipeBlocked]) {
-        // Transient only, for the animation in hand: a wiped
-        // state's frame is never cached.
-        return snapshot;
+    NSString *documents = [NSFileManager.defaultManager
+        URLsForDirectory:NSDocumentDirectory
+               inDomains:NSUserDomainMask].firstObject.path;
+    if (documents.length) {
+        [paths addObject:[[documents stringByAppendingPathComponent:
+            [NSString stringWithFormat:
+                @"Data/Application/%@", dataUUID]]
+            stringByAppendingPathComponent:leaf]];
     }
-    // A fresh still stands; the launch picture's cache goes
-    // with it (a cover showing it holds its own copy).
+    return paths;
+}
+
+/// Transfer files deleted, off the main queue: the named
+/// generation's candidates, or -- generation 0 -- every
+/// LCGuestStill file under the candidate Caches folders,
+/// which is the wipe/shed sweep for a write whose
+/// generation nobody is waiting on any more. The still
+/// is memory's; no transfer outlives its install, its
+/// invalidation, or the window's pictures.
+static void lc_deleteGuestStillTransferFiles(NSString *dataUUID,
+                                             uint64_t generation) {
+    if (!dataUUID.length) return;
+    dispatch_async(dispatch_get_global_queue(
+            QOS_CLASS_UTILITY, 0), ^{
+        NSFileManager *files = NSFileManager.defaultManager;
+        if (generation != 0) {
+            for (NSString *path in
+                    lc_guestStillCandidatePaths(dataUUID,
+                                                generation)) {
+                [files removeItemAtPath:path error:nil];
+            }
+            return;
+        }
+        for (NSString *path in
+                lc_guestStillCandidatePaths(dataUUID, 0)) {
+            NSString *caches = path.stringByDeletingLastPathComponent;
+            for (NSString *name in
+                    [files contentsOfDirectoryAtPath:caches
+                                               error:nil]) {
+                if ([name hasPrefix:@"LCGuestStill-"]
+                        && [name hasSuffix:@".jpg"]) {
+                    [files removeItemAtPath:
+                        [caches stringByAppendingPathComponent:name]
+                                      error:nil];
+                }
+            }
+        }
+    });
+}
+
+/// A pending guest still invalidated whole -- the wipe,
+/// the shed: the generation nobody waits on any more, so
+/// a write already in flight installs nothing when it
+/// lands, and its transfer file is swept with the rest.
+- (void)lc_invalidatePendingGuestStill {
+    self.lc_guestStillPendingGeneration = 0;
+    self.lc_guestStillPendingSize = CGSizeZero;
+    lc_deleteGuestStillTransferFiles(self.dataUUID, 0);
+}
+
+/// The still-written ear, stood before the first ask so
+/// no answer can land unheard, and kept for the window's
+/// life: the handler reads the generation standing in
+/// the state, so a post delivered late still reads whole.
+- (void)lc_installGuestStillWrittenListener {
+    if (self.hasGuestStillWrittenNotifyToken
+            || !self.dataUUID.length) {
+        return;
+    }
+    NSString *name = [NSString stringWithFormat:@"%s%@",
+        LC_GUEST_STILL_WRITTEN_NOTIFICATION_PREFIX, self.dataUUID];
+    __weak typeof(self) weakSelf = self;
+    int token = 0;
+    uint32_t status = notify_register_dispatch(
+        name.UTF8String, &token, dispatch_get_main_queue(),
+        ^(int receivedToken) {
+            uint64_t generation = 0;
+            if (notify_get_state(receivedToken, &generation)
+                    == NOTIFY_STATUS_OK) {
+                [weakSelf lc_guestStillWritten:generation];
+            }
+        });
+    if (status != NOTIFY_STATUS_OK) {
+        LCNavLogF(@"[LCNav] guest still listener registration failed uuid=%@",
+                  self.dataUUID);
+        return;
+    }
+    self.guestStillWrittenNotifyToken = token;
+    self.hasGuestStillWrittenNotifyToken = YES;
+}
+
+/// The guest says its still is written: the generation
+/// checked against the one this leaving asked for (a
+/// stale word -- an earlier leaving's write landing late,
+/// a wipe's invalidation -- installs nothing and its file
+/// is swept), the transfer decoded in the background so
+/// neither the cards' entrance nor the shrink waits on
+/// it, and the bitmap stood as the one still on the main
+/// queue, the file deleted behind it. Cards already
+/// standing are told by name and generation, so the
+/// front card swaps its old copy for this still in place
+/// instead of showing the previous leaving until the
+/// next raise.
+- (void)lc_guestStillWritten:(uint64_t)generation {
+    if (generation == 0
+            || generation != self.lc_guestStillPendingGeneration
+            || [self lc_pictureWipeBlocked]) {
+        LCNavLogF(@"[LCNav] guest still ignored gen=%llu pending=%llu uuid=%@",
+                  generation, self.lc_guestStillPendingGeneration,
+                  self.dataUUID);
+        if (generation != 0) {
+            lc_deleteGuestStillTransferFiles(self.dataUUID,
+                                             generation);
+        }
+        return;
+    }
+    NSString *dataUUID = self.dataUUID;
+    CGSize pendingSize = self.lc_guestStillPendingSize;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(
+            QOS_CLASS_UTILITY, 0), ^{
+        UIImage *image = nil;
+        for (NSString *path in
+                lc_guestStillCandidatePaths(dataUUID, generation)) {
+            NSData *data = [NSData dataWithContentsOfFile:path];
+            if (!data.length) continue;
+            image = [UIImage imageWithData:data];
+            if (image) break;
+        }
+        if (image && [image respondsToSelector:
+                @selector(prepareForDisplay)]) {
+            // Decoded here, not on the card's first frame.
+            image = [image prepareForDisplay] ?: image;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) strongSelf = weakSelf;
+            if (!strongSelf) {
+                lc_deleteGuestStillTransferFiles(dataUUID,
+                                                 generation);
+                return;
+            }
+            if (generation
+                    != strongSelf.lc_guestStillPendingGeneration
+                    || [strongSelf lc_pictureWipeBlocked]) {
+                lc_deleteGuestStillTransferFiles(dataUUID,
+                                                 generation);
+                return;
+            }
+            strongSelf.lc_guestStillPendingGeneration = 0;
+            strongSelf.lc_guestStillPendingSize = CGSizeZero;
+            lc_deleteGuestStillTransferFiles(dataUUID, generation);
+            if (!image || image.size.width < 8
+                    || image.size.height < 8) {
+                // No file under any root, or nothing
+                // decodable in it: the previous still
+                // stands whole, never a blank over it.
+                LCNavLogF(@"[LCNav] guest still missing gen=%llu uuid=%@",
+                          generation, dataUUID);
+                return;
+            }
+            // Bounds are the size the still was captured
+            // at: the scene's own size at the ask, where
+            // its shape still matches the bitmap's, else
+            // the bitmap at the guest's capture scale cap.
+            CGSize boundsSize;
+            CGFloat imageAspect = image.size.width / image.size.height;
+            if (pendingSize.width >= 8 && pendingSize.height >= 8
+                    && fabs(pendingSize.width / pendingSize.height
+                            - imageAspect) / imageAspect < 0.10) {
+                boundsSize = pendingSize;
+            } else {
+                boundsSize = CGSizeMake(image.size.width / 2,
+                                        image.size.height / 2);
+            }
+            UIImageView *still = [[UIImageView alloc]
+                initWithFrame:CGRectMake(0, 0, boundsSize.width,
+                                         boundsSize.height)];
+            still.image = image;
+            still.contentMode = UIViewContentModeScaleToFill;
+            still.opaque = YES;
+            still.userInteractionEnabled = NO;
+            still.autoresizingMask = UIViewAutoresizingNone;
+            // A real still stands; the launch picture's
+            // cache goes with it (a cover showing it holds
+            // its own copy).
+            lc_dropLaunchScreenPicture(strongSelf);
+            [strongSelf.lc_switcherPictureView removeFromSuperview];
+            strongSelf.lc_switcherPictureView = still;
+            strongSelf.lc_switcherPictureIsHostLent = NO;
+            strongSelf.lc_guestStillGeneration = generation;
+            LCNavLogF(@"[LCNav] guest still installed uuid=%@ gen=%llu size=%.0fx%.0f",
+                      dataUUID, generation,
+                      boundsSize.width, boundsSize.height);
+            [NSNotificationCenter.defaultCenter
+                postNotificationName:@"LCGuestStillInstalled"
+                              object:nil
+                            userInfo:@{
+                                @"dataUUID": dataUUID ?: @"",
+                                @"generation": @(generation),
+                            }];
+        });
+    });
+}
+
+/// The standing picture for a guest that cannot capture
+/// itself: a host snapshot of the scene as it stands at
+/// the leaving decision, stood whole-lent -- the card
+/// takes the view itself and hands it back by unparenting
+/// it, and no door copies it. A scene that cannot be
+/// pictured keeps the previous standing picture whole.
+- (void)lc_captureHostLentStill {
+    if ([self lc_pictureWipeBlocked]) return;
+    UIView *snapshot = [self lc_transientSceneSnapshot];
+    if (!snapshot) return;
     lc_dropLaunchScreenPicture(self);
+    [self.lc_switcherPictureView removeFromSuperview];
+    snapshot.userInteractionEnabled = NO;
+    snapshot.autoresizingMask = UIViewAutoresizingNone;
     self.lc_switcherPictureView = snapshot;
-    self.lastZoomSnapshotView = nil;
-    return snapshot;
+    self.lc_switcherPictureIsHostLent = YES;
+    self.lc_guestStillGeneration = 0;
+    LCNavLogF(@"[LCNav] guest still host-lent uuid=%@ size=%.0fx%.0f",
+              self.dataUUID, snapshot.bounds.size.width,
+              snapshot.bounds.size.height);
+}
+
+/// One leaving's still ask, whole. A guest that captures
+/// itself is asked by generation: the next count set into
+/// the capture-request word's state, posted only where
+/// the post itself is the trigger (a small/split
+/// minimize) and left standing where the minimized word
+/// beside it triggers (a maximized commit). Nothing is
+/// captured synchronously here, on any gesture or open:
+/// the guest captures in its own process at the decision
+/// and the bitmap lands when it lands. A guest that
+/// cannot capture itself is snapshotted host-side,
+/// whole-lent, in this same breath while its scene still
+/// stands drawing.
+- (void)lc_askGuestStillPostRequest:(BOOL)postRequest {
+    if ([self lc_pictureWipeBlocked] || !self.dataUUID.length) {
+        return;
+    }
+    if ([[MultitaskDockManager shared]
+            lc_guestStillSelfCaptureUnavailableForUUID:self.dataUUID]) {
+        [self lc_captureHostLentStill];
+        return;
+    }
+    [self lc_installGuestStillWrittenListener];
+    if (self.lc_guestStillNextGeneration == 0) {
+        self.lc_guestStillNextGeneration =
+            ((uint64_t)arc4random() << 16) | 1;
+    }
+    uint64_t generation = ++self.lc_guestStillNextGeneration;
+    self.lc_guestStillPendingGeneration = generation;
+    self.lc_guestStillPendingSize = self.appSceneVC.view.bounds.size;
+    NSString *name = [NSString stringWithFormat:@"%s%@",
+        LC_GUEST_STILL_CAPTURE_REQUEST_NOTIFICATION_PREFIX,
+        self.dataUUID];
+    int token = self.guestStillCaptureRequestNotifyToken;
+    if (!self.hasGuestStillCaptureRequestNotifyToken) {
+        if (notify_register_check(name.UTF8String, &token)
+                != NOTIFY_STATUS_OK) {
+            LCNavLogF(@"[LCNav] guest still ask registration failed uuid=%@",
+                      self.dataUUID);
+            return;
+        }
+        self.guestStillCaptureRequestNotifyToken = token;
+        self.hasGuestStillCaptureRequestNotifyToken = YES;
+    }
+    notify_set_state(token, generation);
+    if (postRequest) notify_post(name.UTF8String);
+}
+
+/// The small/split minimize's ask (see the header): the
+/// post is the trigger, no minimized word rides it, and
+/// the guest's video keeps playing wherever it goes.
+- (void)lc_requestGuestStillCapture {
+    [self lc_askGuestStillPostRequest:YES];
 }
 
 /// The entrance picture sinks at the zoom finish, directly:
@@ -1195,47 +1536,56 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     [cover hideSnapshotAfterLiveRestore];
 }
 
-/// The app switcher's picture of this window: what comes
-/// back is the caller's own copy of a standing picture --
-/// the switcher picture, then the cached zoom picture --
-/// never the standing picture itself,
-/// so no borrower geometry is ever written back onto it and
-/// no view is ever lent into two hierarchies. Nothing is
+/// The app switcher's picture of this window. A
+/// guest-captured bitmap answers as the caller's own copy
+/// over the shared bitmap, so no borrower geometry is
+/// ever written back onto the standing still. A host-lent
+/// snapshot is the one exception, lent whole because
+/// copying it comes back black: the card hands it back
+/// by unparenting it normalised at its teardown, and the
+/// standing reference here never leaves. Nothing is
 /// captured here, whatever stands: both card doors read
-/// the same standing picture, or the plain ground.
-/// Bounds are the whole check on a standing
-/// tier. Nil is a perfectly good answer -- a window never
-/// pictured -- and the card stands its plain ground, no
-/// icon in the middle.
+/// the same standing picture, or the plain ground. Nil
+/// is a perfectly good answer -- a window never pictured
+/// -- and the card stands its plain ground, no icon in
+/// the middle.
 - (UIView *)lc_takeSwitcherPicture {
     if ([self lc_pictureWipeBlocked]) return nil;
-    // Standing only: every card answers with the picture
-    // it has, or none.
-    UIView *own = lc_copyOfPicture(self.lc_switcherPictureView);
-    if (own) return own;
-    UIView *cached = lc_copyOfPicture(self.lastZoomSnapshotView);
-    if (cached) return cached;
-    return nil;
+    if (self.lc_switcherPictureIsHostLent) {
+        return lc_pictureIsUsable(self.lc_switcherPictureView)
+            ? self.lc_switcherPictureView : nil;
+    }
+    return lc_copyOfPicture(self.lc_switcherPictureView);
 }
 
-/// The memory-warning shed (see the header): both cached
-/// stills go, because the card's fallback walks the
-/// switcher picture, then the zoom picture -- dropping
-/// only the first would leave the next card consuming
-/// the full-resolution picture instead, and the
-/// footprint standing.
-/// The stills are refused while the cover is up (its still is
-/// the zoom picture itself) or the window stands visible, so
-/// the shed can never blank what the user is looking at; the
-/// caller keeps the most recent guests and asks the rest. The
-/// launch picture's cache is the one exception: it is only a
-/// stand-in, and a cover showing it holds its own copy in its
-/// hierarchy, so the window's reference goes even then.
+/// The memory-warning shed (see the header): the standing
+/// still goes whole, and a pending guest still with it --
+/// invalidated, transfer file swept -- so a write landing
+/// behind the shed cannot stand the footprint back up.
+/// Refused while the cover is up or the window stands
+/// visible, so the shed can never blank what the user is
+/// looking at; the caller keeps the most recent guests
+/// and asks the rest. The launch picture's cache is the
+/// one exception: it is only a stand-in, and a cover
+/// showing it holds its own copy in its hierarchy, so the
+/// window's reference goes even then. A refused shed
+/// keeps the pending still too: it is the leaving in
+/// hand's picture, and deleting its transfer would blank
+/// the card that leaving is raising.
 - (BOOL)lc_dropCachedPictures {
     BOOL visible = self.view.window && !self.view.hidden && self.view.alpha >= 0.1;
     BOOL hasLaunch = self.lc_launchScreenPictureView != nil;
-    BOOL hasCached = self.lc_switcherPictureView || self.lastZoomSnapshotView
-        || hasLaunch;
+    // The kept genie picture sheds with the rest, unless it
+    // is the thing flying right now.
+    BOOL droppedGenie = NO;
+    if (self.lc_geniePicture && !self.lc_genieRestoring
+            && self.dockFlyer != self.lc_geniePicture) {
+        self.lc_geniePicture = nil;
+        droppedGenie = YES;
+    }
+    BOOL hasCached = self.lc_switcherPictureView
+        || self.lc_guestStillPendingGeneration != 0
+        || hasLaunch || droppedGenie;
     if (self.zoomSnapshotVC || visible) {
         if (hasLaunch) {
             lc_dropLaunchScreenPicture(self);
@@ -1243,34 +1593,37 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
                       self.dataUUID, self.zoomSnapshotVC ? @"yes" : @"no",
                       visible ? @"yes" : @"no");
         }
-        BOOL hasRefused = self.lc_switcherPictureView
-            || self.lastZoomSnapshotView;
-        if (hasRefused) {
+        if (self.lc_switcherPictureView) {
             LCNavLogF(@"[LCNav] drop cached pictures refused uuid=%@ cover=%@ visible=%@",
                       self.dataUUID, self.zoomSnapshotVC ? @"yes" : @"no",
                       visible ? @"yes" : @"no");
         }
-        return hasLaunch;
+        return hasLaunch || droppedGenie;
     }
     if (!hasCached) return NO;
+    [self.lc_switcherPictureView removeFromSuperview];
     self.lc_switcherPictureView = nil;
-    self.lastZoomSnapshotView = nil;
+    self.lc_switcherPictureIsHostLent = NO;
+    self.lc_guestStillGeneration = 0;
+    [self lc_invalidatePendingGuestStill];
     lc_dropLaunchScreenPicture(self);
     LCNavLogF(@"[LCNav] dropped cached pictures uuid=%@", self.dataUUID);
     return YES;
 }
 
 /// The data wipe (see the header): unconditional where the
-/// shed above refuses. Both pictures go -- the switcher
-/// picture and the zoom picture -- the cover's
-/// standing picture is replaced whole (the guest's own
-/// launch picture where it shows and the guest has one, no
-/// picture at all where it stands hidden under the live
-/// window or the guest declared none, so no later door can
-/// reinstall the wiped frame), and the window is blocked
-/// from caching the wiped state again.
+/// shed above refuses. The standing still goes, a pending
+/// guest still is invalidated with its transfer file, the
+/// cover's standing picture is replaced whole (the
+/// guest's own launch picture where it shows and the
+/// guest has one, no picture at all where it stands
+/// hidden under the live window or the guest declared
+/// none, so no later door can reinstall the wiped frame),
+/// and the window is blocked from caching the wiped state
+/// again.
 - (void)lc_wipeCachedPictures {
     [self lc_setPictureWipeBlocked];
+    [self lc_invalidatePendingGuestStill];
     LCZoomSnapshotViewController *cover = self.zoomSnapshotVC;
     // A picture standing as ground under the live window is
     // not showing: replacing it with the launch picture
@@ -1278,9 +1631,12 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     BOOL coverPictureHidden = cover.isSnapshotHidden
         || cover.snapshotIsGroundUnderLive;
     [self.lc_switcherPictureView removeFromSuperview];
-    [self.lastZoomSnapshotView removeFromSuperview];
     self.lc_switcherPictureView = nil;
-    self.lastZoomSnapshotView = nil;
+    self.lc_switcherPictureIsHostLent = NO;
+    self.lc_guestStillGeneration = 0;
+    if (self.dockFlyer == self.lc_geniePicture) self.dockFlyer = nil;
+    [self.lc_geniePicture removeFromSuperview];
+    self.lc_geniePicture = nil;
     if (cover) {
         UIView *replacement = coverPictureHidden
             ? nil : [self lc_launchScreenPicture];
@@ -1312,7 +1668,6 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     if (self.zoomEdgeStrips.count == 2
         && self.zoomEdgeStrips.firstObject == strips.firstObject
         && self.zoomEdgeStrips.lastObject == strips.lastObject) {
-        [self lc_syncZoomBottomStrip];
         [self lc_layoutZoomEdgeStrips];
         [self lc_applyLeftEdgeStripVisibility];
         return;
@@ -1328,7 +1683,6 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         ((LCWindowView *)self.view).leftStrip = strips.firstObject;
         ((LCWindowView *)self.view).rightStrip = strips.lastObject;
     }
-    [self lc_syncZoomBottomStrip];
     [self lc_layoutZoomEdgeStrips];
     if (self.tapOutsideScrim) [self.view bringSubviewToFront:self.tapOutsideScrim];
     if (self.lightsView) [self.view bringSubviewToFront:self.lightsView];
@@ -1339,54 +1693,9 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     [self lc_applyLeftEdgeStripVisibility];
 }
 
-/// The experimental bottom sensor, synced with the pair's
-/// install and asked of the standing cover by identity the
-/// same way: the cover made it only where the switch is
-/// on, so nil here is the whole instruction -- no strip
-/// placed, none left standing from an earlier cover, the
-/// window exactly as it always was. This runs only from
-/// the pair's install, which only a maximized guest's
-/// cover ever asks for, so the bottom door stands exactly
-/// while a maximized guest does.
-- (void)lc_syncZoomBottomStrip {
-    UIView *bottom = [self.zoomSnapshotVC bottomEdgeSensorView];
-    if (bottom != self.zoomBottomStrip) {
-        [self.zoomBottomStrip removeFromSuperview];
-        self.zoomBottomStrip = bottom;
-        // Above the scene, below the chrome, as the pair
-        // stands: added whole on top it would cover the
-        // resize handle's corner (hit-testing routes that
-        // corner to the handle first either way, but the
-        // standing order is the pair's and stays it).
-        if (bottom) {
-            if (self.appSceneVC.view.superview == self.view) {
-                [self.view insertSubview:bottom
-                            aboveSubview:self.appSceneVC.view];
-            } else {
-                [self.view addSubview:bottom];
-            }
-        }
-    }
-    if ([self.view isKindOfClass:LCWindowView.class]) {
-        ((LCWindowView *)self.view).bottomStrip = bottom;
-    }
-}
-
 - (void)lc_layoutZoomEdgeStrips {
     CGFloat width = self.view.bounds.size.width;
     CGFloat height = self.view.bounds.size.height;
-    // The bottom sensor along the bottom rim, whole width:
-    // the corners are the pair's by hit-test order, so the
-    // frame may stand under them whole. Laid out whether
-    // or not the pair stands, so a rotation never leaves
-    // it at the old size; nil where the switch is off.
-    if (self.zoomBottomStrip) {
-        CGRect bottomFrame = CGRectMake(0, MAX(0, height - LCZoomBottomStripHeight),
-                                        width, LCZoomBottomStripHeight);
-        if (!CGRectEqualToRect(self.zoomBottomStrip.frame, bottomFrame)) {
-            self.zoomBottomStrip.frame = bottomFrame;
-        }
-    }
     if (self.zoomEdgeStrips.count != 2) return;
     // Every layout pass asks; only a changed window size
     // moves the strips.
@@ -1405,12 +1714,9 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         [strip removeFromSuperview];
     }
     self.zoomEdgeStrips = nil;
-    [self.zoomBottomStrip removeFromSuperview];
-    self.zoomBottomStrip = nil;
     if ([self.view isKindOfClass:LCWindowView.class]) {
         ((LCWindowView *)self.view).leftStrip = nil;
         ((LCWindowView *)self.view).rightStrip = nil;
-        ((LCWindowView *)self.view).bottomStrip = nil;
     }
 }
 
@@ -1453,6 +1759,148 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     objc_setAssociatedObject(self, LCGuestMinimizedSignalKey,
                              @(word),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+/// The experimental bottom swipe's host half (see
+/// `LCBottomSwipeHome` in Swift for the gate and the
+/// deferral, utils.h for the channel): the armed word out,
+/// the trigger word in, per window because this window is
+/// where the container's name and the maximized truth
+/// already stand. The guest recognises the swipe on its
+/// own windows and posts one packed verdict; everything
+/// that could make that verdict stale is checked here
+/// before the cover is asked to commit it -- the switch,
+/// this window maximized under a cover in a window, the
+/// host active, a sequence not heard before, and a short
+/// cooldown behind the last accepted trigger, so a word
+/// heard twice or a hand already leaving cannot commit
+/// twice. A refused trigger changes nothing and is logged
+/// with its reason; the cover's own guards are the second
+/// opinion, never the only one.
+- (void)lc_publishBottomSwipeArmed:(BOOL)armed {
+    if (!self.dataUUID.length) return;
+    // Listening before arming, in that order whole: a guest
+    // armed over a host not yet listening would recognise
+    // a swipe whose verdict nobody hears, and the first
+    // swipe up would do nothing at all.
+    if (armed) [self lc_installBottomSwipeTriggerListener];
+    uint64_t word = armed
+        ? LC_GUEST_BOTTOM_SWIPE_STATE_ARMED
+        : LC_GUEST_BOTTOM_SWIPE_STATE_DISARMED;
+    NSNumber *standing =
+        objc_getAssociatedObject(self, LCBottomSwipeArmedSignalKey);
+    if (standing && standing.unsignedLongLongValue == word) return;
+    NSString *name = [NSString stringWithFormat:@"%s%@",
+        LC_GUEST_BOTTOM_SWIPE_STATE_NOTIFICATION_PREFIX, self.dataUUID];
+    NSNumber *tokenBox =
+        objc_getAssociatedObject(self, LCBottomSwipeArmedTokenKey);
+    int token = tokenBox.intValue;
+    if (!tokenBox) {
+        if (notify_register_check(name.UTF8String, &token)
+                != NOTIFY_STATUS_OK) {
+            return;
+        }
+        objc_setAssociatedObject(self, LCBottomSwipeArmedTokenKey,
+                                 @(token),
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    notify_set_state(token, word);
+    notify_post(name.UTF8String);
+    objc_setAssociatedObject(self, LCBottomSwipeArmedSignalKey,
+                             @(word),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    LCNavLogF(@"[LCNav] bottomSwipe armed=%@ uuid=%@",
+              armed ? @"yes" : @"no", self.dataUUID);
+}
+
+/// One dispatch registration per window, for the window's
+/// life: the handler reads the standing trigger word at
+/// every post, so a verdict posted while this queue was
+/// busy still reads whole. A failed registration is
+/// retried at the next arming, never remembered as stood.
+- (void)lc_installBottomSwipeTriggerListener {
+    if (!self.dataUUID.length) return;
+    if (objc_getAssociatedObject(self,
+                                 LCBottomSwipeTriggerTokenKey)) {
+        return;
+    }
+    NSString *name = [NSString stringWithFormat:@"%s%@",
+        LC_GUEST_BOTTOM_SWIPE_TRIGGER_NOTIFICATION_PREFIX,
+        self.dataUUID];
+    __weak typeof(self) weakSelf = self;
+    int token = 0;
+    uint32_t status = notify_register_dispatch(
+        name.UTF8String, &token, dispatch_get_main_queue(),
+        ^(int receivedToken) {
+            uint64_t word = 0;
+            if (notify_get_state(receivedToken, &word)
+                    == NOTIFY_STATUS_OK) {
+                [weakSelf lc_handleBottomSwipeTriggerWord:word];
+            }
+        });
+    if (status != NOTIFY_STATUS_OK) {
+        LCNavLogF(@"[LCNav] bottomSwipe trigger registration failed uuid=%@",
+                  self.dataUUID);
+        return;
+    }
+    objc_setAssociatedObject(self, LCBottomSwipeTriggerTokenKey,
+                             @(token),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (void)lc_handleBottomSwipeTriggerWord:(uint64_t)word {
+    uint64_t travel = word & 0xFF;
+    uint64_t velocityBucket = (word >> 8) & 0xFF;
+    uint64_t kind = (word >> 16) & 0xFF;
+    uint64_t sequence = (word >> 24) & 0xFFFF;
+    NSNumber *lastSequence =
+        objc_getAssociatedObject(self, LCBottomSwipeLastSequenceKey);
+    if (lastSequence
+            && lastSequence.unsignedLongLongValue == sequence) {
+        LCNavLogF(@"[LCNav] bottomSwipe trigger refused: seq=%llu heard before",
+                  sequence);
+        return;
+    }
+    // Heard, whatever the verdict below: the same word
+    // posted again is never a second swipe.
+    objc_setAssociatedObject(self, LCBottomSwipeLastSequenceKey,
+                             @(sequence),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BOOL switchOn = [NSUserDefaults.standardUserDefaults
+        boolForKey:@"LCBottomSwipeHomeEnabled"];
+    BOOL coverUp = self.zoomSnapshotVC != nil
+        && [LCZoomCoverState shared].isCoverUp
+        && self.zoomSnapshotVC.view.window != nil;
+    BOOL hostActive = UIApplication.sharedApplication.applicationState
+        == UIApplicationStateActive;
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    NSNumber *lastTrigger =
+        objc_getAssociatedObject(self, LCBottomSwipeLastTriggerKey);
+    BOOL coolingDown = lastTrigger
+        && now - lastTrigger.doubleValue < 0.35;
+    if (!switchOn || !self.isMaximized || !coverUp || !hostActive
+            || coolingDown) {
+        LCNavLogF(@"[LCNav] bottomSwipe trigger refused: seq=%llu kind=%llu "
+                   "switch=%@ maximized=%@ cover=%@ active=%@ cooldown=%@",
+                  sequence, kind,
+                  switchOn ? @"on" : @"off",
+                  self.isMaximized ? @"yes" : @"no",
+                  coverUp ? @"yes" : @"no",
+                  hostActive ? @"yes" : @"no",
+                  coolingDown ? @"yes" : @"no");
+        return;
+    }
+    objc_setAssociatedObject(self, LCBottomSwipeLastTriggerKey,
+                             @(now),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    CGFloat velocity = (CGFloat)velocityBucket * 10;
+    LCNavLogF(@"[LCNav] bottomSwipe trigger seq=%llu kind=%llu "
+               "velocity=%.0f travel=%llu uuid=%@",
+              sequence, kind, velocity, travel, self.dataUUID);
+    [self.zoomSnapshotVC
+        lc_bottomSwipeCommittedWithVelocity:velocity
+                                     travel:(CGFloat)travel
+                                       kind:(NSInteger)kind];
 }
 
 /// The guest's published playing state, read standing (see the
@@ -1545,15 +1993,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         NSInteger lightsIndex = self.lightsView
             ? [subviews indexOfObject:self.lightsView] : NSNotFound;
         BOOL stripsPlaced = sceneIndex != NSNotFound;
-        // The bottom sensor stands or falls with the pair:
-        // checked and re-placed in the same breath, so a
-        // restore can never leave it under the scene while
-        // the pair stands above it. Nil where the switch is
-        // off, and the list is then the pair alone, exactly
-        // as it always was.
-        NSArray<UIView *> *sensors = self.zoomBottomStrip
-            ? [self.zoomEdgeStrips arrayByAddingObject:self.zoomBottomStrip]
-            : self.zoomEdgeStrips;
+        NSArray<UIView *> *sensors = self.zoomEdgeStrips;
         for (UIView *strip in sensors) {
             NSInteger stripIndex = [subviews indexOfObject:strip];
             if (stripIndex == NSNotFound || stripIndex < sceneIndex
@@ -1611,50 +2051,46 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 }
 
 /// The maximized commit, whole, at the moment the hand or
-/// the code decides this window is going away.
+/// the code decides this window is going away -- a swipe
+/// release decided home or cards, the slow slide's hold,
+/// the yellow dot, cleanup, another app opening. Every
+/// maximized leaving takes it, so no door leaves the card
+/// reading a still from an earlier leaving.
 ///
-/// In order: where `captureStill` -- a swipe release
-/// decided home or cards, or the slow slide's hold into
-/// the cards -- the still captured once, at that decision
-/// and never during the follow, while the scene still
-/// stands in its window drawing; the minimized word
-/// posted, which pauses video in the guest and nothing
-/// else; the use noted for the background cap. That is the
-/// whole minimize: the process keeps running, audio keeps
-/// playing, no scene state is written. Code leavings --
-/// the yellow dot, cleanup, another app opening -- capture
-/// nothing and leave the standing picture as it stands.
-/// Entering the cards only reads the standing picture;
-/// both doors read the same one. One capture per gesture
-/// leaving, deduped below where two doors meet.
-/// Hiding the shell is the caller's: a shrink animation
-/// still needs the live window, the cards hide it under
-/// themselves. Truly idempotent over a second commit door
-/// (the release's commit, then cleanup's; the cards', then
-/// their teardown's): nothing is captured or posted a
-/// second time. Maximized only, said at the door itself: a
-/// small, split or picture-in-picture window keeps its
-/// live picture and keeps playing wherever it goes, and no
-/// caller may minimize one by reaching this by mistake.
-- (UIView * _Nullable)lc_commitGuestMinimizedCaptureStill:(BOOL)captureStill {
-    if (!self.isMaximized) return nil;
-    if (self.lc_commitStanding) {
-        // Already committed for this leaving: the standing
-        // picture answers a capture ask, a copy where the
-        // clone is the tier, so no borrower geometry lands
-        // on it; a no-still ask answers nothing.
-        if (!captureStill) return nil;
-        UIView *standing = [self lc_standingPictureCopy];
-        return standing ?: self.lastZoomSnapshotView;
-    }
+/// In order: the still generation asked for, set into the
+/// capture-request word's state with no post; the
+/// minimized word posted, on which the guest captures its
+/// own still before it pauses video; the use noted for
+/// the background cap. Nothing is captured synchronously
+/// here for a guest that captures itself -- no snapshot,
+/// sample, encode or write stands in front of the shrink
+/// or the cards -- and the bitmap lands when it lands,
+/// swapping into a card already standing. A guest that
+/// cannot capture itself is the one exception: its host
+/// snapshot is taken in the ask, whole-lent, while its
+/// scene still stands drawing. That is the whole
+/// minimize: the process keeps running, audio keeps
+/// playing, no scene state is written. Entering the cards
+/// only reads the standing picture; both doors read the
+/// same one. Hiding the shell is the caller's: a shrink
+/// animation still needs the live window, the cards hide
+/// it under themselves. Truly idempotent over a second
+/// commit door (the release's commit, then cleanup's; the
+/// cards', then their teardown's): nothing is asked or
+/// posted a second time. Maximized only, said at the door
+/// itself: a small, split or picture-in-picture window
+/// keeps its live picture and keeps playing wherever it
+/// goes, and no caller may minimize one by reaching this
+/// by mistake.
+- (void)lc_commitGuestMinimized {
+    if (!self.isMaximized) return;
+    if (self.lc_commitStanding) return;
     self.lc_commitStanding = YES;
-    UIView *picture = captureStill
-        ? [self lc_captureZoomSnapshot] : nil;
+    [self lc_askGuestStillPostRequest:NO];
     [self lc_signalGuestMinimized:YES];
     if (self.dataUUID.length > 0) {
         [HomeAppSwitcherGuestUse noteGuestUsedWithUUID:self.dataUUID];
     }
-    return picture;
 }
 
 /// The leaving taken back: the system sprang the cover back
@@ -1674,8 +2110,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 /// them, by the slow slide: the commit lands NOW, in the
 /// release's own breath, before the driver hands the system
 /// its cancelled, so the spring-back and the teardown
-/// under the cards run over a window whose still is
-/// captured and whose video is paused. The scene controller stays in
+/// under the cards run over a window whose still is asked
+/// for and whose video is paused. The scene controller stays in
 /// the shell and the shell is hidden by the teardown, as
 /// official LiveContainer minimizes: nothing is detached,
 /// so the card's picture and the reopen both read a layer
@@ -1683,19 +2119,21 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 /// reaches here (cards refused is an ordinary release).
 - (void)lc_minimizeGuestForSwitcher {
     if (!self.isMaximized) return;
-    // The hold decided cards: capture the one still now,
-    // at the decision, not during the follow.
-    [self lc_commitGuestMinimizedCaptureStill:YES];
+    // The hold decided cards: ask for the one still now,
+    // at the decision, not during the follow. The card
+    // reads the previous still until the guest's lands,
+    // then swaps it in place.
+    [self lc_commitGuestMinimized];
 }
 
 /// A cross-page close: the same commit, the one still
-/// captured at the release decision. The shrinking
+/// asked for at the release decision. The shrinking
 /// picture is a standing copy the
 /// caller already holds, or there is none and the close is
 /// the system's.
 - (void)lc_minimizeGuestHome {
     if (!self.isMaximized) return;
-    [self lc_commitGuestMinimizedCaptureStill:YES];
+    [self lc_commitGuestMinimized];
 }
 
 /// Presents a snapshot of this window through the system's zoom transition. The
@@ -1864,12 +2302,12 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     vc.onInteractionBegan = ^{ [weakSelf lc_beginZoomInteraction]; };
     vc.onInteractionCancelled = ^{ [weakSelf lc_resumeLiveAfterZoomCancel]; };
     // The release committed to leaving home: the minimize
-    // lands in that breath -- the one still captured at
+    // lands in that breath -- the one still asked for at
     // the release decision, word posted --
     // -- while the shrink still has the live window to
     // scale. Hiding the shell waits for cleanup.
     vc.onInteractionCommitted = ^{
-        [weakSelf lc_commitGuestMinimizedCaptureStill:YES];
+        [weakSelf lc_commitGuestMinimized];
     };
     // The cover reached a window: adopt the live window into
     // it now, unhidden over the opaque ground and under the
@@ -1880,12 +2318,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.zoomSnapshotVC != weakVC) return;
         [strongSelf lc_adoptIntoZoomPresentation];
-        // Equalized, not rewritten: a live swap's window
-        // already stands unhidden at alpha 1, and writing
-        // either again in the adoption transaction is a
-        // second composite of the same picture.
-        if (strongSelf.view.hidden) strongSelf.view.hidden = NO;
-        if (strongSelf.view.alpha != 1) strongSelf.view.alpha = 1;
+        strongSelf.view.hidden = NO;
+        strongSelf.view.alpha = 1;
         [weakVC keepLiveWindowUnderSnapshot:strongSelf.view];
     };
     // No still-did-hide report to answer: the finish sinks
@@ -2047,6 +2481,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         // stands to restore it under a picture), and the
         // settled report read off the glass as it stands.
         [self lc_restoreSiblingsAfterZoom];
+        self.view.hidden = NO;
         self.view.alpha = 1;
         [self lc_reportOpenStandingOrFailed:@"zoom presentation gone at its finish"];
         return;
@@ -2149,10 +2584,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     }
     [self.zoomSnapshotVC setEdgeSensorTintVisible:NO];
     [self lc_hideSiblingsForZoom];
-    // Capsule and strip aside through the one visibility
-    // door (zoomInteractionInFlight above is its gate);
-    // the scrim is this door's own.
-    [self updateLightsVisibility];
+    self.lightsView.hidden = YES;
+    self.topStripView.hidden = YES;
     self.tapOutsideScrim.hidden = YES;
 }
 
@@ -2230,10 +2663,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         // the view and leaves the containment standing).
         if (self.view.superview != vc.view) {
             [self.view removeFromSuperview];
-            if (!CGRectIsEmpty(vc.view.bounds)
-                    && !CGRectEqualToRect(self.view.frame, vc.view.bounds)) {
-                self.view.frame = vc.view.bounds;
-            }
+            if (!CGRectIsEmpty(vc.view.bounds)) self.view.frame = vc.view.bounds;
             [vc.view addSubview:self.view];
             if (self.zoomPresenting) {
                 [vc keepLiveWindowUnderSnapshot:self.view];
@@ -2271,19 +2701,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     [self lc_detachFromParentViewController];
     if (self.parentViewController) return; // never addChild over a standing parent
     [vc addChildViewController:self];
-    // Frame and mask equalized only where they differ: a
-    // live swap already stands at the cover's bounds, and
-    // rewriting either in the reparenting transaction is
-    // a second layout of the same picture.
-    if (!CGRectIsEmpty(vc.view.bounds)
-            && !CGRectEqualToRect(self.view.frame, vc.view.bounds)) {
-        self.view.frame = vc.view.bounds;
-    }
-    UIViewAutoresizing mask = UIViewAutoresizingFlexibleWidth
-        | UIViewAutoresizingFlexibleHeight;
-    if (self.view.autoresizingMask != mask) {
-        self.view.autoresizingMask = mask;
-    }
+    if (!CGRectIsEmpty(vc.view.bounds)) self.view.frame = vc.view.bounds;
+    self.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [vc.view addSubview:self.view];
     if (self.zoomPresenting) {
         // Entrance: under the picture, over the opaque ground,
@@ -2405,14 +2824,9 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         [stage.view addSubview:host];
         [[MultitaskDockManager shared] lc_restoreSceneDelegates];
     }
-    if (self.view.autoresizingMask != UIViewAutoresizingNone) {
-        self.view.autoresizingMask = UIViewAutoresizingNone;
-    }
+    self.view.autoresizingMask = UIViewAutoresizingNone;
     [stage addChildViewController:self];
-    if (self.isMaximized && !CGRectIsEmpty(host.bounds)
-            && !CGRectEqualToRect(self.view.frame, host.bounds)) {
-        self.view.frame = host.bounds;
-    }
+    if (self.isMaximized && !CGRectIsEmpty(host.bounds)) self.view.frame = host.bounds;
     [host addSubview:self.view];
     [self didMoveToParentViewController:stage];
     self.appSceneVC.delegate = self;
@@ -2430,11 +2844,11 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 /// a code leaving goes now.
 - (void)lc_dismissZoomAnimated:(BOOL)animated goesHome:(BOOL)goesHome completion:(void (^)(void))completion {
     LCZoomSnapshotViewController *vc = self.zoomSnapshotVC;
-    // Going home: the commit posts the minimized word and
-    // notes the use, and captures nothing. The shrink below
+    // Going home: the commit asks for the still, posts the
+    // minimized word and notes the use. The shrink below
     // is the system's, over the live window itself; no
     // standing picture is put on the cover in its place.
-    if (goesHome) [self lc_commitGuestMinimizedCaptureStill:NO];
+    if (goesHome) [self lc_commitGuestMinimized];
     if (!vc) {
         if (goesHome) [self lc_cleanupZoomGoesHome:YES];
         if (completion) completion();
@@ -2464,12 +2878,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
             // no old still swapped in.
             [vc setSnapshotHidden:YES];
             [vc setEdgeSensorTintVisible:NO];
-            // The system scales the cover home from here:
-            // capsule and strip aside through the one
-            // visibility door, its gate standing until
-            // cleanup clears it.
-            self.zoomInteractionInFlight = YES;
-            [self updateLightsVisibility];
+            self.lightsView.hidden = YES;
+            self.topStripView.hidden = YES;
             self.tapOutsideScrim.hidden = YES;
         }
     }
@@ -2637,8 +3047,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     if (goesHome) {
         // The commit, if no earlier door took it (the
         // release's, the cards', a code dismissal's):
-        // minimized word posted, use noted, nothing captured.
-        [self lc_commitGuestMinimizedCaptureStill:NO];
+        // still asked for, minimized word posted, use noted.
+        [self lc_commitGuestMinimized];
         // The shell hides whole, scene controller and hosting
         // view still inside it, exactly as official
         // LiveContainer minimizes: the remote layer never

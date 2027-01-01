@@ -34155,19 +34155,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In a maximized app, swipe up from the very bottom edge: a fast swipe returns to the desktop, a slow swipe or a pause opens the multitask cards, just like the edge swipes. The first swipe is deferred from the system, so returning home from the bottom takes this swipe instead of the system one. Off by default; takes effect the next time an app opens maximized."
+            "value": "In a maximized app, swipe up from the very bottom edge: a fast swipe returns to the desktop, a slow swipe or a pause opens the multitask cards, just like the edge swipes. The swipe is recognised inside the app and acts once recognised, so the picture does not follow your finger, and taps at the very bottom may answer a moment late. A second swipe up from the desktop or the cards is the system home gesture again. Off by default."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在最大化的 app 里从屏幕最底部上滑：快滑回桌面，慢滑或停顿打开多任务卡片，和左右边缘滑动一样。第一次上滑会先交给容器，不再是系统回桌面。默认关闭，下次最大化打开 app 时生效。"
+            "value": "在最大化的 app 里从屏幕最底部上滑：快滑回桌面，慢滑或停顿打开多任务卡片，和左右边缘滑动一样。上滑是在 app 里面识别的，识别到才生效，所以画面不会跟手；最底部的点击也可能稍晚一点才响应。在桌面或卡片上再上滑一次，就是系统回桌面。默认关闭。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在最大化的 app 裡從螢幕最底部上滑：快滑回桌面，慢滑或停頓打開多工卡片，和左右邊緣滑動一樣。第一次上滑會先交給容器，不再是系統回桌面。預設關閉，下次最大化打開 app 時生效。"
+            "value": "在最大化的 app 裡從螢幕最底部上滑：快滑回桌面，慢滑或停頓打開多工卡片，和左右邊緣滑動一樣。上滑是在 app 裡面識別的，識別到才生效，所以畫面不會跟手；最底部的點擊也可能稍晚一點才回應。在桌面或卡片上再上滑一次，就是系統回桌面。預設關閉。"
           }
         }
       }

@@ -137,13 +137,12 @@ final class HomeAppSwitcherWindow: UIWindow {
 enum HomeAppSwitcher {
     static var window: HomeAppSwitcherWindow? {
         didSet {
-            // The bottom deferral stands down while the
-            // cards stand (see LCBottomSwipeDeferral);
-            // refreshed at this one funnel show and hide
-            // both pass. The prewarmed window is not shown
-            // and refreshes nothing.
-            if (oldValue == nil) != (window == nil) {
-                LCBottomSwipeDeferral.refresh(reason: "switcher")
+            // The cards standing close the bottom door's
+            // gate whole -- the second swipe up is the
+            // system's home gesture again -- and their going
+            // re-derives it from whatever stands then.
+            if (window == nil) != (oldValue == nil) {
+                LCBottomSwipeHome.refresh(reason: "cardsWindow")
             }
         }
     }
@@ -1076,6 +1075,7 @@ enum HomeAppSwitcher {
         }
         var entry = entries.remove(at: index)
         entry.injectedPicture = picture
+        entry.injectedGeneration = front.lc_guestStillGeneration
         entries.append(entry)
         // The app in hand is the newest, whatever door opened
         // it and whether that door stamped it: the desktop's

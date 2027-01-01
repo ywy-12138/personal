@@ -25,36 +25,44 @@ API_AVAILABLE(ios(16.0))
 /// a window no tap should ever bring back. A fresh window whose pid has
 /// not been assigned yet is not dead.
 @property(nonatomic, readonly) BOOL lc_isDead;
-/// A genie trip back out of its icon is in flight: the live
-/// window itself is flying, model alpha standing at its
-/// landing value the whole way. The host reads this -- never
-/// alpha -- to tell a restoring window from a hidden one, so
-/// a second tap, a visibility pass or a PiP question cannot
-/// take the flight down or read it as away.
-@property(nonatomic, readonly) BOOL lc_genieRestoring;
 /// A still picture of this window for the app switcher's card, or nil
 /// when there is none to show (the card stands its plain ground).
-/// The caller owns what comes back and never gives it back, but it is
-/// a copy of a standing picture only -- the switcher picture
-/// or the cached zoom picture -- so the standing tier stays with
-/// the window. Nothing is captured here, ever: both card
-/// doors read the same standing picture, and a window with
-/// none cards plain.
+/// A guest-captured bitmap answers as a copy over the shared
+/// bitmap, the caller's to drop; a host snapshot (a guest that
+/// cannot capture itself) is lent whole and must be handed
+/// back by simply unparenting it, normalised -- copying it
+/// comes back black. Nothing is captured here, ever: both
+/// card doors read the same standing picture, and a window
+/// with none cards plain.
 - (nullable UIView *)lc_takeSwitcherPicture;
-/// Drops the still pictures this window keeps cached for the
-/// switcher and the zoom (the switcher picture and the cached
-/// zoom picture), for a memory warning: the next
+/// A copy of the standing still over its shared bitmap, for
+/// a borrower that mutates what it flies (the cross-page
+/// shrink). Nil where no bitmap stands -- a host-lent
+/// snapshot is never copied.
+- (nullable UIView *)lc_standingPictureCopy;
+/// The generation of the guest still standing, 0 where none
+/// or a host-lent snapshot stands. A card that took its
+/// picture at an older generation swaps it when the
+/// `LCGuestStillInstalled` notification names this window's
+/// container at a newer one.
+@property(nonatomic, readonly) uint64_t lc_guestStillGeneration;
+/// Whether the standing picture is a host snapshot lent
+/// whole (a guest that cannot capture itself) rather than
+/// a guest bitmap copies are taken over.
+@property(nonatomic, readonly) BOOL lc_switcherPictureIsHostLent;
+/// Drops the standing still this window keeps for the
+/// switcher and the zoom, for a memory warning: the next
 /// card for this window stands plain, and the next
-/// capture stands afresh. Refused -- nothing dropped, NO -- while
+/// leaving captures afresh. Refused -- nothing dropped, NO -- while
 /// the zoom cover is up or the window stands visible, so nothing
 /// on the glass blanks. YES only where a cached picture really
 /// went.
 - (BOOL)lc_dropCachedPictures;
 /// Data-wipe picture clearing: unconditional, unlike the
-/// memory-warning shed above. The switcher picture and the
-/// zoom picture go even while visible or under
-/// the cover, and this window captures no further
-/// still for the wiped state.
+/// memory-warning shed above. The standing still goes even
+/// while visible or under the cover, any pending guest
+/// still is invalidated with its transfer file, and this
+/// window captures no further still for the wiped state.
 - (void)lc_wipeCachedPictures;
 /// Whether the guest says its audio is playing right now, read
 /// off the standing state it publishes for its container (see
@@ -112,8 +120,9 @@ API_AVAILABLE(ios(16.0))
 - (void)lc_closeFullScreenWithZoomAnimated:(BOOL)animated completion:(void (^)(void))completion NS_SWIFT_NAME(lc_closeFullScreenWithZoom(animated:completion:));
 /// The slow slide into the cards accepted this window: the
 /// maximized commit lands now, before the driver is
-/// cancelled -- the one still captured at the hold,
-/// minimized word posted -- and the teardown hides the
+/// cancelled -- the one still asked for at the hold (the
+/// guest captures it on the minimized word), minimized
+/// word posted -- and the teardown hides the
 /// shell whole with the
 /// scene controller still inside it, as official
 /// LiveContainer minimizes. The guest keeps running
@@ -121,7 +130,7 @@ API_AVAILABLE(ios(16.0))
 /// refused here and keeps playing.
 - (void)lc_minimizeGuestForSwitcher;
 /// A cross-page close accepted this window: the same commit,
-/// the one still captured at the release decision -- the
+/// the one still asked for at the release decision -- the
 /// shrinking picture is a
 /// standing copy or there is no picture and the close is the
 /// system's. Minimized word posted, video paused, shell
@@ -131,6 +140,16 @@ API_AVAILABLE(ios(16.0))
 /// close) refused after the commit: the paused video
 /// resumed, the commit state cleared for the next leaving.
 - (void)lc_clearGuestMinimizedForStaying;
+/// The experimental bottom swipe's armed word for this
+/// window's container (see `LCBottomSwipeHome` in Swift and
+/// the channel in utils.h): armed only while this guest
+/// stands maximized under its cover with the switch on and
+/// nothing over it, which the Swift gate alone decides and
+/// says here. Arming first stands this window's trigger
+/// listener, so no swipe can be recognised in the guest
+/// before the host is listening for its verdict. Only
+/// transitions post, the minimized word's own pattern.
+- (void)lc_publishBottomSwipeArmed:(BOOL)armed;
 /// The container the window's app runs in.
 @property(nonatomic, readonly) NSString *dataUUID;
 /// Which half of the screen the window is snapped to: 0 floating,

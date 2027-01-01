@@ -136,18 +136,6 @@ static const CGFloat LCLightsMenuLiftPeakShare = 0.40;
 static const CGFloat LCLightsMenuAnchorGap = 12;
 static const CGFloat LCLightsMenuAnchorHeight = 4;
 static const CGFloat LCWindowCornerRadius = 28;
-// Small window <-> full screen (and into/out of a half): one
-// clock for the frame and the corners. 0.30s ease-in-out read
-// slow on device not for its length alone -- ease-in-out spends
-// its first third barely moving, so the window answered the tap
-// late and then hurried. Ease-out at 0.24 starts at once and
-// settles into the landing: about 90% of the travel is done by
-// ~0.13s (against ~0.22s for the old curve), while the tail
-// still lands gently and nothing overshoots the screen edge or
-// the small frame. The guest resize sync and the cover swap
-// around it are untouched -- none of that was the wait the
-// hand felt.
-static const NSTimeInterval LCWindowTransitionDuration = 0.24;
 
 /// This screen's own corner radius, as iOS gives it (the same key the
 /// Home Screen's dock reads, HomeMetrics.systemDisplayCornerRadius),
@@ -334,17 +322,6 @@ static const char *LCWindowTouchedNotificationPrefix = LC_WINDOW_TOUCHED_NOTIFIC
 // guest either (see LCZoomSnapshotViewController: the swap
 // arms on inboard travel, not on touch-down).
 static const CGFloat LCZoomEdgeStripWidth = 16;
-// How far up from the bottom rim the experimental bottom
-// swipe's sensor reaches, where its switch is on (see
-// LCBottomSwipeHome in Swift): the home-indicator rim
-// itself, under where a tab bar's buttons sit, so a tap on
-// the bar never lands on it and only a finger starting in
-// the rim is claimed. Taller would stand over the bar's
-// own targets whole, as the edge strips at 24 once stood
-// over the guest's edge controls; shorter would miss a
-// thumb starting on the indicator, whose contact centre
-// lands a little above the glass's edge.
-static const CGFloat LCZoomBottomStripHeight = 24;
 // The first half's share of the screen along the split, shared by
 // the two snapped windows and the divider between them. A new pair
 // starts even; the divider moves it; swapping flips it.
@@ -377,10 +354,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// a guest confirmed able to go back keeps its left edge.
 @property(nonatomic, weak) UIView *leftStrip;
 @property(nonatomic, weak) UIView *rightStrip;
-/// The experimental bottom sensor, beside the pair and
-/// never counted among them; nil where its switch is off,
-/// which is the standing shape whole.
-@property(nonatomic, weak) UIView *bottomStrip;
 @end
 
 @interface LCTrafficLightButton : UIButton
@@ -484,12 +457,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) BOOL lastLightsLayoutExpanded;
 @property(nonatomic) BOOL hasLaidOutLights;
 @property(nonatomic) BOOL isWindowFrameTransitioning;
-/// Which maximize/small-window transition stands, so the
-/// completion of one reversed mid-flight cannot clear
-/// the flag, collapse the capsule or sync the cover
-/// under its successor -- the successor's landing does
-/// all three, once.
-@property(nonatomic) NSUInteger lc_windowFrameTransitionGeneration;
 /// Which rotation transition stands, so the completion
 /// of a turn superseded by a second turn cannot clear
 /// the flag (appSceneVC.lcRotationTransitionInFlight,
@@ -552,8 +519,30 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// the window wholly back on screen from where it was grabbed.
 @property(nonatomic) CGFloat stashPullDistance;
 @property(nonatomic) CGFloat stashPullMaxDistance;
-/// The picture of the window while it flies into the multitask dock.
+/// The picture standing on the host while a trip flies:
+/// the kept genie picture pouring back out of its icon.
+/// Weak: the host hierarchy (and `lc_geniePicture` behind
+/// it) owns it for the trip.
 @property(nonatomic, weak) UIView *dockFlyer;
+/// The picture this window went into its icon as, kept
+/// whole for the way back out (#97's shape): captured at
+/// a genie minimize while the guest still showed, flown
+/// back in reverse on the restore while the live window
+/// stays hidden, and dropped at that landing. Hidden,
+/// the guest cannot be pictured again, and unhiding the
+/// live shell at the flight's start is the reopen flash.
+/// Nil where no genie minimize captured one (quick bar,
+/// fade, blank capture): the restore then flies the live
+/// window itself.
+@property(nonatomic, strong) UIView *lc_geniePicture;
+/// The guest's own launch picture standing inside the
+/// live window for a small window's cold genie open,
+/// above the scene and below the drag strip, removed at
+/// the landing. Weak: the window's hierarchy owns it;
+/// this only names it for the landing and for whatever
+/// supersedes the trip. Nil where the guest declared no
+/// launch picture -- no icon or ground stands in.
+@property(nonatomic, weak) UIView *lc_coldLaunchPicture;
 /// The frame a live-window genie trip is flying to or from.
 /// The trip writes the layer's model position, transform and
 /// opacity to its landing, so a trip interrupted mid-flight
@@ -561,9 +550,10 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// puts the window back at this frame whole before the next
 /// trip reads it.
 @property(nonatomic) CGRect lc_genieFlightRect;
-/// A genie back out of the icon is in flight: the live window
-/// is the thing flying, so a second icon tap must not start
-/// the restore again.
+/// A genie back out of the icon is in flight -- the live
+/// window on a cold open or a pictureless restore, the
+/// kept picture where one stands -- so a second icon tap
+/// must not start the restore again.
 @property(nonatomic) BOOL lc_genieRestoring;
 /// Which genie trip is the current one, so the completion of a trip
 /// whose animations were pulled out from under it (a restore landing
@@ -577,6 +567,12 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// one alpha writer refuses to raise the capsule; the
 /// landing (or whatever supersedes the trip) releases it.
 @property(nonatomic) BOOL lc_lightsHeldForFlight;
+/// A small window's entrance is running and its icon rect has not
+/// arrived yet (LCUtils sets it on the window it just got back, right
+/// after init). With the quick bar off the entrance is replaced, the
+/// moment the rect lands, by growing out of that icon; with it on, or
+/// with no icon showing, the plain entrance stands.
+@property(nonatomic) BOOL entranceAwaitingIconRect;
 /// The system zoom presentation standing in for this window: a snapshot
 /// picture the system grows out of the icon and shrinks back into.
 @property(nonatomic, strong) LCZoomSnapshotViewController *zoomSnapshotVC;
@@ -591,24 +587,43 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// The two edge sensors inside this container, above the guest scene, for
 /// exactly as long as the zoom presentation lives.
 @property(nonatomic) NSArray<UIView *> *zoomEdgeStrips;
-/// The experimental bottom sensor, for the same span and
-/// only where its switch is on; nil otherwise. Kept apart
-/// from the pair above so every standing count/first/last
-/// reading of the pair answers as it always has.
-@property(nonatomic) UIView *zoomBottomStrip;
-/// The one cached picture of the scene: taken only at the
-/// slow slide into the cards, grown back out of the icon on
-/// a reopen. Nil until such a still stands.
-@property(nonatomic, strong) UIView *lastZoomSnapshotView;
-/// The app switcher's own copy of that picture, cloned at the same
-/// instant and never installed anywhere: the zoom's copy lives in
-/// its cover, is resized with it (the cover's layout sets its frame
-/// whole, a torn-down cover can leave it at no size), and lending
-/// that to a card is what left the cards behind the front one on
-/// their icon placeholder on device, twice. This one keeps the
-/// bounds it was captured at, in no hierarchy, keyed by being this
-/// window's own — no registry key to mismatch.
+/// The one standing still of this guest, in memory only:
+/// a bitmap the guest captured of its own key window at a
+/// leaving decision and handed over as a transfer file
+/// (utils.h), stood here as an image view at the size it
+/// was captured at, in no hierarchy. Borrowers take copies
+/// over the shared bitmap; the standing view itself is
+/// lent whole only where it is a host snapshot instead --
+/// a guest whose tweak loader never loads cannot capture
+/// itself, so its standing picture is a remote snapshot
+/// view, which composites whole lent whole and comes back
+/// black copied, and `lc_switcherPictureIsHostLent` says
+/// which shape stands. Nil until a still stands; entering
+/// the cards only reads it, and it dies with the window.
 @property(nonatomic, strong) UIView *lc_switcherPictureView;
+@property(nonatomic) BOOL lc_switcherPictureIsHostLent;
+/// The guest-still generation standing in
+/// `lc_switcherPictureView` (0 where none, or a host-lent
+/// snapshot), the one a leaving has asked for and not yet
+/// heard back on, and the counter both count from -- the
+/// host's word, set into the capture-request state at
+/// every leaving decision. The counter starts from a
+/// random base per window, so a guest process outliving
+/// this window never answers a generation it already
+/// answered for a previous one. A still-written word
+/// whose generation is not the pending one is stale and
+/// installs nothing.
+@property(nonatomic) uint64_t lc_guestStillGeneration;
+@property(nonatomic) uint64_t lc_guestStillPendingGeneration;
+@property(nonatomic) uint64_t lc_guestStillNextGeneration;
+@property(nonatomic) CGSize lc_guestStillPendingSize;
+/// Darwin registrations for the still-written word (dispatch)
+/// and the capture-request word (check, to set its state),
+/// cancelled in dealloc.
+@property(nonatomic) int guestStillWrittenNotifyToken;
+@property(nonatomic) BOOL hasGuestStillWrittenNotifyToken;
+@property(nonatomic) int guestStillCaptureRequestNotifyToken;
+@property(nonatomic) BOOL hasGuestStillCaptureRequestNotifyToken;
 /// The guest's own launch screen, rendered once for a cover that
 /// has no still to grow (cold, cap-terminated, shed or consumed):
 /// iOS shows that picture while an app's first frame is coming,
@@ -624,8 +639,8 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) CGSize lc_launchScreenPictureSize;
 @property(nonatomic) NSInteger lc_launchScreenPictureStyle;
 @property(nonatomic) BOOL lc_launchScreenPictureAbsent;
-/// Whether the picture the last `lc_captureZoomSnapshot` handed
-/// out is that launch screen rather than a still of the guest.
+/// Whether the picture the cover was last handed is that
+/// launch screen rather than a still of the guest.
 @property(nonatomic) BOOL lc_lastCoverPictureWasLaunchScreen;
 /// An entrance is asking for its picture and a launch-picture
 /// render must not stand in front of the animation's first
@@ -637,10 +652,8 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// it; every other door renders where it stands.
 @property(nonatomic) BOOL lc_deferLaunchPictureRender;
 @property(nonatomic, copy) void (^lc_launchPictureLateBlock)(UIView *picture);
-/// This leaving's commit already landed whole -- minimized
-/// word posted, use noted, and (where a swipe release or
-/// the cards hold decided the leaving) the still captured
-/// once. A second
+/// This leaving's commit already landed whole -- still
+/// asked for, minimized word posted, use noted. A second
 /// commit door (cleanup behind the release, a card teardown
 /// behind the cards) captures nothing and posts nothing.
 /// Cleared when the window stands again (reopen, spring-back,
@@ -720,11 +733,24 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_restoreHostOrientationIfForced:(NSString *)reason;
 - (void)lc_layoutZoomEdgeStrips;
 - (BOOL)lc_guestLeftEdgeShouldGoHome;
-- (UIView * _Nullable)lc_captureZoomSnapshot;
-/// The cover picture when no fresh capture can be taken: the
-/// last zoom still, then a copy of the switcher picture, then
-/// the guest's own launch screen -- nil where none answers
-/// and the guest declared no launch picture of its own.
+/// A transient picture of the scene as it stands, whole-lent
+/// and never stored: the genie minimize's kept flyer, which
+/// flies back out and is dropped. A remote snapshot
+/// composites whole lent whole; it is never copied and
+/// never stands as the card still. Nil where the scene
+/// cannot be pictured this instant.
+- (UIView * _Nullable)lc_transientSceneSnapshot;
+/// The small/split minimize's still ask: the capture-request
+/// word posted with the next generation (the guest captures
+/// itself, no minimized semantics), or -- where the guest
+/// cannot capture itself -- a host snapshot stood whole-lent
+/// as the standing picture. Maximized commits ask the same
+/// way inside `lc_commitGuestMinimized`, without the post.
+- (void)lc_requestGuestStillCapture;
+/// The cover picture for an entrance: a copy of the standing
+/// still, then the guest's own launch screen -- nil where
+/// none answers and the guest declared no launch picture
+/// of its own.
 - (UIView * _Nullable)lc_cachedCoverPicture;
 - (UIView * _Nullable)lc_launchScreenPicture;
 - (void)lc_installZoomEdgeStrips;
@@ -745,25 +771,27 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 - (void)lc_finishZoomPresentation:(LCZoomSnapshotViewController *)vc;
 - (void)lc_scheduleCoverLandingScanForCover:(LCZoomSnapshotViewController *)vc;
 - (void)lc_clearGuestMinimizedForReopen;
-/// The maximized commit, whole: minimized word posted
-/// (video stops in the guest, audio and the process keep
-/// running), use noted. `captureStill` is YES at a swipe
-/// release decided home or cards and at the slow slide's
-/// hold into the cards: one still at that decision, never
-/// during the follow, read by both card doors afterwards.
-/// Code leavings capture, sample, encode and write
-/// nothing. No hiding and no detaching: the scene
+/// The maximized commit, whole, at every leaving decision
+/// -- a swipe release, the cards hold, the yellow dot, a
+/// code dismissal: the still generation asked for (the
+/// guest captures itself on the minimized word; a guest
+/// that cannot is snapshotted host-side, whole-lent), the
+/// minimized word posted (video stops in the guest, audio
+/// and the process keep running), use noted. No synchronous
+/// capture on the gesture for a guest that captures
+/// itself. No hiding and no detaching: the scene
 /// controller stays in the shell and the caller owns the
-/// visual leaving. Answers the captured picture where one
-/// was taken, else nil.
-- (UIView * _Nullable)lc_commitGuestMinimizedCaptureStill:(BOOL)captureStill;
+/// visual leaving.
+- (void)lc_commitGuestMinimized;
 - (void)lc_clearGuestMinimizedForStaying;
 - (uint64_t)lc_guestAudioPlayingState;
 - (void)lc_signalGuestMinimized:(BOOL)minimized;
-/// A copy of the standing still (clone first, then the
-/// zoom picture) for a borrower to own -- the genie flyer
-/// flies this instead of capturing the window a second
-/// time beside the capture that made the clone.
+/// A copy of the standing still for a borrower to own,
+/// over the shared guest bitmap -- the maximized/stashed
+/// flyer, the cover and the cross-page shrink fly this.
+/// Nil where the standing picture is a host-lent snapshot:
+/// copying that is the black trip, so those borrowers
+/// simply have no picture.
 - (UIView * _Nullable)lc_standingPictureCopy;
 - (void)lc_minimizeWindowNow;
 - (void)showSplitPickerForOtherHalf;
@@ -864,6 +892,12 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// at once where a minimize/close/plain restore takes
 /// over, and left down where the stash stands it down.
 - (void)lc_releaseLightsAfterFlightAnimated:(BOOL)animated;
+/// The same release at the landing's own fade length: the
+/// small window's first-open landing fades its capsule in
+/// quicker than a flight back does, and routing it through
+/// the hold must not slow that fade down.
+- (void)lc_releaseLightsAfterFlightAnimated:(BOOL)animated
+                                   duration:(NSTimeInterval)duration;
 /// The capsule's share of a windowed rotation, called inside
 /// the coordinator's alongside block: it stands in every
 /// orientation, so this only re-places it on the turn's own
