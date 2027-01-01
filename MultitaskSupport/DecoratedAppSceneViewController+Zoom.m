@@ -1370,10 +1370,19 @@ static void lc_deleteGuestStillTransferFiles(NSString *dataUUID,
             image = [UIImage imageWithData:data];
             if (image) break;
         }
-        if (image && [image respondsToSelector:
-                @selector(prepareForDisplay)]) {
+        if (image) {
             // Decoded here, not on the card's first frame.
-            image = [image prepareForDisplay] ?: image;
+            UIGraphicsImageRendererFormat *format =
+                [UIGraphicsImageRendererFormat preferredFormat];
+            format.scale = image.scale;
+            UIGraphicsImageRenderer *renderer =
+                [[UIGraphicsImageRenderer alloc]
+                    initWithSize:image.size format:format];
+            UIImage *decoded = [renderer imageWithActions:^(
+                UIGraphicsImageRendererContext *context) {
+                [image drawInRect:(CGRect){CGPointZero, image.size}];
+            }];
+            if (decoded) image = decoded;
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             typeof(self) strongSelf = weakSelf;
