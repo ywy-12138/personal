@@ -422,8 +422,9 @@ final class HomeNativeZoomMirror {
     /// standing -- so off makes no strip at all, on makes
     /// exactly one beside the pair, and a switch flipped in
     /// a Settings cover over this guest lands on the return
-    /// instead of leaving the cover's live-read deferral
-    /// with no strip under it. A strip under the switch now
+    /// instead of leaving the cover's deferral -- its gate
+    /// refreshed at that cover's change -- with no strip
+    /// under it. A strip under the switch now
     /// off is removed, never merely hidden: a hidden strip
     /// the window still routes around is one more
     /// difference from the standing shape.

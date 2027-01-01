@@ -32,6 +32,7 @@
 @property(nonatomic) CGFloat pushedCornerRadiusBottomRight;
 @property(nonatomic) CGFloat pushedCornerRadiusTopRight;
 - (void)applySceneCornerLayers;
+- (void)lc_noteGuestToldFrameSize;
 - (void)applyCornerRadiusConfigurationToSettings:(UIMutableApplicationSceneSettings *)settings;
 @property int resizeDebounceToken;
 /// The frame size, orientation and scale the guest was
@@ -605,11 +606,8 @@
     @try {
         Class configurationClass = PrivClass(BSCornerRadiusConfiguration);
         if (!configurationClass) return;
-        // The radii the guest was last pushed, not the
-        // stored target: mid-grow the target is the display
-        // corners, deferred to the landing, and a settings
-        // update carrying them early would cut the guest's
-        // corners out inside the still-small window.
+        // The radii the guest was last pushed; before the
+        // first push, the stored target stands in.
         BOOL pushed = self.hasPushedSceneCornerRadii;
         settings.cornerRadiusConfiguration = [[configurationClass alloc]
             initWithTopLeft:pushed ? self.pushedCornerRadiusTopLeft : self.sceneCornerRadiusTopLeft
@@ -620,7 +618,7 @@
     }
 }
 
-- (void)setSceneCornerRadiiTopLeft:(CGFloat)topLeft bottomLeft:(CGFloat)bottomLeft bottomRight:(CGFloat)bottomRight topRight:(CGFloat)topRight maskedCorners:(CACornerMask)maskedCorners layerCornerRadius:(CGFloat)layerCornerRadius pushToScene:(BOOL)pushToScene {
+- (void)setSceneCornerRadiiTopLeft:(CGFloat)topLeft bottomLeft:(CGFloat)bottomLeft bottomRight:(CGFloat)bottomRight topRight:(CGFloat)topRight maskedCorners:(CACornerMask)maskedCorners layerCornerRadius:(CGFloat)layerCornerRadius {
     // The standing sync asked again -- every layout and
     // settings diff behind a divider drag or a rotation
     // settle does: the layers are re-asserted (a fresh
@@ -633,12 +631,11 @@
         && self.sceneCornerRadiusTopRight == topRight
         && self.sceneMaskedCorners == maskedCorners
         && self.sceneLayerCornerRadius == layerCornerRadius
-        && (!pushToScene
-            || (self.hasPushedSceneCornerRadii
-                && self.pushedCornerRadiusTopLeft == topLeft
-                && self.pushedCornerRadiusBottomLeft == bottomLeft
-                && self.pushedCornerRadiusBottomRight == bottomRight
-                && self.pushedCornerRadiusTopRight == topRight))) {
+        && self.hasPushedSceneCornerRadii
+        && self.pushedCornerRadiusTopLeft == topLeft
+        && self.pushedCornerRadiusBottomLeft == bottomLeft
+        && self.pushedCornerRadiusBottomRight == bottomRight
+        && self.pushedCornerRadiusTopRight == topRight) {
         [self applySceneCornerLayers];
         return;
     }
@@ -649,12 +646,6 @@
     self.sceneMaskedCorners = maskedCorners;
     self.sceneLayerCornerRadius = layerCornerRadius;
     [self applySceneCornerLayers];
-    // Deferred (the growing window's flight): the layers
-    // above stand at the target under the host layer's
-    // interpolating clip, the guest keeps its last pushed
-    // radii, and the landing's re-sync -- same values, push
-    // asked -- is the push.
-    if (!pushToScene) return;
     // Push a real change to the scene now — the hosting
     // path's settings updates never reach it (only the frame
     // is taken from them), so waiting for one would leave
@@ -767,6 +758,16 @@
     if (!block && self.lcRotationTransitionInFlight) {
         return;
     }
+    // A frame transition's block already pushed the
+    // guest its size once; a plain sync from a layout
+    // pass of that travel would push it again beside
+    // the animation. The skip-debounce ask that travel
+    // stood is spent by that push, not left standing
+    // for the landing to sync a second time.
+    if (!block && self.lcWindowFrameTransitionInFlight) {
+        _shouldSkipDebounceOnce = NO;
+        return;
+    }
     if (!block && !_shouldSkipDebounceOnce && _hasQueuedFrame
         && contentStandsAtViewSize
         && CGSizeEqualToSize(self.view.frame.size, _lastQueuedFrameSize)
@@ -868,6 +869,21 @@
         dispatch_after(delay, dispatch_get_main_queue(), queueBlock);
     }
 }
+/// The guest has just been told this view's size by an
+/// explicit settings push (a travel's block, a diff
+/// answer): record it as told, the same record the plain
+/// frame sync keeps, or the first layout pass after the
+/// landing reads the size as untold and pushes it a
+/// second time beside the settled window.
+- (void)lc_noteGuestToldFrameSize {
+    if (_shouldIgnoreSceneUpdates) return;
+    _hasQueuedFrame = YES;
+    _lastQueuedFrameSize = self.view.frame.size;
+    _lastQueuedOrientation =
+        self.view.window.windowScene.interfaceOrientation;
+    _lastQueuedScaleRatio = self.scaleRatio;
+}
+
 - (void)updateSettingsWithBlock:(void(^)(UIMutableApplicationSceneSettings *settings))updateSettingsBlock {
     if(_shouldIgnoreSceneUpdates) {
         // Ignore all updates when in PiP mode
@@ -882,6 +898,7 @@
             if (updateSettingsBlock) updateSettingsBlock(settings);
             [self applyCornerRadiusConfigurationToSettings:settings];
         }];
+        [self lc_noteGuestToldFrameSize];
         return;
     }
     
@@ -940,6 +957,7 @@
             [self.view.superview layoutIfNeeded];
             self.lcApplyingContentFrame = NO;
         }
+        [self lc_noteGuestToldFrameSize];
         CGRect bounds = self.view.bounds;
         if (!CGRectIsEmpty(bounds)) {
             if (!CGSizeEqualToSize(self.contentView.frame.size,

@@ -577,12 +577,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// one alpha writer refuses to raise the capsule; the
 /// landing (or whatever supersedes the trip) releases it.
 @property(nonatomic) BOOL lc_lightsHeldForFlight;
-/// A small window's entrance is running and its icon rect has not
-/// arrived yet (LCUtils sets it on the window it just got back, right
-/// after init). With the quick bar off the entrance is replaced, the
-/// moment the rect lands, by growing out of that icon; with it on, or
-/// with no icon showing, the plain entrance stands.
-@property(nonatomic) BOOL entranceAwaitingIconRect;
 /// The system zoom presentation standing in for this window: a snapshot
 /// picture the system grows out of the icon and shrinks back into.
 @property(nonatomic, strong) LCZoomSnapshotViewController *zoomSnapshotVC;
@@ -870,12 +864,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// at once where a minimize/close/plain restore takes
 /// over, and left down where the stash stands it down.
 - (void)lc_releaseLightsAfterFlightAnimated:(BOOL)animated;
-/// The same release at the landing's own fade length: the
-/// small window's first-open landing fades its capsule in
-/// quicker than a flight back does, and routing it through
-/// the hold must not slow that fade down.
-- (void)lc_releaseLightsAfterFlightAnimated:(BOOL)animated
-                                   duration:(NSTimeInterval)duration;
 /// The capsule's share of a windowed rotation, called inside
 /// the coordinator's alongside block: it stands in every
 /// orientation, so this only re-places it on the turn's own

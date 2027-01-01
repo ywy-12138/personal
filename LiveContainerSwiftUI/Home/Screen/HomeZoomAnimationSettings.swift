@@ -28,17 +28,16 @@ enum LCEdgeSide {
 
 /// Settings > Appearance > Bottom Swipe Home (Experimental),
 /// off until turned on. On, a maximized guest gets a bottom
-/// sensor strip beside its two edge strips and its cover
-/// defers the bottom system gesture, so a swipe up from the
-/// bottom rim drives the same dismissal the edges drive --
-/// fast home, slow (or paused) into the cards, the one
-/// release reading whole. Off, no bottom strip is made and
-/// no deferral is declared: the maximized guest stands
-/// exactly as it did before the switch existed. Read where
-/// a cover's strips are made and where its deferral is
-/// asked, never per frame; a change lands on the next
-/// maximized open, which is where Settings is left from
-/// anyway.
+/// sensor strip beside its two edge strips and the bottom
+/// system gesture is deferred to its cover, so a swipe up
+/// from the bottom rim drives the same dismissal the edges
+/// drive: fast home, slow (or paused) into the cards, the
+/// one release reading whole. Off, no bottom strip is made
+/// and the deferral gate answers the original getter, so
+/// the maximized guest stands exactly as it did before the
+/// switch existed. Read where a cover's strips are made
+/// and where the deferral gate refreshes (cover, cards,
+/// built-in cover, the switch itself), never per frame.
 enum LCBottomSwipeHome {
     static let settingKey = "LCBottomSwipeHomeEnabled"
 

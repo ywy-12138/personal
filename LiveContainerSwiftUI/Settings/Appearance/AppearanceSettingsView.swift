@@ -198,6 +198,14 @@ struct AppearanceSettingsView: View {
             Section {
                 Toggle("nc.settings.appearance.bottomSwipeHome".loc,
                        isOn: $bottomSwipeHome)
+                    .onChange(of: bottomSwipeHome) { _, _ in
+                        // The deferral gate re-reads the
+                        // switch at its change (see
+                        // LCBottomSwipeDeferral); the strip
+                        // under a standing cover re-syncs
+                        // on the return from Settings.
+                        LCBottomSwipeDeferral.refresh(reason: "switch")
+                    }
             } footer: {
                 Text("nc.settings.appearance.bottomSwipeHomeFooter".loc)
             }

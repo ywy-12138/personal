@@ -25,6 +25,13 @@ API_AVAILABLE(ios(16.0))
 /// a window no tap should ever bring back. A fresh window whose pid has
 /// not been assigned yet is not dead.
 @property(nonatomic, readonly) BOOL lc_isDead;
+/// A genie trip back out of its icon is in flight: the live
+/// window itself is flying, model alpha standing at its
+/// landing value the whole way. The host reads this -- never
+/// alpha -- to tell a restoring window from a hidden one, so
+/// a second tap, a visibility pass or a PiP question cannot
+/// take the flight down or read it as away.
+@property(nonatomic, readonly) BOOL lc_genieRestoring;
 /// A still picture of this window for the app switcher's card, or nil
 /// when there is none to show (the card stands its plain ground).
 /// The caller owns what comes back and never gives it back, but it is

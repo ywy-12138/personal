@@ -392,6 +392,11 @@ private final class DockRotationProbeViewController: UIViewController {
             // recursion is in play.
             if oldValue != presentedScreenCount {
                 noteKeepAwakeInputsChanged()
+                // A built-in cover over the guest stands
+                // the bottom deferral down, its going
+                // stands it back up (see
+                // LCBottomSwipeDeferral).
+                LCBottomSwipeDeferral.refresh(reason: "presented-screen")
             }
         }
     }
@@ -1194,7 +1199,12 @@ private final class DockRotationProbeViewController: UIViewController {
                 // A PiP window is a hidden one; only then is PiPManager even
                 // asked, and only if it already stands: creating it sets
                 // up an audio session, which a mere PiP question must not do.
-                let inPiP = (targetView.isHidden || targetView.alpha < 0.1)
+                // A window pouring back out of its icon is
+                // neither hidden nor in PiP, whatever its
+                // presentation alpha stands at mid-flight:
+                // lc_genieRestoring is the state truth.
+                let inPiP = decorated?.lc_genieRestoring != true
+                    && (targetView.isHidden || targetView.alpha < 0.1)
                     && decorated.map { PiPManager.sharedIfCreated?.isPiP(withDecoratedVC: $0) } == true
                 if #available(iOS 18.0, *),
                    let decoratedVC = decorated,
@@ -1241,8 +1251,15 @@ private final class DockRotationProbeViewController: UIViewController {
     }
 
     private func animateViewAppearance(_ view: UIView, from sourceRect: CGRect?, in window: UIWindow) {
-        let isHidden = view.isHidden || view.alpha < 0.1
         let decoratedVC = view.lc_windowController() as? DecoratedAppSceneViewController
+        // Already pouring back out of its icon: a second tap
+        // leaves that trip to land. Reading alpha here took
+        // the flight down whole -- removeAllAnimations and a
+        // hidden write in the animation-removal frame, the
+        // desktop flash -- and the bounce below would write
+        // the transform beside the keyframes.
+        if decoratedVC?.lc_genieRestoring == true { return }
+        let isHidden = view.isHidden || view.alpha < 0.1
         let isMaximized = decoratedVC?.isMaximized ?? false
 
         // when a fullscreen multitask app is brought to front, optionally hide other windows
@@ -1438,9 +1455,8 @@ private final class DockRotationProbeViewController: UIViewController {
 
     /// Reads again which apps' windows are out of sight, as one is minimized
     /// or comes back.
-    /// The app's already-cached Home Screen icon, for a small
-    /// window's first open out of that icon
-    /// (DecoratedAppSceneViewController); nil when none is to hand.
+    /// The app's already-cached Home Screen icon, for a card
+    /// with no still to show; nil when none is to hand.
     @objc public func cachedIconImage(forAppUUID appUUID: String, appName: String) -> UIImage? {
         AppInfoProvider.shared.cachedIcon(appName: appName, dataUUID: appUUID)
     }
@@ -1455,7 +1471,12 @@ private final class DockRotationProbeViewController: UIViewController {
             self.windowVisibilityRefreshQueued = false
             let hidden = Set(self.apps.compactMap { app -> String? in
                 guard let view = app.view else { return nil }
-                return view.isHidden || view.alpha < 0.1 ? app.appUUID : nil
+                // Restoring counts as away until it lands,
+                // read off the flag: its model alpha stands
+                // at the landing value through the flight.
+                let restoring = app.decorated?.lc_genieRestoring ?? false
+                return view.isHidden || view.alpha < 0.1 || restoring
+                    ? app.appUUID : nil
             })
             if hidden != self.hiddenAppUUIDs {
                 self.hiddenAppUUIDs = hidden
@@ -1471,8 +1492,8 @@ private final class DockRotationProbeViewController: UIViewController {
             // nothing) — so the dots follow the windows with no
             // polling of their own. Open in a small window, and
             // only that, whatever its visibility: showing beside
-            // the desktop, minimized, still pouring out of its icon
-            // at alpha 0, in picture in picture — the dot stands
+            // the desktop, minimized, still pouring out of its icon,
+            // in picture in picture — the dot stands
             // from the open until the close. Not maximized (a
             // full-screen app, on stage, home behind its icon or in
             // the cards, gets none), in no split half, and alive.

@@ -107,6 +107,11 @@ final class LCZoomCoverState: NSObject, ObservableObject {
                                         generation: old.generation,
                                         cardGate: old.cardGate))
             }
+            // The bottom deferral's gate stands exactly
+            // while a guest cover does (see
+            // LCBottomSwipeDeferral): refreshed at this one
+            // funnel every present and dismissal passes.
+            LCBottomSwipeDeferral.refresh(reason: "cover")
         }
     }
     /// Controllers whose cover has left and whose onDismiss has not been
@@ -278,6 +283,139 @@ final class LCZoomCoverState: NSObject, ObservableObject {
     }
 }
 
+/// The experimental bottom swipe's system-gesture
+/// deferral, declared at the one place UIKit actually
+/// asks. The cover content's SwiftUI declaration was on a
+/// controller UIKit never asks -- the presented hosting
+/// controller answers for the cover, and the child
+/// snapshot controller's own declaration was never read
+/// either -- so the first bottom swipe stayed the
+/// system's home gesture whole. This hooks the
+/// UIViewController base getter itself, host process
+/// only (guests never load it), narrowly gated on a
+/// cached flag: the switch on, a guest cover up, the
+/// cards not shown, no built-in cover over the guest.
+/// Gate on, the answer is .bottom; gate off, the
+/// original implementation answers untouched, so the
+/// desktop, Settings and every other screen stand
+/// exactly as they did before the experiment. The flag
+/// is refreshed at its change points alone -- cover
+/// present/dismiss, cards show/hide, a built-in cover
+/// coming or going, the switch itself -- never per
+/// frame, and each refresh asks the root and the
+/// presented chain's top to re-ask. Installed once, on
+/// the first refresh with the switch on; off, nothing
+/// is hooked and nothing is asked.
+enum LCBottomSwipeDeferral {
+    private static var installed = false
+    /// The cached gate the hooked getter reads. Written
+    /// only by refresh and the spring-back reset.
+    private(set) static var gateOn = false
+    private static var queryCount = 0
+
+    static func refresh(reason: String) {
+        // Off and standing off: nothing installed, nothing
+        // asked -- the experiment leaves no trace at all
+        // until its switch is turned on. Turning it off
+        // under a standing gate still passes here, gateOn
+        // being on, and stands the gate down.
+        guard LCBottomSwipeHome.isEnabled || gateOn else { return }
+        installIfNeeded()
+        let on = LCBottomSwipeHome.isEnabled
+            && LCZoomCoverState.shared.isCoverUp
+            && !HomeAppSwitcher.isShown
+            && MultitaskDockManager.shared.presentedScreenCount == 0
+        if on != gateOn {
+            gateOn = on
+            LCNavLog("[LCNav] bottom deferral gate=%@ reason=%@ queries=%d",
+                     on ? "on" : "off", reason, queryCount)
+        }
+        askUpdate()
+    }
+
+    /// A bottom swipe sprang back: the deferral is one
+    /// swipe deep, and the next swipe up would be the
+    /// system's again. The gate toggles off and back on
+    /// across a runloop turn, each with its update ask,
+    /// so UIKit re-reads the declaration whole instead
+    /// of holding the spent one. Only the bottom
+    /// spring-back calls this; an edge rebound spends
+    /// nothing. The re-on recomputes the gate, so a
+    /// cover dismissed in between stays off.
+    static func resetAfterBottomSpringBack() {
+        guard gateOn else { return }
+        gateOn = false
+        LCNavLog("[LCNav] bottom deferral reset: gate off, re-asking")
+        askUpdate()
+        DispatchQueue.main.async {
+            refresh(reason: "bottom-spring-back-reset")
+        }
+    }
+
+    /// Asked of the root and the presented chain's top,
+    /// the controllers UIKit may hold controlling; asking
+    /// both is nothing, and no other door re-asks.
+    private static func askUpdate() {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows
+            where window.windowLevel == .normal {
+                guard let root = window.rootViewController else { continue }
+                root.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+                var top = root
+                while let presented = top.presentedViewController {
+                    top = presented
+                }
+                if top !== root {
+                    top.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+                }
+            }
+        }
+    }
+
+    private static func installIfNeeded() {
+        guard !installed else { return }
+        installed = true
+        guard let original = class_getInstanceMethod(
+                UIViewController.self,
+                #selector(getter: UIViewController.preferredScreenEdgesDeferringSystemGestures)),
+              let hook = class_getInstanceMethod(
+                UIViewController.self,
+                #selector(UIViewController.lc_preferredScreenEdgesDeferringSystemGestures)),
+              method_getImplementation(original) != method_getImplementation(hook)
+        else {
+            LCNavLog("[LCNav] bottom deferral hook: getter not found, not installed")
+            return
+        }
+        method_exchangeImplementations(original, hook)
+        LCNavLog("[LCNav] bottom deferral hook installed")
+    }
+
+    /// One getter query, counted and answered by the
+    /// hook below; logged only with diagnostics on, so
+    /// the standing state pays a counter increment.
+    static func noteQuery() -> Bool {
+        queryCount += 1
+        if LCSharedUtils.diagnosticLogEnabled() {
+            LCNavLog("[LCNav] bottom deferral query=%d answer=%@",
+                     queryCount, gateOn ? "bottom" : "original")
+        }
+        return gateOn
+    }
+}
+
+extension UIViewController {
+    /// Exchanged with the base getter at install: gate
+    /// on answers .bottom, gate off calls through to the
+    /// original implementation this selector then holds.
+    @objc func lc_preferredScreenEdgesDeferringSystemGestures() -> UIRectEdge {
+        if LCBottomSwipeDeferral.noteQuery() {
+            return .bottom
+        }
+        return lc_preferredScreenEdgesDeferringSystemGestures()
+    }
+}
+
 /// The guest cover's content: the snapshot controller itself, live window
 /// adopted inside it, edge strips and all.
 struct LCZoomCoverView: UIViewControllerRepresentable {
@@ -330,8 +468,8 @@ final class LCZoomSnapshotViewController: UIViewController {
     // controller is a child of the SwiftUI cover's hosting
     // controller, and UIKit asks the presented controller
     // without forwarding to the child, so a declaration
-    // here was never read. The cover content declares it
-    // (`HomeScreenPresentation`, `.defersSystemGestures`).
+    // here was never read. The one declaration is the
+    // gated base getter (`LCBottomSwipeDeferral`).
     /// The host's chosen appearance as a color scheme, for
     /// the SwiftUI cover content to declare beside this
     /// controller's own style, so the two never disagree.
@@ -457,6 +595,12 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// swipe the fallback still owes a close. Nil until the
     /// finger lifts; cleared wherever the gesture settles.
     private var releaseOutcome: HomeEdgeReleaseOutcome?
+    /// Which rim the released swipe came from, captured at
+    /// the release beside the outcome: the driver's own
+    /// startEdge may be cleared by UIKit's recognizer
+    /// reset before the settle reads it, and the bottom
+    /// spring-back's deferral reset keys on exactly this.
+    private var releaseEdge: LCEdgeSide?
     /// The system took the standing close gesture (read at
     /// began, a runloop on, and again at ended; never
     /// polled). Reset at every began.
@@ -1122,9 +1266,19 @@ final class LCZoomSnapshotViewController: UIViewController {
     /// the moment it arrives.
     @objc func keepLiveWindowUnderSnapshot(_ live: UIView) {
         guard isViewLoaded, live.superview === view else { return }
+        // Reorder only where the standing order is wrong:
+        // adoption already lands the live window in place,
+        // and re-inserting it in that same transaction
+        // reparented its layer for no change of place.
         if let snapshot, snapshot.superview === view, !snapshot.isHidden {
+            let subviews = view.subviews
+            if let liveIndex = subviews.firstIndex(of: live),
+               let snapshotIndex = subviews.firstIndex(of: snapshot),
+               liveIndex < snapshotIndex {
+                return
+            }
             view.insertSubview(live, belowSubview: snapshot)
-        } else {
+        } else if view.subviews.last !== live {
             view.bringSubviewToFront(live)
         }
     }
@@ -1534,6 +1688,7 @@ final class LCZoomSnapshotViewController: UIViewController {
         // terminal now: only a deep travel is ever forced.
         _ = velocity
         releaseOutcome = outcome
+        releaseEdge = mirror.driver?.startEdge
         let meantToClose = outcome != .springBack
         // Said before the decision below, not after it: the driver's
         // commit already said this for an ordinary swipe, and this
@@ -1614,16 +1769,17 @@ final class LCZoomSnapshotViewController: UIViewController {
             // The deferral is one swipe deep: a bottom swipe
             // that sprang back spent it, and the next swipe
             // up would be the system's home gesture again
-            // instead of this cover's. Re-declared here, at
-            // the settle, where the cover stands whole, on
-            // the parent hosting controller the system
-            // actually asks -- this child's own update call
-            // re-asked a declaration nobody reads. Only
-            // where the experiment is on; off, nothing is
-            // asked and nothing changes.
-            if LCBottomSwipeHome.isEnabled {
-                parent?.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+            // instead of this cover's. Reset here, at the
+            // settle, where the cover stands whole -- the
+            // gate toggled off and on with its update asks
+            // (`LCBottomSwipeDeferral`), only where this
+            // rebound came from the bottom rim; an edge
+            // rebound spends nothing and resets nothing.
+            if releaseEdge == .bottom
+                || mirror.driver?.startEdge == .bottom {
+                LCBottomSwipeDeferral.resetAfterBottomSpringBack()
             }
+            releaseEdge = nil
             onInteractionCancelled?()
             // After the restore, and reading the entrance
             // flag before it is cleared: an entrance that

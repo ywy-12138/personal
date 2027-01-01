@@ -135,7 +135,18 @@ final class HomeAppSwitcherWindow: UIWindow {
 /// Puts the app switcher up and takes it down. One at a time, and
 /// nothing at all while no card — guest or built-in — can stand.
 enum HomeAppSwitcher {
-    static var window: HomeAppSwitcherWindow?
+    static var window: HomeAppSwitcherWindow? {
+        didSet {
+            // The bottom deferral stands down while the
+            // cards stand (see LCBottomSwipeDeferral);
+            // refreshed at this one funnel show and hide
+            // both pass. The prewarmed window is not shown
+            // and refreshes nothing.
+            if (oldValue == nil) != (window == nil) {
+                LCBottomSwipeDeferral.refresh(reason: "switcher")
+            }
+        }
+    }
     static var controller: HomeAppSwitcherViewController?
     /// The switcher's window, stood clear and touchless on the
     /// glass at the pause haptic, before any card exists (see

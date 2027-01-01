@@ -459,24 +459,20 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // the zoom -- stands the live window direct: no entrance
     // cover over the guest waiting for a first-frame word, so
     // nothing opaque can outstay that frame as a white or black
-    // window with no picture. A small window pouring out of its
-    // icon flies the guest's launch picture where it declared
-    // one, else the centred cached icon as build #97 had it,
-    // on the genie and lands on the live window whole; the
-    // other doors show the window's own ground until the
-    // guest's frame arrives.
+    // window with no picture. A floating small window stands
+    // direct at alpha 1, identity transform, from this breath:
+    // no icon layer, no launch picture and no fade stand in
+    // front of its first frame, and its own ground shows
+    // until that frame arrives. The genie is the minimize /
+    // restore trip alone, never a cold open.
 
-    // The window grows in gently, and a window
-    // brought back from the dock or the home screen grows out
-    // of the tapped icon (the dock's appearance animation).
-    // A first launch has no icon rect to grow from here — the
-    // launch path does not pass one — so it scales up in place.
-    if (!defersToSystemZoom && !UIAccessibilityIsReduceMotionEnabled()) {
-        // A floating small window may yet grow out of its icon instead
-        // (see entranceAwaitingIconRect); a half is placed by layout
-        // and a full-screen window without the zoom (Reduce Motion is
-        // already out; an old system, say) keeps this entrance.
-        self.entranceAwaitingIconRect = !_isMaximized && self.snapSlot == 0;
+    // A split half, and a full-screen window without the zoom
+    // (an old system, say; Reduce Motion is already out),
+    // keep the gentle in-place entrance. A window brought
+    // back from the dock or the home screen grows out of the
+    // tapped icon by the dock's appearance animation instead.
+    if (!defersToSystemZoom && !UIAccessibilityIsReduceMotionEnabled()
+            && (_isMaximized || self.snapSlot != 0)) {
         self.view.alpha = 0;
         self.view.transform = CGAffineTransformMakeScale(0.92, 0.92);
         __weak typeof(self) weakSelf = self;
@@ -489,15 +485,14 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
             // — a window that just opened is visible: never
             // leave it at the entrance's alpha or scale.
             typeof(self) strongSelf = weakSelf;
-            strongSelf.entranceAwaitingIconRect = NO;
             if (!strongSelf || strongSelf.isMinimizing) return;
             // A close fade that took the window over owns
             // its alpha now: standing it whole here cut
             // that fade back to full for a frame.
             if (strongSelf.isAppTerminationRequested) return;
-            // Pouring out of its icon instead (the first-open
-            // genie): that trip shows the window where it lands,
-            // and this entrance must not put it up whole first.
+            // A restore trip that took the window over shows
+            // it where it lands; this entrance must not put
+            // it up whole first.
             if (strongSelf.lc_genieRestoring) return;
             if (!strongSelf.view.hidden) {
                 if (strongSelf.view.alpha != 1) {
@@ -713,14 +708,12 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // A window opens with the controls expanded, maximized
     // and small alike, and they stand expanded until a touch
     // elsewhere shrinks them to the small dots -- no timer
-    // shrinks them on their own. Going through
-    // updateLightsVisibility also pins the drag strip and the
-    // guest's top inset to the window's state.
-    self.lightsExpanded = YES;
-    lightsView.expanded = YES;
-    for (UIButton *button in trafficButtons) {
-        button.userInteractionEnabled = YES;
-    }
+    // shrinks them on their own. Through the one setter, so
+    // the transition time stands from the open and a
+    // duplicate touch report cannot shrink it at once;
+    // updateLightsVisibility then pins the drag strip and
+    // the guest's top inset to the window's state.
+    [self setLightsExpanded:YES animated:NO];
     [self updateLightsVisibility];
 }
 
@@ -762,6 +755,18 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.isListeningForGuestTouches = NO;
         notify_cancel(self.guestTouchNotifyToken);
     }
+}
+
+/// The one funnel every frame-transition flag write
+/// passes: the scene controller reads the same standing
+/// fact to stand its plain frame sync down while a travel
+/// owns the geometry (its one settings push already went
+/// in the travel's block), instead of a mirrored copy
+/// each door had to write beside this one.
+- (void)setIsWindowFrameTransitioning:(BOOL)isWindowFrameTransitioning {
+    _isWindowFrameTransitioning = isWindowFrameTransitioning;
+    self.appSceneVC.lcWindowFrameTransitionInFlight =
+        isWindowFrameTransitioning;
 }
 
 /// A maximized window fills its host -- the stage, or the zoom
@@ -1723,20 +1728,15 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     if (!self.view.layer.masksToBounds) {
         self.view.layer.masksToBounds = YES;
     }
-    // Growing to full screen, the guest's own radii wait for
-    // the landing: the completion's re-sync pushes the guest
-    // its square corners once the frame stands there, one
-    // landing push. Shrinking pushes at once: the guest's
-    // smaller corners sit inside the clip the whole way
-    // down, so nothing shows through.
-    BOOL deferGuestRadii = self.isWindowFrameTransitioning && self.isMaximized;
+    // The guest's own radii go with this one write, in the
+    // travel's block where there is one: no landing re-sync
+    // pushes them a second time after the frame arrives.
     [self.appSceneVC setSceneCornerRadiiTopLeft:(maskedCorners & kCALayerMinXMinYCorner) ? radius : 0
                                      bottomLeft:(maskedCorners & kCALayerMinXMaxYCorner) ? radius : 0
                                     bottomRight:(maskedCorners & kCALayerMaxXMaxYCorner) ? radius : 0
                                        topRight:(maskedCorners & kCALayerMaxXMinYCorner) ? radius : 0
                                   maskedCorners:maskedCorners
-                            layerCornerRadius:radius
-                                   pushToScene:!deferGuestRadii];
+                            layerCornerRadius:radius];
 }
 
 // Stolen from UIKitester

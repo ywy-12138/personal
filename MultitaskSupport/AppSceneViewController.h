@@ -74,6 +74,15 @@ API_AVAILABLE(ios(16.0))
 /// settings-diff answer and the settings update both ask;
 /// the widening half answers whole and never asks it.
 - (BOOL)lc_rotationNarrowingInFlight;
+/// A window frame transition (maximize, shrink, snap) is
+/// in flight and its animation block owns this scene's
+/// geometry: the decorated window's one settings push
+/// went in that block, so a plain frame sync queued by a
+/// layout pass of the travel stands down instead of
+/// pushing the same size a second time beside it. The
+/// decorated window is the one writer, through its
+/// isWindowFrameTransitioning setter.
+@property(nonatomic) BOOL lcWindowFrameTransitionInFlight;
 /// The orientation the guest last asked for itself (its
 /// published ask, relayed by the decorated window), or
 /// Unknown where it never asked. The frame sync reads it
@@ -102,15 +111,11 @@ API_AVAILABLE(ios(16.0))
 /// radius and masked corners for this controller's view and
 /// content view, so the scene's own layers clip to the same
 /// shape the window does instead of leaving black corners
-/// while it grows. Stored here and re-applied on every
+/// while it grows. Stored here, re-applied on every
 /// settings update, and pushed to the scene at once when
-/// they change -- unless `pushToScene` is NO, the growing
-/// window's flight, where the layers take the target radius
-/// (and interpolate to it) while the guest keeps drawing
-/// the radii it was last pushed until the landing re-syncs
-/// with a push. Settings updates meanwhile carry the pushed
-/// radii, never the deferred target.
-- (void)setSceneCornerRadiiTopLeft:(CGFloat)topLeft bottomLeft:(CGFloat)bottomLeft bottomRight:(CGFloat)bottomRight topRight:(CGFloat)topRight maskedCorners:(CACornerMask)maskedCorners layerCornerRadius:(CGFloat)layerCornerRadius pushToScene:(BOOL)pushToScene;
+/// they change -- in the travel's own block where there
+/// is one, never deferred to a landing re-sync.
+- (void)setSceneCornerRadiiTopLeft:(CGFloat)topLeft bottomLeft:(CGFloat)bottomLeft bottomRight:(CGFloat)bottomRight topRight:(CGFloat)topRight maskedCorners:(CACornerMask)maskedCorners layerCornerRadius:(CGFloat)layerCornerRadius;
 - (void)updateFrameWithSettingsBlock:(void (^)(UIMutableApplicationSceneSettings *settings))block;
 - (void)updateSettingsWithBlock:(void(^)(UIMutableApplicationSceneSettings *settings))block;
 - (void)appTerminationCleanUp;

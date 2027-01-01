@@ -12,13 +12,6 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 static const void *LCPictureWipeBlockedKey = &LCPictureWipeBlockedKey;
 static const void *LCGuestMinimizedSignalKey =
     &LCGuestMinimizedSignalKey;
-/// Marks the cached app icon standing in a small window's
-/// first-open genie picture where the guest declared no
-/// launch picture, so a launch picture rendering late can
-/// replace exactly that icon and nothing else.
-static const NSInteger LCSmallWindowLaunchIconTag = 0x4C4349;
-
-
 @implementation DecoratedAppSceneViewController (Zoom)
 
 #pragma mark - System zoom open / close (full screen)
@@ -174,190 +167,6 @@ static const NSInteger LCSmallWindowLaunchIconTag = 0x4C4349;
         [self lc_openFullScreenWithZoomAnimated:YES];
         return;
     }
-    // A small window just launched: it comes out of the icon just
-    // tapped, quick bar on or off -- the icon tapped is on the Home
-    // Screen either way -- instead of fading up in the middle. The
-    // rect arrives synchronously right after init (LCUtils), before
-    // the plain entrance has shown a frame worth keeping; no icon
-    // on screen (a URL, a link), a split half, full screen or
-    // Reduce Motion leaves that entrance alone.
-    if (!self.entranceAwaitingIconRect) return;
-    self.entranceAwaitingIconRect = NO;
-    if (self.isMaximized || self.snapSlot != 0 || self.view.hidden
-        || UIAccessibilityIsReduceMotionEnabled()) return;
-    UIView *hostView = self.view.superview;
-    CGRect icon = [self lc_desktopIconRectInHost:hostView];
-    if (CGRectIsNull(icon)) return;
-    // A first launch has no guest frame to picture yet, so what
-    // pours out of the icon is the window it is becoming: a
-    // container the window's own size and corners carrying the
-    // guest's own launch picture itself where it declared one.
-    // Where it declared none, the cached app icon stands
-    // centred in that container, as build #97's small-window
-    // first open had it: icon first, then the guest's picture
-    // at the landing, instead of a blank white or black window
-    // while the frame is coming. Only the icon already in
-    // memory or saved is used, never one drawn for this; with
-    // none to hand the plain ground answers. On the genie's
-    // reverse trip, the same trip a restore takes, so the
-    // first open and every later one read as one motion.
-    // As at the zoom door: a launch picture that misses
-    // every cache renders a runloop into the trip instead
-    // of in front of its first frame, and stands in the
-    // body when it lands where the trip still flies,
-    // replacing the icon -- the guest's own picture wins.
-    // No entrance cover stands over the guest waiting for
-    // a first-frame word that may never come: the pour
-    // flies the launch picture or the icon, and the
-    // landing swaps in the live window whole, guest frame
-    // landed or not, with nothing gated on a signal.
-    __weak typeof(self) weakGenieSelf = self;
-    self.lc_deferLaunchPictureRender = YES;
-    self.lc_launchPictureLateBlock = ^(UIView *picture) {
-        typeof(self) strongSelf = weakGenieSelf;
-        if (!strongSelf || picture.window) return;
-        // The flying body, while the trip still flies. A
-        // render landing after the trip has landed finds
-        // no flyer and stands nowhere: the live window is
-        // already the picture. The only standing content it
-        // may replace is the launch icon below.
-        UIView *body = strongSelf.dockFlyer.subviews.firstObject;
-        UIView *launchIcon = [body viewWithTag:LCSmallWindowLaunchIconTag];
-        if (!body || (body.subviews.count && !launchIcon)) return;
-        picture.frame = body.bounds;
-        picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
-            | UIViewAutoresizingFlexibleHeight;
-        picture.alpha = 0;
-        [body addSubview:picture];
-        [UIView animateWithDuration:0.15 delay:0
-                            options:UIViewAnimationOptionCurveEaseOut
-                         animations:^{ picture.alpha = 1; }
-                         completion:^(BOOL finished) {
-                             [launchIcon removeFromSuperview];
-                         }];
-    };
-    UIView *launchPicture = [self lc_launchScreenPicture];
-    self.lc_deferLaunchPictureRender = NO;
-    self.lc_launchPictureLateBlock = nil;
-    if (launchPicture.window) {
-        // Standing on the glass already (a zoom cover's
-        // picture): not this trip's to steal. The icon or
-        // plain ground below answers instead. A picture
-        // left in a finished
-        // trip's removed container has no window and is
-        // this trip's to stand again.
-        launchPicture = nil;
-    }
-    // Said before the entrance's animations come off, so its
-    // completion -- whenever it lands -- leaves the window to
-    // this trip (see the entrance), and a second tap mid-flight
-    // leaves the trip to land (restoreFromDock).
-    self.lc_genieRestoring = YES;
-    [self.view.layer removeAllAnimations];
-    self.view.transform = CGAffineTransformIdentity;
-    // Out of sight, not hidden: the guest is launching under the
-    // picture, and a hidden scene is one the system may not give
-    // a first frame to at all. Shown only where the picture
-    // lands -- any earlier, its whole rectangle would stand where
-    // the neck has not reached yet.
-    self.view.alpha = 0;
-    CGRect windowRect = self.view.frame;
-    self.lc_genieFlightRect = windowRect;
-    // The flying picture is the guest's launch picture, or
-    // the centred icon where it declared none -- the capsule
-    // is no part of it, so
-    // it stands clear through the flight and fades in where
-    // the picture lands, instead of popping in whole in the
-    // landing frame. Held, not just lowered: a visibility
-    // or rotation pass mid-flight would otherwise raise it
-    // back over the flying picture.
-    [self lc_holdLightsForFlight];
-    UIView *picture = [[UIView alloc] initWithFrame:windowRect];
-    picture.userInteractionEnabled = NO;
-    UIView *body = [[UIView alloc] initWithFrame:picture.bounds];
-    // Opaque either way: the launch picture itself, or the
-    // systemBackground ground carrying the centred icon
-    // where the guest declared no launch picture.
-    body.backgroundColor = UIColor.systemBackgroundColor;
-    body.opaque = YES;
-    body.layer.cornerRadius = self.view.layer.cornerRadius;
-    body.clipsToBounds = YES;
-    if (launchPicture) {
-        launchPicture.frame = body.bounds;
-        launchPicture.autoresizingMask = UIViewAutoresizingFlexibleWidth
-            | UIViewAutoresizingFlexibleHeight;
-        [body addSubview:launchPicture];
-    } else {
-        UIImage *iconImage = [[MultitaskDockManager shared]
-            cachedIconImageForAppUUID:self.dataUUID ?: @""
-                              appName:self.title ?: @""];
-        if (iconImage) {
-            CGFloat iconSide = MIN(icon.size.width, icon.size.height);
-            UIImageView *iconView =
-                [[UIImageView alloc] initWithImage:iconImage];
-            iconView.tag = LCSmallWindowLaunchIconTag;
-            iconView.contentMode = UIViewContentModeScaleAspectFit;
-            iconView.frame = CGRectMake(
-                (body.bounds.size.width - iconSide) / 2,
-                (body.bounds.size.height - iconSide) / 2,
-                iconSide, iconSide);
-            [body addSubview:iconView];
-        }
-    }
-    [picture addSubview:body];
-    CALayer *windowLayer = self.view.layer;
-    picture.layer.shadowColor = windowLayer.shadowColor;
-    picture.layer.shadowOpacity = windowLayer.shadowOpacity;
-    picture.layer.shadowRadius = windowLayer.shadowRadius;
-    picture.layer.shadowOffset = windowLayer.shadowOffset;
-    picture.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:picture.bounds cornerRadius:windowLayer.cornerRadius].CGPath;
-    [hostView addSubview:picture];
-    self.dockFlyer = picture;
-    __weak typeof(self) weakSelf = self;
-    [self lc_animateGeniePicture:picture
-                      windowRect:windowRect
-                        iconRect:icon
-                         reverse:YES
-                       fadeShare:LCGenieIconFadeShare
-                      completion:^{
-        // Only the current trip's completion runs (the generation
-        // guard in lc_animateGeniePicture:).
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) {
-            [picture removeFromSuperview];
-            return;
-        }
-        strongSelf.lc_genieRestoring = NO;
-        if (strongSelf.dockFlyer == picture) strongSelf.dockFlyer = nil;
-        // Gone or hidden meanwhile (the app exited, or was put
-        // away under the animation): nothing to show here; the
-        // way back sets its own alpha.
-        if (!strongSelf.view.superview || strongSelf.view.hidden) {
-            [picture removeFromSuperview];
-            [strongSelf lc_releaseLightsAfterFlightAnimated:NO];
-            [strongSelf lc_reportOpenSettled:NO
-                                      reason:@"genie restore landed with no stage"];
-            return;
-        }
-        // The live window stands whole in the same breath
-        // the flying picture -- launch picture or icon --
-        // leaves, first guest frame landed or not: no cover
-        // is adopted over it to wait for a landing word, so
-        // nothing opaque can outstay the guest's own frame
-        // (the white/black small window with no picture).
-        // The genie landing itself is the bounded removal;
-        // until that frame arrives the window then shows
-        // its own ground.
-        [picture removeFromSuperview];
-        strongSelf.view.alpha = 1;
-        // The landing fade it always had, through the hold's
-        // release, so the stash keeps the capsule down
-        // instead of this write standing it up.
-        [strongSelf lc_releaseLightsAfterFlightAnimated:YES duration:0.18];
-        [strongSelf lc_reportOpenStandingOrFailed:@"genie restore landed"];
-        [strongSelf refreshSplitDivider];
-        [[MultitaskDockManager shared] updateStatusBarFix];
-    }];
 }
 
 - (void)lc_openFullScreenWithZoomFromRect:(CGRect)rect {
@@ -375,9 +184,10 @@ static const NSInteger LCSmallWindowLaunchIconTag = 0x4C4349;
             // The bottom sensor re-synced with the pair's
             // re-layout: the switch may have been flipped in
             // a Settings cover standing over this guest, and
-            // the cover's deferral already reads it live --
-            // a deferral with no strip under it would hand
-            // the first bottom swipe to the guest whole.
+            // the deferral gate was refreshed at that cover's
+            // change -- a deferral with no strip under it
+            // would hand the first bottom swipe to the
+            // guest whole.
             [self lc_syncZoomBottomStrip];
             [self lc_layoutZoomEdgeStrips];
             [self lc_applyLeftEdgeStripVisibility];
@@ -2070,8 +1880,12 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.zoomSnapshotVC != weakVC) return;
         [strongSelf lc_adoptIntoZoomPresentation];
-        strongSelf.view.hidden = NO;
-        strongSelf.view.alpha = 1;
+        // Equalized, not rewritten: a live swap's window
+        // already stands unhidden at alpha 1, and writing
+        // either again in the adoption transaction is a
+        // second composite of the same picture.
+        if (strongSelf.view.hidden) strongSelf.view.hidden = NO;
+        if (strongSelf.view.alpha != 1) strongSelf.view.alpha = 1;
         [weakVC keepLiveWindowUnderSnapshot:strongSelf.view];
     };
     // No still-did-hide report to answer: the finish sinks
@@ -2335,8 +2149,10 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     }
     [self.zoomSnapshotVC setEdgeSensorTintVisible:NO];
     [self lc_hideSiblingsForZoom];
-    self.lightsView.hidden = YES;
-    self.topStripView.hidden = YES;
+    // Capsule and strip aside through the one visibility
+    // door (zoomInteractionInFlight above is its gate);
+    // the scrim is this door's own.
+    [self updateLightsVisibility];
     self.tapOutsideScrim.hidden = YES;
 }
 
@@ -2414,7 +2230,10 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         // the view and leaves the containment standing).
         if (self.view.superview != vc.view) {
             [self.view removeFromSuperview];
-            if (!CGRectIsEmpty(vc.view.bounds)) self.view.frame = vc.view.bounds;
+            if (!CGRectIsEmpty(vc.view.bounds)
+                    && !CGRectEqualToRect(self.view.frame, vc.view.bounds)) {
+                self.view.frame = vc.view.bounds;
+            }
             [vc.view addSubview:self.view];
             if (self.zoomPresenting) {
                 [vc keepLiveWindowUnderSnapshot:self.view];
@@ -2452,8 +2271,19 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     [self lc_detachFromParentViewController];
     if (self.parentViewController) return; // never addChild over a standing parent
     [vc addChildViewController:self];
-    if (!CGRectIsEmpty(vc.view.bounds)) self.view.frame = vc.view.bounds;
-    self.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    // Frame and mask equalized only where they differ: a
+    // live swap already stands at the cover's bounds, and
+    // rewriting either in the reparenting transaction is
+    // a second layout of the same picture.
+    if (!CGRectIsEmpty(vc.view.bounds)
+            && !CGRectEqualToRect(self.view.frame, vc.view.bounds)) {
+        self.view.frame = vc.view.bounds;
+    }
+    UIViewAutoresizing mask = UIViewAutoresizingFlexibleWidth
+        | UIViewAutoresizingFlexibleHeight;
+    if (self.view.autoresizingMask != mask) {
+        self.view.autoresizingMask = mask;
+    }
     [vc.view addSubview:self.view];
     if (self.zoomPresenting) {
         // Entrance: under the picture, over the opaque ground,
@@ -2575,9 +2405,14 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         [stage.view addSubview:host];
         [[MultitaskDockManager shared] lc_restoreSceneDelegates];
     }
-    self.view.autoresizingMask = UIViewAutoresizingNone;
+    if (self.view.autoresizingMask != UIViewAutoresizingNone) {
+        self.view.autoresizingMask = UIViewAutoresizingNone;
+    }
     [stage addChildViewController:self];
-    if (self.isMaximized && !CGRectIsEmpty(host.bounds)) self.view.frame = host.bounds;
+    if (self.isMaximized && !CGRectIsEmpty(host.bounds)
+            && !CGRectEqualToRect(self.view.frame, host.bounds)) {
+        self.view.frame = host.bounds;
+    }
     [host addSubview:self.view];
     [self didMoveToParentViewController:stage];
     self.appSceneVC.delegate = self;
@@ -2629,8 +2464,12 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
             // no old still swapped in.
             [vc setSnapshotHidden:YES];
             [vc setEdgeSensorTintVisible:NO];
-            self.lightsView.hidden = YES;
-            self.topStripView.hidden = YES;
+            // The system scales the cover home from here:
+            // capsule and strip aside through the one
+            // visibility door, its gate standing until
+            // cleanup clears it.
+            self.zoomInteractionInFlight = YES;
+            [self updateLightsVisibility];
             self.tapOutsideScrim.hidden = YES;
         }
     }
