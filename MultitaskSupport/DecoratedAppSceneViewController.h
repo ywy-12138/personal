@@ -28,15 +28,15 @@ API_AVAILABLE(ios(16.0))
 /// A still picture of this window for the app switcher's card, or nil
 /// when there is none to show (the card stands its plain ground).
 /// The caller owns what comes back and never gives it back, but it is
-/// a copy of a standing picture only -- the clone, the cached zoom
-/// picture or the genie picture -- so the standing tier stays with
+/// a copy of a standing picture only -- the switcher picture
+/// or the cached zoom picture -- so the standing tier stays with
 /// the window. Nothing is captured here, ever: both card
 /// doors read the same standing picture, and a window with
 /// none cards plain.
 - (nullable UIView *)lc_takeSwitcherPicture;
 /// Drops the still pictures this window keeps cached for the
-/// switcher and the zoom (the switcher clone, the cached zoom
-/// picture, the genie picture), for a memory warning: the next
+/// switcher and the zoom (the switcher picture and the cached
+/// zoom picture), for a memory warning: the next
 /// card for this window stands plain, and the next
 /// capture stands afresh. Refused -- nothing dropped, NO -- while
 /// the zoom cover is up or the window stands visible, so nothing
@@ -44,8 +44,8 @@ API_AVAILABLE(ios(16.0))
 /// went.
 - (BOOL)lc_dropCachedPictures;
 /// Data-wipe picture clearing: unconditional, unlike the
-/// memory-warning shed above. The switcher clone, zoom
-/// picture and genie picture go even while visible or under
+/// memory-warning shed above. The switcher picture and the
+/// zoom picture go even while visible or under
 /// the cover, and this window captures no further
 /// still for the wiped state.
 - (void)lc_wipeCachedPictures;

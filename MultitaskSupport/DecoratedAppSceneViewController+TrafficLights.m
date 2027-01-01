@@ -1031,33 +1031,18 @@
         // window counts wherever its frame's top sits
         // — the safe-area inset can hold it below 1.
         origin.x = (expanded ? 17 : 31.5) + self.view.safeAreaInsets.left;
-        // The y is reckoned from the status bar's height
-        // alone, never from whether the bar stands visible
-        // this instant: a folder door, the cards and a guest
-        // hiding its bar all lay the capsule out under a
-        // hidden bar, and reading visibility there put it at
-        // the floating origin, to jump down when the bar
-        // landed. The frame itself reads zero while hidden,
-        // so the height is the frame's while shown, else the
-        // last height seen at this window width (a turn to
-        // landscape is another width and answers for itself),
-        // else the window's top safe area, the standing
-        // answer before any shown pass has been seen.
-        static CGFloat lc_lastStatusBarHeight = 0;
-        static CGFloat lc_lastStatusBarWindowWidth = 0;
-        CGFloat windowWidth = self.view.window.bounds.size.width;
-        CGFloat statusBarHeight = statusBar
-            ? CGRectGetHeight(statusBar.statusBarFrame) : 0;
-        if (statusBarHeight > 0) {
-            lc_lastStatusBarHeight = statusBarHeight;
-            lc_lastStatusBarWindowWidth = windowWidth;
-        } else if (lc_lastStatusBarHeight > 0
-                   && fabs(windowWidth - lc_lastStatusBarWindowWidth) < 0.5) {
-            statusBarHeight = lc_lastStatusBarHeight;
-        } else {
-            statusBarHeight = self.view.window.safeAreaInsets.top;
-        }
-        if (windowTop < 1 && statusBarHeight > 0) {
+        // #97's shape, restored whole: the status-bar
+        // height reckons the y only while the bar stands
+        // shown. Hidden -- a folder door, the cards, a
+        // guest hiding its own bar -- the capsule keeps
+        // the floating origin (expanded 12,10; dots
+        // 21,15), and the landing's one layout places it
+        // under the bar as the bar lands. Reckoning from
+        // a remembered height under a hidden bar put it
+        // at the shown-bar y while the entrance still
+        // stood at the floating one, and the two writers
+        // flashed it between them on a maximized open.
+        if (windowTop < 1 && statusBar && !statusBar.isStatusBarHidden) {
             // Full screen / top half: expanded top =
             // status-bar height - 12, closed = height
             // - 7, just under the clock without
@@ -1067,9 +1052,9 @@
             // one height. The drag strip keeps its
             // old clearance so its touch band does
             // not slide up under the status bar.
-            CGFloat stripTop = statusBarHeight - (expanded ? 8 : 1);
+            CGFloat stripTop = CGRectGetHeight(statusBar.statusBarFrame) - (expanded ? 8 : 1);
             statusBarClearance = MAX(stripTop - origin.y, 0);
-            origin.y = statusBarHeight - (expanded ? 12 : 7);
+            origin.y = CGRectGetHeight(statusBar.statusBarFrame) - (expanded ? 12 : 7);
         } else if (self.snapSlot != 0 && windowTop >= 1) {
             // Bottom half of a split: no status bar
             // above it, so lift the capsule 4pt
@@ -1126,13 +1111,15 @@
     // back, into a half -- owns the capsule's travel: it
     // only translates, at the size it stands, inside the
     // window's one animation. No size, dot, glyph or
-    // glass write runs beside that animation, and the
-    // collapse is not started here: where the state is
-    // still expanded the landing springs it shut
-    // (maximizeWindow's completion), where a caller
-    // already collapsed it (the menu's small window, a
-    // snap) its spring is taken off whole below, snapped
-    // to the closed model in this first frame, rather
+    // glass write runs beside that animation, and no
+    // state change is started here: the state was decided
+    // before the travel (expanded growing, dots
+    // shrinking, both shrink doors alike), so the size
+    // standing is the size it lands. Where a caller
+    // collapsed it with a spring (a touch elsewhere
+    // mid-travel, a snap) that spring is taken off whole
+    // below, snapped to the closed model in this first
+    // frame, rather
     // than left shrinking through the flight as a second
     // animation fighting the window's for the same frame.
     // The resident glass rides as it is: effect assigned
@@ -1325,11 +1312,14 @@
 
 - (void)setLightsExpanded:(BOOL)expanded animated:(BOOL)animated {
     // Expanding is refused mid frame-transition: the
-    // capsule only translates in flight, at its standing
-    // size, and a state change there would hand the
-    // landing a size to pop to instead of spring from.
-    // The landing itself stands the final state (expanded
-    // growing, dots shrinking). Collapsing always runs.
+    // capsule only translates in flight, at the size the
+    // state decided before the travel gave it (expanded
+    // growing, dots shrinking), and a tap mid-travel
+    // expanding it on a spring would write its frame on
+    // a second clock beside the window's. The doors that
+    // decide the state call this before the travel
+    // starts. Collapsing always runs: a touch elsewhere
+    // shrinks it whenever it lands.
     if (expanded && self.isWindowFrameTransitioning) return;
     if (self.lightsExpanded == expanded) return;
     // A state change under a resting finger owes the button
@@ -1511,10 +1501,6 @@
 /// itself already reached the app; nothing here consumes or moves
 /// it.
 - (void)guestAppWasTouched {
-    // A touch inside the guest is a frame landed, whatever the
-    // activation words did: the entrance cover hands over here
-    // rather than standing over a guest already in use.
-    [self lc_noteGuestFrameLanded:@"guest-touch"];
     if (self.view.hidden || self.view.alpha < 0.1) return;
     // The touch that just expanded the capsule may also reach
     // the guest under it; it must not shrink it again in the

@@ -554,12 +554,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 @property(nonatomic) CGFloat stashPullMaxDistance;
 /// The picture of the window while it flies into the multitask dock.
 @property(nonatomic, weak) UIView *dockFlyer;
-/// The standing picture copy a genie into its Home Screen
-/// icon flew (the quick bar off), kept so the way back out is
-/// the same trip in reverse. Never retaken: no leaving but
-/// the slow slide into the cards captures. Dropped once the
-/// window is back.
-@property(nonatomic) UIView *lc_geniePicture;
 /// The frame a live-window genie trip is flying to or from.
 /// The trip writes the layer's model position, transform and
 /// opacity to its landing, so a trip interrupted mid-flight
@@ -589,22 +583,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// moment the rect lands, by growing out of that icon; with it on, or
 /// with no icon showing, the plain entrance stands.
 @property(nonatomic) BOOL entranceAwaitingIconRect;
-/// The first launch's entrance cover, standing inside the window
-/// over the guest scene (below the strip, the capsule and the
-/// handle): the guest's own launch picture where it declared
-/// one, the opaque systemBackground ground where it declared
-/// none -- never a picture of ours. It stands from the window's
-/// birth until the guest's first frame lands
-/// (`lc_noteGuestFrameLanded:`), then crossfades out, so the
-/// entrance never hands over to the bare ground for the frames
-/// between the picture leaving and the guest arriving. Nil once
-/// it has handed over, and on a maximized window the system
-/// zoom's own cover stands instead.
-@property(nonatomic, strong) UIView *lc_entranceCoverView;
-/// The guest's first frame has landed, by the closest signals
-/// the host has (see `lc_noteGuestFrameLanded:`): no entrance
-/// cover stands or is installed again for this window.
-@property(nonatomic) BOOL lc_guestFrameLanded;
 /// The system zoom presentation standing in for this window: a snapshot
 /// picture the system grows out of the icon and shrinks back into.
 @property(nonatomic, strong) LCZoomSnapshotViewController *zoomSnapshotVC;
@@ -755,18 +733,6 @@ extern __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// and the guest declared no launch picture of its own.
 - (UIView * _Nullable)lc_cachedCoverPicture;
 - (UIView * _Nullable)lc_launchScreenPicture;
-/// Stands the entrance cover (above) in the window at its birth,
-/// and registers for the guest's activation word that ends it.
-- (void)lc_installEntranceCover;
-/// The guest's first frame has landed: the entrance cover
-/// crossfades out over it. Idempotent; the doors that hear it
-/// are the guest's own activation publish, the scene settings
-/// diff that names the foreground, and a touch inside the guest.
-- (void)lc_noteGuestFrameLanded:(NSString *)source;
-/// Takes the entrance cover down whole, no crossfade: the zoom
-/// cover, the icon pour, the guest's exit and its failed spawn
-/// each stand something else where it stood, in the same breath.
-- (void)lc_dropEntranceCover;
 - (void)lc_installZoomEdgeStrips;
 - (void)lc_removeZoomEdgeStrips;
 - (void)lc_restoreLiveParts;

@@ -5,9 +5,6 @@
 #pragma mark - App scene delegate
 
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
-    // The entrance cover never outlives the guest: the
-    // terminated screen below stands where it stood.
-    [self lc_dropEntranceCover];
     // A guest that dies landscape must not leave the desktop
     // landscape under a portrait lock.
     [self lc_restoreHostOrientationIfForced:@"guest exited"];
@@ -87,14 +84,12 @@
 - (void)appSceneVC:(AppSceneViewController*)vc didInitializeWithError:(NSError *)error {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (error) {
-            [self lc_dropEntranceCover];
             // The guest never stood: this window is leaving,
-            // whole -- cover down, dock entry out, open
-            // settled NO, all through the exit report the
-            // cleanup earns -- and the launch waiting on the
-            // pid is told the error itself, once: the launch
-            // layer reports it, so no alert stands here over
-            // a cover that is going down. Only a launch
+            // whole -- dock entry out, open settled NO, all
+            // through the exit report the cleanup earns --
+            // and the launch waiting on the pid is told the
+            // error itself, once: the launch layer reports
+            // it, so no alert stands here. Only a launch
             // nobody waits on alerts, as before.
             _isAppTerminationRequested = true;
             void (^handler)(NSNumber *, NSError *) = self.pidAvailableHandler;
@@ -275,14 +270,6 @@
 }
 
 - (void)appSceneVC:(AppSceneViewController*)vc didUpdateFromSettings:(UIMutableApplicationSceneSettings *)baseSettings transitionContext:(id)newContext lifecycleActionType:(uint32_t)actionType {
-    // The diff whose lifecycle action names the scene entering
-    // the foreground is one of the entrance cover's handoff
-    // words (see lc_installEntranceCover). The synthetic call
-    // appSceneVCWillActivateScene makes above carries action 0
-    // and never counts: it speaks before the guest has a frame.
-    if (actionType == 2) {
-        [self lc_noteGuestFrameLanded:@"settings-diff-foreground"];
-    }
     // No minimize guard here: answering a settings diff is
     // the official shape, and a minimized guest's video stays
     // paused by its own minimized word, not by any scene
@@ -761,6 +748,46 @@
         chevron.image = [[UIImage systemImageNamed:symbol]
             imageWithConfiguration:configuration];
     }
+    // The label stands over the guest's remote scene, whose
+    // pixels the glass backdrop cannot sample the way it
+    // samples the desktop under the arrow -- the label read
+    // transparent whole where the arrow's same glass reads
+    // frosted. So the label carries the split preview's
+    // visible frost source, the part that never depended
+    // on the backdrop: its white wash and white border,
+    // the preview's own values, and no dark override, as
+    // the preview has none. The arrow over the desktop is
+    // unchanged whole: no wash, no border, the dark
+    // override and white chevron it has always stood with.
+    UIView *wash = [glass.contentView viewWithTag:3];
+    BOOL label = !self.stashSlideOver;
+    if (wash.hidden == label) wash.hidden = !label;
+    if (wash.layer.cornerRadius != radius) {
+        wash.layer.cornerRadius = radius;
+    }
+    if (wash.layer.maskedCorners != corners) {
+        wash.layer.maskedCorners = corners;
+    }
+    CGFloat borderWidth = label ? 1 : 0;
+    if (wash.layer.borderWidth != borderWidth) {
+        wash.layer.borderWidth = borderWidth;
+    }
+    UIUserInterfaceStyle override = label
+        ? UIUserInterfaceStyleUnspecified : UIUserInterfaceStyleDark;
+    if (glass.overrideUserInterfaceStyle != override) {
+        glass.overrideUserInterfaceStyle = override;
+    }
+    // The label's chevron reads in either appearance: the
+    // dynamic label colour over the adaptive glass, white
+    // where the standing effect is the dark material
+    // itself (the ultra-thin choice and pre-iOS 26), which
+    // no appearance lightens. The arrow's stays white.
+    UIColor *tint = (label && ![glass.effect isKindOfClass:UIBlurEffect.class])
+        ? [UIColor.labelColor colorWithAlphaComponent:0.9]
+        : [UIColor colorWithWhite:1.0 alpha:0.9];
+    if (![chevron.tintColor isEqual:tint]) {
+        chevron.tintColor = tint;
+    }
 }
 
 /// The standing handle, built once and cached between tucks:
@@ -784,15 +811,30 @@
         UIVisualEffectView *glass =
             [[UIVisualEffectView alloc] initWithEffect:effect];
         glass.tag = 2;
-        // A dark handle in either appearance, as the old dark
-        // material always was, so the white chevron stays
-        // readable on the glass over a bright desktop too.
-        glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         glass.clipsToBounds = YES;
         glass.autoresizingMask = UIViewAutoresizingFlexibleWidth
             | UIViewAutoresizingFlexibleHeight;
         glass.layer.cornerCurve = kCACornerCurveContinuous;
         [tab addSubview:glass];
+
+        // The split preview's wash and border, stood in the
+        // glass under the chevron and switched by mode in
+        // the layout: the label over the guest scene shows
+        // them, the arrow over the desktop never does. The
+        // appearance override is the layout's too, per
+        // mode, so nothing dark stands here by default.
+        UIView *wash = [[UIView alloc] initWithFrame:glass.bounds];
+        wash.tag = 3;
+        wash.hidden = YES;
+        wash.userInteractionEnabled = NO;
+        wash.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
+        wash.autoresizingMask = UIViewAutoresizingFlexibleWidth
+            | UIViewAutoresizingFlexibleHeight;
+        wash.clipsToBounds = YES;
+        wash.layer.cornerCurve = kCACornerCurveContinuous;
+        wash.layer.borderColor =
+            [UIColor.whiteColor colorWithAlphaComponent:0.45].CGColor;
+        [glass.contentView addSubview:wash];
 
         UIImageView *chevron = [[UIImageView alloc] init];
         chevron.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1323,7 +1365,14 @@
     // the pins as it puts the scene back.
     if (self.appSceneVC && self.appSceneVC.parentViewController != self) return;
     void (^changes)(void) = ^{
-        if (self.isMaximized) {
+        // Mid frame-transition the travel's own animation
+        // block is the one clock and its one settings push
+        // already went there: this pass only re-pins and
+        // lays out synchronously inside whatever block
+        // called it, never a second 0.3s animation writing
+        // the frame beside the travel, and never a second
+        // settings push. The landing refreshes the lights.
+        if (self.isMaximized && !self.isWindowFrameTransitioning) {
             self.appSceneVC.shouldSkipDebounceOnce = YES;
             __weak typeof(self) weakSelf = self;
             [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
@@ -1352,6 +1401,10 @@
     // in a 0.3s animation (a second layout forced before
     // it) animated pending layout beside whatever frame
     // transition called this. The layout itself still runs.
+    if (self.isWindowFrameTransitioning) {
+        changes();
+        return;
+    }
     if (!self.isMaximized && self.activatedVerticalConstraints) {
         [self.view layoutIfNeeded];
     } else if (animated) {

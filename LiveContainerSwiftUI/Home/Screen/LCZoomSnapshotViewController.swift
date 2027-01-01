@@ -326,21 +326,12 @@ final class LCZoomSnapshotViewController: UIViewController {
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation {
         .fade
     }
-    /// The bottom system gesture deferred to this cover,
-    /// only where the experimental bottom swipe is on (see
-    /// `LCBottomSwipeHome`): this cover is a maximized guest
-    /// by construction, so the deferral stands exactly
-    /// while one does and nowhere else -- not on the
-    /// desktop, not over a small window, which never raise
-    /// this cover. Off, the answer is the empty set the
-    /// system always got here, and going home stays the
-    /// single system swipe it has always been. On, the
-    /// first swipe up from the bottom rim is this cover's
-    /// (its bottom sensor claims it and the driver reads
-    /// it), as a game's first swipe is the game's.
-    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
-        LCBottomSwipeHome.isEnabled ? .bottom : []
-    }
+    // No screen-edge deferral is declared here: this
+    // controller is a child of the SwiftUI cover's hosting
+    // controller, and UIKit asks the presented controller
+    // without forwarding to the child, so a declaration
+    // here was never read. The cover content declares it
+    // (`HomeScreenPresentation`, `.defersSystemGestures`).
     /// The host's chosen appearance as a color scheme, for
     /// the SwiftUI cover content to declare beside this
     /// controller's own style, so the two never disagree.
@@ -1624,11 +1615,14 @@ final class LCZoomSnapshotViewController: UIViewController {
             // that sprang back spent it, and the next swipe
             // up would be the system's home gesture again
             // instead of this cover's. Re-declared here, at
-            // the settle, where the cover stands whole --
-            // only where the experiment is on; off, nothing
-            // is asked and nothing changes.
+            // the settle, where the cover stands whole, on
+            // the parent hosting controller the system
+            // actually asks -- this child's own update call
+            // re-asked a declaration nobody reads. Only
+            // where the experiment is on; off, nothing is
+            // asked and nothing changes.
             if LCBottomSwipeHome.isEnabled {
-                setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+                parent?.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
             }
             onInteractionCancelled?()
             // After the restore, and reading the entrance

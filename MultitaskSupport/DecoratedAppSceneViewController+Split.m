@@ -652,10 +652,16 @@
 
 // Back to the floating small window: the frame from before it
 // snapped or maximized, or a default centred small window when
-// there is none.
+// there is none. The menu's 小窗 is the green dot's shrink by
+// another name and runs the same mechanism whole: the dots
+// decided before the travel, one animation block writing
+// frame, border, handle, corners, the guest's one settings
+// push and the capsule's translation together, the same
+// landing. Only the door differs -- this one always lands
+// floating (a split partner is promoted first), where the
+// green dot returns a half to its half.
 - (void)restoreSmallWindow {
-    // The menu's small window is the green dot's shrink by another
-    // name. Leaving maximized clears any minimized word at the
+    // Leaving maximized clears any minimized word at the
     // setter below, so video resumes in the small window.
     if (self.zoomSnapshotVC) {
         __weak typeof(self) weakSelf = self;
@@ -667,7 +673,11 @@
     if (self.isStashed) {
         [self unstashAnimated:NO];
     }
-    [self dismissLights];
+    // The dots, decided before anything travels, as the
+    // green shrink decides them -- not a spring started
+    // here for the travel to strip, and none after the
+    // landing either.
+    [self setLightsExpanded:NO animated:NO];
     [self hideSnapPreview];
     [self dismissSplitPicker];
     self.isOpeningIntoSplitSlot = NO;
@@ -676,12 +686,8 @@
     // screen (unless this window is only floating to make room
     // for another window snapping into its half).
     [self promoteSplitPartnerToFullScreenCanReturn:YES];
-    BOOL wasMaximized = self.isMaximized;
     self.snapSlot = 0;
     self.isMaximized = NO;
-    if (wasMaximized) {
-        [self updateVerticalConstraints];
-    }
     CGRect frame = self.frameBeforeSnap;
     if (CGRectIsEmpty(frame)) {
         BOOL isLandscape = UIInterfaceOrientationIsLandscape(UIApp.statusBarOrientation);
@@ -701,35 +707,41 @@
     }
     [self refreshSplitDivider];
     self.isWindowFrameTransitioning = YES;
-    // The resize sync inside the animation, not debounced into it
-    // (see maximizeWindow). The skip stands before the animation,
-    // after the constraint rebuild above, so the layout inside
-    // the block is the sync that consumes it.
+    NSUInteger generation = ++self.lc_windowFrameTransitionGeneration;
+    // The guest told its new size inside the animation, not
+    // debounced into it (see maximizeWindow).
     self.appSceneVC.shouldSkipDebounceOnce = YES;
+    __weak typeof(self) weakSelf = self;
     [UIView animateWithDuration:LCWindowTransitionDuration delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
         self.view.frame = frame;
         self.view.layer.borderWidth = 1;
         self.resizeHandle.alpha = 1;
         [self updateWindowCornerMask];
-        // The same top-strip value updateLightsVisibility writes
-        // at the landing, written here so the guest's safe area
-        // moves with the frame instead of a beat after it.
+        // The drag strip's inset moves with the frame, the
+        // value updateLightsVisibility stands at the
+        // landing, as the green shrink writes it.
         self.appSceneVC.additionalSafeAreaInsets =
             UIEdgeInsetsMake(LCWindowTopStripHeight, 0, 0, 0);
-        [self.view layoutIfNeeded];
-        [self layoutTrafficLightsAnimated:NO];
-    } completion:^(BOOL finished) {
-        // Unconditional: however the animation ended, the
-        // transition is over and the final frame stands.
-        self.isWindowFrameTransitioning = NO;
-        // No second frame write: the target was clamped before
-        // the animation and the model frame is the landed one.
-        [self updateLightsVisibility];
-        [self updateOriginalFrame];
-        __weak typeof(self) weakSelf = self;
         [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             [weakSelf applyWindowedInsetsToSettings:settings];
         }];
+        [self.view layoutIfNeeded];
+        [self layoutTrafficLightsAnimated:NO];
+    } completion:^(BOOL finished) {
+        // Reversed mid-flight: the successor transition
+        // owns the flag, the capsule and the landing.
+        if (self.lc_windowFrameTransitionGeneration != generation) return;
+        self.isWindowFrameTransitioning = NO;
+        // The corner re-sync the green shrink lands with:
+        // the same radii the travel pushed, pushing nothing.
+        [self updateWindowCornerMask];
+        // No second frame write: the target was clamped
+        // before the animation and the model frame is the
+        // landed one.
+        [self updateOriginalFrame];
+        [self updateLightsVisibility];
+        [self refreshSplitDivider];
+        [[MultitaskDockManager shared] updateStatusBarFix];
     }];
 }
 

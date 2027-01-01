@@ -12,6 +12,11 @@ static const NSTimeInterval LCZoomPresentationWatchdogDelay = 3.0;
 static const void *LCPictureWipeBlockedKey = &LCPictureWipeBlockedKey;
 static const void *LCGuestMinimizedSignalKey =
     &LCGuestMinimizedSignalKey;
+/// Marks the cached app icon standing in a small window's
+/// first-open genie picture where the guest declared no
+/// launch picture, so a launch picture rendering late can
+/// replace exactly that icon and nothing else.
+static const NSInteger LCSmallWindowLaunchIconTag = 0x4C4349;
 
 
 @implementation DecoratedAppSceneViewController (Zoom)
@@ -162,113 +167,6 @@ static const void *LCGuestMinimizedSignalKey =
         || (self.appSceneVC.pid > 0 && !self.appSceneVC.isAppRunning);
 }
 
-/// The entrance cover stands from the window's birth until the
-/// guest's first frame lands. There is no first-frame word from
-/// the scene itself -- the presenter, the settings diff and the
-/// spawn report all speak before a frame is committed -- so the
-/// handoff hears the closest landed events the host already
-/// has, whichever speaks first: the guest's own activation
-/// publish (its hooks force the nav state out on
-/// DidBecomeActive / scene activation, root controller standing;
-/// the constructor's reset to unknown is not that word), the
-/// settings diff whose lifecycle action names the foreground,
-/// and a touch inside the guest. The cover crossfades out over
-/// 0.22s rather than leaving whole, so a signal a frame ahead
-/// of the commit blends into the guest instead of uncovering
-/// the bare ground between picture and frame -- the two-step
-/// flash a small window's first open used to make, launch
-/// picture to ground to guest. Nothing waits on a timer and
-/// nothing about the spawn is held back: the guest launches
-/// under the cover exactly as it launched under the ground.
-- (void)lc_installEntranceCover {
-    if (self.lc_entranceCoverView || self.lc_guestFrameLanded) return;
-    UIView *body = [[UIView alloc] initWithFrame:self.view.bounds];
-    body.autoresizingMask = UIViewAutoresizingFlexibleWidth
-        | UIViewAutoresizingFlexibleHeight;
-    body.userInteractionEnabled = NO;
-    // Opaque either way: the guest's launch picture itself, or
-    // the systemBackground ground where it declared none. The
-    // ground is not a launch picture; a guest with none gets
-    // none, and the cover is then the window's own ground
-    // standing one layer up so its leaving can crossfade.
-    body.backgroundColor = UIColor.systemBackgroundColor;
-    body.opaque = YES;
-    body.layer.cornerRadius = self.view.layer.cornerRadius;
-    body.layer.cornerCurve = kCACornerCurveContinuous;
-    body.clipsToBounds = YES;
-    // As at the other entrance doors: a launch picture that
-    // misses every cache renders a runloop into the entrance
-    // instead of in front of its first frame, and crossfades
-    // onto the ground when it lands where the cover still
-    // stands and no picture has taken its place.
-    __weak typeof(self) weakSelf = self;
-    __weak UIView *weakBody = body;
-    self.lc_deferLaunchPictureRender = YES;
-    self.lc_launchPictureLateBlock = ^(UIView *picture) {
-        typeof(self) strongSelf = weakSelf;
-        UIView *cover = weakBody;
-        if (!strongSelf || !cover || cover.subviews.count
-            || strongSelf.lc_entranceCoverView != cover
-            || strongSelf.lc_guestFrameLanded || picture.window) return;
-        picture.frame = cover.bounds;
-        picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
-            | UIViewAutoresizingFlexibleHeight;
-        picture.alpha = 0;
-        [cover addSubview:picture];
-        [UIView animateWithDuration:0.15 delay:0
-                            options:UIViewAnimationOptionCurveEaseOut
-                         animations:^{ picture.alpha = 1; }
-                         completion:nil];
-    };
-    UIView *launchPicture = [self lc_launchScreenPicture];
-    self.lc_deferLaunchPictureRender = NO;
-    self.lc_launchPictureLateBlock = nil;
-    if (launchPicture && !launchPicture.window) {
-        launchPicture.frame = body.bounds;
-        launchPicture.autoresizingMask = UIViewAutoresizingFlexibleWidth
-            | UIViewAutoresizingFlexibleHeight;
-        [body addSubview:launchPicture];
-    }
-    // Over the guest scene, under the strip, the capsule and
-    // the handle, which keep their own places and touches.
-    if (self.appSceneVC.view.superview == self.view) {
-        [self.view insertSubview:body aboveSubview:self.appSceneVC.view];
-    } else {
-        [self.view addSubview:body];
-    }
-    self.lc_entranceCoverView = body;
-    // Register for the guest's activation word now, while the
-    // spawn is still in flight: the registration is the nav
-    // channel's one dispatch token, whose handler notes the
-    // landing when a known state is published. The standing
-    // state is not read as a landing here -- a previous run of
-    // this container can leave a root state standing, and only
-    // this run's publish says this guest is up.
-    [self lc_guestLeftEdgeShouldGoHome];
-}
-
-- (void)lc_noteGuestFrameLanded:(NSString *)source {
-    if (self.lc_guestFrameLanded) return;
-    self.lc_guestFrameLanded = YES;
-    UIView *cover = self.lc_entranceCoverView;
-    if (!cover) return;
-    self.lc_entranceCoverView = nil;
-    LCNavLogF(@"[LCNav] entrance cover handing over source=%@ uuid=%@",
-              source, self.dataUUID);
-    [UIView animateWithDuration:0.22 delay:0
-                        options:UIViewAnimationOptionCurveEaseOut
-                            | UIViewAnimationOptionBeginFromCurrentState
-                     animations:^{ cover.alpha = 0; }
-                     completion:^(BOOL finished) {
-        [cover removeFromSuperview];
-    }];
-}
-
-- (void)lc_dropEntranceCover {
-    [self.lc_entranceCoverView removeFromSuperview];
-    self.lc_entranceCoverView = nil;
-}
-
 - (void)setZoomIconRect:(CGRect)zoomIconRect {
     _zoomIconRect = zoomIconRect;
     if (self.pendingZoomOpen) {
@@ -293,37 +191,39 @@ static const void *LCGuestMinimizedSignalKey =
     // A first launch has no guest frame to picture yet, so what
     // pours out of the icon is the window it is becoming: a
     // container the window's own size and corners carrying the
-    // guest's own launch picture itself where it declared one,
-    // and a plain black body where it declared none -- never
-    // the app icon centred in a clear frame, which read as a
-    // transparent box with a logo in it, and never a launch
-    // picture of ours. On the genie's reverse trip, the same
-    // trip a restore takes, so the first open and every later
-    // one read as one motion.
+    // guest's own launch picture itself where it declared one.
+    // Where it declared none, the cached app icon stands
+    // centred in that container, as build #97's small-window
+    // first open had it: icon first, then the guest's picture
+    // at the landing, instead of a blank white or black window
+    // while the frame is coming. Only the icon already in
+    // memory or saved is used, never one drawn for this; with
+    // none to hand the plain ground answers. On the genie's
+    // reverse trip, the same trip a restore takes, so the
+    // first open and every later one read as one motion.
     // As at the zoom door: a launch picture that misses
     // every cache renders a runloop into the trip instead
     // of in front of its first frame, and stands in the
-    // body when it lands where the trip still flies.
-    // The plain entrance's cover comes down in this breath,
-    // before the picture is asked for: it holds the guest's
-    // launch picture, and the pour flies that same picture.
-    // The window's alpha goes to 0 below before any frame
-    // renders, so nothing of the uncovered ground shows. The
-    // flying body takes the cover's place at the landing if
-    // the guest's first frame has not landed by then.
-    [self lc_dropEntranceCover];
+    // body when it lands where the trip still flies,
+    // replacing the icon -- the guest's own picture wins.
+    // No entrance cover stands over the guest waiting for
+    // a first-frame word that may never come: the pour
+    // flies the launch picture or the icon, and the
+    // landing swaps in the live window whole, guest frame
+    // landed or not, with nothing gated on a signal.
     __weak typeof(self) weakGenieSelf = self;
     self.lc_deferLaunchPictureRender = YES;
     self.lc_launchPictureLateBlock = ^(UIView *picture) {
         typeof(self) strongSelf = weakGenieSelf;
         if (!strongSelf || picture.window) return;
-        // The flying body while the trip flies; the entrance
-        // cover it became at the landing, where the render
-        // outlasted the flight and the guest is still coming.
-        UIView *body = strongSelf.dockFlyer.subviews.firstObject
-            ?: strongSelf.lc_entranceCoverView;
-        if (!body || body.subviews.count
-            || strongSelf.lc_guestFrameLanded) return;
+        // The flying body, while the trip still flies. A
+        // render landing after the trip has landed finds
+        // no flyer and stands nowhere: the live window is
+        // already the picture. The only standing content it
+        // may replace is the launch icon below.
+        UIView *body = strongSelf.dockFlyer.subviews.firstObject;
+        UIView *launchIcon = [body viewWithTag:LCSmallWindowLaunchIconTag];
+        if (!body || (body.subviews.count && !launchIcon)) return;
         picture.frame = body.bounds;
         picture.autoresizingMask = UIViewAutoresizingFlexibleWidth
             | UIViewAutoresizingFlexibleHeight;
@@ -332,15 +232,18 @@ static const void *LCGuestMinimizedSignalKey =
         [UIView animateWithDuration:0.15 delay:0
                             options:UIViewAnimationOptionCurveEaseOut
                          animations:^{ picture.alpha = 1; }
-                         completion:nil];
+                         completion:^(BOOL finished) {
+                             [launchIcon removeFromSuperview];
+                         }];
     };
     UIView *launchPicture = [self lc_launchScreenPicture];
     self.lc_deferLaunchPictureRender = NO;
     self.lc_launchPictureLateBlock = nil;
     if (launchPicture.window) {
-        // Standing on the glass already (a cover's picture):
-        // not this trip's to steal. The black body below
-        // answers instead. A picture left in a finished
+        // Standing on the glass already (a zoom cover's
+        // picture): not this trip's to steal. The icon or
+        // plain ground below answers instead. A picture
+        // left in a finished
         // trip's removed container has no window and is
         // this trip's to stand again.
         launchPicture = nil;
@@ -360,8 +263,9 @@ static const void *LCGuestMinimizedSignalKey =
     self.view.alpha = 0;
     CGRect windowRect = self.view.frame;
     self.lc_genieFlightRect = windowRect;
-    // The flying picture is the guest's launch picture (or
-    // its ground) alone -- the capsule is no part of it, so
+    // The flying picture is the guest's launch picture, or
+    // the centred icon where it declared none -- the capsule
+    // is no part of it, so
     // it stands clear through the flight and fades in where
     // the picture lands, instead of popping in whole in the
     // landing frame. Held, not just lowered: a visibility
@@ -372,7 +276,8 @@ static const void *LCGuestMinimizedSignalKey =
     picture.userInteractionEnabled = NO;
     UIView *body = [[UIView alloc] initWithFrame:picture.bounds];
     // Opaque either way: the launch picture itself, or the
-    // systemBackground ground where the guest declared none.
+    // systemBackground ground carrying the centred icon
+    // where the guest declared no launch picture.
     body.backgroundColor = UIColor.systemBackgroundColor;
     body.opaque = YES;
     body.layer.cornerRadius = self.view.layer.cornerRadius;
@@ -382,6 +287,22 @@ static const void *LCGuestMinimizedSignalKey =
         launchPicture.autoresizingMask = UIViewAutoresizingFlexibleWidth
             | UIViewAutoresizingFlexibleHeight;
         [body addSubview:launchPicture];
+    } else {
+        UIImage *iconImage = [[MultitaskDockManager shared]
+            cachedIconImageForAppUUID:self.dataUUID ?: @""
+                              appName:self.title ?: @""];
+        if (iconImage) {
+            CGFloat iconSide = MIN(icon.size.width, icon.size.height);
+            UIImageView *iconView =
+                [[UIImageView alloc] initWithImage:iconImage];
+            iconView.tag = LCSmallWindowLaunchIconTag;
+            iconView.contentMode = UIViewContentModeScaleAspectFit;
+            iconView.frame = CGRectMake(
+                (body.bounds.size.width - iconSide) / 2,
+                (body.bounds.size.height - iconSide) / 2,
+                iconSide, iconSide);
+            [body addSubview:iconView];
+        }
     }
     [picture addSubview:body];
     CALayer *windowLayer = self.view.layer;
@@ -418,29 +339,15 @@ static const void *LCGuestMinimizedSignalKey =
                                       reason:@"genie restore landed with no stage"];
             return;
         }
-        // The guest's first frame has not landed yet: the flying
-        // body becomes the window's entrance cover where it
-        // stands, at the window's own bounds in the same breath
-        // the window's alpha returns, so the launch picture (or
-        // its ground) keeps covering until the frame lands and
-        // crossfades out then -- never picture to bare ground
-        // to guest. Landed already, the picture simply leaves
-        // and the live window stands, as before.
-        UIView *body = picture.subviews.firstObject;
-        if (!strongSelf.lc_guestFrameLanded && body) {
-            body.userInteractionEnabled = NO;
-            [body removeFromSuperview];
-            body.frame = strongSelf.view.bounds;
-            body.autoresizingMask = UIViewAutoresizingFlexibleWidth
-                | UIViewAutoresizingFlexibleHeight;
-            if (strongSelf.appSceneVC.view.superview == strongSelf.view) {
-                [strongSelf.view insertSubview:body
-                                  aboveSubview:strongSelf.appSceneVC.view];
-            } else {
-                [strongSelf.view addSubview:body];
-            }
-            strongSelf.lc_entranceCoverView = body;
-        }
+        // The live window stands whole in the same breath
+        // the flying picture -- launch picture or icon --
+        // leaves, first guest frame landed or not: no cover
+        // is adopted over it to wait for a landing word, so
+        // nothing opaque can outstay the guest's own frame
+        // (the white/black small window with no picture).
+        // The genie landing itself is the bounded removal;
+        // until that frame arrives the window then shows
+        // its own ground.
         [picture removeFromSuperview];
         strongSelf.view.alpha = 1;
         // The landing fade it always had, through the hold's
@@ -544,18 +451,6 @@ static const void *LCGuestMinimizedSignalKey =
         int token = 0;
         uint32_t status = notify_register_dispatch(name.UTF8String, &token, dispatch_get_main_queue(), ^(int receivedToken) {
             [weakSelf lc_applyLeftEdgeStripVisibility];
-            // The same publish is the guest's activation word:
-            // its hooks force a known state out on becoming
-            // active, root controller standing, where the
-            // constructor's reset publishes unknown. A known
-            // state is the entrance cover's handoff (see
-            // lc_installEntranceCover); later publishes find it
-            // already landed and do nothing.
-            uint64_t state = LC_GUEST_NAV_STATE_UNKNOWN;
-            if (notify_get_state(receivedToken, &state) == NOTIFY_STATUS_OK
-                && state != LC_GUEST_NAV_STATE_UNKNOWN) {
-                [weakSelf lc_noteGuestFrameLanded:@"guest-active"];
-            }
         });
         if (status != NOTIFY_STATUS_OK) return YES;
         self.guestNavNotifyToken = token;
@@ -1492,8 +1387,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 
 /// The app switcher's picture of this window: what comes
 /// back is the caller's own copy of a standing picture --
-/// the switcher clone, then the cached zoom picture, then
-/// the genie's flyer -- never the standing picture itself,
+/// the switcher picture, then the cached zoom picture --
+/// never the standing picture itself,
 /// so no borrower geometry is ever written back onto it and
 /// no view is ever lent into two hierarchies. Nothing is
 /// captured here, whatever stands: both card doors read
@@ -1510,20 +1405,15 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     if (own) return own;
     UIView *cached = lc_copyOfPicture(self.lastZoomSnapshotView);
     if (cached) return cached;
-    UIView *genie = self.lc_geniePicture;
-    if (genie && !genie.superview) {
-        UIView *copy = lc_copyOfPicture(genie);
-        if (copy) return copy;
-    }
     return nil;
 }
 
-/// The memory-warning shed (see the header): all three cached
-/// stills go, because the card's fallback walks clone, then zoom
-/// picture, then genie -- dropping only the clone would leave the
-/// next card consuming the full-resolution picture instead, and
-/// the footprint standing. A genie picture still flying in a
-/// hierarchy is left where it is; it is on the glass, not cached.
+/// The memory-warning shed (see the header): both cached
+/// stills go, because the card's fallback walks the
+/// switcher picture, then the zoom picture -- dropping
+/// only the first would leave the next card consuming
+/// the full-resolution picture instead, and the
+/// footprint standing.
 /// The stills are refused while the cover is up (its still is
 /// the zoom picture itself) or the window stands visible, so
 /// the shed can never blank what the user is looking at; the
@@ -1535,8 +1425,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     BOOL visible = self.view.window && !self.view.hidden && self.view.alpha >= 0.1;
     BOOL hasLaunch = self.lc_launchScreenPictureView != nil;
     BOOL hasCached = self.lc_switcherPictureView || self.lastZoomSnapshotView
-        || hasLaunch
-        || (self.lc_geniePicture && !self.lc_geniePicture.superview);
+        || hasLaunch;
     if (self.zoomSnapshotVC || visible) {
         if (hasLaunch) {
             lc_dropLaunchScreenPicture(self);
@@ -1545,8 +1434,7 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
                       visible ? @"yes" : @"no");
         }
         BOOL hasRefused = self.lc_switcherPictureView
-            || self.lastZoomSnapshotView
-            || (self.lc_geniePicture && !self.lc_geniePicture.superview);
+            || self.lastZoomSnapshotView;
         if (hasRefused) {
             LCNavLogF(@"[LCNav] drop cached pictures refused uuid=%@ cover=%@ visible=%@",
                       self.dataUUID, self.zoomSnapshotVC ? @"yes" : @"no",
@@ -1558,16 +1446,13 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     self.lc_switcherPictureView = nil;
     self.lastZoomSnapshotView = nil;
     lc_dropLaunchScreenPicture(self);
-    if (!self.lc_geniePicture.superview) {
-        self.lc_geniePicture = nil;
-    }
     LCNavLogF(@"[LCNav] dropped cached pictures uuid=%@", self.dataUUID);
     return YES;
 }
 
 /// The data wipe (see the header): unconditional where the
-/// shed above refuses. All three pictures go -- clone,
-/// zoom picture, genie, flying or not -- the cover's
+/// shed above refuses. Both pictures go -- the switcher
+/// picture and the zoom picture -- the cover's
 /// standing picture is replaced whole (the guest's own
 /// launch picture where it shows and the guest has one, no
 /// picture at all where it stands hidden under the live
@@ -1584,10 +1469,8 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         || cover.snapshotIsGroundUnderLive;
     [self.lc_switcherPictureView removeFromSuperview];
     [self.lastZoomSnapshotView removeFromSuperview];
-    [self.lc_geniePicture removeFromSuperview];
     self.lc_switcherPictureView = nil;
     self.lastZoomSnapshotView = nil;
-    self.lc_geniePicture = nil;
     if (cover) {
         UIView *replacement = coverPictureHidden
             ? nil : [self lc_launchScreenPicture];
@@ -2101,13 +1984,10 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     }
     self.zoomWindowSize = window.bounds.size;
 
-    // The zoom cover's picture and ground take over from here:
-    // a small window's entrance cover still standing (maximized
-    // before the guest's first frame landed) comes down whole,
-    // freeing the launch picture it holds for the cover below
-    // to grow, instead of standing inside the adopted window
-    // over the guest when the zoom picture sinks.
-    [self lc_dropEntranceCover];
+    // The zoom cover's picture and ground take over from
+    // here; no entrance cover stands inside the window to
+    // come down first or to be left over the guest when
+    // the zoom picture sinks.
 
     BOOL liveSwap = !animated && !self.view.hidden;
     // What the system scales on an entrance: the last picture
@@ -2262,7 +2142,19 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
         // while the zoom grows.
         // No adoption before that moment: adopting into a
         // cover already in a window is the containment shape
-        // the finish always used, only earlier.
+        // the finish always used, only earlier. The write
+        // itself, in this same breath before the cover is
+        // asked to rise: without it the window -- capsule
+        // expanded at its maximized place -- stood whole
+        // on the stage for the frames before the cover
+        // covered it, the traffic-lights flash on a
+        // maximized open. Every way out restores alpha 1:
+        // onCoverInWindow under the picture, the finish,
+        // the cancel's resume, and cleanup on dismissal,
+        // refusal and the watchdog alike; hidden is never
+        // written here, so no path can strand it invisible
+        // behind a hidden flag this door set.
+        self.view.alpha = 0;
     }
     if (![[LCZoomCoverState shared] presentController:vc sourceID:sourceID
                                              animated:animated
@@ -2336,9 +2228,12 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
     self.zoomPresenting = NO;
     if (self.zoomSnapshotVC != vc || !vc) {
         // The presentation is gone under its own finish (dismissed
-        // between the report and here): siblings back, and the
+        // between the report and here): siblings back, the
+        // entrance's alpha 0 restored with them (no cover
+        // stands to restore it under a picture), and the
         // settled report read off the glass as it stands.
         [self lc_restoreSiblingsAfterZoom];
+        self.view.alpha = 1;
         [self lc_reportOpenStandingOrFailed:@"zoom presentation gone at its finish"];
         return;
     }
@@ -2448,6 +2343,10 @@ static BOOL lc_sceneCanBePictured(UIView *scene) {
 - (void)lc_resumeLiveAfterZoomCancel {
     self.zoomInteractionInFlight = NO;
     if (!self.zoomSnapshotVC) {
+        // No cover stands: the window stays as it stands,
+        // and an entrance alpha 0 no cover restored comes
+        // back whole here rather than stranding it.
+        self.view.alpha = 1;
         [self lc_clearGuestMinimizedForStaying];
         return;
     }

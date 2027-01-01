@@ -454,20 +454,19 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // A full-screen window does not animate its own entrance: the system's
     // zoom transition does it, out of the icon the user tapped (see
     // lc_openFullScreenWithZoomAnimated:), and its cover carries the
-    // launch picture. Every other first launch -- small, a split
-    // half, full screen without the zoom -- stands the entrance
-    // cover instead: the guest's own launch picture, or the opaque
-    // ground where it declared none, covering the scene from the
-    // window's birth until the guest's first frame lands, then
-    // crossfading out over it. The entrance below used to hand
-    // over to the bare ground whenever it finished first, and the
-    // guest's frame then popped in over that ground: picture to
-    // ground to guest, two flashes for one open.
-    if (!defersToSystemZoom) {
-        [self lc_installEntranceCover];
-    }
+    // guest's launch picture where it declared one. Every other
+    // first launch -- small, a split half, full screen without
+    // the zoom -- stands the live window direct: no entrance
+    // cover over the guest waiting for a first-frame word, so
+    // nothing opaque can outstay that frame as a white or black
+    // window with no picture. A small window pouring out of its
+    // icon flies the guest's launch picture where it declared
+    // one, else the centred cached icon as build #97 had it,
+    // on the genie and lands on the live window whole; the
+    // other doors show the window's own ground until the
+    // guest's frame arrives.
 
-    // The window grows in gently, cover and all, and a window
+    // The window grows in gently, and a window
     // brought back from the dock or the home screen grows out
     // of the tapped icon (the dock's appearance animation).
     // A first launch has no icon rect to grow from here — the
@@ -1349,9 +1348,20 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
     // inside the window does not change with the drag, so
     // re-placing it per move is pure churn (and read as
     // stutter dragging toward a split). The drag's end
-    // places it once.
+    // places it once. A zoom entrance likewise: the
+    // capsule stands under the cover's picture at the
+    // place it was built, and layout passes during the
+    // grow -- adoption resizing the window, the status
+    // bar still hidden behind the folder or the cards --
+    // were a second writer placing it at the floating
+    // origin for the landing's layout to move again in
+    // the sink frame, the flash. The finish's one layout
+    // (restoreLiveParts, before the picture sinks) is
+    // the entrance's only placement; a dismissal or a
+    // cancel restores through the same door.
     if (!self.lcWindowedRotationInFlight
         && self.lightsView && !self.isDraggingFloatingWindow
+        && !self.zoomPresenting
         && !self.lightsView.layer.animationKeys.count
         && !self.view.layer.animationKeys.count) {
         [self layoutTrafficLightsAnimated:NO];
@@ -1618,37 +1628,28 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
 /// Which corners round: all of them on a floating window, only
 /// the ones facing the divider in a half (the outer corners run
 /// off the screen, which rounds them itself), and full screen
-/// none at rest -- square to the glass, which rounds them
-/// itself, exactly as a half's outer corners stand. The
-/// display's own radius is the flight's full-screen
-/// endpoint only -- where growing travels to and shrinking
-/// starts from; the square corners are the landed form,
-/// never a flight endpoint:
-/// standing at it full screen cut the corners out of a
-/// window, and the guest, told the same radii, cut its own
-/// corners inside them -- a frame round a full-screen
-/// window that was not there when the corners stood square.
-/// This is also where the guest scene's corners are synced to the window's: the scene
-/// is told the same per-corner radii (the window's where a
-/// corner rounds, 0 where it does not) and its views clip to
-/// the same masked corners, so growing the window does not
-/// leave black corners where the guest still drew square ones.
-/// Every state change — snap, restore, maximize either way,
-/// drag out of a half, swap, promote — passes through here,
-/// inside its animation where it has one. The radius itself
-/// is animated explicitly below while a frame transition
-/// stands: a cornerRadius written inside a UIView animation
-/// block is not interpolated by UIKit (it is not a UIView
-/// property), so the model value landed whole on the first
-/// frame and the corners jumped sharp (or round) ahead of
-/// the frame still travelling -- the switch's pointed
-/// corners. One CABasicAnimation on the host layer alone, on
-/// the frame's own clock and curve, from wherever its
-/// presentation layer stands, is the interpolation the block
-/// never gave it: the host's masks-to-bounds clip is the
-/// shape on the glass, and the scene and guest content
-/// layers inside it take their model radii from the sync
-/// below with no animation of their own.
+/// none -- square to the glass, which rounds them itself,
+/// exactly as a half's outer corners stand, in flight and at
+/// rest alike. This is also where the guest scene's corners
+/// are synced to the window's: the scene is told the same
+/// per-corner radii (the window's where a corner rounds, 0
+/// where it does not) and its views clip to the same masked
+/// corners, so growing the window does not leave black corners
+/// where the guest still drew square ones. Every state change
+/// -- snap, restore, maximize either way, drag out of a half,
+/// swap, promote -- passes through here, inside its animation
+/// where it has one, and the radius is written direct there,
+/// as #97 wrote it: maximized 0, small the window radius, in
+/// the same breath as the frame. A separate CABasicAnimation
+/// interpolating the host layer's radius was a third clock
+/// beside the travel -- re-added whole by every layout or
+/// settings pass that re-asked this mid-flight, restarting
+/// the corners while the frame travelled on -- and the
+/// display-radius flight endpoint it travelled to only had
+/// to snap square at the landing. Direct, the maximized
+/// corners stand square the whole way and the landing writes
+/// nothing; the small radius stands from the first frame of
+/// the shrink, as it did in #97.
 - (void)updateWindowCornerMask {
     CACornerMask all = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
     CACornerMask maskedCorners;
@@ -1668,23 +1669,7 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                 : (kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner);
         }
     }
-    // Full screen at rest stands square (above); the
-    // display radius is only the flight's full-screen
-    // endpoint -- where the growing flight's corners
-    // travel to, and (below) where a shrinking flight's
-    // corners start from -- and the landing's re-sync --
-    // transition over, this same method -- stands them
-    // square and pushes the guest square radii with it.
-    // The snap from display radius to square lands at
-    // the full glass, where the difference is off the
-    // display's own rounded corners and cannot show.
-    // The square rest form is a landing, not an endpoint:
-    // a flight that started interpolating from it would
-    // leave full screen with pointed corners rounding
-    // only as the frame shrank away from the glass.
-    CGFloat radius = self.isMaximized
-        ? (self.isWindowFrameTransitioning ? LCMaximizedCornerRadius() : 0)
-        : LCWindowCornerRadius;
+    CGFloat radius = self.isMaximized ? 0 : LCWindowCornerRadius;
     // Standing whole outside a transition: every layout,
     // settings diff and divider move re-asked this, and
     // each ask allocated the layer walk, re-read the
@@ -1706,44 +1691,18 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                 && self.appSceneVC.contentView.clipsToBounds))) {
         return;
     }
-    // Where the host's corners stand on the glass right now,
-    // read before any model value below is written: after the
-    // write the presentation layer reads the target whole
-    // (nothing animates cornerRadius yet), and an explicit
-    // animation from there to there interpolates nothing.
-    CALayer *hostLayer = self.view.layer;
-    CGFloat cornerFrom = hostLayer.presentationLayer
-        ? hostLayer.presentationLayer.cornerRadius
-        : hostLayer.cornerRadius;
-    // Leaving full screen, a host standing at the square rest
-    // form (or anywhere below the small window's radius) is
-    // not where the flight starts: the corners on the glass
-    // are the display's own, the glass rounding the square
-    // window itself, so the interpolation starts at that
-    // display radius and comes back to 28 with the frame, as
-    // it did before the rest form went square. Only the
-    // recorded start changes -- the model value below still
-    // lands on 28 and the animation still runs on the frame's
-    // clock. A host caught mid-flight at or above 28 keeps
-    // its presentation radius, so an interrupted flight
-    // resumes from the glass.
-    if (self.isWindowFrameTransitioning && !self.isMaximized
-        && cornerFrom < LCWindowCornerRadius) {
-        cornerFrom = LCMaximizedCornerRadius();
-    }
     if (self.view.layer.maskedCorners != maskedCorners) {
         self.view.layer.maskedCorners = maskedCorners;
     }
-    // Mid-transition this method owns the host's radius too
-    // (the state changes no longer write it inside their
-    // animation blocks, where it landed whole on frame
-    // one); outside one a windowed window's radius is not
+    // Mid-transition this method owns the host's radius,
+    // written direct inside the travel's own block;
+    // outside one a windowed window's radius is not
     // reset here, so an entrance animation growing it out
     // of an icon keeps the radius it is animating. A
     // full-screen window's square corners are re-asserted
     // at every pass, transition or not: every door into
     // full screen passes through here, and no door may
-    // leave the flight's display radius standing.
+    // leave a rounded radius standing full screen.
     // The border is this method's too, for the same
     // reason: the small window's white hairline was
     // cleared only inside the maximize toggle's
@@ -1765,15 +1724,11 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
         self.view.layer.masksToBounds = YES;
     }
     // Growing to full screen, the guest's own radii wait for
-    // the landing: pushed now, the scene would draw display
-    // corners inside a window still small, and the cut-outs
-    // would show the window's background at all four corners
-    // for the whole flight. The host layer clips at the
-    // interpolating radius, which is the shape on the glass;
-    // the completion's re-sync pushes the guest its square
-    // corners once the frame stands there. Shrinking pushes
-    // at once: the guest's smaller corners sit inside the
-    // clip the whole way down, so nothing shows through.
+    // the landing: the completion's re-sync pushes the guest
+    // its square corners once the frame stands there, one
+    // landing push. Shrinking pushes at once: the guest's
+    // smaller corners sit inside the clip the whole way
+    // down, so nothing shows through.
     BOOL deferGuestRadii = self.isWindowFrameTransitioning && self.isMaximized;
     [self.appSceneVC setSceneCornerRadiiTopLeft:(maskedCorners & kCALayerMinXMinYCorner) ? radius : 0
                                      bottomLeft:(maskedCorners & kCALayerMinXMaxYCorner) ? radius : 0
@@ -1782,15 +1737,6 @@ __weak DecoratedAppSceneViewController *LCZoomPresentedWindow;
                                   maskedCorners:maskedCorners
                             layerCornerRadius:radius
                                    pushToScene:!deferGuestRadii];
-    if (self.isWindowFrameTransitioning
-        && fabs(cornerFrom - radius) >= 0.01) {
-        CABasicAnimation *corner = [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
-        corner.fromValue = @(cornerFrom);
-        corner.toValue = @(radius);
-        corner.duration = LCWindowTransitionDuration;
-        corner.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-        [hostLayer addAnimation:corner forKey:@"lcWindowCornerRadius"];
-    }
 }
 
 // Stolen from UIKitester
